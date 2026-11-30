@@ -423,9 +423,10 @@ method captureLost*(c: Control) {.base.} =
 
 method paint*(c: Control, canvas: Canvas) {.base.} =
   ## Draw the control. The canvas origin is the control's client origin and the
-  ## clip is its client rect. Base: draws nothing (children are painted by
-  ## `paintTree` afterwards).
-  discard
+  ## clip is its client rect. Base: invokes `onPaint` when set (children are
+  ## painted by `paintTree` afterwards).
+  let h = c.onPaint
+  if h != nil: h(c, canvas)
 
 method preferredSize*(c: Control): SizeF {.base.} =
   ## Natural size, used when `autoSize` is set. Base: the current size.

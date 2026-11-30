@@ -235,7 +235,7 @@ method paint*(b: Button, c: Canvas) =
   else:
     c.drawMnemonic(b.caption, b.font, box, txt, b.altHeld, taCenter, vaCenter)
   if b.focused: drawFocusRing(c, r, t, onFilled = accent)
-  procCall paint(Control(b), c)
+  procCall paint(Control(b), c)   # invokes onPaint overlay after standard drawing
 
 proc initButton*(b: Button, owner: Component = nil) =
   b.initControl(owner)
