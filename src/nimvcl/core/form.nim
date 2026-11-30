@@ -33,6 +33,7 @@
 ##
 ## Freeing order (UI thread): RenderContext.close, renderer, window.
 
+import std/os
 import ../graphics/[context, image]
 import ../platform/[window, events]
 import ./component, ./control, ./input, ./timer
@@ -401,8 +402,25 @@ proc hide*(f: Form) =
 method `visible=`*(f: Form, v: bool) =
   if v: f.show() else: f.hide()
 
+proc bringToFront*(f: Form, activationToken: string) =
+  ## Shows `f` if hidden and raises its window. When `activationToken` is
+  ## non-empty, sets `XDG_ACTIVATION_TOKEN` temporarily around show/raise and
+  ## restores or clears it afterwards.
+  let hasToken = activationToken.len > 0
+  let hadPrev = if hasToken: existsEnv("XDG_ACTIVATION_TOKEN") else: false
+  let prev = if hadPrev: getEnv("XDG_ACTIVATION_TOKEN") else: ""
+  if hasToken:
+    putEnv("XDG_ACTIVATION_TOKEN", activationToken)
+  try:
+    if not f.fShown: f.show()
+    if f.fUi.win != nil: f.fUi.win.raiseWindow()
+  finally:
+    if hasToken:
+      if hadPrev: putEnv("XDG_ACTIVATION_TOKEN", prev)
+      else: delEnv("XDG_ACTIVATION_TOKEN")
+
 method bringToFront*(f: Form) =
-  if f.fUi.win != nil: f.fUi.win.raiseWindow()
+  f.bringToFront("")
 
 proc close*(f: Form) =
   ## Closes the form (see the module comment). No-op while closing or hidden.
