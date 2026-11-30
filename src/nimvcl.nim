@@ -8,7 +8,7 @@
 ## `controls/dialogs`.
 
 import nimvcl/graphics/[color, geometry, font, image, context, canvas]
-import nimvcl/platform/[sdlutil, events, window]
+import nimvcl/platform/[sdlutil, events, window, dbus]
 import nimvcl/core/[types, component, theme, control, layout, input, form,
                     timer, application, host]
 import nimvcl/controls/[common, label, button, checkbox, radiobutton, panel,
@@ -18,21 +18,23 @@ import nimvcl/controls/[common, label, button, checkbox, radiobutton, panel,
                         toolbar, pagecontrol, flowpanel, dialogs,
                         memomodel, memo, combobox,
                         imagelist, viewsupport, treeview, listview,
-                        gridmodel, grids, actions]
+                        gridmodel, grids, actions,
+                        toggleswitch, segmentedcontrol, richview, trayicon]
 import nimvcl/controls/docking
 import nimvcl/controls/designsurface
 import nimvcl/controls/[codemodel, highlight, nimlexer, folding, brackets, search,
                         codecommands, findbar, codeedit]
 import nimvcl/dsl/formmacro
 
-export color, geometry, font, image, context, canvas, sdlutil, events, window
+export color, geometry, font, image, context, canvas, sdlutil, events, window, dbus
 export types, component, theme, control, layout, input, form, timer,
        application, host
 export common, label, button, checkbox, radiobutton, panel, paintbox, bevel,
        imagectl, edit, frame, scrollbar, scrolling, scrollbox, listbox, menus,
        hint, progressbar, trackbar, spinedit, splitter, statusbar, toolbar,
        pagecontrol, flowpanel, dialogs, memomodel, memo, combobox,
-       imagelist, viewsupport, treeview, listview, gridmodel, grids, actions
+       imagelist, viewsupport, treeview, listview, gridmodel, grids, actions,
+       toggleswitch, segmentedcontrol, richview, trayicon
 export docking
 export designsurface
 export codemodel, highlight, nimlexer, folding, brackets, search, codecommands,
