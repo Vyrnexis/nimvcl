@@ -1,0 +1,114 @@
+## RichView unit tests.
+
+import std/unittest
+import nimvcl
+import nimvcl/controls/richview
+
+proc feed(f: Form, kind: EventKind, x = 0'f32, y = 0'f32, button = mbLeft,
+          clicks = 1, shift: ShiftState = {}, dy = 0'f32) =
+  Application.dispatch(PlatformEvent(kind: kind, windowId: f.win.id, x: x, y: y,
+                                     button: button, clicks: clicks, shift: shift,
+                                     dy: dy))
+proc moveTo(f: Form, x, y: float32) = f.feed(ekMouseMove, x, y)
+proc click(f: Form, x, y: float32) =
+  f.feed(ekMouseDown, x, y)
+  f.feed(ekMouseUp, x, y)
+
+proc newShown(w = 400'f32, h = 300'f32): Form =
+  result = newForm(nil, w, h)
+  result.show()
+
+form RichDemoForm:
+  width = 360
+  height = 240
+  RichView viewer:
+    align = alClient
+
+proc sampleDoc(): RichDocument =
+  RichDocument(blocks: @[
+    RichBlock(kind: rbHeading, level: 1, runs: @[
+      RichRun(text: "Release Notes")
+    ]),
+    RichBlock(kind: rbParagraph, runs: @[
+      RichRun(text: "Visit "),
+      RichRun(text: "NimVCL", styles: {rsLink}, href: "https://example.org/nimvcl"),
+      RichRun(text: " for "),
+      RichRun(text: "bold", styles: {rsBold}),
+      RichRun(text: ", "),
+      RichRun(text: "italic", styles: {rsItalic}),
+      RichRun(text: ", and "),
+      RichRun(text: "inline_code", styles: {rsCode}),
+      RichRun(text: " examples.")
+    ]),
+    RichBlock(kind: rbListItem, runs: @[
+      RichRun(text: "First bullet item with enough text to wrap across multiple lines in a narrow view.")
+    ]),
+    RichBlock(kind: rbListItem, runs: @[
+      RichRun(text: "Second bullet item.")
+    ]),
+    RichBlock(kind: rbCodeBlock, code: "proc hello() =\n  echo \"hi\"")
+  ])
+
+suite "RichView":
+  setup:
+    Application.init()
+    Application.forceScale = 0
+  teardown:
+    for f in openForms(): f.freeWindow()
+
+  test "renders document, hovers and clicks links":
+    let f = newShown(360, 260)
+    let rv = newRichView(f, 0, 0, 360, 260)
+    rv.document = sampleDoc()
+    rv.ensureLayout()
+    check f.paintIfDirty()
+
+    # Find link coordinates by scanning the paragraph line
+    var linkX, linkY = -1'f32
+    block findLink:
+      for y in countup(12, 120, 4):
+        for x in countup(12, 200, 4):
+          if rv.linkAt(float32(x), float32(y)) == "https://example.org/nimvcl":
+            linkX = float32(x)
+            linkY = float32(y)
+            break findLink
+    check linkX >= 0 and linkY >= 0
+
+    f.moveTo(linkX, linkY)
+    check rv.cursor == crHand
+    f.moveTo(5, 5)
+    check rv.cursor == crDefault
+
+    var clickedHref = ""
+    rv.onLinkClick = proc(s: Control, href: string) = clickedHref = href
+    f.click(linkX, linkY)
+    check clickedHref == "https://example.org/nimvcl"
+
+  test "vertical scrolling via wheel and scrollY":
+    let f = newShown(300, 140)
+    let rv = newRichView(f, 0, 0, 300, 140)
+    var doc = sampleDoc()
+    for i in 0 ..< 12:
+      doc.blocks.add RichBlock(kind: rbParagraph, runs: @[
+        RichRun(text: "Paragraph " & $i & " with some extra words to make the document tall enough to scroll.")
+      ])
+    rv.document = doc
+    layoutIfNeeded(f)
+    rv.ensureLayout()
+    check rv.maxScrollY > 0
+    check rv.vScrollBar.visible
+    check rv.scrollY == 0
+
+    f.feed(ekMouseWheel, 50, 50, dy = -1'f32)
+    check rv.scrollY > 0
+
+    rv.scrollY = 0
+    check rv.scrollY == 0
+
+  test "paints in both themes and works with form macro":
+    let f = newRichDemoForm()
+    f.viewer.document = sampleDoc()
+    f.show()
+    for t in [themeLight(), themeDark()]:
+      f.theme = t
+      check f.paintIfDirty()
