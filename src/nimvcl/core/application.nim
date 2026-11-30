@@ -40,6 +40,7 @@
 ## ```
 
 import std/[locks, isolation]
+from sdl3 import setHint, HINT_APP_ID
 
 when not (defined(gcOrc) or defined(gcArc) or defined(gcAtomicArc)):
   {.error: "nimvcl: runOnUi and the file dialog callbacks hand values to the UI thread by moving them; they are only safe with --mm:orc, --mm:arc or --mm:atomicArc.".}
@@ -50,6 +51,8 @@ export popup
 type
   TApplication* = ref object
     terminated: bool
+    fAppId: string
+    stayAliveWhenHidden*: bool            ## keep `run` alive when all forms are hidden until `terminate`
     onIdle*: proc()                       ## after each batch of events, before blocking
     onException*: proc(e: ref Exception)  ## handler errors; default re-raises
                                           ## exceptions, logs Defects (see `reraiseDefects`)
@@ -118,6 +121,12 @@ proc `forceScale=`*(a: TApplication, s: float32) =
 
 proc clipboard*(a: TApplication): string = getClipboard()
 proc `clipboard=`*(a: TApplication, text: string) = discard setClipboard(text)
+
+proc appId*(a: TApplication): string = a.fAppId
+proc `appId=`*(a: TApplication, v: string) =
+  ## Sets the application ID hint (`SDL_APP_ID`) for Wayland/X11 desktop integration.
+  a.fAppId = v
+  discard setHint(HINT_APP_ID, v.cstring)
 
 # ---------------------------------------------------------------- queueing
 
@@ -382,7 +391,7 @@ proc run*(a: TApplication, mainForm: Form = nil) =
     for h in hooks:                   # initial action state before the first frame
       try: h.hook()
       except Exception as e: a.handleError(e)
-    while not a.terminated and openForms().len > 0:
+    while not a.terminated and (a.stayAliveWhenHidden or openForms().len > 0):
       a.paintForms()
       a.pump(-1)
   finally:
