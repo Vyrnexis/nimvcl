@@ -123,3 +123,57 @@ proc setPixel*(img: Image, x, y: int, c: Color) =
   p[o + 2] = c.b
   p[o + 3] = c.a
   inc img.generation
+
+proc premultiply(surf: ptr Surface) =
+  let p = surf.pixels
+  for y in 0 ..< surf.h.int:
+    for x in 0 ..< surf.w.int:
+      let o = y * surf.pitch.int + x * 4
+      let a = p[o + 3].int
+      for c in 0 .. 2:
+        p[o + c] = uint8((p[o + c].int * a + 127) div 255)
+
+proc unpremultiply(surf: ptr Surface) =
+  let p = surf.pixels
+  for y in 0 ..< surf.h.int:
+    for x in 0 ..< surf.w.int:
+      let o = y * surf.pitch.int + x * 4
+      let a = p[o + 3].int
+      if a > 0:
+        for c in 0 .. 2:
+          p[o + c] = uint8(min((p[o + c].int * 255 + a div 2) div a, 255))
+
+proc scaledImage*(img: Image, maxDim: int): Image =
+  ## Smoothly downscales `img` to fit within `maxDim` x `maxDim` pixels, keeping
+  ## the aspect ratio. Returns `img` itself when it already fits (or when
+  ## `maxDim` < 1). The size is halved repeatedly before the final step, so large
+  ## icons do not alias when drawn small. Raises `ImageError`.
+  if img == nil or maxDim < 1 or (img.width <= maxDim and img.height <= maxDim):
+    return img
+  let edge = max(img.width, img.height)
+  let tw = max(img.width * maxDim div edge, 1).cint
+  let th = max(img.height * maxDim div edge, 1).cint
+
+  var cur = convertSurface(img.surface, PIXELFORMAT_RGBA32)    # private copy
+  if cur == nil:
+    raise newException(ImageError, "scaledImage: " & $getError())
+  # Filter premultiplied colors, so transparent pixels do not darken the edges.
+  premultiply(cur)
+
+  template resize(w, h: cint) =
+    let next = scaleSurface(cur, w, h, SCALEMODE_LINEAR)
+    destroySurface(cur)
+    if next == nil:
+      raise newException(ImageError, "scaledImage: " & $getError())
+    cur = next
+
+  while cur.w div 2 >= tw and cur.h div 2 >= th:
+    resize(cur.w div 2, cur.h div 2)
+  resize(tw, th)
+  unpremultiply(cur)
+  result = wrap(cur, "scaledImage")
+  result.source = img.source
+
+proc loadImageScaled*(path: string, maxDim: int): Image =
+  ## `loadImage` followed by `scaledImage`. The image's `source` is `path`.
+  scaledImage(loadImage(path), maxDim)
