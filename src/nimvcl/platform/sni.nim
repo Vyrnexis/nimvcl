@@ -1,0 +1,810 @@
+## Native Linux tray item: `org.kde.StatusNotifierItem` plus its
+## `com.canonical.dbusmenu` context menu, as used by KDE Plasma, Waybar, the
+## GNOME AppIndicator extension and others.
+##
+## `libdbus-1` is loaded dynamically via `std/dynlib`, so there is no hard link
+## dependency (and no GTK). `newSni` returns nil when the library, the session
+## bus or a StatusNotifier host is missing, and on non-Linux platforms.
+##
+## Single-threaded: nothing happens until `poll` is called, which answers the
+## pending method calls and runs the callbacks on the calling thread. Messages
+## are taken with `dbus_connection_pop_message`, so libdbus never calls back
+## into Nim.
+
+import std/[dynlib, os, unicode]
+import sdl3 except Color
+from sdl3_image import nil
+
+const
+  ItemIface = "org.kde.StatusNotifierItem"
+  MenuIface = "com.canonical.dbusmenu"
+  PropsIface = "org.freedesktop.DBus.Properties"
+  IntrospectIface = "org.freedesktop.DBus.Introspectable"
+  PeerIface = "org.freedesktop.DBus.Peer"
+  WatcherName = "org.kde.StatusNotifierWatcher"
+  WatcherPath = "/StatusNotifierWatcher"
+  ItemPath = "/StatusNotifierItem"
+  MenuPath = "/MenuBar"
+  WatcherMatch = "type='signal',sender='org.freedesktop.DBus'," &
+    "interface='org.freedesktop.DBus',member='NameOwnerChanged'," &
+    "arg0='org.kde.StatusNotifierWatcher'"
+  ErrUnknownMethod = "org.freedesktop.DBus.Error.UnknownMethod"
+  ErrUnknownProperty = "org.freedesktop.DBus.Error.UnknownProperty"
+  ErrInvalidArgs = "org.freedesktop.DBus.Error.InvalidArgs"
+  FallbackIconName = "application-x-executable"
+  SniIconSize* = 48          ## larger icons are scaled down to this edge length
+  CallTimeoutMs = 1000.cint
+  MaxMessagesPerPoll = 256
+
+  TInt32 = ord('i').cint
+  TUint32 = ord('u').cint
+  TBool = ord('b').cint
+  TByte = ord('y').cint
+  TString = ord('s').cint
+  TPath = ord('o').cint
+  TArray = ord('a').cint
+  TVariant = ord('v').cint
+  TStruct = ord('r').cint
+  TDictEntry = ord('e').cint
+  MsgMethodCall = 1.cint
+
+type
+  DBusBool = uint32
+  DBusConnection = pointer
+  DBusMessage = pointer
+
+  DBusError {.bycopy.} = object
+    name: cstring
+    message: cstring
+    flags: cuint
+    padding1: pointer
+
+  Iter {.bycopy.} = object
+    dummy1, dummy2: pointer
+    dummy3: uint32
+    dummy4, dummy5, dummy6, dummy7, dummy8, dummy9, dummy10, dummy11, pad1: cint
+    pad2, pad3: pointer
+
+  DBusApi = object
+    loaded, available: bool
+    errorInit: proc(err: ptr DBusError) {.cdecl, raises: [].}
+    errorFree: proc(err: ptr DBusError) {.cdecl, raises: [].}
+    errorIsSet: proc(err: ptr DBusError): DBusBool {.cdecl, raises: [].}
+    busGetPrivate: proc(busType: cint, err: ptr DBusError): DBusConnection {.cdecl, raises: [].}
+    busAddMatch: proc(conn: DBusConnection, rule: cstring, err: ptr DBusError) {.cdecl, raises: [].}
+    busRequestName: proc(conn: DBusConnection, name: cstring, flags: cuint,
+                         err: ptr DBusError): cint {.cdecl, raises: [].}
+    setExitOnDisconnect: proc(conn: DBusConnection, v: DBusBool) {.cdecl, raises: [].}
+    connectionClose: proc(conn: DBusConnection) {.cdecl, raises: [].}
+    connectionUnref: proc(conn: DBusConnection) {.cdecl, raises: [].}
+    readWrite: proc(conn: DBusConnection, timeoutMs: cint): DBusBool {.cdecl, raises: [].}
+    popMessage: proc(conn: DBusConnection): DBusMessage {.cdecl, raises: [].}
+    send: proc(conn: DBusConnection, msg: DBusMessage, serial: ptr uint32): DBusBool {.cdecl, raises: [].}
+    flush: proc(conn: DBusConnection) {.cdecl, raises: [].}
+    sendWithReplyAndBlock: proc(conn: DBusConnection, msg: DBusMessage,
+                                timeoutMs: cint, err: ptr DBusError): DBusMessage {.cdecl, raises: [].}
+    newMethodCall: proc(busName, path, iface, meth: cstring): DBusMessage {.cdecl, raises: [].}
+    newMethodReturn: proc(call: DBusMessage): DBusMessage {.cdecl, raises: [].}
+    newError: proc(call: DBusMessage, name, text: cstring): DBusMessage {.cdecl, raises: [].}
+    newSignal: proc(path, iface, name: cstring): DBusMessage {.cdecl, raises: [].}
+    messageUnref: proc(msg: DBusMessage) {.cdecl, raises: [].}
+    messageGetType: proc(msg: DBusMessage): cint {.cdecl, raises: [].}
+    messageGetPath: proc(msg: DBusMessage): cstring {.cdecl, raises: [].}
+    messageGetInterface: proc(msg: DBusMessage): cstring {.cdecl, raises: [].}
+    messageGetMember: proc(msg: DBusMessage): cstring {.cdecl, raises: [].}
+    messageIsSignal: proc(msg: DBusMessage, iface, name: cstring): DBusBool {.cdecl, raises: [].}
+    iterInitAppend: proc(msg: DBusMessage, iter: ptr Iter) {.cdecl, raises: [].}
+    iterAppendBasic: proc(iter: ptr Iter, kind: cint, value: pointer): DBusBool {.cdecl, raises: [].}
+    iterAppendFixedArray: proc(iter: ptr Iter, kind: cint, value: pointer,
+                               n: cint): DBusBool {.cdecl, raises: [].}
+    iterOpenContainer: proc(iter: ptr Iter, kind: cint, sig: cstring,
+                            sub: ptr Iter): DBusBool {.cdecl, raises: [].}
+    iterCloseContainer: proc(iter: ptr Iter, sub: ptr Iter): DBusBool {.cdecl, raises: [].}
+    iterInit: proc(msg: DBusMessage, iter: ptr Iter): DBusBool {.cdecl, raises: [].}
+    iterRecurse: proc(iter, sub: ptr Iter) {.cdecl, raises: [].}
+    iterGetArgType: proc(iter: ptr Iter): cint {.cdecl, raises: [].}
+    iterGetBasic: proc(iter: ptr Iter, value: pointer) {.cdecl, raises: [].}
+    iterNext: proc(iter: ptr Iter): DBusBool {.cdecl, raises: [].}
+
+  SniPixmap* = object
+    ## One `IconPixmap` entry: `data` holds `width * height * 4` bytes in
+    ## ARGB32 network byte order (A, R, G, B per pixel).
+    width*, height*: int32
+    data*: seq[byte]
+
+  SniMenuItem* = object
+    id*: int32               ## unique and greater than 0 (0 is the menu root)
+    label*: string
+    enabled*: bool
+    separator*: bool
+    checkbox*: bool
+    checked*: bool
+
+  Sni* = ref object
+    onActivate*: proc ()                    ## left click on the icon
+    onMenuItemClick*: proc (id: int32)
+    conn: DBusConnection
+    fBusName: string
+    fId, fTitle: string
+    pixmaps: seq[SniPixmap]
+    items: seq[SniMenuItem]
+    revision: uint32
+
+var
+  api: DBusApi
+  nextSeq = 0
+
+proc loadSym[T](lib: LibHandle, name: string, target: var T): bool =
+  let p = lib.symAddr(name)
+  if p == nil:
+    return false
+  target = cast[T](p)
+  true
+
+proc ensureLoaded(): bool =
+  if api.loaded:
+    return api.available
+  api.loaded = true
+  when defined(linux):
+    var lib = loadLib("libdbus-1.so.3")
+    if lib == nil:
+      lib = loadLib("libdbus-1.so")
+    if lib == nil:
+      return false
+    template sym(name: string, field: untyped): bool = loadSym(lib, name, api.field)
+    let ok =
+      sym("dbus_error_init", errorInit) and
+      sym("dbus_error_free", errorFree) and
+      sym("dbus_error_is_set", errorIsSet) and
+      sym("dbus_bus_get_private", busGetPrivate) and
+      sym("dbus_bus_add_match", busAddMatch) and
+      sym("dbus_bus_request_name", busRequestName) and
+      sym("dbus_connection_set_exit_on_disconnect", setExitOnDisconnect) and
+      sym("dbus_connection_close", connectionClose) and
+      sym("dbus_connection_unref", connectionUnref) and
+      sym("dbus_connection_read_write", readWrite) and
+      sym("dbus_connection_pop_message", popMessage) and
+      sym("dbus_connection_send", send) and
+      sym("dbus_connection_flush", flush) and
+      sym("dbus_connection_send_with_reply_and_block", sendWithReplyAndBlock) and
+      sym("dbus_message_new_method_call", newMethodCall) and
+      sym("dbus_message_new_method_return", newMethodReturn) and
+      sym("dbus_message_new_error", newError) and
+      sym("dbus_message_new_signal", newSignal) and
+      sym("dbus_message_unref", messageUnref) and
+      sym("dbus_message_get_type", messageGetType) and
+      sym("dbus_message_get_path", messageGetPath) and
+      sym("dbus_message_get_interface", messageGetInterface) and
+      sym("dbus_message_get_member", messageGetMember) and
+      sym("dbus_message_is_signal", messageIsSignal) and
+      sym("dbus_message_iter_init_append", iterInitAppend) and
+      sym("dbus_message_iter_append_basic", iterAppendBasic) and
+      sym("dbus_message_iter_append_fixed_array", iterAppendFixedArray) and
+      sym("dbus_message_iter_open_container", iterOpenContainer) and
+      sym("dbus_message_iter_close_container", iterCloseContainer) and
+      sym("dbus_message_iter_init", iterInit) and
+      sym("dbus_message_iter_recurse", iterRecurse) and
+      sym("dbus_message_iter_get_arg_type", iterGetArgType) and
+      sym("dbus_message_iter_get_basic", iterGetBasic) and
+      sym("dbus_message_iter_next", iterNext)
+    if not ok:
+      unloadLib(lib)
+      return false
+    api.available = true
+    true
+  else:
+    false
+
+# ------------------------------------------------------------------ helpers
+
+func argbFromRgba*(rgba: openArray[byte]): seq[byte] =
+  ## Reorders R, G, B, A pixels into the A, R, G, B byte order of `IconPixmap`.
+  result = newSeq[byte](rgba.len div 4 * 4)
+  for i in countup(0, result.len - 1, 4):
+    result[i] = rgba[i + 3]
+    result[i + 1] = rgba[i]
+    result[i + 2] = rgba[i + 1]
+    result[i + 3] = rgba[i + 2]
+
+func scaleRgba*(src: openArray[byte], srcW, srcH, dstW, dstH: int): seq[byte] =
+  ## Area-averaging downscale of tightly packed RGBA pixels. Colors are weighted
+  ## by alpha, so transparent pixels do not darken the edges.
+  result = newSeq[byte](dstW * dstH * 4)
+  for y in 0 ..< dstH:
+    let y0 = y * srcH div dstH
+    let y1 = max((y + 1) * srcH div dstH, y0 + 1)
+    for x in 0 ..< dstW:
+      let x0 = x * srcW div dstW
+      let x1 = max((x + 1) * srcW div dstW, x0 + 1)
+      var r, g, b, a, n = 0
+      for sy in y0 ..< y1:
+        for sx in x0 ..< x1:
+          let o = (sy * srcW + sx) * 4
+          let alpha = int(src[o + 3])
+          r += int(src[o]) * alpha
+          g += int(src[o + 1]) * alpha
+          b += int(src[o + 2]) * alpha
+          a += alpha
+          inc n
+      let d = (y * dstW + x) * 4
+      if a > 0:
+        result[d] = byte(r div a)
+        result[d + 1] = byte(g div a)
+        result[d + 2] = byte(b div a)
+        result[d + 3] = byte(a div n)
+
+proc loadSniPixmaps*(path: string): seq[SniPixmap] =
+  ## Loads an image file as the `IconPixmap` list; empty when it cannot be read.
+  if path.len == 0:
+    return
+  let loaded = sdl3_image.load(path.cstring)
+  if loaded == nil:
+    return
+  let surf = convertSurface(loaded, PIXELFORMAT_RGBA32)
+  destroySurface(loaded)
+  if surf == nil:
+    return
+  defer: destroySurface(surf)
+  let w = int(surf.w)
+  let h = int(surf.h)
+  if w <= 0 or h <= 0:
+    return
+  var rgba = newSeq[byte](w * h * 4)
+  let pixels = cast[ptr UncheckedArray[byte]](surf.pixels)
+  for y in 0 ..< h:
+    copyMem(addr rgba[y * w * 4], addr pixels[y * int(surf.pitch)], w * 4)
+  var dw = w
+  var dh = h
+  let edge = max(w, h)
+  if edge > SniIconSize:
+    dw = max(w * SniIconSize div edge, 1)
+    dh = max(h * SniIconSize div edge, 1)
+    rgba = scaleRgba(rgba, w, h, dw, dh)
+  @[SniPixmap(width: int32(dw), height: int32(dh), data: argbFromRgba(rgba))]
+
+# ---------------------------------------------------------------- appending
+
+proc addStr(it: var Iter, s: string, kind = TString) =
+  # libdbus rejects invalid UTF-8, so replace such text instead of sending it.
+  let safe = if validateUtf8(s) < 0: s else: "?"
+  var cs = safe.cstring
+  discard api.iterAppendBasic(addr it, kind, addr cs)
+
+proc addI32(it: var Iter, v: int32) =
+  var x = v
+  discard api.iterAppendBasic(addr it, TInt32, addr x)
+
+proc addU32(it: var Iter, v: uint32) =
+  var x = v
+  discard api.iterAppendBasic(addr it, TUint32, addr x)
+
+proc addBool(it: var Iter, v: bool) =
+  var x = DBusBool(ord(v))
+  discard api.iterAppendBasic(addr it, TBool, addr x)
+
+template container(it: var Iter, kind: cint, sig: cstring, sub, body: untyped) =
+  block:
+    var sub: Iter
+    discard api.iterOpenContainer(addr it, kind, sig, addr sub)
+    body
+    discard api.iterCloseContainer(addr it, addr sub)
+
+template variant(it: var Iter, sig: cstring, sub, body: untyped) =
+  container(it, TVariant, sig, sub): body
+
+proc addPixmaps(it: var Iter, pixmaps: seq[SniPixmap]) =
+  container(it, TArray, "(iiay)", arr):
+    for p in pixmaps:
+      container(arr, TStruct, nil, st):
+        st.addI32(p.width)
+        st.addI32(p.height)
+        container(st, TArray, "y", bytes):
+          if p.data.len > 0:
+            var first = unsafeAddr p.data[0]
+            discard api.iterAppendFixedArray(addr bytes, TByte, addr first,
+                                             cint(p.data.len))
+
+# --------------------------------------------------------------- properties
+
+func propNames(iface: string): seq[string] =
+  case iface
+  of ItemIface:
+    @["Category", "Id", "Title", "Status", "WindowId", "IconName", "IconPixmap",
+      "OverlayIconName", "AttentionIconName", "ItemIsMenu", "Menu", "ToolTip"]
+  of MenuIface: @["Version", "Status", "TextDirection"]
+  else: @[]
+
+proc addPropValue(it: var Iter, s: Sni, iface, name: string) =
+  ## Appends the variant of a property listed by `propNames(iface)`.
+  template str(value: string) =
+    variant(it, "s", v): v.addStr(value)
+  if iface == MenuIface:
+    case name
+    of "Version":
+      variant(it, "u", v): v.addU32(3)
+    of "Status": str("normal")
+    else: str("ltr")
+    return
+  case name
+  of "Category": str("ApplicationStatus")
+  of "Id": str(s.fId)
+  of "Title": str(s.fTitle)
+  of "Status": str("Active")
+  of "WindowId":
+    variant(it, "u", v): v.addU32(0)
+  of "IconName": str(if s.pixmaps.len > 0: "" else: FallbackIconName)
+  of "IconPixmap":
+    variant(it, "a(iiay)", v): v.addPixmaps(s.pixmaps)
+  of "ItemIsMenu":
+    variant(it, "b", v): v.addBool(false)
+  of "Menu":
+    variant(it, "o", v): v.addStr(MenuPath, TPath)
+  of "ToolTip":
+    variant(it, "(sa(iiay)ss)", v):
+      container(v, TStruct, nil, st):
+        st.addStr("")
+        st.addPixmaps(@[])
+        st.addStr(s.fTitle)
+        st.addStr("")
+  else: str("")
+
+# --------------------------------------------------------------------- menu
+
+func findItem(s: Sni, id: int32): int =
+  for i, item in s.items:
+    if item.id == id: return i
+  -1
+
+func menuPropNames(s: Sni, id: int32): seq[string] =
+  if id == 0:
+    return @["children-display"]
+  let i = s.findItem(id)
+  if i < 0: return @[]
+  if s.items[i].separator:
+    return @["type", "visible"]
+  result = @["label", "enabled", "visible", "type"]
+  if s.items[i].checkbox:
+    result.add ["toggle-type", "toggle-state"]
+
+proc addMenuValue(it: var Iter, s: Sni, id: int32, name: string) =
+  ## Appends the variant of a property listed by `menuPropNames(s, id)`.
+  var item: SniMenuItem
+  let i = s.findItem(id)
+  if i >= 0: item = s.items[i]
+  template str(value: string) =
+    variant(it, "s", v): v.addStr(value)
+  case name
+  of "children-display": str("submenu")
+  # A single underscore marks a mnemonic in dbusmenu labels.
+  of "label":
+    var label = ""
+    for c in item.label:
+      if c == '_': label.add "__"
+      else: label.add c
+    str(label)
+  of "enabled":
+    variant(it, "b", v): v.addBool(item.enabled)
+  of "visible":
+    variant(it, "b", v): v.addBool(true)
+  of "type": str(if item.separator: "separator" else: "standard")
+  of "toggle-type": str("checkmark")
+  of "toggle-state":
+    variant(it, "i", v): v.addI32(int32(ord(item.checked)))
+  else: str("")
+
+proc addMenuProps(it: var Iter, s: Sni, id: int32, wanted: seq[string]) =
+  container(it, TArray, "{sv}", dict):
+    for name in s.menuPropNames(id):
+      if wanted.len == 0 or name in wanted:
+        container(dict, TDictEntry, nil, entry):
+          entry.addStr(name)
+          entry.addMenuValue(s, id, name)
+
+proc addLayout(it: var Iter, s: Sni, id: int32, depth: int32,
+               wanted: seq[string]) =
+  ## Appends one `(ia{sv}av)` menu node. `depth` < 0 means unlimited.
+  container(it, TStruct, nil, node):
+    node.addI32(id)
+    node.addMenuProps(s, id, wanted)
+    container(node, TArray, "v", children):
+      if id == 0 and depth != 0:
+        for item in s.items:
+          variant(children, "(ia{sv}av)", v):
+            v.addLayout(s, item.id, depth - 1, wanted)
+
+# ------------------------------------------------------------------ reading
+
+proc argType(it: var Iter): cint = api.iterGetArgType(addr it)
+proc advance(it: var Iter) = discard api.iterNext(addr it)
+
+proc readStr(it: var Iter): string =
+  if it.argType == TString:
+    var cs: cstring
+    api.iterGetBasic(addr it, addr cs)
+    if cs != nil: result = $cs
+  it.advance()
+
+proc readI32(it: var Iter): int32 =
+  if it.argType == TInt32:
+    api.iterGetBasic(addr it, addr result)
+  it.advance()
+
+proc readI32Array(it: var Iter): seq[int32] =
+  if it.argType == TArray:
+    var sub: Iter
+    api.iterRecurse(addr it, addr sub)
+    while sub.argType == TInt32:
+      result.add sub.readI32()
+  it.advance()
+
+proc readStrArray(it: var Iter): seq[string] =
+  if it.argType == TArray:
+    var sub: Iter
+    api.iterRecurse(addr it, addr sub)
+    while sub.argType == TString:
+      result.add sub.readStr()
+  it.advance()
+
+# ------------------------------------------------------------ introspection
+
+const
+  IntrospectHeader = "<!DOCTYPE node PUBLIC " &
+    "\"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\"\n" &
+    "\"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\">\n"
+  CommonXml = """
+<interface name="org.freedesktop.DBus.Introspectable">
+ <method name="Introspect"><arg type="s" direction="out"/></method>
+</interface>
+<interface name="org.freedesktop.DBus.Properties">
+ <method name="Get"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="out"/></method>
+ <method name="GetAll"><arg type="s" direction="in"/><arg type="a{sv}" direction="out"/></method>
+</interface>
+"""
+  ItemXml = """
+<interface name="org.kde.StatusNotifierItem">
+ <property name="Category" type="s" access="read"/>
+ <property name="Id" type="s" access="read"/>
+ <property name="Title" type="s" access="read"/>
+ <property name="Status" type="s" access="read"/>
+ <property name="WindowId" type="u" access="read"/>
+ <property name="IconName" type="s" access="read"/>
+ <property name="IconPixmap" type="a(iiay)" access="read"/>
+ <property name="OverlayIconName" type="s" access="read"/>
+ <property name="AttentionIconName" type="s" access="read"/>
+ <property name="ItemIsMenu" type="b" access="read"/>
+ <property name="Menu" type="o" access="read"/>
+ <property name="ToolTip" type="(sa(iiay)ss)" access="read"/>
+ <method name="Activate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+ <method name="SecondaryActivate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+ <method name="ContextMenu"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+ <method name="Scroll"><arg type="i" direction="in"/><arg type="s" direction="in"/></method>
+ <signal name="NewTitle"/>
+ <signal name="NewIcon"/>
+ <signal name="NewToolTip"/>
+</interface>
+"""
+  MenuXml = """
+<interface name="com.canonical.dbusmenu">
+ <property name="Version" type="u" access="read"/>
+ <property name="Status" type="s" access="read"/>
+ <property name="TextDirection" type="s" access="read"/>
+ <method name="GetLayout"><arg type="i" direction="in"/><arg type="i" direction="in"/><arg type="as" direction="in"/><arg type="u" direction="out"/><arg type="(ia{sv}av)" direction="out"/></method>
+ <method name="GetGroupProperties"><arg type="ai" direction="in"/><arg type="as" direction="in"/><arg type="a(ia{sv})" direction="out"/></method>
+ <method name="GetProperty"><arg type="i" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="out"/></method>
+ <method name="Event"><arg type="i" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="in"/><arg type="u" direction="in"/></method>
+ <method name="EventGroup"><arg type="a(isvu)" direction="in"/><arg type="ai" direction="out"/></method>
+ <method name="AboutToShow"><arg type="i" direction="in"/><arg type="b" direction="out"/></method>
+ <method name="AboutToShowGroup"><arg type="ai" direction="in"/><arg type="ai" direction="out"/><arg type="ai" direction="out"/></method>
+ <signal name="LayoutUpdated"><arg type="u"/><arg type="i"/></signal>
+</interface>
+"""
+
+func introspection(path: string): string =
+  ## Introspection XML of an object (or a parent node of one), "" if unknown.
+  let body =
+    case path
+    of "/": "<node name=\"StatusNotifierItem\"/>\n<node name=\"MenuBar\"/>\n"
+    of ItemPath: CommonXml & ItemXml
+    of MenuPath: CommonXml & MenuXml
+    else: return ""
+  IntrospectHeader & "<node>\n" & body & "</node>\n"
+
+# ----------------------------------------------------------------- messages
+
+proc sendAndUnref(s: Sni, msg: DBusMessage) =
+  if msg == nil: return
+  discard api.send(s.conn, msg, nil)
+  api.messageUnref(msg)
+
+template reply(s: Sni, call: DBusMessage, it, body: untyped) =
+  block:
+    let msg = api.newMethodReturn(call)
+    if msg != nil:
+      var it {.used.}: Iter
+      api.iterInitAppend(msg, addr it)
+      body
+      s.sendAndUnref(msg)
+
+proc replyEmpty(s: Sni, call: DBusMessage) =
+  s.sendAndUnref(api.newMethodReturn(call))
+
+proc replyError(s: Sni, call: DBusMessage, name, text: string) =
+  s.sendAndUnref(api.newError(call, name.cstring, text.cstring))
+
+proc emit(s: Sni, path, iface, name: string) =
+  s.sendAndUnref(api.newSignal(path.cstring, iface.cstring, name.cstring))
+
+proc registerCall(s: Sni): DBusMessage =
+  result = api.newMethodCall(WatcherName, WatcherPath, WatcherName,
+                             "RegisterStatusNotifierItem")
+  if result != nil:
+    var it: Iter
+    api.iterInitAppend(result, addr it)
+    it.addStr(s.fBusName)
+
+type
+  Pending = object
+    ## Callbacks requested by one message, run after it has been answered.
+    activate: bool
+    clicks: seq[int32]
+
+proc handleProperties(s: Sni, msg: DBusMessage, path, member: string,
+                      args: var Iter) =
+  let iface = if path == ItemPath: ItemIface else: MenuIface
+  let asked = args.readStr()
+  if asked.len > 0 and asked != iface:
+    s.replyError(msg, ErrInvalidArgs, "no such interface")
+    return
+  case member
+  of "Get":
+    let name = args.readStr()
+    if name in propNames(iface):
+      s.reply(msg, it):
+        it.addPropValue(s, iface, name)
+    else:
+      s.replyError(msg, ErrUnknownProperty, "no such property")
+  of "GetAll":
+    s.reply(msg, it):
+      container(it, TArray, "{sv}", dict):
+        for name in propNames(iface):
+          container(dict, TDictEntry, nil, entry):
+            entry.addStr(name)
+            entry.addPropValue(s, iface, name)
+  else:
+    s.replyError(msg, ErrUnknownMethod, "properties are read-only")
+
+proc handleItem(s: Sni, msg: DBusMessage, member: string, pending: var Pending) =
+  case member
+  of "Activate":
+    pending.activate = true
+    s.replyEmpty(msg)
+  of "SecondaryActivate", "ContextMenu", "Scroll", "ProvideXdgActivationToken":
+    s.replyEmpty(msg)
+  else:
+    s.replyError(msg, ErrUnknownMethod, "unknown method")
+
+proc handleMenu(s: Sni, msg: DBusMessage, member: string, args: var Iter,
+                pending: var Pending) =
+  case member
+  of "GetLayout":
+    let parent = args.readI32()
+    let depth = args.readI32()
+    let wanted = args.readStrArray()
+    if parent != 0 and s.findItem(parent) < 0:
+      s.replyError(msg, ErrInvalidArgs, "no such menu item")
+      return
+    s.reply(msg, it):
+      it.addU32(s.revision)
+      it.addLayout(s, parent, depth, wanted)
+  of "GetGroupProperties":
+    var ids = args.readI32Array()
+    let wanted = args.readStrArray()
+    if ids.len == 0:
+      ids.add 0'i32
+      for item in s.items: ids.add item.id
+    s.reply(msg, it):
+      container(it, TArray, "(ia{sv})", arr):
+        for id in ids:
+          if id == 0 or s.findItem(id) >= 0:
+            container(arr, TStruct, nil, st):
+              st.addI32(id)
+              st.addMenuProps(s, id, wanted)
+  of "GetProperty":
+    let id = args.readI32()
+    let name = args.readStr()
+    if name in s.menuPropNames(id):
+      s.reply(msg, it):
+        it.addMenuValue(s, id, name)
+    else:
+      s.replyError(msg, ErrUnknownProperty, "no such property")
+  of "Event":
+    let id = args.readI32()
+    if args.readStr() == "clicked":
+      pending.clicks.add id
+    s.replyEmpty(msg)
+  of "EventGroup":
+    if args.argType == TArray:
+      var events: Iter
+      api.iterRecurse(addr args, addr events)
+      while events.argType == TStruct:
+        var ev: Iter
+        api.iterRecurse(addr events, addr ev)
+        let id = ev.readI32()
+        if ev.readStr() == "clicked":
+          pending.clicks.add id
+        events.advance()
+    s.reply(msg, it):
+      container(it, TArray, "i", errors): discard
+  of "AboutToShow":
+    s.reply(msg, it):
+      it.addBool(false)
+  of "AboutToShowGroup":
+    s.reply(msg, it):
+      container(it, TArray, "i", updates): discard
+      container(it, TArray, "i", errors): discard
+  else:
+    s.replyError(msg, ErrUnknownMethod, "unknown method")
+
+proc handleMessage(s: Sni, msg: DBusMessage, pending: var Pending) =
+  if api.messageIsSignal(msg, "org.freedesktop.DBus", "NameOwnerChanged") != 0:
+    # A restarted watcher (panel crash or restart) has forgotten us.
+    var args: Iter
+    if api.iterInit(msg, addr args) != 0 and args.readStr() == WatcherName:
+      discard args.readStr()
+      if args.readStr().len > 0:
+        s.sendAndUnref(s.registerCall())
+    return
+  if api.messageGetType(msg) != MsgMethodCall:
+    return
+  let path = $api.messageGetPath(msg)
+  let iface = $api.messageGetInterface(msg)     # "" when the caller omits it
+  let member = $api.messageGetMember(msg)
+  var args: Iter
+  discard api.iterInit(msg, addr args)
+
+  if iface == PeerIface and member == "Ping":
+    s.replyEmpty(msg)
+  elif member == "Introspect" and iface in [IntrospectIface, ""]:
+    let xml = introspection(path)
+    if xml.len > 0:
+      s.reply(msg, it):
+        it.addStr(xml)
+    else:
+      s.replyError(msg, ErrUnknownMethod, "no such object")
+  elif path notin [ItemPath, MenuPath]:
+    s.replyError(msg, ErrUnknownMethod, "no such object")
+  elif iface == PropsIface:
+    s.handleProperties(msg, path, member, args)
+  elif path == ItemPath and iface in [ItemIface, ""]:
+    s.handleItem(msg, member, pending)
+  elif path == MenuPath and iface in [MenuIface, ""]:
+    s.handleMenu(msg, member, args, pending)
+  else:
+    s.replyError(msg, ErrUnknownMethod, "unknown interface")
+
+# --------------------------------------------------------------- public API
+
+func busName*(s: Sni): string =
+  ## The well-known bus name under which the item is registered.
+  if s == nil: "" else: s.fBusName
+
+proc close*(s: Sni) =
+  ## Drops the connection, which removes the item from the tray. Idempotent.
+  if s == nil or s.conn == nil: return
+  api.flush(s.conn)
+  api.connectionClose(s.conn)
+  api.connectionUnref(s.conn)
+  s.conn = nil
+
+proc hostMissing(s: Sni): bool =
+  ## True only when the watcher answers that no host displays tray items.
+  let msg = api.newMethodCall(WatcherName, WatcherPath, PropsIface, "Get")
+  if msg == nil: return false
+  defer: api.messageUnref(msg)
+  var it: Iter
+  api.iterInitAppend(msg, addr it)
+  it.addStr(WatcherName)
+  it.addStr("IsStatusNotifierHostRegistered")
+  var err: DBusError
+  api.errorInit(addr err)
+  let answer = api.sendWithReplyAndBlock(s.conn, msg, CallTimeoutMs, addr err)
+  api.errorFree(addr err)
+  if answer == nil: return false
+  defer: api.messageUnref(answer)
+  var args, value: Iter
+  if api.iterInit(answer, addr args) == 0 or args.argType != TVariant:
+    return false
+  api.iterRecurse(addr args, addr value)
+  if value.argType != TBool: return false
+  var registered: DBusBool
+  api.iterGetBasic(addr value, addr registered)
+  registered == 0
+
+proc connect(s: Sni): bool =
+  var err: DBusError
+  api.errorInit(addr err)
+  defer: api.errorFree(addr err)
+  s.conn = api.busGetPrivate(0.cint, addr err)      # DBUS_BUS_SESSION
+  if s.conn == nil: return false
+  api.setExitOnDisconnect(s.conn, 0)
+  if s.hostMissing(): return false
+
+  inc nextSeq
+  s.fBusName = ItemIface & "-" & $getCurrentProcessId() & "-" & $nextSeq
+  # 4 = DBUS_NAME_FLAG_DO_NOT_QUEUE, result 1 = primary owner.
+  if api.busRequestName(s.conn, s.fBusName.cstring, 4, addr err) != 1:
+    return false
+  api.busAddMatch(s.conn, WatcherMatch, nil)
+
+  let msg = s.registerCall()
+  if msg == nil: return false
+  defer: api.messageUnref(msg)
+  let answer = api.sendWithReplyAndBlock(s.conn, msg, CallTimeoutMs, addr err)
+  if answer == nil: return false
+  api.messageUnref(answer)
+  true
+
+proc newSni*(id, title: string, pixmaps: seq[SniPixmap] = @[],
+             items: seq[SniMenuItem] = @[]): Sni =
+  ## Registers a tray item with the StatusNotifier watcher. Returns nil (never
+  ## raises) when that is not possible. Call `poll` regularly afterwards.
+  if not ensureLoaded():
+    return nil
+  let s = Sni(fId: id, fTitle: title, pixmaps: pixmaps, items: items,
+              revision: 1)
+  if not s.connect():
+    s.close()
+    return nil
+  s
+
+proc setTitle*(s: Sni, title: string) =
+  ## Updates the title and tooltip.
+  if s == nil or s.conn == nil or s.fTitle == title: return
+  s.fTitle = title
+  s.emit(ItemPath, ItemIface, "NewTitle")
+  s.emit(ItemPath, ItemIface, "NewToolTip")
+  api.flush(s.conn)
+
+proc setPixmaps*(s: Sni, pixmaps: seq[SniPixmap]) =
+  if s == nil or s.conn == nil: return
+  s.pixmaps = pixmaps
+  s.emit(ItemPath, ItemIface, "NewIcon")
+  api.flush(s.conn)
+
+proc setItems*(s: Sni, items: seq[SniMenuItem]) =
+  ## Replaces the menu; emits `LayoutUpdated` only when something changed.
+  if s == nil or s.conn == nil or s.items == items: return
+  s.items = items
+  inc s.revision
+  let msg = api.newSignal(MenuPath, MenuIface, "LayoutUpdated")
+  if msg != nil:
+    var it: Iter
+    api.iterInitAppend(msg, addr it)
+    it.addU32(s.revision)
+    it.addI32(0)
+    s.sendAndUnref(msg)
+    api.flush(s.conn)
+
+proc poll*(s: Sni) =
+  ## Answers all pending requests without blocking and runs `onActivate` /
+  ## `onMenuItemClick`. A callback may call `close`, or `poll` again (from a
+  ## modal loop).
+  if s == nil or s.conn == nil: return
+  for _ in 1 .. MaxMessagesPerPoll:
+    if s.conn == nil: return                    # a callback closed the item
+    discard api.readWrite(s.conn, 0)
+    let msg = api.popMessage(s.conn)
+    if msg == nil: break
+    var pending: Pending
+    try:
+      s.handleMessage(msg, pending)
+    finally:
+      api.messageUnref(msg)
+    if s.conn != nil:
+      api.flush(s.conn)
+    if pending.activate:
+      let cb = s.onActivate
+      if cb != nil: cb()
+    for id in pending.clicks:
+      let cb = s.onMenuItemClick
+      if cb != nil: cb(id)

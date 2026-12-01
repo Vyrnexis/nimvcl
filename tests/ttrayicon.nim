@@ -1,9 +1,26 @@
 ## Unit tests for `nimvcl/controls/trayicon`.
-## Headless-safe: does not require a desktop system tray daemon.
+## Headless-safe: does not require a desktop system tray daemon. The live
+## StatusNotifierItem suite is skipped without a tray host or `gdbus`.
 
-import std/[unittest, typedthreads]
+import std/[unittest, typedthreads, os, osproc, streams, strutils, monotimes, times]
 import nimvcl/core/[component, application]
+import nimvcl/platform/sni
 import nimvcl/controls/trayicon
+
+proc gdbus(args: openArray[string]): tuple[code: int, output: string] =
+  ## Runs `gdbus call` while the application loop answers it.
+  let p = startProcess("gdbus", args = @["call", "--session", "--timeout", "5"] & @args,
+                       options = {poUsePath, poStdErrToStdOut})
+  defer: p.close()
+  let deadline = getMonoTime() + initDuration(seconds = 10)
+  while p.running and getMonoTime() < deadline:
+    Application.processMessages(20)
+  if p.running: p.kill()
+  result.code = p.waitForExit()
+  result.output = p.outputStream.readAll()
+
+proc call(dest, path, meth: string, args: varargs[string]): tuple[code: int, output: string] =
+  gdbus(@["--dest", dest, "--object-path", path, "--method", meth] & @args)
 
 suite "TrayIcon":
   setup:
@@ -121,9 +138,15 @@ suite "TrayIcon":
     discard tray.addItem("Two", proc() = discard)
 
     # Headless-safe show/hide: preserves menu items across hide
+    check not tray.available
+    tray.show()
+    check tray.available == tray.visible
     tray.show()
     tray.hide()
     check not tray.visible
+    check not tray.available
+    check tray.sniBusName == ""
+    check tray.componentCount == 0      # the poll timer is gone
     check tray.items.len == 3
 
     # releaseResources cleans up like destroy
@@ -145,4 +168,90 @@ suite "TrayIcon":
     tray.clearMenu()
     tray.show()
     tray.hide()
+    tray.poll()
+    check not tray.available
     tray.destroy()
+
+suite "StatusNotifierItem helpers":
+  test "ARGB byte order":
+    check argbFromRgba([1'u8, 2, 3, 4, 5, 6, 7, 8]) == @[4'u8, 1, 2, 3, 8, 5, 6, 7]
+
+  test "downscaling ignores the color of transparent pixels":
+    let src = [200'u8, 100, 50, 255,  0, 0, 0, 0,
+               200'u8, 100, 50, 255,  0, 0, 0, 0]
+    check scaleRgba(src, 2, 2, 1, 1) == @[200'u8, 100, 50, 127]
+
+  test "missing icons give no pixmaps; nil Sni is inert":
+    check loadSniPixmaps("").len == 0
+    check loadSniPixmaps("/nonexistent.png").len == 0
+    var s: Sni = nil
+    s.setTitle("x")
+    s.setItems(@[])
+    s.poll()
+    s.close()
+    check s.busName == ""
+
+suite "StatusNotifierItem live":
+  test "registration, properties, layout, activate and menu events":
+    Application.init()
+    var activated, opened = 0
+    let tray = newTrayIcon(tooltip = "nimvcl tray test")
+    tray.onClick = proc () = inc activated
+    let openItem = tray.addItem("Open_file", proc () = inc opened)
+    tray.addSeparator()
+    let quitItem = tray.addItem("Quit", nil, enabled = false)
+    tray.show()
+    defer: tray.destroy()
+    let name = tray.sniBusName
+    if name.len == 0 or findExe("gdbus").len == 0:
+      skip()
+    else:
+      check tray.available
+      check name.startsWith("org.kde.StatusNotifierItem-")
+      const
+        item = "/StatusNotifierItem"
+        menu = "/MenuBar"
+        props = "org.freedesktop.DBus.Properties."
+
+      let registered = call("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
+        props & "Get", "org.kde.StatusNotifierWatcher", "RegisteredStatusNotifierItems")
+      check name in registered.output
+
+      let all = call(name, item, props & "GetAll", "org.kde.StatusNotifierItem")
+      check all.code == 0
+      check "'Title': <'nimvcl tray test'>" in all.output
+      check "'ItemIsMenu': <false>" in all.output
+      check "objectpath '/MenuBar'" in all.output
+
+      check call(name, menu, props & "GetAll", "com.canonical.dbusmenu").output.contains(
+        "'Version': <uint32 3>")
+      let layout = call(name, menu, "com.canonical.dbusmenu.GetLayout", "0", "int32 -1", "[]")
+      check layout.code == 0
+      check "'children-display': <'submenu'>" in layout.output
+      check "'Open__file'" in layout.output
+      check "'separator'" in layout.output
+      check "'Quit'" in layout.output
+
+      quitItem.setCaption("Exit")
+      check "'Exit'" in call(name, menu, "com.canonical.dbusmenu.GetGroupProperties",
+        "[" & $quitItem.itemId & "]", "[]").output
+
+      check call(name, item, "org.kde.StatusNotifierItem.Activate", "0", "0").code == 0
+      check activated == 1
+
+      for id in [openItem.itemId, quitItem.itemId]:
+        check call(name, menu, "com.canonical.dbusmenu.Event", $id, "clicked",
+                   "<0>", "0").code == 0
+      check opened == 1
+      check call(name, menu, "com.canonical.dbusmenu.EventGroup",
+        "[(" & $openItem.itemId & ", 'clicked', <0>, uint32 0)]").code == 0
+      check opened == 2
+      check "false" in call(name, menu, "com.canonical.dbusmenu.AboutToShow", "0").output
+      check call(name, item, "org.freedesktop.DBus.Introspectable.Introspect").code == 0
+      check call(name, item, "org.kde.StatusNotifierItem.Nope").code != 0
+
+      tray.hide()
+      check not tray.available
+      check name notin call("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
+        props & "Get", "org.kde.StatusNotifierWatcher",
+        "RegisteredStatusNotifierItems").output

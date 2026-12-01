@@ -1,4 +1,9 @@
-## `TrayIcon`: system tray icon and context menu backed by SDL3's tray API.
+## `TrayIcon`: system tray icon and context menu.
+##
+## On Linux a native StatusNotifierItem (`platform/sni`) is used when a tray
+## host accepts it; it is polled by an internal 100 ms `Timer` on the UI thread
+## and is the only backend that reports left clicks (`onClick`). Otherwise
+## SDL3's tray API is used.
 ##
 ## Menu entry callbacks fired by SDL/GTK are marshalled back onto the UI thread
 ## via `runOnUi` using an integer item ID lookup table so the `{.cdecl.}`
@@ -7,8 +12,12 @@
 import std/tables
 import sdl3 except Color
 from sdl3_image import nil
-import ../platform/events
-import ../core/[component, application]
+import ../platform/[events, sni]
+import ../core/[component, application, timer]
+
+const
+  PollIntervalMs = 100
+  SeparatorIdBase = 0x40000000'i32   ## menu ids of separators (they have no item id)
 
 # `nim-lang/sdl3` declares `createTray(icon: Surface, ...)` by value instead of
 # `ptr Surface` (C signature is `SDL_CreateTray(SDL_Surface *icon, const char *tooltip)`).
@@ -37,6 +46,9 @@ type
     fTray: Tray
     fMenu: TrayMenu
     fItems: seq[TrayMenuItem]
+    fSni: Sni
+    fPoll: Timer
+    onClick*: proc ()   ## left click on the icon (StatusNotifierItem backend only)
 
 var
   itemRegistry: Table[int, TrayMenuItem]
@@ -74,6 +86,20 @@ proc attachNativeEntry(t: TrayIcon, item: TrayMenuItem) =
     if item.fHandle != nil:
       setTrayEntryCallback(item.fHandle, trayEntryCallback, cast[pointer](item.fId))
 
+proc menuSnapshot(t: TrayIcon): seq[SniMenuItem] =
+  for i, item in t.fItems:
+    result.add SniMenuItem(
+      id: (if item.isSeparator: SeparatorIdBase + int32(i) else: int32(item.fId)),
+      label: item.caption,
+      enabled: item.enabled,
+      separator: item.isSeparator,
+      checkbox: item.isCheckbox,
+      checked: item.checked)
+
+proc syncMenu(t: TrayIcon) =
+  if t.fSni != nil:
+    t.fSni.setItems(t.menuSnapshot())
+
 proc newTrayIcon*(owner: Component = nil, tooltip = "",
                   iconPath = ""): TrayIcon {.discardable.} =
   ## Creates a `TrayIcon` component. Call `show` to create the native tray icon.
@@ -97,12 +123,32 @@ func items*(t: TrayIcon): seq[TrayMenuItem] =
 func itemId*(item: TrayMenuItem): int =
   if item == nil: 0 else: item.fId
 
+func available*(t: TrayIcon): bool =
+  ## True while a native tray icon exists, i.e. after a successful `show`.
+  t != nil and (t.fSni != nil or t.fTray != nil)
+
+func sniBusName*(t: TrayIcon): string =
+  ## D-Bus name of the StatusNotifierItem, "" when that backend is not in use.
+  if t == nil: "" else: t.fSni.busName
+
+proc poll*(t: TrayIcon) =
+  ## Answers pending tray requests and applies menu item changes. Runs
+  ## automatically while `Application` processes events; call it only when
+  ## driving the tray without that loop. UI thread only.
+  if t == nil or t.fSni == nil:
+    return
+  t.syncMenu()
+  t.fSni.poll()
+  t.syncMenu()      # a handler may have changed the menu
+
 proc setIcon*(t: TrayIcon, iconPath: string) =
   ## Sets the tray icon from an image file (PNG/SVG/etc. via `sdl3_image.load`).
   ## The temporary SDL surface is destroyed immediately after updating the tray.
   if t == nil:
     return
   t.fIconPath = iconPath
+  if t.fSni != nil:
+    t.fSni.setPixmaps(loadSniPixmaps(iconPath))
   if t.fTray == nil:
     return
   if iconPath.len == 0:
@@ -118,6 +164,8 @@ proc setTooltip*(t: TrayIcon, text: string) =
   if t == nil:
     return
   t.fTooltip = text
+  if t.fSni != nil:
+    t.fSni.setTitle(text)
   if t.fTray != nil:
     setTrayTooltip(t.fTray, if text.len > 0: text.cstring else: nil)
 
@@ -138,6 +186,7 @@ proc addItem*(t: TrayIcon, caption: string, onClick: proc (),
   itemRegistry[id] = result
   t.fItems.add(result)
   t.attachNativeEntry(result)
+  t.syncMenu()
 
 proc addSeparator*(t: TrayIcon) =
   ## Appends a separator line to the tray menu.
@@ -146,6 +195,7 @@ proc addSeparator*(t: TrayIcon) =
   let sep = TrayMenuItem(isSeparator: true)
   t.fItems.add(sep)
   t.attachNativeEntry(sep)
+  t.syncMenu()
 
 proc setEnabled*(item: TrayMenuItem, enabled: bool) =
   ## Enables or disables a tray menu item.
@@ -183,6 +233,35 @@ proc clearMenu*(t: TrayIcon) =
       itemRegistry.del(item.fId)
       item.fId = 0
   t.fItems.setLen(0)
+  t.syncMenu()
+
+proc sniMenuClicked(t: TrayIcon, id: int32) =
+  for item in t.fItems:
+    if not item.isSeparator and item.fId == int(id):
+      if item.enabled:
+        if item.isCheckbox:             # SDL toggles checkboxes itself, too
+          item.checked = not item.checked
+        dispatchTrayItem(item.fId)
+      return
+
+proc showSni(t: TrayIcon): bool =
+  let name =
+    if Application.appId.len > 0: Application.appId
+    elif t.fTooltip.len > 0: t.fTooltip
+    else: "nimvcl"
+  t.fSni = newSni(name, t.fTooltip, loadSniPixmaps(t.fIconPath), t.menuSnapshot())
+  if t.fSni == nil:
+    return false
+  t.fSni.onActivate = proc () =
+    let cb = t.onClick
+    if cb != nil: cb()
+  t.fSni.onMenuItemClick = proc (id: int32) =
+    t.sniMenuClicked(id)
+  t.fPoll = newTimer(t, PollIntervalMs)
+  t.fPoll.onTimer = proc (sender: Timer) =
+    t.poll()
+  t.fPoll.enabled = true
+  true
 
 proc show*(t: TrayIcon) =
   ## Creates and displays the native system tray icon and its menu.
@@ -190,9 +269,15 @@ proc show*(t: TrayIcon) =
   ## a tray icon (e.g. headless/offscreen video driver).
   if t == nil:
     return
-  if t.fVisible and t.fTray != nil:
+  if t.fVisible and t.available:
+    if t.fPoll != nil:
+      t.fPoll.enabled = true      # `Application.shutdown` stops all timers
     return
   initPlatform()
+  when defined(linux):
+    if t.showSni():
+      t.fVisible = true
+      return
   var surf: ptr Surface = nil
   if t.fIconPath.len > 0:
     surf = sdl3_image.load(t.fIconPath.cstring)
@@ -216,6 +301,16 @@ proc hide*(t: TrayIcon) =
     return
   for item in t.fItems:
     item.fHandle = nil
+  if t.fPoll != nil:
+    t.fPoll.free()
+    if t.fPoll.owner != nil:
+      removeComponent(t.fPoll.owner, t.fPoll)
+    t.fPoll = nil
+  if t.fSni != nil:
+    t.fSni.onActivate = nil
+    t.fSni.onMenuItemClick = nil
+    t.fSni.close()
+    t.fSni = nil
   if t.fTray != nil:
     destroyTray(t.fTray)
     t.fTray = nil
