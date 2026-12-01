@@ -42,6 +42,8 @@ type
     fSeparatorId: int32            ## id of a separator in the exported menu
     fHandle: TrayEntry
     fSubmenu: TrayMenu             ## SDL backend only
+    fIconPath: string
+    fIconPng: seq[byte]            ## encoded once, when the path is set
 
   TrayIcon* = ref object of Component
     fTooltip: string
@@ -108,7 +110,8 @@ proc snapshot(items: seq[TrayMenuItem]): seq[SniMenuItem] =
       checkbox: item.isCheckbox,
       checked: item.checked,
       submenu: item.isSubmenu,
-      children: snapshot(item.children))
+      children: snapshot(item.children),
+      iconPng: item.fIconPng)
 
 proc syncMenu(t: TrayIcon) =
   if t.fSni != nil:
@@ -136,6 +139,9 @@ func items*(t: TrayIcon): seq[TrayMenuItem] =
 
 func itemId*(item: TrayMenuItem): int =
   if item == nil: 0 else: item.fId
+
+func iconPath*(item: TrayMenuItem): string =
+  if item == nil: "" else: item.fIconPath
 
 func available*(t: TrayIcon): bool =
   ## True while a native tray icon exists, i.e. after a successful `show`.
@@ -183,11 +189,22 @@ proc setTooltip*(t: TrayIcon, text: string) =
   if t.fTray != nil:
     setTrayTooltip(t.fTray, if text.len > 0: text.cstring else: nil)
 
-proc newEntry(caption: string, onClick: proc (), enabled: bool): TrayMenuItem =
+proc setIcon*(item: TrayMenuItem, iconPath: string) =
+  ## Sets the icon of a tray menu item from an image file; "" removes it. A
+  ## file that cannot be read shows no icon. Menu item icons appear only with
+  ## the StatusNotifierItem backend.
+  if item == nil or item.isSeparator:
+    return
+  item.fIconPath = iconPath
+  item.fIconPng = loadMenuIconPng(iconPath)
+
+proc newEntry(caption: string, onClick: proc (), enabled: bool,
+              iconPath: string): TrayMenuItem =
   let id = nextItemId
   inc nextItemId
   result = TrayMenuItem(caption: caption, enabled: enabled, onClick: onClick,
                         fId: id)
+  result.setIcon(iconPath)
   itemRegistry[id] = result
 
 proc newSeparator(): TrayMenuItem =
@@ -209,28 +226,30 @@ proc append(t: TrayIcon, parent, item: TrayMenuItem) =
   t.syncMenu()
 
 proc addItem*(t: TrayIcon, caption: string, onClick: proc (),
-              enabled = true): TrayMenuItem {.discardable.} =
-  ## Appends a clickable menu item to the tray menu.
+              enabled = true, iconPath = ""): TrayMenuItem {.discardable.} =
+  ## Appends a clickable menu item to the tray menu. `iconPath` is an optional
+  ## image file shown next to the caption (see `setIcon`).
   if t == nil:
     return nil
-  result = newEntry(caption, onClick, enabled)
+  result = newEntry(caption, onClick, enabled, iconPath)
   t.append(result)
 
 proc addItem*(t: TrayIcon, parent: TrayMenuItem, caption: string,
-              onClick: proc (), enabled = true): TrayMenuItem {.discardable.} =
+              onClick: proc (), enabled = true,
+              iconPath = ""): TrayMenuItem {.discardable.} =
   ## Appends a clickable item to the submenu `parent` (see `addSubmenu`).
   ## Returns nil when `parent` is not a submenu of the menu.
   if t == nil or not parent.isOpenSubmenu:
     return nil
-  result = newEntry(caption, onClick, enabled)
+  result = newEntry(caption, onClick, enabled, iconPath)
   t.append(parent, result)
 
-proc addSubmenu*(t: TrayIcon, caption: string,
-                 enabled = true): TrayMenuItem {.discardable.} =
+proc addSubmenu*(t: TrayIcon, caption: string, enabled = true,
+                 iconPath = ""): TrayMenuItem {.discardable.} =
   ## Appends an item that opens a submenu. Fill it with `addItem(parent, ...)`.
   if t == nil:
     return nil
-  result = newEntry(caption, nil, enabled)
+  result = newEntry(caption, nil, enabled, iconPath)
   result.isSubmenu = true
   t.append(result)
 

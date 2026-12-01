@@ -12,6 +12,8 @@
 ## into Nim.
 
 import std/[dynlib, os, unicode]
+from sdl3 import ioFromDynamicMem, getIOSize, seekIO, readIO, closeIO, IOWhence
+from sdl3_image import nil
 import ../graphics/image
 
 const
@@ -32,6 +34,7 @@ const
   ErrInvalidArgs = "org.freedesktop.DBus.Error.InvalidArgs"
   FallbackIconName = "application-x-executable"
   SniIconSize* = 48          ## larger icons are scaled down to this edge length
+  SniMenuIconSize* = 32      ## the same for menu entry icons
   CallTimeoutMs = 1000.cint
   MaxMessagesPerPoll = 256
 
@@ -120,6 +123,7 @@ type
     checked*: bool
     submenu*: bool           ## opens a submenu, even while it has no children
     children*: seq[SniMenuItem]
+    iconPng*: seq[byte]      ## PNG file bytes sent as `icon-data`; empty: no icon
 
   Sni* = ref object
     onActivate*: proc ()                    ## left click on the icon
@@ -226,6 +230,27 @@ proc loadSniPixmaps*(path: string): seq[SniPixmap] =
     copyMem(addr rgba[y * w * 4], addr pixels[y * int(surf.pitch)], w * 4)
   @[SniPixmap(width: int32(w), height: int32(h), data: argbFromRgba(rgba))]
 
+proc loadMenuIconPng*(path: string, maxDim = SniMenuIconSize): seq[byte] =
+  ## Loads an image file, smoothly scaled down to at most `maxDim`, and returns
+  ## it encoded as PNG (for `SniMenuItem.iconPng`); empty when that fails.
+  if path.len == 0:
+    return
+  let img =
+    try: loadImageScaled(path, maxDim)
+    except ImageError: return
+  let io = ioFromDynamicMem()
+  if io == nil:
+    return
+  defer: discard closeIO(io)
+  if not sdl3_image.savePNG_IO(img.surface, io, false):
+    return
+  let size = getIOSize(io)
+  if size <= 0 or seekIO(io, 0, IOWhence.IO_SEEK_SET) != 0:
+    return
+  var data = newSeq[byte](int(size))
+  if readIO(io, addr data[0], csize_t(data.len)) == csize_t(data.len):
+    result = data
+
 # ---------------------------------------------------------------- appending
 
 proc addStr(it: var Iter, s: string, kind = TString) =
@@ -256,17 +281,21 @@ template container(it: var Iter, kind: cint, sig: cstring, sub, body: untyped) =
 template variant(it: var Iter, sig: cstring, sub, body: untyped) =
   container(it, TVariant, sig, sub): body
 
+proc addBytes(it: var Iter, data: seq[byte]) =
+  ## Appends an `ay` array.
+  container(it, TArray, "y", bytes):
+    if data.len > 0:
+      var first = unsafeAddr data[0]
+      discard api.iterAppendFixedArray(addr bytes, TByte, addr first,
+                                       cint(data.len))
+
 proc addPixmaps(it: var Iter, pixmaps: seq[SniPixmap]) =
   container(it, TArray, "(iiay)", arr):
     for p in pixmaps:
       container(arr, TStruct, nil, st):
         st.addI32(p.width)
         st.addI32(p.height)
-        container(st, TArray, "y", bytes):
-          if p.data.len > 0:
-            var first = unsafeAddr p.data[0]
-            discard api.iterAppendFixedArray(addr bytes, TByte, addr first,
-                                             cint(p.data.len))
+        st.addBytes(p.data)
 
 # --------------------------------------------------------------- properties
 
@@ -346,6 +375,8 @@ func menuPropNames(s: Sni, id: int32): seq[string] =
     result.add ["toggle-type", "toggle-state"]
   if item.submenu or item.children.len > 0:
     result.add "children-display"
+  if item.iconPng.len > 0:
+    result.add "icon-data"
 
 proc addMenuValue(it: var Iter, s: Sni, id: int32, name: string) =
   ## Appends the variant of a property listed by `menuPropNames(s, id)`.
@@ -367,6 +398,8 @@ proc addMenuValue(it: var Iter, s: Sni, id: int32, name: string) =
   of "visible":
     variant(it, "b", v): v.addBool(true)
   of "type": str(if item.separator: "separator" else: "standard")
+  of "icon-data":
+    variant(it, "ay", v): v.addBytes(item.iconPng)
   of "toggle-type": str("checkmark")
   of "toggle-state":
     variant(it, "i", v): v.addI32(int32(ord(item.checked)))

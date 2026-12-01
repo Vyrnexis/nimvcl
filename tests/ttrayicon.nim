@@ -3,6 +3,7 @@
 ## StatusNotifierItem suite is skipped without a tray host or `gdbus`.
 
 import std/[unittest, typedthreads, os, osproc, streams, strutils, monotimes, times]
+from sdl3_image import nil
 import nimvcl/core/[component, application]
 import nimvcl/graphics/[color, image]
 import nimvcl/platform/sni
@@ -23,16 +24,26 @@ proc gdbus(args: openArray[string]): tuple[code: int, output: string] =
 proc call(dest, path, meth: string, args: varargs[string]): tuple[code: int, output: string] =
   gdbus(@["--dest", dest, "--object-path", path, "--method", meth] & @args)
 
+const
+  PngMagic = "\x89PNG\r\n\x1a\n"
+  IconDataPrefix = "'icon-data': <[byte 0x89, 0x50, 0x4e, 0x47"
+
+proc writeTestPng(name: string, width, height: int): string =
+  ## Writes a solid-color PNG into the temp directory and returns its path.
+  result = getTempDir() / ("nimvcl_" & $getCurrentProcessId() & "_" & name)
+  let img = newImage(width, height, rgb(200, 100, 50))
+  doAssert sdl3_image.savePNG(img.surface, result.cstring)
+
 suite "TrayIcon":
   setup:
     Application.init()
 
   test "construction, ownership, tooltip and iconPath":
     let owner = newComponent()
-    let tray = newTrayIcon(owner, tooltip = "AppGlider", iconPath = "/tmp/none.png")
+    let tray = newTrayIcon(owner, tooltip = "Sample App", iconPath = "/tmp/none.png")
     check tray.owner == owner
     check owner.componentCount == 1
-    check tray.tooltip == "AppGlider"
+    check tray.tooltip == "Sample App"
     check tray.iconPath == "/tmp/none.png"
     check not tray.visible
     check tray.items.len == 0
@@ -156,6 +167,27 @@ suite "TrayIcon":
     check tray.addItem(recent, "Gone", nil) == nil
     tray.destroy()
 
+  test "menu item icons: add, change and remove":
+    let png = writeTestPng("item.png", 16, 16)
+    defer: removeFile(png)
+    let tray = newTrayIcon()
+    let plain = tray.addItem("Plain", nil)
+    let item = tray.addItem("Icon", nil, iconPath = png)
+    let menu = tray.addSubmenu("Menu", iconPath = png)
+    let child = tray.addItem(menu, "Child", nil, iconPath = png)
+    check plain.iconPath == ""
+    check item.iconPath == png
+    check menu.iconPath == png
+    check child.iconPath == png
+    plain.setIcon(png)
+    check plain.iconPath == png
+    plain.setIcon("")
+    check plain.iconPath == ""
+    tray.addSeparator()
+    tray.items[^1].setIcon(png)
+    check tray.items[^1].iconPath == ""
+    tray.destroy()
+
   test "stale callback after clearMenu or destroy is safely ignored":
     var fired = false
     let tray = newTrayIcon()
@@ -208,6 +240,8 @@ suite "TrayIcon":
     check tray.addItem("z", nil) == nil
     check tray.addSubmenu("z") == nil
     check tray.addItem(TrayMenuItem(nil), "z", nil) == nil
+    TrayMenuItem(nil).setIcon("y")
+    check TrayMenuItem(nil).iconPath == ""
     tray.addSeparator()
     tray.addSeparator(TrayMenuItem(nil))
     tray.clearChildren(nil)
@@ -253,6 +287,25 @@ suite "StatusNotifierItem helpers":
     check abs(px.g.int - 100) <= 2
     check abs(px.b.int - 50) <= 2
     check abs(px.a.int - 127) <= 1
+
+  test "menu icons are encoded as scaled PNG data":
+    let png = writeTestPng("big.png", 128, 64)
+    defer: removeFile(png)
+    let data = loadMenuIconPng(png)
+    require data.len > PngMagic.len
+    check cast[string](data).startsWith(PngMagic)
+    let img = imageFromMemory(data)
+    check (img.width, img.height) == (32, 16)
+    check img.getPixel(5, 5) == rgb(200, 100, 50)
+    check imageFromMemory(loadMenuIconPng(png, 8)).width == 8
+
+  test "unreadable menu icons give no data":
+    check loadMenuIconPng("").len == 0
+    check loadMenuIconPng("/nonexistent.png").len == 0
+    let bad = getTempDir() / ("nimvcl_" & $getCurrentProcessId() & "_bad.png")
+    writeFile(bad, "not an image")
+    defer: removeFile(bad)
+    check loadMenuIconPng(bad).len == 0
 
   test "missing icons give no pixmaps; nil Sni is inert":
     check loadSniPixmaps("").len == 0
@@ -325,6 +378,27 @@ suite "StatusNotifierItem live":
       check call(name, menu, "com.canonical.dbusmenu.Event", $nested.itemId,
                  "clicked", "<0>", "0").code == 0
       check picked == 1
+
+      # `icon-data` is sent only for the items that have an icon.
+      check "icon-data" notin layout.output
+      let png = writeTestPng("live.png", 16, 16)
+      defer: removeFile(png)
+      proc groupProps(id: int): string =
+        call(name, menu, "com.canonical.dbusmenu.GetGroupProperties",
+             "[" & $id & "]", "[]").output
+      openItem.setIcon(png)
+      let withIcon = call(name, menu, "com.canonical.dbusmenu.GetLayout",
+        "0", "int32 -1", "[]")
+      check withIcon.output.count(IconDataPrefix) == 1
+      check IconDataPrefix in groupProps(openItem.itemId)
+      let prop = call(name, menu, "com.canonical.dbusmenu.GetProperty",
+        $openItem.itemId, "icon-data")
+      check prop.code == 0
+      check "0x89, 0x50, 0x4e, 0x47" in prop.output
+      let pictured = tray.addItem(more, "Pictured", nil, iconPath = png)
+      check IconDataPrefix in groupProps(pictured.itemId)
+      openItem.setIcon("")
+      check "icon-data" notin groupProps(openItem.itemId)
 
       tray.addItem(empty, "Late", nil)
       check "'Late'" in call(name, menu, "com.canonical.dbusmenu.GetLayout",
