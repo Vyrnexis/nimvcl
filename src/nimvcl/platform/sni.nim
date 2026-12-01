@@ -12,8 +12,7 @@
 ## into Nim.
 
 import std/[dynlib, os, unicode]
-import sdl3 except Color
-from sdl3_image import nil
+import ../graphics/image
 
 const
   ItemIface = "org.kde.StatusNotifierItem"
@@ -119,6 +118,8 @@ type
     separator*: bool
     checkbox*: bool
     checked*: bool
+    submenu*: bool           ## opens a submenu, even while it has no children
+    children*: seq[SniMenuItem]
 
   Sni* = ref object
     onActivate*: proc ()                    ## left click on the icon
@@ -206,61 +207,24 @@ func argbFromRgba*(rgba: openArray[byte]): seq[byte] =
     result[i + 2] = rgba[i + 1]
     result[i + 3] = rgba[i + 2]
 
-func scaleRgba*(src: openArray[byte], srcW, srcH, dstW, dstH: int): seq[byte] =
-  ## Area-averaging downscale of tightly packed RGBA pixels. Colors are weighted
-  ## by alpha, so transparent pixels do not darken the edges.
-  result = newSeq[byte](dstW * dstH * 4)
-  for y in 0 ..< dstH:
-    let y0 = y * srcH div dstH
-    let y1 = max((y + 1) * srcH div dstH, y0 + 1)
-    for x in 0 ..< dstW:
-      let x0 = x * srcW div dstW
-      let x1 = max((x + 1) * srcW div dstW, x0 + 1)
-      var r, g, b, a, n = 0
-      for sy in y0 ..< y1:
-        for sx in x0 ..< x1:
-          let o = (sy * srcW + sx) * 4
-          let alpha = int(src[o + 3])
-          r += int(src[o]) * alpha
-          g += int(src[o + 1]) * alpha
-          b += int(src[o + 2]) * alpha
-          a += alpha
-          inc n
-      let d = (y * dstW + x) * 4
-      if a > 0:
-        result[d] = byte(r div a)
-        result[d + 1] = byte(g div a)
-        result[d + 2] = byte(b div a)
-        result[d + 3] = byte(a div n)
-
 proc loadSniPixmaps*(path: string): seq[SniPixmap] =
-  ## Loads an image file as the `IconPixmap` list; empty when it cannot be read.
+  ## Loads an image file as the `IconPixmap` list, smoothly scaled down to at
+  ## most `SniIconSize`; empty when it cannot be read.
   if path.len == 0:
     return
-  let loaded = sdl3_image.load(path.cstring)
-  if loaded == nil:
-    return
-  let surf = convertSurface(loaded, PIXELFORMAT_RGBA32)
-  destroySurface(loaded)
-  if surf == nil:
-    return
-  defer: destroySurface(surf)
-  let w = int(surf.w)
-  let h = int(surf.h)
+  let img =
+    try: loadImageScaled(path, SniIconSize)
+    except ImageError: return
+  let w = img.width
+  let h = img.height
   if w <= 0 or h <= 0:
     return
   var rgba = newSeq[byte](w * h * 4)
+  let surf = img.surface
   let pixels = cast[ptr UncheckedArray[byte]](surf.pixels)
   for y in 0 ..< h:
     copyMem(addr rgba[y * w * 4], addr pixels[y * int(surf.pitch)], w * 4)
-  var dw = w
-  var dh = h
-  let edge = max(w, h)
-  if edge > SniIconSize:
-    dw = max(w * SniIconSize div edge, 1)
-    dh = max(h * SniIconSize div edge, 1)
-    rgba = scaleRgba(rgba, w, h, dw, dh)
-  @[SniPixmap(width: int32(dw), height: int32(dh), data: argbFromRgba(rgba))]
+  @[SniPixmap(width: int32(w), height: int32(h), data: argbFromRgba(rgba))]
 
 # ---------------------------------------------------------------- appending
 
@@ -350,27 +314,43 @@ proc addPropValue(it: var Iter, s: Sni, iface, name: string) =
 
 # --------------------------------------------------------------------- menu
 
-func findItem(s: Sni, id: int32): int =
-  for i, item in s.items:
-    if item.id == id: return i
-  -1
+func findItem(items: seq[SniMenuItem], id: int32,
+              found: var SniMenuItem): bool =
+  ## Depth-first search through the menu tree.
+  for item in items:
+    if item.id == id:
+      found = item
+      return true
+    if findItem(item.children, id, found):
+      return true
+  false
+
+func hasItem(s: Sni, id: int32): bool =
+  var item: SniMenuItem
+  findItem(s.items, id, item)
+
+func allIds(items: seq[SniMenuItem]): seq[int32] =
+  for item in items:
+    result.add item.id
+    result.add allIds(item.children)
 
 func menuPropNames(s: Sni, id: int32): seq[string] =
   if id == 0:
     return @["children-display"]
-  let i = s.findItem(id)
-  if i < 0: return @[]
-  if s.items[i].separator:
+  var item: SniMenuItem
+  if not findItem(s.items, id, item): return @[]
+  if item.separator:
     return @["type", "visible"]
   result = @["label", "enabled", "visible", "type"]
-  if s.items[i].checkbox:
+  if item.checkbox:
     result.add ["toggle-type", "toggle-state"]
+  if item.submenu or item.children.len > 0:
+    result.add "children-display"
 
 proc addMenuValue(it: var Iter, s: Sni, id: int32, name: string) =
   ## Appends the variant of a property listed by `menuPropNames(s, id)`.
   var item: SniMenuItem
-  let i = s.findItem(id)
-  if i >= 0: item = s.items[i]
+  discard findItem(s.items, id, item)
   template str(value: string) =
     variant(it, "s", v): v.addStr(value)
   case name
@@ -407,10 +387,12 @@ proc addLayout(it: var Iter, s: Sni, id: int32, depth: int32,
     node.addI32(id)
     node.addMenuProps(s, id, wanted)
     container(node, TArray, "v", children):
-      if id == 0 and depth != 0:
-        for item in s.items:
+      if depth != 0:
+        var item = SniMenuItem(children: (if id == 0: s.items else: @[]))
+        if id != 0: discard findItem(s.items, id, item)
+        for child in item.children:
           variant(children, "(ia{sv}av)", v):
-            v.addLayout(s, item.id, depth - 1, wanted)
+            v.addLayout(s, child.id, depth - 1, wanted)
 
 # ------------------------------------------------------------------ reading
 
@@ -590,7 +572,7 @@ proc handleMenu(s: Sni, msg: DBusMessage, member: string, args: var Iter,
     let parent = args.readI32()
     let depth = args.readI32()
     let wanted = args.readStrArray()
-    if parent != 0 and s.findItem(parent) < 0:
+    if parent != 0 and not s.hasItem(parent):
       s.replyError(msg, ErrInvalidArgs, "no such menu item")
       return
     s.reply(msg, it):
@@ -601,11 +583,11 @@ proc handleMenu(s: Sni, msg: DBusMessage, member: string, args: var Iter,
     let wanted = args.readStrArray()
     if ids.len == 0:
       ids.add 0'i32
-      for item in s.items: ids.add item.id
+      ids.add allIds(s.items)
     s.reply(msg, it):
       container(it, TArray, "(ia{sv})", arr):
         for id in ids:
-          if id == 0 or s.findItem(id) >= 0:
+          if id == 0 or s.hasItem(id):
             container(arr, TStruct, nil, st):
               st.addI32(id)
               st.addMenuProps(s, id, wanted)
@@ -771,19 +753,35 @@ proc setPixmaps*(s: Sni, pixmaps: seq[SniPixmap]) =
   s.emit(ItemPath, ItemIface, "NewIcon")
   api.flush(s.conn)
 
-proc setItems*(s: Sni, items: seq[SniMenuItem]) =
-  ## Replaces the menu; emits `LayoutUpdated` only when something changed.
-  if s == nil or s.conn == nil or s.items == items: return
-  s.items = items
-  inc s.revision
+proc emitLayoutUpdated(s: Sni, parent: int32) =
   let msg = api.newSignal(MenuPath, MenuIface, "LayoutUpdated")
   if msg != nil:
     var it: Iter
     api.iterInitAppend(msg, addr it)
     it.addU32(s.revision)
-    it.addI32(0)
+    it.addI32(parent)
     s.sendAndUnref(msg)
-    api.flush(s.conn)
+
+func changedSubmenus(previous, current: seq[SniMenuItem]): seq[int32] =
+  ## Ids of items present in both trees whose children differ.
+  for item in current:
+    var old: SniMenuItem
+    if findItem(previous, item.id, old):
+      if old.children != item.children:
+        result.add item.id
+      result.add changedSubmenus(previous, item.children)
+
+proc setItems*(s: Sni, items: seq[SniMenuItem]) =
+  ## Replaces the menu; emits `LayoutUpdated` only when something changed, for
+  ## the root and for each submenu whose children differ.
+  if s == nil or s.conn == nil or s.items == items: return
+  let changed = changedSubmenus(s.items, items)
+  s.items = items
+  inc s.revision
+  s.emitLayoutUpdated(0)
+  for id in changed:        # some hosts only reload the submenu that is named
+    s.emitLayoutUpdated(id)
+  api.flush(s.conn)
 
 proc poll*(s: Sni) =
   ## Answers all pending requests without blocking and runs `onActivate` /

@@ -36,8 +36,12 @@ type
     isCheckbox*: bool
     isSeparator*: bool
     onClick*: proc ()
-    fId: int
+    isSubmenu*: bool
+    children*: seq[TrayMenuItem]   ## entries of a submenu
+    fId: int                       ## 0 for separators and removed items
+    fSeparatorId: int32            ## id of a separator in the exported menu
     fHandle: TrayEntry
+    fSubmenu: TrayMenu             ## SDL backend only
 
   TrayIcon* = ref object of Component
     fTooltip: string
@@ -53,6 +57,7 @@ type
 var
   itemRegistry: Table[int, TrayMenuItem]
   nextItemId = 1
+  nextSeparatorId = SeparatorIdBase
 
 proc dispatchTrayItem*(itemId: int) {.nimcall.} =
   ## Executes a tray menu item's `onClick` handler on the UI thread.
@@ -69,36 +74,45 @@ proc trayEntryCallback(userdata: pointer, entry: ptr TrayEntry) {.cdecl.} =
   if itemId > 0:
     runOnUi(itemId, dispatchTrayItem)
 
-proc attachNativeEntry(t: TrayIcon, item: TrayMenuItem) =
-  if t.fMenu == nil:
+proc attachNativeEntry(menu: TrayMenu, item: TrayMenuItem) =
+  if menu == nil:
     return
   if item.isSeparator:
-    item.fHandle = insertTrayEntryAt(t.fMenu, -1.cint, nil, 0'u32)
+    item.fHandle = insertTrayEntryAt(menu, -1.cint, nil, 0'u32)
+    return
+  var flags =
+    if item.isSubmenu: TrayEntryFlags(TRAYENTRY_SUBMENU)
+    elif item.isCheckbox: TrayEntryFlags(TRAYENTRY_CHECKBOX)
+    else: TrayEntryFlags(TRAYENTRY_BUTTON)
+  if not item.enabled:
+    flags = flags or TrayEntryFlags(TRAYENTRY_DISABLED)
+  if item.isCheckbox and item.checked:
+    flags = flags or TrayEntryFlags(TRAYENTRY_CHECKED)
+  item.fHandle = insertTrayEntryAt(menu, -1.cint, item.caption.cstring, flags)
+  if item.fHandle == nil:
+    return
+  if item.isSubmenu:
+    item.fSubmenu = createTraySubmenu(item.fHandle)
+    for child in item.children:
+      attachNativeEntry(item.fSubmenu, child)
   else:
-    var flags =
-      if item.isCheckbox: TrayEntryFlags(TRAYENTRY_CHECKBOX)
-      else: TrayEntryFlags(TRAYENTRY_BUTTON)
-    if not item.enabled:
-      flags = flags or TrayEntryFlags(TRAYENTRY_DISABLED)
-    if item.isCheckbox and item.checked:
-      flags = flags or TrayEntryFlags(TRAYENTRY_CHECKED)
-    item.fHandle = insertTrayEntryAt(t.fMenu, -1.cint, item.caption.cstring, flags)
-    if item.fHandle != nil:
-      setTrayEntryCallback(item.fHandle, trayEntryCallback, cast[pointer](item.fId))
+    setTrayEntryCallback(item.fHandle, trayEntryCallback, cast[pointer](item.fId))
 
-proc menuSnapshot(t: TrayIcon): seq[SniMenuItem] =
-  for i, item in t.fItems:
+proc snapshot(items: seq[TrayMenuItem]): seq[SniMenuItem] =
+  for item in items:
     result.add SniMenuItem(
-      id: (if item.isSeparator: SeparatorIdBase + int32(i) else: int32(item.fId)),
+      id: (if item.isSeparator: item.fSeparatorId else: int32(item.fId)),
       label: item.caption,
       enabled: item.enabled,
       separator: item.isSeparator,
       checkbox: item.isCheckbox,
-      checked: item.checked)
+      checked: item.checked,
+      submenu: item.isSubmenu,
+      children: snapshot(item.children))
 
 proc syncMenu(t: TrayIcon) =
   if t.fSni != nil:
-    t.fSni.setItems(t.menuSnapshot())
+    t.fSni.setItems(snapshot(t.fItems))
 
 proc newTrayIcon*(owner: Component = nil, tooltip = "",
                   iconPath = ""): TrayIcon {.discardable.} =
@@ -169,33 +183,68 @@ proc setTooltip*(t: TrayIcon, text: string) =
   if t.fTray != nil:
     setTrayTooltip(t.fTray, if text.len > 0: text.cstring else: nil)
 
+proc newEntry(caption: string, onClick: proc (), enabled: bool): TrayMenuItem =
+  let id = nextItemId
+  inc nextItemId
+  result = TrayMenuItem(caption: caption, enabled: enabled, onClick: onClick,
+                        fId: id)
+  itemRegistry[id] = result
+
+proc newSeparator(): TrayMenuItem =
+  result = TrayMenuItem(isSeparator: true, fSeparatorId: nextSeparatorId)
+  inc nextSeparatorId
+
+func isOpenSubmenu(item: TrayMenuItem): bool =
+  ## False for nil, plain items and submenus already removed from their menu.
+  item != nil and item.isSubmenu and item.fId != 0
+
+proc append(t: TrayIcon, item: TrayMenuItem) =
+  t.fItems.add(item)
+  attachNativeEntry(t.fMenu, item)
+  t.syncMenu()
+
+proc append(t: TrayIcon, parent, item: TrayMenuItem) =
+  parent.children.add(item)
+  attachNativeEntry(parent.fSubmenu, item)
+  t.syncMenu()
+
 proc addItem*(t: TrayIcon, caption: string, onClick: proc (),
               enabled = true): TrayMenuItem {.discardable.} =
   ## Appends a clickable menu item to the tray menu.
   if t == nil:
     return nil
-  let id = nextItemId
-  inc nextItemId
-  result = TrayMenuItem(
-    caption: caption,
-    enabled: enabled,
-    isSeparator: false,
-    onClick: onClick,
-    fId: id
-  )
-  itemRegistry[id] = result
-  t.fItems.add(result)
-  t.attachNativeEntry(result)
-  t.syncMenu()
+  result = newEntry(caption, onClick, enabled)
+  t.append(result)
+
+proc addItem*(t: TrayIcon, parent: TrayMenuItem, caption: string,
+              onClick: proc (), enabled = true): TrayMenuItem {.discardable.} =
+  ## Appends a clickable item to the submenu `parent` (see `addSubmenu`).
+  ## Returns nil when `parent` is not a submenu of the menu.
+  if t == nil or not parent.isOpenSubmenu:
+    return nil
+  result = newEntry(caption, onClick, enabled)
+  t.append(parent, result)
+
+proc addSubmenu*(t: TrayIcon, caption: string,
+                 enabled = true): TrayMenuItem {.discardable.} =
+  ## Appends an item that opens a submenu. Fill it with `addItem(parent, ...)`.
+  if t == nil:
+    return nil
+  result = newEntry(caption, nil, enabled)
+  result.isSubmenu = true
+  t.append(result)
 
 proc addSeparator*(t: TrayIcon) =
   ## Appends a separator line to the tray menu.
   if t == nil:
     return
-  let sep = TrayMenuItem(isSeparator: true)
-  t.fItems.add(sep)
-  t.attachNativeEntry(sep)
-  t.syncMenu()
+  t.append(newSeparator())
+
+proc addSeparator*(t: TrayIcon, parent: TrayMenuItem) =
+  ## Appends a separator line to the submenu `parent`.
+  if t == nil or not parent.isOpenSubmenu:
+    return
+  t.append(parent, newSeparator())
 
 proc setEnabled*(item: TrayMenuItem, enabled: bool) =
   ## Enables or disables a tray menu item.
@@ -221,35 +270,54 @@ proc setCaption*(item: TrayMenuItem, caption: string) =
   if item.fHandle != nil:
     setTrayEntryLabel(item.fHandle, caption.cstring)
 
-proc clearMenu*(t: TrayIcon) =
-  ## Removes all items from the tray menu and unregisters their callbacks.
-  if t == nil:
-    return
-  for item in t.fItems:
+proc release(items: var seq[TrayMenuItem]) =
+  ## Removes native entries and callbacks, submenu contents first.
+  for item in items:
+    release(item.children)
+    item.fSubmenu = nil
     if item.fHandle != nil:
       removeTrayEntry(item.fHandle)
       item.fHandle = nil
     if item.fId != 0:
       itemRegistry.del(item.fId)
       item.fId = 0
-  t.fItems.setLen(0)
+  items.setLen(0)
+
+proc clearMenu*(t: TrayIcon) =
+  ## Removes all items from the tray menu and unregisters their callbacks.
+  if t == nil:
+    return
+  release(t.fItems)
   t.syncMenu()
 
+proc clearChildren*(t: TrayIcon, parent: TrayMenuItem) =
+  ## Empties the submenu `parent` and unregisters the callbacks of its items.
+  if t == nil or parent == nil:
+    return
+  release(parent.children)
+  t.syncMenu()
+
+func findEntry(items: seq[TrayMenuItem], id: int): TrayMenuItem =
+  for item in items:
+    if not item.isSeparator and item.fId == id:
+      return item
+    let child = findEntry(item.children, id)
+    if child != nil:
+      return child
+
 proc sniMenuClicked(t: TrayIcon, id: int32) =
-  for item in t.fItems:
-    if not item.isSeparator and item.fId == int(id):
-      if item.enabled:
-        if item.isCheckbox:             # SDL toggles checkboxes itself, too
-          item.checked = not item.checked
-        dispatchTrayItem(item.fId)
-      return
+  let item = findEntry(t.fItems, int(id))
+  if item != nil and item.enabled:
+    if item.isCheckbox:                 # SDL toggles checkboxes itself, too
+      item.checked = not item.checked
+    dispatchTrayItem(item.fId)
 
 proc showSni(t: TrayIcon): bool =
   let name =
     if Application.appId.len > 0: Application.appId
     elif t.fTooltip.len > 0: t.fTooltip
     else: "nimvcl"
-  t.fSni = newSni(name, t.fTooltip, loadSniPixmaps(t.fIconPath), t.menuSnapshot())
+  t.fSni = newSni(name, t.fTooltip, loadSniPixmaps(t.fIconPath), snapshot(t.fItems))
   if t.fSni == nil:
     return false
   t.fSni.onActivate = proc () =
@@ -292,15 +360,21 @@ proc show*(t: TrayIcon) =
   t.fVisible = true
   t.fMenu = createTrayMenu(t.fTray)
   for item in t.fItems:
-    t.attachNativeEntry(item)
+    attachNativeEntry(t.fMenu, item)
+
+proc detach(items: seq[TrayMenuItem]) =
+  ## Forgets the native handles, which die with the tray.
+  for item in items:
+    item.fHandle = nil
+    item.fSubmenu = nil
+    detach(item.children)
 
 proc hide*(t: TrayIcon) =
   ## Hides (destroys) the native tray icon while keeping configured menu items
   ## so a subsequent `show` restores them.
   if t == nil:
     return
-  for item in t.fItems:
-    item.fHandle = nil
+  detach(t.fItems)
   if t.fPoll != nil:
     t.fPoll.free()
     if t.fPoll.owner != nil:

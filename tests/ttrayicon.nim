@@ -4,6 +4,7 @@
 
 import std/[unittest, typedthreads, os, osproc, streams, strutils, monotimes, times]
 import nimvcl/core/[component, application]
+import nimvcl/graphics/[color, image]
 import nimvcl/platform/sni
 import nimvcl/controls/trayicon
 
@@ -114,6 +115,47 @@ suite "TrayIcon":
 
     tray.destroy()
 
+  test "submenus: children, click dispatch and clearChildren":
+    var clicks: seq[string]
+    let tray = newTrayIcon()
+    let recent = tray.addSubmenu("Recent")
+    let first = tray.addItem(recent, "First", proc() = clicks.add("first"))
+    tray.addSeparator(recent)
+    let second = tray.addItem(recent, "Second", proc() = clicks.add("second"),
+                              enabled = false)
+
+    check tray.items == @[recent]
+    check recent.isSubmenu
+    check recent.itemId > 0
+    check recent.children.len == 3
+    check recent.children[1].isSeparator
+    check first.itemId != second.itemId
+
+    first.simulateClick()
+    second.simulateClick()
+    Application.processMessages(0)
+    check clicks == @["first"]
+
+    # Only submenus accept children.
+    let plain = tray.addItem("Plain", nil)
+    check tray.addItem(plain, "x", nil) == nil
+    tray.addSeparator(plain)
+    check plain.children.len == 0
+
+    first.simulateClick()
+    tray.clearChildren(recent)
+    Application.processMessages(0)
+    check clicks == @["first"]
+    check recent.children.len == 0
+    check first.itemId == 0
+    check tray.addItem(recent, "Again", nil) != nil
+
+    tray.clearMenu()
+    check recent.itemId == 0
+    check recent.children.len == 0
+    check tray.addItem(recent, "Gone", nil) == nil
+    tray.destroy()
+
   test "stale callback after clearMenu or destroy is safely ignored":
     var fired = false
     let tray = newTrayIcon()
@@ -164,7 +206,11 @@ suite "TrayIcon":
     tray.setTooltip("x")
     tray.setIcon("y")
     check tray.addItem("z", nil) == nil
+    check tray.addSubmenu("z") == nil
+    check tray.addItem(TrayMenuItem(nil), "z", nil) == nil
     tray.addSeparator()
+    tray.addSeparator(TrayMenuItem(nil))
+    tray.clearChildren(nil)
     tray.clearMenu()
     tray.show()
     tray.hide()
@@ -176,10 +222,37 @@ suite "StatusNotifierItem helpers":
   test "ARGB byte order":
     check argbFromRgba([1'u8, 2, 3, 4, 5, 6, 7, 8]) == @[4'u8, 1, 2, 3, 8, 5, 6, 7]
 
+  test "scaledImage fits within maxDim and keeps small images":
+    let big = newImage(1024, 512, rgb(200, 100, 50))
+    big.source = "big.png"
+    let small = scaledImage(big, 64)
+    check (small.width, small.height) == (64, 32)
+    check small.source == "big.png"
+    check small.getPixel(31, 15) == rgb(200, 100, 50)
+    check (big.width, big.height) == (1024, 512)
+    check big.getPixel(0, 0) == rgb(200, 100, 50)
+    check scaledImage(small, 64) == small
+    let thin = scaledImage(newImage(300, 1), 26)
+    check (thin.width, thin.height) == (26, 1)
+
+  test "scaledImage averages fine detail instead of aliasing":
+    let checker = newImage(256, 256, rgb(0, 0, 0))
+    for y in 0 ..< 256:
+      for x in 0 ..< 256:
+        if (x + y) mod 2 == 0: checker.setPixel(x, y, rgb(255, 255, 255))
+    let small = scaledImage(checker, 48)
+    for y in 0 ..< small.height:
+      for x in 0 ..< small.width:
+        check abs(small.getPixel(x, y).r.int - 128) <= 3
+
   test "downscaling ignores the color of transparent pixels":
     let src = [200'u8, 100, 50, 255,  0, 0, 0, 0,
                200'u8, 100, 50, 255,  0, 0, 0, 0]
-    check scaleRgba(src, 2, 2, 1, 1) == @[200'u8, 100, 50, 127]
+    let px = scaledImage(imageFromRgba(2, 2, src), 1).getPixel(0, 0)
+    check abs(px.r.int - 200) <= 2
+    check abs(px.g.int - 100) <= 2
+    check abs(px.b.int - 50) <= 2
+    check abs(px.a.int - 127) <= 1
 
   test "missing icons give no pixmaps; nil Sni is inert":
     check loadSniPixmaps("").len == 0
@@ -200,6 +273,10 @@ suite "StatusNotifierItem live":
     let openItem = tray.addItem("Open_file", proc () = inc opened)
     tray.addSeparator()
     let quitItem = tray.addItem("Quit", nil, enabled = false)
+    var picked = 0
+    let more = tray.addSubmenu("More")
+    let nested = tray.addItem(more, "Nested", proc () = inc picked)
+    let empty = tray.addSubmenu("Empty")
     tray.show()
     defer: tray.destroy()
     let name = tray.sniBusName
@@ -231,6 +308,30 @@ suite "StatusNotifierItem live":
       check "'Open__file'" in layout.output
       check "'separator'" in layout.output
       check "'Quit'" in layout.output
+
+      check "'More'" in layout.output
+      check "'Nested'" in layout.output
+      # The root and both submenus announce their children.
+      check layout.output.count("'children-display': <'submenu'>") == 3
+      check "'Nested'" notin call(name, menu, "com.canonical.dbusmenu.GetLayout",
+        "0", "int32 1", "[]").output
+      let sub = call(name, menu, "com.canonical.dbusmenu.GetLayout",
+        $more.itemId, "int32 -1", "[]")
+      check sub.code == 0
+      check "'Nested'" in sub.output
+      check "'Quit'" notin sub.output
+      check "'Nested'" in call(name, menu, "com.canonical.dbusmenu.GetGroupProperties",
+        "[" & $nested.itemId & "]", "[]").output
+      check call(name, menu, "com.canonical.dbusmenu.Event", $nested.itemId,
+                 "clicked", "<0>", "0").code == 0
+      check picked == 1
+
+      tray.addItem(empty, "Late", nil)
+      check "'Late'" in call(name, menu, "com.canonical.dbusmenu.GetLayout",
+        $empty.itemId, "int32 -1", "[]").output
+      tray.clearChildren(more)
+      check "'Nested'" notin call(name, menu, "com.canonical.dbusmenu.GetLayout",
+        "0", "int32 -1", "[]").output
 
       quitItem.setCaption("Exit")
       check "'Exit'" in call(name, menu, "com.canonical.dbusmenu.GetGroupProperties",
