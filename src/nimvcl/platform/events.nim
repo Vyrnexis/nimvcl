@@ -22,6 +22,7 @@ type
     ekWindowClose, ekWindowResized, ekWindowPixelSize, ekWindowScale,
     ekWindowExposed, ekWindowShown, ekWindowHidden, ekWindowMoved,
     ekWindowMouseLeave, ekWindowFocusGained, ekWindowFocusLost,
+    ekDropBegin, ekDropFile, ekDropComplete,
     ekRenderReset      ## render targets or the device were lost (no window)
 
   PlatformEvent* = object
@@ -183,6 +184,14 @@ proc translate*(ev: Event): PlatformEvent =
   elif t == uint32(EVENT_WINDOW_MOUSE_LEAVE): return simple(ekWindowMouseLeave)
   elif t == uint32(EVENT_WINDOW_FOCUS_GAINED): return simple(ekWindowFocusGained)
   elif t == uint32(EVENT_WINDOW_FOCUS_LOST): return simple(ekWindowFocusLost)
+  elif t == uint32(EVENT_DROP_BEGIN):
+    return PlatformEvent(kind: ekDropBegin, windowId: ev.drop.windowID)
+  elif t == uint32(EVENT_DROP_FILE):
+    let s = if ev.drop.data == nil: "" else: $ev.drop.data
+    return PlatformEvent(kind: ekDropFile, windowId: ev.drop.windowID,
+      x: ev.drop.x, y: ev.drop.y, text: s)
+  elif t == uint32(EVENT_DROP_COMPLETE):
+    return PlatformEvent(kind: ekDropComplete, windowId: ev.drop.windowID)
   PlatformEvent(kind: ekNone)
 
 # --------------------------------------------------------------------- pump

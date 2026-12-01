@@ -49,6 +49,7 @@ type
 
   FormCloseEvent* = proc(sender: Form, action: var CloseAction)
   FormCloseQueryEvent* = proc(sender: Form, canClose: var bool)
+  FormDropFilesEvent* = proc(sender: Form, files: seq[string])
 
   Form* = ref object of Container
     fUi: UiRoot
@@ -64,10 +65,13 @@ type
     fWindowState: WindowState    ## requested state (applied when the window is shown)
     fStateNative: bool           ## the platform accepted the last state request
     fCreated: bool
+    fDropActive: bool
+    fDropBatch: seq[string]
     onCreate*: NotifyEvent       ## once, after construction (see `notifyCreated`)
     onShow*, onHide*, onActivate*, onDeactivate*: NotifyEvent
     onClose*: FormCloseEvent
     onCloseQuery*: FormCloseQueryEvent
+    onDropFiles*: FormDropFilesEvent
 
 var
   gForms: seq[Form]            # forms that currently own a window
@@ -538,6 +542,28 @@ proc windowActivated*(f: Form, active: bool) =
     f.fUi.cancelInteraction()
     let h = f.onDeactivate
     if h != nil: h(f)
+
+proc handleDropBegin*(f: Form) =
+  ## Begins a file drop batch from the platform event loop.
+  f.fDropActive = true
+  f.fDropBatch.setLen(0)
+
+proc handleDropFile*(f: Form, path: string) =
+  ## Records a dropped file path; delivers immediately when no drop batch is open.
+  if path.len == 0: return
+  if f.fDropActive:
+    f.fDropBatch.add path
+  else:
+    let h = f.onDropFiles
+    if h != nil: h(f, @[path])
+
+proc handleDropComplete*(f: Form) =
+  ## Finishes a file drop batch and fires `onDropFiles` when files were collected.
+  f.fDropActive = false
+  if f.fDropBatch.len == 0: return
+  let files = move(f.fDropBatch)
+  let h = f.onDropFiles
+  if h != nil: h(f, files)
 
 proc paintIfDirty*(f: Form): bool =
   ## Layout + paint + present when needed. Returns true if a frame was drawn.

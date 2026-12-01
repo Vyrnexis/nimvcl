@@ -304,6 +304,12 @@ proc dispatch*(a: TApplication, pe: PlatformEvent) =
       elif pe.kind == ekWindowMouseLeave: discard f.ui.handle(pe)
     of ekWindowResized, ekWindowPixelSize, ekWindowScale:
       f.syncMetrics()
+    of ekDropBegin:
+      if f.acceptsInput: f.handleDropBegin()
+    of ekDropFile:
+      if f.acceptsInput: f.handleDropFile(pe.text)
+    of ekDropComplete:
+      if f.acceptsInput: f.handleDropComplete()
     else: discard f.ui.handle(pe)
 
 proc dispatchEvent*(a: TApplication, ev: var Event) =

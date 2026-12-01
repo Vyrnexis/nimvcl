@@ -712,3 +712,26 @@ suite "window state":
     f.show()
     check not f.win.isMaximized and not f.win.isMinimized
     f.freeWindow()
+
+suite "file drop":
+  test "batches files between drop begin and complete":
+    let f = newForm(nil, 200, 100)
+    var batches: seq[seq[string]]
+    f.onDropFiles = proc(_: Form, files: seq[string]) =
+      batches.add files
+    f.handleDropBegin()
+    f.handleDropFile("/tmp/one.txt")
+    f.handleDropFile("/tmp/two.txt")
+    check batches.len == 0
+    f.handleDropComplete()
+    check batches == @[@["/tmp/one.txt", "/tmp/two.txt"]]
+
+  test "delivers standalone drop file immediately and ignores empty batch":
+    let f = newForm(nil, 200, 100)
+    var batches: seq[seq[string]]
+    f.onDropFiles = proc(_: Form, files: seq[string]) =
+      batches.add files
+    f.handleDropFile("/tmp/solo.txt")
+    f.handleDropBegin()
+    f.handleDropComplete()
+    check batches == @[@["/tmp/solo.txt"]]
