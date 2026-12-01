@@ -410,6 +410,7 @@ proc modalLoop(f: Form) =
 
 modalLoopProc = modalLoop
 terminateProc = proc() = Application.terminate()
+stayAliveProc = proc(): bool = Application.stayAliveWhenHidden
 
 
 proc runModalLoop*(until: proc(): bool) =

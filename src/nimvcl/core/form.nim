@@ -78,6 +78,7 @@ var
   gForcedScale: float32
   modalLoopProc*: proc(f: Form)   ## installed by application.nim
   terminateProc*: proc()          ## installed by application.nim
+  stayAliveProc*: proc(): bool    ## installed by application.nim
   closePopupsProc*: proc(f: Form) ## installed by popup.nim; closes `f`'s popups (nil: all)
 
 # --------------------------------------------------------------- registry
@@ -455,7 +456,9 @@ proc close*(f: Form) =
       let hh = f.onHide
       if wasShown and hh != nil: hh(f)
     else: f.hide()
-    if wasMain and terminateProc != nil: terminateProc()
+    if wasMain and terminateProc != nil and
+        not (action == caHide and stayAliveProc != nil and stayAliveProc()):
+      terminateProc()
   finally:
     f.fClosing = false
 
