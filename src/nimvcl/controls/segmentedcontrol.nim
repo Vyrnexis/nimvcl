@@ -168,7 +168,7 @@ method paint*(s: SegmentedControl, c: Canvas) =
       else: s.ink(t, segFill, true)
     c.textRect(s.fItems[i], f, sr.inflate(-4, 0), tc, taCenter, vaCenter)
 
-  if s.focused:
+  if s.focusVisible:
     drawFocusRing(c, r, t, SegOuterRadius)
   procCall paint(Control(s), c)
 

@@ -92,7 +92,7 @@ method paint*(s: ToggleSwitch, c: Canvas) =
     c.drawMnemonic(s.caption, s.font, s.captionRect(t),
                    s.ink(t, s.color, st != vsDisabled),
                    s.altHeld, taLeft, vaCenter)
-  if s.focused:
+  if s.focusVisible:
     drawFocusRing(c, track, t, SwitchTrackRadius, onFilled = s.fChecked)
   procCall paint(Control(s), c)
 

@@ -62,6 +62,7 @@ type
     onUnhandledKey*: KeyHook     ## the application's own hook; runs before the chain
     fKeyHandlers: seq[tuple[id: string, hook: KeyHook, onRepeat: bool]]
     fAlt: bool                   ## an Alt key is down (mnemonic underlines)
+    fKeyboardFocus*: bool        ## true when focus arrived via keyboard (not mouse click)
     keyRepeat*: bool             ## the key event being dispatched is an auto-repeat
     windowInactive*: bool        ## the window lost focus (set by the Form)
     designers*: seq[DesignHook] ## attached design hooks (see core/design.nim)
@@ -280,6 +281,14 @@ proc focused*(c: Control): bool =
   let h = c.host
   h of UiRoot and UiRoot(h).fFocused == c
 
+proc focusVisible*(c: Control): bool =
+  ## True when `c` should draw a focus ring: text inputs always show focus,
+  ## while buttons, switches, tabs and lists show it only on keyboard focus.
+  if not c.focused: return false
+  if c.wantsTextInput(): return true
+  let h = c.host
+  h of UiRoot and UiRoot(h).fKeyboardFocus
+
 # --------------------------------------------------------------- tab order
 
 proc collectTabOrder(c: Container, acc: var seq[Control]) =
@@ -458,6 +467,9 @@ proc mouseDown(ui: UiRoot, p: PointF, button: MouseButton, shift: ShiftState,
   if button == mbLeft: ui.fPressed = ui.fCaptured
   ui.buttons.incl button
   # focus first (VCL): the nearest focusable control from the target up
+  if ui.fKeyboardFocus:
+    ui.fKeyboardFocus = false
+    if ui.fFocused != nil: ui.fFocused.invalidate()
   var f = target
   while f != nil and not canTakeFocus(f): f = Control(f.parent)
   if f != nil:
@@ -603,6 +615,11 @@ template withKeyRepeat*(ui: UiRoot, repeat: bool, body: untyped) =
 
 proc keyDownIn(ui: UiRoot, key: Key, shift: ShiftState): bool =
   var k = key
+  if key in [keyTab, keyUp, keyDown, keyLeft, keyRight, keyHome, keyEnd,
+             keyPageUp, keyPageDown, keySpace, keyEnter]:
+    if not ui.fKeyboardFocus:
+      ui.fKeyboardFocus = true
+      if ui.fFocused != nil: ui.fFocused.invalidate()
   let kd = ui.keyDesigner()
   if kd != nil:
     if kd.designKeyDown(k, shift): return true

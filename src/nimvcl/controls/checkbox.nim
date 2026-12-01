@@ -73,7 +73,7 @@ method paint*(b: CheckBox, c: Canvas) =
   c.drawMnemonic(b.caption, b.font, indicatorCaptionRect(b, t),
                  b.ink(t, b.color, st != vsDisabled),
                  b.altHeld, taLeft, vaCenter)
-  if b.focused: drawFocusRing(c, box, t, rad, onFilled = on)
+  if b.focusVisible: drawFocusRing(c, box, t, rad, onFilled = on)
   procCall paint(Control(b), c)
 
 proc initCheckBox*(b: CheckBox, owner: Component = nil) =
