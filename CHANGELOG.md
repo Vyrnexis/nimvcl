@@ -7,6 +7,19 @@ between minor versions.
 
 ## Unreleased
 
+### Added
+
+- `ToggleSwitch`: pill-shaped on/off switch with optional mnemonic caption, keyboard Space/Enter toggle, `onChange` and `autoSize`.
+- `SegmentedControl`: horizontal mutually-exclusive segmented selector with keyboard Left/Right/Home/End navigation and `onChange`.
+- `RichView`: read-only scrollable rich document viewer (`RichDocument`, `RichBlock`, `RichRun`) supporting headings, paragraphs, bulleted lists, fenced code blocks, bold, italic, inline code chips and clickable links (`onLinkClick`).
+- `TrayIcon`: system tray icon and context menu component with UI-thread callback dispatch. On Linux, uses a native D-Bus StatusNotifierItem and `com.canonical.dbusmenu` backend (`platform/sni`) supporting left-click (`onClick`), submenus (`addSubmenu`, `addItem(parent, ...)`, `clearChildren`), smooth 48 px icon scaling, and optional per-item menu icons (`iconPath` / `setIcon`), falling back to SDL3's tray API when unavailable.
+- `Notifier` (`platform/dbus`): dynamic `libdbus-1` binding and `org.freedesktop.Notifications` desktop notification client with action/closed callbacks (`notify`, `poll`, `close`, `dbusAvailable`) that degrades gracefully without D-Bus.
+- `Application.appId` (`SDL_APP_ID` hint) and `Application.stayAliveWhenHidden` (keeps `Application.run` alive when all forms are hidden, including on main form `caHide`, until `Application.terminate()`).
+- `Form.bringToFront(activationToken)`: shows the form if hidden and raises it, optionally setting `XDG_ACTIVATION_TOKEN` temporarily around show/raise.
+- `scaledImage(img, maxDim)` and `loadImageScaled(path, maxDim)` in `graphics/image`: premultiplied-alpha halving downscale so large icons do not alias when drawn small.
+- `Control.focusVisible`: focus rings now appear on keyboard navigation rather than mouse clicks for buttons, check boxes, toggle switches and segmented controls (text inputs continue to show focus on click).
+- Base `Control.paint` now invokes `Control.onPaint` when set, allowing `onPaint` overlays on controls such as `Button`.
+
 ## [0.4.1] - 2026-11-21
 
 ### Fixed

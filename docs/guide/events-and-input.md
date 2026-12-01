@@ -186,6 +186,11 @@ echo name.focused                # true while it has the focus
 A group of `RadioButton`s counts as one tab stop; arrow keys move inside it.
 `onEnter` and `onExit` fire when a control gains or loses focus.
 
+`focusVisible(c)` is `true` when `c` should draw a focus ring: text inputs
+(`wantsTextInput`) always show focus when focused, while buttons, check boxes,
+toggle switches, segmented controls, tabs and lists show the ring only when
+focus arrived via keyboard navigation (not a mouse click).
+
 ## Disabled controls
 
 A control with `enabled = false`, or inside a disabled container, takes no

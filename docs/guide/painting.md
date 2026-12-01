@@ -197,7 +197,11 @@ What to know:
 * **`initControl(self, owner)`** sets up the base. Use `initContainer` for a
   container. `placeControl` applies the constructor's `left/top/width/height` and
   inserts the control into `parent`.
-* **`paint(c, canvas)`** draws. Children are painted afterwards by the library.
+* **`paint(c, canvas)`** draws. Base `Control.paint` invokes `c.onPaint` when
+  set, so calling `procCall paint(Control(self), c)` at the end of a custom
+  control's `paint` (as `Button`, `ToggleSwitch`, `SegmentedControl` and
+  `RichView` do) lets callers attach an `onPaint` overlay. Children are painted
+  afterwards by the library.
 * **`preferredSize()`** is the natural size for `autoSize`.
 * **`doXxx` methods** (`doClick`, `doMouseDown`, `doKeyDown`, ...) are the event
   dispatch points. The base version fires the matching `onXxx` field, so call it
@@ -246,7 +250,9 @@ You can also use your control as a child in the `form` macro, see
 
 ## Images
 
-`loadImage(path)` loads a file, `newImage(w, h, fill)` makes a blank one,
+`loadImage(path)` loads a file, `scaledImage(img, maxDim)` /
+`loadImageScaled(path, maxDim)` smoothly downscale large images with
+premultiplied-alpha halving, `newImage(w, h, fill)` makes a blank one, and
 `setPixel` / `getPixel` edit it. After changing pixels call `img.touch()` to
 re-upload it. See [Image](../components/image.md).
 

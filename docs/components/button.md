@@ -43,6 +43,7 @@ form file (`images = icons`, `imageIndex = 1`, `imageAlignment = iaRight`).
 | Event | Description |
 |---|---|
 | `onClick` | Clicked by mouse, Enter, Space or mnemonic |
+| `onPaint` | Optional custom overlay drawn after the button's standard face and caption |
 | `onMouseDown`, `onMouseUp`, `onEnter`, `onExit` | The usual control events |
 
 ## Methods

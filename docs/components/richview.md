@@ -1,0 +1,69 @@
+# RichView
+
+A read-only rich document viewer with vertical scrolling. It displays a
+`RichDocument` made of headings, paragraphs, bulleted list items and fenced code
+blocks, with inline bold, italic, code chips and clickable links.
+
+## Quick example
+
+```nim
+let view = newRichView(form, left = 16, top = 16, width = 420, height = 280)
+view.document = RichDocument(blocks: @[
+  RichBlock(kind: rbHeading, level: 1, runs: @[
+    RichRun(text: "Release notes")]),
+  RichBlock(kind: rbParagraph, runs: @[
+    RichRun(text: "Use "),
+    RichRun(text: "nimvcl", styles: {rsCode}),
+    RichRun(text: " with "),
+    RichRun(text: "bold", styles: {rsBold}),
+    RichRun(text: " and "),
+    RichRun(text: "clickable links", styles: {rsLink}, href: "https://github.com/Vyrnexis/nimvcl"),
+    RichRun(text: ".")]),
+  RichBlock(kind: rbListItem, runs: @[
+    RichRun(text: "Word-wrapped layout with automatic vertical scrollbar.")]),
+  RichBlock(kind: rbCodeBlock, code: "import nimvcl\nApplication.run(newForm())")
+])
+view.onLinkClick = proc(sender: Control, href: string) =
+  echo "clicked link: ", href
+```
+
+## Document types
+
+| Type | Fields / Values | Description |
+|---|---|---|
+| `RichDocument` | `blocks: seq[RichBlock]` | Top-level document |
+| `RichBlock` | `kind: RichBlockKind`, `level: int`, `runs: seq[RichRun]`, `code: string` | One block; `level` (1..4) scales headings, `code` holds raw text for `rbCodeBlock` |
+| `RichBlockKind` | `rbParagraph`, `rbHeading`, `rbListItem`, `rbCodeBlock` | Block layout kind |
+| `RichRun` | `text: string`, `styles: set[RichRunStyle]`, `href: string` | Inline styled text span |
+| `RichRunStyle` | `rsBold`, `rsItalic`, `rsCode`, `rsLink` | Inline styles (`rsCode` draws a pill chip; `rsLink` underlines and highlights on hover) |
+
+## Common properties
+
+| Name | Type | Description |
+|---|---|---|
+| `document` | `RichDocument` | Document to render; resets scroll position to the top |
+| `scrollY` | float32 | Vertical scroll offset in logical pixels |
+| `padding` | `Spacing` / float32 | Inner padding around the document (default `12` px; accepts a single `float32` for uniform padding) |
+| `color` | Color | Own background color; defaults to `theme.surface` |
+| `font` | `FontSpec` | Base body font; headings and code blocks scale from it |
+
+## Events
+
+| Event | Signature | Description |
+|---|---|---|
+| `onLinkClick` | `proc(sender: Control, href: string)` | Fired when the user clicks a `rsLink` run with a non-empty `href` |
+
+## Methods
+
+| Method | Description |
+|---|---|
+| `ensureLayout()` | Recomputes word-wrapped layout if the document or viewport width changed |
+| `linkAt(x, y)` | Returns the `href` at client coordinates `(x, y)`, or `""` |
+
+## Tips
+
+* Hovering a link switches the cursor to `crHand` and tints the link text.
+* `RichView` subclasses `ScrollingControl` with `hScrollMode = sbmNever` and `vScrollMode = sbmAuto`: long code lines soft-wrap to the viewport width.
+* Explicit `\n` characters inside a `RichRun.text` force a line break within the same block.
+
+[Back to the index](../README.md)

@@ -23,9 +23,9 @@ import nimvcl
 import ./showcase_common, ./showcase_pages_a, ./showcase_pages_b
 
 const
-  PageIcons = [icButton, icText, icSlider, icList, icData, icLayout, icPaint, icDialog, icCode]
+  PageIcons = [icButton, icText, icSlider, icList, icData, icLayout, icPaint, icDialog, icCode, icFile]
   PageSubtitles = [
-    "Push buttons, check boxes, radio groups and toggle tool buttons. Hold Alt to see the & mnemonics.",
+    "Push buttons, check boxes, radio groups, switches, segmented controls and tool buttons. Hold Alt for & mnemonics.",
     "Edit, SpinEdit, ComboBox and a Memo with multilingual text.",
     "TrackBar, ProgressBar, ScrollBar and a Timer-driven animation.",
     "ListBox, TreeView and ListView, in a PageControl.",
@@ -33,7 +33,8 @@ const
     "FlowPanel, GridPanel, anchors and a Splitter.",
     "A PaintBox: shapes, gradients, text and animation on the Canvas.",
     "Message and file dialogs, a PopupMenu, hints and a modal Form.",
-    "A reusable `frame` in a few lines of the form macro. The main window and the About box are `form`s too."]
+    "A reusable `frame` in a few lines of the form macro. The main window and the About box are `form`s too.",
+    "RichView: headings, paragraphs, bulleted lists, inline code chips, fenced code blocks and clickable links."]
 
 var gShotMode = false                    ## set by `--shots` before the form is built
 
@@ -59,7 +60,7 @@ form AboutForm:
     caption = "A Delphi VCL-style UI library for Nim 2.2,\ndrawn with SDL3."
     left = 126; top = 70
   Label facts:
-    caption = "Forms, Align and Anchors, actions, menus, a form macro,\nlight and dark themes, HiDPI. About 30 controls."
+    caption = "Forms, Align and Anchors, actions, menus, a form macro,\nlight and dark themes, HiDPI. Over 35 controls."
     left = 28; top = 128
   Button ok:
     caption = "OK"
@@ -200,7 +201,7 @@ form ShowcaseForm:
     tree.images = self.ctx.icons
     tree.showLines = false
     tree.itemHeight = 28
-    let groups = @[("Controls", @[0, 1, 2]), ("Data", @[3, 4]),
+    let groups = @[("Controls", @[0, 1, 2, 9]), ("Data", @[3, 4]),
                    ("Layout and graphics", @[5, 6]), ("Application", @[7, 8])]
     self.navNodes.setLen(PageNames.len)
     for (g, idx) in groups:
@@ -233,9 +234,9 @@ form ShowcaseForm:
   proc buildPages(self: ShowcaseForm) =
     let ctx = self.ctx
     type Builder = proc(ctx: Showcase, body: Container) {.nimcall.}
-    let builders: array[9, Builder] = [buildButtons, buildText, buildRanges, buildLists,
-                                       buildBigData, buildLayout, buildPainting,
-                                       buildDialogs, buildFormMacro]
+    let builders: array[10, Builder] = [buildButtons, buildText, buildRanges, buildLists,
+                                        buildBigData, buildLayout, buildPainting,
+                                        buildDialogs, buildFormMacro, buildRichView]
     for i, b in builders:
       let (page, body) = ctx.newPage(self.content, PageNames[i], PageSubtitles[i])
       self.pages.add page
@@ -265,7 +266,7 @@ proc shoot(f: ShowcaseForm, dir, name: string) =
   echo "wrote ", dir / (name & ".png")
 
 const ShotNames = ["buttons", "text", "ranges", "lists", "bigdata", "layout", "painting",
-                   "dialogs", "formmacro"]
+                   "dialogs", "formmacro", "richview"]
 
 proc shots(dir: string) =
   createDir dir
@@ -294,7 +295,7 @@ proc shots(dir: string) =
   f.ctx.listPages.tabIndex = 2
   f.shoot(dir, "page4c-listview-dark")
   f.ctx.listPages.tabIndex = 0
-  for i in [0, 2, 3, 4, 6, 8]:
+  for i in [0, 2, 3, 4, 6, 8, 9]:
     f.showPage(i)
     f.shoot(dir, "page" & $(i + 1) & "-" & ShotNames[i] & "-dark")
   f.setDark(false)

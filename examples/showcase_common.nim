@@ -209,4 +209,5 @@ proc addHook*(ctx: Showcase, page: int, activate: proc(on: bool)) =
   ctx.hooks.add PageHook(page: page, activate: activate)
 
 const PageNames* = ["Buttons & choices", "Text input", "Ranges", "Lists & trees",
-                    "Big data", "Layout", "Painting", "Dialogs & menus", "Form macro"]
+                    "Big data", "Layout", "Painting", "Dialogs & menus", "Form macro",
+                    "Rich document"]

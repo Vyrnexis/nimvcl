@@ -18,13 +18,13 @@ suite "showcase":
   teardown:
     Application.shutdown()
 
-  test "the form builds with nine pages and shows the first":
+  test "the form builds with ten pages and shows the first":
     let f = newShown()
-    check f.pages.len == 9
+    check f.pages.len == 10
     check f.current == 0
     check f.pages[0].visible
     check not f.pages[1].visible
-    check f.statusBar.panels[1].text == "Page 1 of 9"
+    check f.statusBar.panels[1].text == "Page 1 of 10"
     check f.menu != nil
     check f.menu.items.count == 3
 
@@ -35,7 +35,7 @@ suite "showcase":
       check f.current == i
       for k, p in f.pages: check p.visible == (k == i)
       check f.nav.selected == f.navNodes[i]
-      check f.statusBar.panels[1].text == "Page " & $(i + 1) & " of 9"
+      check f.statusBar.panels[1].text == "Page " & $(i + 1) & " of 10"
       discard f.paintIfDirty()
       Application.paintForms()
 
@@ -49,7 +49,7 @@ suite "showcase":
     check f.current == 4
     f.showPage(0)
     check not f.prevAct.enabled
-    f.showPage(8)
+    f.showPage(9)
     check not f.nextAct.enabled
     f.showPage(3)
     for t in 0 .. 2:

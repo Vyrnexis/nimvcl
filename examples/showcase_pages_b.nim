@@ -612,3 +612,117 @@ proc buildFormMacro*(ctx: Showcase, body: Container) =
   a.email.text = "ada@example.org"
   b.title.caption = "Another contact"
   b.newsletter.checked = true
+
+# ============================================================ 10. rich document
+
+proc makeOverviewDoc(): RichDocument =
+  RichDocument(blocks: @[
+    RichBlock(kind: rbHeading, level: 1, runs: @[
+      RichRun(text: "RichView document viewer")]),
+    RichBlock(kind: rbParagraph, runs: @[
+      RichRun(text: "RichView renders structured documents with "),
+      RichRun(text: "bold", styles: {rsBold}),
+      RichRun(text: ", "),
+      RichRun(text: "italic", styles: {rsItalic}),
+      RichRun(text: ", inline "),
+      RichRun(text: "code", styles: {rsCode}),
+      RichRun(text: " chips, and clickable "),
+      RichRun(text: "links", styles: {rsLink}, href: "https://github.com/Vyrnexis/nimvcl"),
+      RichRun(text: " that switch the cursor and fire "),
+      RichRun(text: "onLinkClick", styles: {rsCode}),
+      RichRun(text: ".")]),
+    RichBlock(kind: rbHeading, level: 2, runs: @[
+      RichRun(text: "Supported blocks")]),
+    RichBlock(kind: rbListItem, runs: @[
+      RichRun(text: "Headings", styles: {rsBold}),
+      RichRun(text: " (levels 1–4) scaled automatically from the control's base font.")]),
+    RichBlock(kind: rbListItem, runs: @[
+      RichRun(text: "Word-wrapped paragraphs", styles: {rsBold}),
+      RichRun(text: " with automatic vertical scrolling when content exceeds the viewport.")]),
+    RichBlock(kind: rbListItem, runs: @[
+      RichRun(text: "Bulleted lists", styles: {rsBold}),
+      RichRun(text: " and "),
+      RichRun(text: "fenced code blocks", styles: {rsBold}),
+      RichRun(text: " in the theme's monospace font.")]),
+    RichBlock(kind: rbHeading, level: 2, runs: @[
+      RichRun(text: "Quick example")]),
+    RichBlock(kind: rbCodeBlock, code:
+      "let rv = newRichView(form)\n" &
+      "rv.align = alClient\n" &
+      "rv.document = RichDocument(blocks: @[\n" &
+      "  RichBlock(kind: rbHeading, level: 1, runs: @[RichRun(text: \"Hello\")]),\n" &
+      "  RichBlock(kind: rbParagraph, runs: @[RichRun(text: \"Ready to read.\")])\n" &
+      "])\n" &
+      "rv.onLinkClick = proc(s: Control, href: string) = echo href"),
+    RichBlock(kind: rbParagraph, runs: @[
+      RichRun(text: "Try clicking "),
+      RichRun(text: "nimvcl docs", styles: {rsLink}, href: "docs://index"),
+      RichRun(text: " or "),
+      RichRun(text: "desktop integration", styles: {rsLink}, href: "docs://trayicon"),
+      RichRun(text: " to see the callback in the status bar.")])
+  ])
+
+proc makeApiDoc(): RichDocument =
+  RichDocument(blocks: @[
+    RichBlock(kind: rbHeading, level: 1, runs: @[
+      RichRun(text: "Desktop integration & controls")]),
+    RichBlock(kind: rbParagraph, runs: @[
+      RichRun(text: "Alongside "),
+      RichRun(text: "RichView", styles: {rsCode}),
+      RichRun(text: ", nimvcl includes "),
+      RichRun(text: "ToggleSwitch", styles: {rsCode}),
+      RichRun(text: ", "),
+      RichRun(text: "SegmentedControl", styles: {rsCode}),
+      RichRun(text: ", "),
+      RichRun(text: "TrayIcon", styles: {rsCode}),
+      RichRun(text: ", and "),
+      RichRun(text: "Notifier", styles: {rsCode}),
+      RichRun(text: " for native Linux desktop apps.")]),
+    RichBlock(kind: rbListItem, runs: @[
+      RichRun(text: "TrayIcon", styles: {rsCode}),
+      RichRun(text: ": StatusNotifierItem + dbusmenu with submenus, per-item icons, and SDL3 fallback.")]),
+    RichBlock(kind: rbListItem, runs: @[
+      RichRun(text: "Notifier", styles: {rsCode}),
+      RichRun(text: ": dynamic "),
+      RichRun(text: "libdbus-1", styles: {rsCode}),
+      RichRun(text: " binding for "),
+      RichRun(text: "org.freedesktop.Notifications", styles: {rsCode}),
+      RichRun(text: ".")]),
+    RichBlock(kind: rbCodeBlock, code:
+      "Application.appId = \"org.example.app\"\n" &
+      "Application.stayAliveWhenHidden = true\n" &
+      "let tray = newTrayIcon(form, \"My App\", \"icon.png\")\n" &
+      "tray.onClick = proc() = form.bringToFront()\n" &
+      "tray.show()")
+  ])
+
+proc buildRichView*(ctx: Showcase, body: Container) =
+  let top = newPanel(body, "", 0, 0, 810, 40)
+  top.align = alTop
+  top.borderStyle = pbNone
+  top.margins = spacing(0, 0, 0, 8)
+  let seg = newSegmentedControl(top, @["Overview", "Desktop API"], itemIndex = 0,
+                                0, 4, 240)
+  let padSw = newToggleSwitch(top, "&Wide padding", true, 260, 8)
+  let linkStatus = ctx.mutedLabel(top, "Click a link in the document", 430, 10, 370, 22)
+  linkStatus.anchors = {akLeft, akTop, akRight}
+
+  let frame = newPanel(body)
+  frame.align = alClient
+  frame.borderStyle = pbSingle
+  frame.padding = spacing(1)
+  let rv = newRichView(frame)
+  rv.align = alClient
+  rv.padding = 20'f32
+  let docs = [makeOverviewDoc(), makeApiDoc()]
+  rv.document = docs[0]
+  rv.onLinkClick = proc(s: Control, href: string) =
+    linkStatus.caption = "Clicked link: " & href
+    ctx.say "Link clicked: " & href
+  seg.onChange = proc(s: Control) =
+    if seg.itemIndex >= 0:
+      rv.document = docs[seg.itemIndex]
+      ctx.say "RichView: " & seg.items[seg.itemIndex]
+  padSw.onChange = proc(s: Control) =
+    rv.padding = if padSw.checked: 20'f32 else: 10'f32
+    rv.invalidate()

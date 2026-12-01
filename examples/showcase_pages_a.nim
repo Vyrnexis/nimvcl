@@ -102,8 +102,32 @@ proc buildButtons*(ctx: Showcase, body: Container) =
         pb.invalidate()
         ctx.say "Colour: " & colNames[colour]
 
+  # ---- switches and segmented control
+  let swCard = card(body, "ToggleSwitch && SegmentedControl", 0, 332, 396, 180,
+                    {akLeft, akTop, akBottom})
+  let swAuto = newToggleSwitch(swCard, "&Auto-update", true, 16, 32)
+  swAuto.hint = "Pill-shaped on/off switch (Space or Enter toggles)"
+  let swCompact = newToggleSwitch(swCard, "C&ompact mode", false, 16, 62)
+  let swOff = newToggleSwitch(swCard, "Disabled", true, 220, 32)
+  swOff.enabled = false
+  let seg = newSegmentedControl(swCard, @["Day", "Week", "Month"], itemIndex = 1,
+                                16, 98, 250)
+  seg.hint = "Mutually-exclusive selector (Left/Right/Home/End)"
+  let swSummary = newLabel(swCard, "", 16, 142, 364, 24)
+  swSummary.muted = true
+  proc syncSw(s: Control) =
+    let span = if seg.itemIndex >= 0: seg.items[seg.itemIndex] else: "none"
+    swSummary.caption = "Span: " & span & "   |   Auto-update: " &
+                        (if swAuto.checked: "on" else: "off") & "   |   Compact: " &
+                        (if swCompact.checked: "on" else: "off")
+    if s != nil: ctx.say swSummary.caption
+  swAuto.onChange = syncSw
+  swCompact.onChange = syncSw
+  seg.onChange = syncSw
+  syncSw(nil)
+
   # ---- toggle tool buttons
-  let tb = card(body, "Toggle tool buttons", 0, 332, 810, 180, {akLeft, akTop, akRight, akBottom})
+  let tb = card(body, "Toggle tool buttons", 414, 332, 396, 180, {akLeft, akTop, akRight, akBottom})
   let bar = newToolBar(tb)
   bar.margins = spacing(10, 4, 10, 4)
   let bold = newToolButton(bar, "Bold", tbsCheck)
@@ -126,19 +150,19 @@ proc buildButtons*(ctx: Showcase, body: Container) =
   sampleBox.align = alClient
   sampleBox.margins = spacing(12, 6, 12, 12)
   sampleBox.borderStyle = pbSingle
-  sampleBox.padding = spacing(12, 8)
-  let sample = newLabel(sampleBox, "Style me with the tool buttons above.\nHold Alt to see the underlined mnemonics.")
+  sampleBox.padding = spacing(10, 6)
+  let sample = newLabel(sampleBox, "Style me with the tool buttons above.\nHold Alt for && mnemonics.")
   sample.align = alClient
   sample.autoSize = false
   sample.wordWrap = true
   sample.layout = vaCenter
-  sample.font = font(size = 18)
+  sample.font = font(size = 15)
   proc restyle(s: Control) =
     var st: set[FontStyle]
     if bold.down: st.incl fsBold
     if ital.down: st.incl fsItalic
     if underl.down: st.incl fsUnderline
-    sample.font = font(size = 18, style = st)
+    sample.font = font(size = 15, style = st)
     sample.alignment = if alC.down: taCenter elif alR.down: taRight else: taLeft
   for b in [bold, ital, underl, alL, alC, alR]: b.onClick = restyle
   restyle(nil)

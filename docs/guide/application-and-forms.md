@@ -26,6 +26,8 @@ Useful `Application` members:
 | `onIdle: proc()` | Called after each batch of events |
 | `onException: proc(e: ref Exception)` | Errors from handlers, queued jobs, layout and paint (default: re-raise). A failing queued job does not stop the others |
 | `theme = themeDark()` | Switch the theme, see [theming](theming.md) |
+| `appId` | Application ID hint (`SDL_APP_ID`) for Wayland/X11 desktop integration and StatusNotifierItem |
+| `stayAliveWhenHidden` | Keep `Application.run` alive when all forms are hidden (and on main form `caHide`) until `terminate()` |
 | `clipboard` | Read or write the clipboard text |
 | `processMessages()` | Pump events by hand inside a long loop |
 
@@ -53,7 +55,9 @@ f.icon = loadImage("app.png")       # the window icon (task bar and title bar)
 | `onCloseQuery(sender, canClose: var bool)` | Set `canClose = false` to veto closing |
 | `onClose(sender, action: var CloseAction)` | `caHide`, `caFree` or `caNone` (abort) |
 
-Methods: `show`, `hide`, `close`, `showModal`, `bringToFront`.
+Methods: `show`, `hide`, `close`, `showModal`, `bringToFront` (also
+`bringToFront(activationToken)` to show if hidden and pass a temporary
+`XDG_ACTIVATION_TOKEN` around show/raise on Wayland).
 
 Ask before closing:
 
@@ -62,6 +66,19 @@ form.onCloseQuery = proc(sender: Form, canClose: var bool) =
   canClose = messageDlg("Quit without saving?", mtConfirmation,
                         {mbYes, mbNo}) == mrYes
 ```
+
+For tray applications that minimize to the system tray instead of exiting:
+
+```nim
+Application.appId = "org.example.myapp"
+Application.stayAliveWhenHidden = true
+form.onClose = proc(sender: Form, action: var CloseAction) =
+  action = caHide                     # hides the window without terminating
+```
+
+Call `form.bringToFront()` from a [TrayIcon](../components/trayicon.md) or
+[Notifier](../components/notifier.md) callback to restore the window, and
+`Application.terminate()` to exit.
 
 ## Several windows
 

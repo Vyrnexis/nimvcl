@@ -34,6 +34,8 @@ pic.picture = gradient
 | Function | Description |
 |---|---|
 | `loadImage(path)` | Load PNG, JPG and others via SDL3_image; raises `ImageError` |
+| `scaledImage(img, maxDim)` | Smoothly downscale `img` to fit within `maxDim` × `maxDim` px (aspect-preserving, premultiplied-alpha halving so large icons do not alias); returns `img` unchanged if it already fits |
+| `loadImageScaled(path, maxDim)` | `loadImage(path)` followed by `scaledImage`; keeps `source = path` |
 | `imageFromMemory(bytes)` | Decode from memory (`bytes` can also be a string, as `staticRead` returns, with the `source` to record) |
 | `img.source` | The file path the image came from (what a form file stores) |
 | `newImage(width, height, fill)` | Blank image |

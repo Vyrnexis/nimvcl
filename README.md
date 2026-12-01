@@ -12,12 +12,13 @@ visual designer edits.
 The companion IDE, a Delphi 7-style RAD environment with a visual form designer
 built on nimvcl, is [NimRAD](https://github.com/Vyrnexis/NimRAD).
 
-![The nimvcl showcase: buttons and choices](docs/images/showcase-buttons.png)
+![The nimvcl showcase: buttons, switches and segmented controls](docs/images/showcase-buttons.png)
 
 <p>
-<img src="docs/images/showcase-listview-dark.png" width="32%" alt="ListView in the dark theme">
-<img src="docs/images/showcase-bigdata.png" width="32%" alt="A virtual ListView over 100,000 rows">
-<img src="docs/images/showcase-painting.png" width="32%" alt="Custom painting on a PaintBox">
+<img src="docs/images/showcase-richview.png" width="49%" alt="RichView document viewer with SegmentedControl and ToggleSwitch">
+<img src="docs/images/showcase-listview-dark.png" width="49%" alt="ListView in the dark theme">
+<img src="docs/images/showcase-bigdata.png" width="49%" alt="A virtual ListView over 100,000 rows">
+<img src="docs/images/showcase-painting.png" width="49%" alt="Custom painting on a PaintBox">
 </p>
 
 Run the gallery yourself: `nim c -r examples/showcase.nim`.
@@ -38,11 +39,11 @@ Run the gallery yourself: `nim c -r examples/showcase.nim`.
   or a project font registered from bytes, and CJK text finds a system fallback
   font automatically.
 - Host mode: embed the UI in an existing SDL3 application.
-- Controls: Label, Button, CheckBox, RadioButton, Panel, GroupBox, Edit, Memo,
-  SpinEdit, ComboBox, ListBox, ListView, TreeView, DrawGrid and StringGrid,
-  TrackBar, ProgressBar, ScrollBar, ScrollBox, Splitter, StatusBar, ToolBar,
-  PageControl and TabControl, FlowPanel, GridPanel, PaintBox, Image, Bevel,
-  Frame.
+- Controls: Label, Button, CheckBox, RadioButton, ToggleSwitch,
+  SegmentedControl, Panel, GroupBox, Edit, Memo, SpinEdit, ComboBox, ListBox,
+  ListView, TreeView, DrawGrid and StringGrid, TrackBar, ProgressBar,
+  ScrollBar, ScrollBox, Splitter, StatusBar, ToolBar, PageControl and
+  TabControl, FlowPanel, GridPanel, PaintBox, Image, RichView, Bevel, Frame.
 - `CodeEdit`: a source code editor with a gutter (line numbers, fold markers,
   breakpoint and bookmark icons), Nim syntax highlighting that follows the
   theme, code folding, bracket matching, a find and replace bar, auto-indent
@@ -54,7 +55,13 @@ Run the gallery yourself: `nim c -r examples/showcase.nim`.
   buttons, check boxes and shortcuts.
 - Dialogs: `showMessage`, `messageDlg`, `inputQuery`, native Open, Save and
   folder dialogs.
-- `Timer`, `ImageList`, and a thread-safe `Application.queue` / `runOnUi`.
+- Desktop integration: `TrayIcon` (native Linux StatusNotifierItem + dbusmenu
+  with submenus, per-item icons and left-click, plus SDL3 fallback), `Notifier`
+  (Linux D-Bus `org.freedesktop.Notifications` with dynamic `libdbus-1`),
+  `Application.appId`, `Application.stayAliveWhenHidden`, and
+  `Form.bringToFront` with optional XDG activation token.
+- `Timer`, `ImageList` (with premultiplied-alpha `scaledImage` /
+  `loadImageScaled`), and a thread-safe `Application.queue` / `runOnUi`.
 - Lists and trees (`ListBox`, `ListView`, `TreeView`) have type-ahead and share
   their keyboard navigation with the grids; a disabled control swallows mouse
   input like in the VCL.
@@ -195,6 +202,7 @@ nim c -r examples/inspector_demo.nim  # the object inspector bound to a small fo
 nim c -r examples/nfm_demo.nim        # a form loaded from a .nfm file at compile time
 nim c -r examples/designer_demo.nim   # design mode on a form
 nim c -r examples/dock_demo.nim       # docking: split, tab and float panels
+nim c -r examples/tray_demo.nim       # tray icon, notifications, ToggleSwitch, SegmentedControl, RichView
 nim c -r examples/showcase.nim        # the component gallery
 ```
 

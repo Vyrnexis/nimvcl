@@ -3,9 +3,9 @@
 nimvcl is a Delphi VCL-style UI library for Nim 2.2, drawn with SDL3. If you
 know `TForm`, `TButton`, `Align`, `Anchors` and `OnClick`, you already know most
 of it. These pages are for Nim programmers who are new to the library. The visual
-form designer built on it is [NimRAD](https://github.com/Vyrnexis/NimRAD). These
-pages describe version 0.2.0 (see the [changelog](../CHANGELOG.md)); the source is
-at <https://github.com/Vyrnexis/nimvcl>.
+form designer built on it is [NimRAD](https://github.com/Vyrnexis/NimRAD). See
+the [changelog](../CHANGELOG.md) for release history; the source is at
+<https://github.com/Vyrnexis/nimvcl>.
 
 **Conventions.** Examples assume `import nimvcl` and a form named `form`:
 
@@ -17,8 +17,10 @@ let form = newForm(nil, 480, 320)   # owner, width, height
 Every control is created with `newXxx(parent, <main property>, ..., left, top,
 width, height)`. All arguments are optional, and a size you leave out gives the
 control's default size. The parent owns the control, so constructors are
-`{.discardable.}`: `newLabel(form, "Hi", 10, 10)` works as a statement. Each component page has a quick example, then tables for
-properties, events and methods.
+`{.discardable.}`: `newLabel(form, "Hi", 10, 10)` works as a statement. Every
+control and property shown in these snippets works identically inside the
+declarative [`form` and `frame` macros](forms.md). Each component page has a
+quick example, then tables for properties, events and methods.
 
 ## Guide
 
@@ -48,6 +50,8 @@ properties, events and methods.
 | [Button](components/button.md) | Push button, default and cancel roles, icon |
 | [CheckBox](components/checkbox.md) | Two or three state check box |
 | [RadioButton](components/radiobutton.md) | One choice from a group |
+| [ToggleSwitch](components/toggleswitch.md) | Pill-shaped on/off switch with optional caption |
+| [SegmentedControl](components/segmentedcontrol.md) | Horizontal mutually-exclusive segmented selector |
 
 ### Input
 
@@ -85,6 +89,7 @@ properties, events and methods.
 | [ProgressBar](components/progressbar.md) | Progress and busy indicator |
 | [StatusBar](components/statusbar.md) | Text panels at the bottom |
 | [Hint](components/hint.md) | Tooltips |
+| [RichView](components/richview.md) | Read-only rich document viewer (headings, lists, code blocks, links) |
 | [ObjectInspector](components/inspector.md) | Property grid for any registered object, editor dialogs, context menu and override hooks |
 
 ### Lists, trees and tables
@@ -104,6 +109,8 @@ properties, events and methods.
 | [ToolBar](components/toolbar.md) | `ToolBar` and `ToolButton` |
 | [Dialogs](components/dialogs.md) | Message boxes, input prompt, file dialogs |
 | [Timer](components/timer.md) | Periodic `onTimer`, tick coalescing |
+| [TrayIcon](components/trayicon.md) | System tray icon and menu (Linux SNI/dbusmenu + SDL3 fallback) |
+| [Notifier](components/notifier.md) | Desktop notifications over D-Bus (`org.freedesktop.Notifications`) |
 
 ## Reference
 
