@@ -26,7 +26,7 @@ import ../controls/[common, label, button, checkbox, radiobutton, panel, paintbo
                     listbox, menus, progressbar, trackbar, spinedit, splitter,
                     statusbar, toolbar, pagecontrol, flowpanel, memo, combobox,
                     imagelist, treeview, listview, grids, actions, codeedit,
-                    codemodel]
+                    codemodel, toggleswitch, segmentedcontrol, richview]
 import ./props
 export props
 
@@ -38,6 +38,8 @@ proc setItems(c: ListBox, v: seq[string]) = c.items = v
 proc getItems(c: ComboBox): seq[string] =
   for s in c.items: result.add s
 proc setItems(c: ComboBox, v: seq[string]) = c.items = v
+proc getItems(c: SegmentedControl): seq[string] = c.items
+proc setItems(c: SegmentedControl, v: seq[string]) = c.items = v
 proc getTabs(c: TabControl): seq[string] = c.tabs
 proc setTabs(c: TabControl, v: seq[string]) = c.tabs = v
 proc getLvItems(c: ListView): seq[string] = c.itemLines
@@ -260,6 +262,21 @@ registerClass(RadioButton, parent = Control):
     caption: string
   category Behaviour:
     checked: bool
+  category Events:
+    onChange: NotifyEvent
+
+registerClass(ToggleSwitch, parent = Control):
+  category Appearance:
+    caption: string
+  category Behaviour:
+    checked: bool
+  category Events:
+    onChange: NotifyEvent
+
+registerClass(SegmentedControl, parent = Control):
+  category Data:
+    prop items, seq[string], getItems, setItems
+    itemIndex: int
   category Events:
     onChange: NotifyEvent
 
@@ -627,6 +644,10 @@ registerClass(CodeEdit, parent = ScrollingControl, kids = noKids()):
     onCaretMove: CaretMoveEvent
     onGutterClick: GutterClickEvent
 
+registerClass(RichView, parent = ScrollingControl, kids = noKids()):
+  category Events:
+    onLinkClick: LinkClickEvent
+
 # ------------------------------------------------ non-visual components
 
 registerClass(Timer, parent = Component):
@@ -786,8 +807,9 @@ block:
   setDefaultEvent "Control", "onClick"
   setDefaultEvent "Form", "onCreate"
   for cls in ["Edit", "Memo", "ComboBox", "ListBox", "CheckBox", "RadioButton",
-              "TrackBar", "ScrollBar", "SpinEdit"]:
+              "ToggleSwitch", "SegmentedControl", "TrackBar", "ScrollBar", "SpinEdit"]:
     setDefaultEvent cls, "onChange"
+  setDefaultEvent "RichView", "onLinkClick"
   setDefaultEvent "Timer", "onTimer"
   setDefaultEvent "MenuItem", "onClick"
   setDefaultEvent "Action", "onExecute"
