@@ -7,11 +7,14 @@ between minor versions.
 
 ## Unreleased
 
+## [0.5.0] - 2026-12-01
+
 ### Added
 
 - `ToggleSwitch`: pill-shaped on/off switch with optional mnemonic caption, keyboard Space/Enter toggle, `onChange` and `autoSize`.
 - `SegmentedControl`: horizontal mutually-exclusive segmented selector with keyboard Left/Right/Home/End navigation and `onChange`.
 - `RichView`: read-only scrollable rich document viewer (`RichDocument`, `RichBlock`, `RichRun`) supporting headings, paragraphs, bulleted lists, fenced code blocks, bold, italic, inline code chips and clickable links (`onLinkClick`).
+- Design-time property registry (`props_std`) registration for `ToggleSwitch`, `SegmentedControl`, and `RichView` (including default events).
 - `TrayIcon`: system tray icon and context menu component with UI-thread callback dispatch. On Linux, uses a native D-Bus StatusNotifierItem and `com.canonical.dbusmenu` backend (`platform/sni`) supporting left-click (`onClick`), submenus (`addSubmenu`, `addItem(parent, ...)`, `clearChildren`), smooth 48 px icon scaling, and optional per-item menu icons (`iconPath` / `setIcon`), falling back to SDL3's tray API when unavailable.
 - `Notifier` (`platform/dbus`): dynamic `libdbus-1` binding and `org.freedesktop.Notifications` desktop notification client with action/closed callbacks (`notify`, `poll`, `close`, `dbusAvailable`) that degrades gracefully without D-Bus.
 - `Application.appId` (`SDL_APP_ID` hint) and `Application.stayAliveWhenHidden` (keeps `Application.run` alive when all forms are hidden, including on main form `caHide`, until `Application.terminate()`).
@@ -353,3 +356,4 @@ First release. There are no earlier versions.
 [0.3.0]: https://github.com/Vyrnexis/nimvcl/releases/tag/v0.3.0
 [0.4.0]: https://github.com/Vyrnexis/nimvcl/releases/tag/v0.4.0
 [0.4.1]: https://github.com/Vyrnexis/nimvcl/releases/tag/v0.4.1
+[0.5.0]: https://github.com/Vyrnexis/nimvcl/releases/tag/v0.5.0
