@@ -821,6 +821,8 @@ proc poll*(s: Sni) =
   ## `onMenuItemClick`. A callback may call `close`, or `poll` again (from a
   ## modal loop).
   if s == nil or s.conn == nil: return
+  GC_ref(s)                     # a callback may drop the caller's last reference
+  defer: GC_unref(s)            # (TrayIcon.hide), so keep `s` alive until we return
   for _ in 1 .. MaxMessagesPerPoll:
     if s.conn == nil: return                    # a callback closed the item
     discard api.readWrite(s.conn, 0)
@@ -837,5 +839,6 @@ proc poll*(s: Sni) =
       let cb = s.onActivate
       if cb != nil: cb()
     for id in pending.clicks:
+      if s.conn == nil: return                  # a callback closed the item
       let cb = s.onMenuItemClick
       if cb != nil: cb(id)

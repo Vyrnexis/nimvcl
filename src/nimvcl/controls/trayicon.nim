@@ -157,6 +157,8 @@ proc poll*(t: TrayIcon) =
   ## driving the tray without that loop. UI thread only.
   if t == nil or t.fSni == nil:
     return
+  GC_ref(t)                     # a menu callback may destroy the icon and drop the
+  defer: GC_unref(t)            # last reference to it while it is being polled
   t.syncMenu()
   t.fSni.poll()
   t.syncMenu()      # a handler may have changed the menu

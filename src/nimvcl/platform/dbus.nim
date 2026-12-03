@@ -273,6 +273,8 @@ proc poll*(n: Notifier) =
   ## signals. Safe to hook into `Application.onIdle` or a `Timer`.
   if n == nil or n.closed or n.conn == nil or not api.available:
     return
+  GC_ref(n)                     # a callback may close `n` and drop the caller's
+  defer: GC_unref(n)            # last reference to it
 
   discard api.readWrite(n.conn, 0.cint)
   while not n.closed and n.conn != nil:

@@ -112,6 +112,36 @@ suite "core fixes":
     check Application.stayAliveWhenHidden
     Application.stayAliveWhenHidden = false
 
+  test "closing the main form hides it when it stays alive, a quit request ends the app":
+    let f = newShown()
+    Application.mainForm = f
+    defer: Application.mainForm = nil
+    Application.stayAliveWhenHidden = true
+    # The close box only hides the form while the app stays alive (a tray app).
+    Application.dispatch(PlatformEvent(kind: ekWindowClose, windowId: f.win.id))
+    check not f.visible
+    check not Application.terminated
+    # SIGTERM / SIGINT arrive as a quit request: the app ends, the setting is not
+    # changed for later, and onClose still runs.
+    f.show()
+    var closed = 0
+    f.onClose = proc(s: Form, action: var CloseAction) = inc closed
+    Application.dispatch(PlatformEvent(kind: ekQuit))
+    check closed == 1
+    check Application.terminated
+    Application.init()  # clears the pending terminate
+
+  test "a quit request that onCloseQuery refuses keeps the app and its setting":
+    let f = newShown()
+    Application.mainForm = f
+    defer: Application.mainForm = nil
+    Application.stayAliveWhenHidden = true
+    f.onCloseQuery = proc(s: Form, can: var bool) = can = false
+    Application.dispatch(PlatformEvent(kind: ekQuit))
+    check f.visible
+    check not Application.terminated
+    check Application.stayAliveWhenHidden
+
   test "Form.bringToFront shows hidden form and restores XDG_ACTIVATION_TOKEN":
     let f = newForm(nil, 200, 120)
     check not f.visible

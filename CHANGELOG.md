@@ -7,6 +7,11 @@ between minor versions.
 
 ## Unreleased
 
+### Fixed
+
+- A quit request (SIGTERM, SIGINT) now ends an app that uses `Application.stayAliveWhenHidden`; before, it only hid the main form, as the close box does. `onCloseQuery` can still refuse it, and `onClose` still runs.
+- `TrayIcon.poll`, `Sni.poll` and `Notifier.poll` keep their object alive while callbacks run, so a menu or notification callback that destroys it (such as a tray "Quit" item) no longer reads freed memory.
+
 ## [0.5.0] - 2026-12-01
 
 ### Added

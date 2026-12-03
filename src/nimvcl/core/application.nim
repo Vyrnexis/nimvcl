@@ -277,9 +277,17 @@ proc dispatch*(a: TApplication, pe: PlatformEvent) =
   ## Routes one translated event to its form (the loop's single entry point).
   case pe.kind
   of ekNone, ekWake: discard
-  of ekQuit:                    # SIGINT/SIGTERM: ask like a click on the close box
+  of ekQuit:                    # SIGINT/SIGTERM: quit cleanly, never just hide to the tray
     let m = mainForm()
-    if m != nil and m.visible and m.acceptsInput: m.close()
+    if m != nil and m.visible and m.acceptsInput:
+      # Closes like the close box, so onCloseQuery can still veto and onClose can
+      # save, but a hide that stayAliveWhenHidden would keep running still ends the app.
+      let prevStay = a.stayAliveWhenHidden
+      a.stayAliveWhenHidden = false
+      try: m.close()
+      finally:
+        if not a.terminated:
+          a.stayAliveWhenHidden = prevStay
     else: a.terminate()
   of ekTimer: discard dispatchTimer(pe.timerId)
   of ekRenderReset:
