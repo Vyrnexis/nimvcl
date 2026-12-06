@@ -23,7 +23,7 @@ list it too:
 ```nim
 requires "nim >= 2.2.0"
 requires "https://github.com/nim-lang/sdl3 >= 1.1"
-requires "https://github.com/Vyrnexis/nimvcl >= 0.5.0"
+requires "https://github.com/Vyrnexis/nimvcl >= 0.5.1"
 ```
 
 Working from a clone of this repository, `nim.cfg` already points the compiler

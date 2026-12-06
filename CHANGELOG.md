@@ -7,8 +7,15 @@ between minor versions.
 
 ## Unreleased
 
+## [0.5.1] - 2026-12-06
+
+### Added
+
+- `Application.userZoom` (`0.5`–`3.0`) to zoom the interface on top of the display scale while keeping logical window sizes, and `primaryScreenArea()` returning the primary display's usable bounds in logical pixels.
+
 ### Fixed
 
+- Follow `SDL_GetWindowDisplayScale()` and separate window coordinate scaling (`coordScale`) from pixel density, fixing tiny 1x rendering on X11 HiDPI and fractional-scaling desktops as well as popups, menus, docking, `poDesigned` positions and fractional-scale resize rounding.
 - A quit request (SIGTERM, SIGINT) now ends an app that uses `Application.stayAliveWhenHidden`; before, it only hid the main form, as the close box does. `onCloseQuery` can still refuse it, and `onClose` still runs.
 - `TrayIcon.poll`, `Sni.poll` and `Notifier.poll` keep their object alive while callbacks run, so a menu or notification callback that destroys it (such as a tray "Quit" item) no longer reads freed memory.
 
@@ -362,3 +369,4 @@ First release. There are no earlier versions.
 [0.4.0]: https://github.com/Vyrnexis/nimvcl/releases/tag/v0.4.0
 [0.4.1]: https://github.com/Vyrnexis/nimvcl/releases/tag/v0.4.1
 [0.5.0]: https://github.com/Vyrnexis/nimvcl/releases/tag/v0.5.0
+[0.5.1]: https://github.com/Vyrnexis/nimvcl/releases/tag/v0.5.1
