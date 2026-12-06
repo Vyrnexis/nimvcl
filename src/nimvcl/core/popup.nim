@@ -190,7 +190,7 @@ proc showPopup*(owner: Form, content: Container, anchorRectInForm: RectF,
     let d = ow.displayUsableBounds()
     if d.ok:
       let (px, py) = ow.position
-      let s = if ow.forcedScale > 0: ow.forcedScale else: 1'f32
+      let s = ow.coordScale
       bounds = rectF((d.x - float32(px)) / s, (d.y - float32(py)) / s, d.w / s, d.h / s)
   let r = placePopup(anchorRectInForm, size, bounds, placement)
   # A submenu is a child of the popup below it (xdg_popup needs the topmost
@@ -199,8 +199,7 @@ proc showPopup*(owner: Form, content: Container, anchorRectInForm: RectF,
   let (offX, offY) =
     if sdlParent == ow: (r.x, r.y) else: (r.x - parent.bounds.x, r.y - parent.bounds.y)
   let w = createPlatformPopup(sdlParent, offX, offY, r.w, r.h,
-                              (if kind == pkMenu: psMenu else: psTooltip),
-                              ow.forcedScale)
+                              (if kind == pkMenu: psMenu else: psTooltip))
   result = PopupWindow(owner: owner, parent: parent, kind: kind, content: content,
                        bounds: r)
   let ui = newUiRoot(content)        # makes `ui` the host of `content`

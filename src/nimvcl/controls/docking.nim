@@ -907,8 +907,8 @@ proc floatImplRaw(p: DockPanel, rect: RectF) =
   if cur != nil and cur.isFloating and p.group.panelCount == 1 and
      cur.groups.len == 1 and cur.fForm != nil:
     if not r.isEmpty and cur.fForm.hasWindow:
-      let fs = max(cur.fForm.win.forcedScale, 1'f32)
-      cur.fForm.win.setPosition(int(r.x * fs), int(r.y * fs))
+      let cs = cur.fForm.win.coordScale
+      cur.fForm.win.setPosition(int(round(r.x * cs)), int(round(r.y * cs)))
       cur.fForm.left = r.x
       cur.fForm.top = r.y
     return

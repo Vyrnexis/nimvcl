@@ -119,6 +119,12 @@ proc `forceScale=`*(a: TApplication, s: float32) =
   ## is kept, the window and the render scale follow).
   setForcedScale(s)
 
+proc userZoom*(a: TApplication): float32 = form.userZoom()
+proc `userZoom=`*(a: TApplication, z: float32) =
+  ## Application zoom on top of the display scale (clamped to 0.5 .. 3; <= 0
+  ## = 1). Open windows keep their logical size; window and render scale follow.
+  setUserZoom(z)
+
 proc clipboard*(a: TApplication): string = getClipboard()
 proc `clipboard=`*(a: TApplication, text: string) = discard setClipboard(text)
 
@@ -311,7 +317,7 @@ proc dispatch*(a: TApplication, pe: PlatformEvent) =
       if f.acceptsInput: discard f.ui.handle(pe)
       elif pe.kind == ekWindowMouseLeave: discard f.ui.handle(pe)
     of ekWindowResized, ekWindowPixelSize, ekWindowScale:
-      f.syncMetrics()
+      f.handleScaleChange()
     of ekDropBegin:
       if f.acceptsInput: f.handleDropBegin()
     of ekDropFile:

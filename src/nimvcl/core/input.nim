@@ -672,6 +672,7 @@ proc setWindowActive*(ui: UiRoot, active: bool) =
 proc syncScale*(ui: UiRoot) =
   ## Re-reads the window's pixel density and rebuilds font caches if it changed.
   if ui.win == nil or ui.ctx == nil: return
+  ui.win.refreshScale()
   let before = ui.ctx.scale
   ui.ctx.setScale(ui.win.scale)
   if ui.ctx.scale != before: ui.invalidateAll()

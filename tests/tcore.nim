@@ -12,7 +12,7 @@ privateAccess(ScrollBar)
 privateAccess(GridPanel)
 privateAccess(Timer)
 privateAccess(SpinButtons)
-import std/[tables, os]
+import std/[tables, os, math]
 
 type
   Probe = ref object of Container
@@ -487,6 +487,113 @@ suite "scale, context, canvas (findings 8, 11, 16)":
     check f.width == 200 and f.height == 100
     Application.forceScale = 0
     check f.ctx.scale == f.win.scale
+
+suite "display scale and user zoom":
+  setup:
+    Application.init()
+    Application.forceScale = 0
+    Application.userZoom = 1
+  teardown:
+    Application.forceScale = 0
+    Application.userZoom = 1
+    for f in openForms(): f.freeWindow()
+
+  proc near(a, b: float32): bool = abs(a - b) < 1e-4
+
+  test "computeScales: Wayland points are already scaled":
+    for d in [1'f32, 1.5, 2]:
+      let r = computeScales(d, d, 0, 1)
+      check near(r.coordScale, 1) and near(r.scale, d)
+
+  test "computeScales: X11 points are device pixels":
+    for d in [1'f32, 1.5, 2]:
+      let r = computeScales(d, 1, 0, 1)
+      check near(r.coordScale, d) and near(r.scale, d)
+
+  test "computeScales: forcedScale fixes the render scale":
+    var r = computeScales(1, 1, 2, 1)
+    check near(r.coordScale, 2) and near(r.scale, 2)
+    r = computeScales(2, 2, 2, 1)
+    check near(r.coordScale, 1) and near(r.scale, 2)
+    r = computeScales(2, 2, 1.5, 1.25)          # zoom ignored when forced
+    check near(r.coordScale, 0.75) and near(r.scale, 1.5)
+
+  test "computeScales: userZoom multiplies both scales":
+    for z in [0.75'f32, 1.25, 1.5]:
+      let x = computeScales(2, 1, 0, z)           # X11 2x
+      check near(x.coordScale, 2 * z) and near(x.scale, 2 * z)
+      let wl = computeScales(2, 2, 0, z)          # Wayland 2x
+      check near(wl.coordScale, z) and near(wl.scale, 2 * z)
+
+  test "computeScales: bad inputs fall back to 1":
+    let r = computeScales(0, 0, 0, 0)
+    check near(r.coordScale, 1) and near(r.scale, 1)
+    let p = computeScales(0, 2, 0, 1)            # no display scale: density
+    check near(p.coordScale, 1) and near(p.scale, 2)
+
+  test "userZoom rescales open windows and keeps their logical size":
+    let f = newForm(nil, 200, 100)
+    f.show()
+    Application.userZoom = 1.5
+    check Application.userZoom == 1.5
+    check f.win.userZoom == 1.5
+    check near(f.ctx.scale, 1.5) and near(f.win.coordScale, 1.5)
+    check f.win.pointSize == (300, 150)
+    check f.width == 200 and f.height == 100
+    Application.dispatch(PlatformEvent(kind: ekWindowScale, windowId: f.win.id))
+    check f.width == 200 and f.height == 100
+    check f.win.pointSize == (300, 150)
+    Application.userZoom = 0.75
+    check near(f.ctx.scale, 0.75) and f.win.pointSize == (150, 75)
+    Application.userZoom = 10                    # clamped
+    check Application.userZoom == 3
+    Application.userZoom = 0                     # reset
+    check Application.userZoom == 1
+    check near(f.ctx.scale, 1) and f.win.pointSize == (200, 100)
+    check f.width == 200 and f.height == 100
+
+  test "new windows and popups pick up the user zoom":
+    Application.userZoom = 1.25
+    let f = newForm(nil, 200, 100)
+    f.show()
+    check f.win.pointSize == (250, 125)
+    check near(f.ctx.scale, 1.25)
+    let pw = createPlatformPopup(f.win, 10, 10, 40, 20, psMenu)
+    check pw.userZoom == 1.25 and near(pw.coordScale, 1.25)
+    check pw.pointSize == (50, 25)
+    pw.destroy()
+
+  test "forcedScale set directly on the window is picked up":
+    let f = newForm(nil, 200, 100)
+    f.show()
+    f.win.forcedScale = 2
+    check near(f.win.scale, 2) and near(f.win.coordScale, 2)
+    f.win.forcedScale = 0
+    check near(f.win.scale, 1)
+
+  test "fractional scales: resizes round and do not drift":
+    for fs in [1.5'f32, 1.6]:
+      Application.forceScale = fs
+      let f = newForm(nil, 201, 99)
+      f.show()
+      let want = (int(round(201 * fs)), int(round(99 * fs)))
+      check f.win.pointSize == want
+      for i in 0 ..< 5:
+        Application.dispatch(PlatformEvent(kind: ekWindowResized, windowId: f.win.id))
+        f.width = 201                            # same size: no window resize
+        check f.win.pointSize == want
+      check abs(f.width - 201) < 1 and abs(f.height - 99) < 1
+      f.width = 333
+      check f.win.pointSize[0] == int(round(333 * fs))
+      f.freeWindow()
+
+  test "primaryScreenArea reports a logical usable area":
+    let a = primaryScreenArea()
+    if a.ok:
+      check a.w > 0 and a.h > 0
+      Application.forceScale = 2
+      let b = primaryScreenArea()
+      check b.ok and abs(b.w - a.w div 2) <= 1 and abs(b.h - a.h div 2) <= 1
 
 suite "capture lost (finding 17)":
   setup:

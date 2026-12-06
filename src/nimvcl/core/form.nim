@@ -33,7 +33,7 @@
 ##
 ## Freeing order (UI thread): RenderContext.close, renderer, window.
 
-import std/os
+import std/[os, math]
 import ../graphics/[context, image]
 import ../platform/[window, events]
 import ./component, ./control, ./input, ./timer
@@ -80,6 +80,7 @@ var
   gGates: int                  # nested modal states without a form (beginModalState)
   gActive: Form
   gForcedScale: float32
+  gUserZoom = 1'f32
   modalLoopProc*: proc(f: Form)   ## installed by application.nim
   terminateProc*: proc()          ## installed by application.nim
   stayAliveProc*: proc(): bool    ## installed by application.nim
@@ -234,7 +235,9 @@ proc applyPosition(f: Form) =
     if gMainForm != nil and gMainForm != f and gMainForm.fUi.win != nil:
       w.centerOn(gMainForm.fUi.win)
     else: w.centerOnScreen()
-  of poDesigned: w.setPosition(int(f.left), int(f.top))
+  of poDesigned:
+    let cs = w.coordScale
+    w.setPosition(int(round(f.left * cs)), int(round(f.top * cs)))
 
 proc applyConstraints(f: Form) =
   let w = f.fUi.win
@@ -291,7 +294,8 @@ proc ensureWindow(f: Form) =
   initPlatform()
   let w = createPlatformWindow(f.caption, f.width, f.height,
     resizable = f.fBorderStyle == bsSizeable, borderless = f.fBorderStyle == bsNone,
-    stayOnTop = f.fFormStyle == fsStayOnTop, forcedScale = gForcedScale)
+    stayOnTop = f.fFormStyle == fsStayOnTop, forcedScale = gForcedScale,
+    userZoom = gUserZoom)
   f.fUi.win = w
   try:
     f.fUi.ctx = newRenderContext(w.renderer, w.scale)
@@ -352,24 +356,66 @@ proc syncMetrics*(f: Form) =
   ## Re-reads window size and scale (after a resize/scale event).
   f.fUi.syncMetrics()
 
+proc rescale(f: Form, oldCoord: float32): bool =
+  ## After the window's scale inputs changed: recomputes its scales; when the
+  ## points per logical px changed, keeps the logical size (the window follows,
+  ## unless maximized), re-applies the constraints and closes the popups.
+  ## True when the coordinate scale changed.
+  let w = f.fUi.win
+  w.refreshScale()
+  if abs(w.coordScale - oldCoord) <= 0.001'f32: return false
+  if not w.isMaximized: w.setLogicalSize(f.width, f.height)
+  f.applyConstraints()
+  if closePopupsProc != nil: closePopupsProc(f)
+  true
+
 proc setForcedScale*(s: float32) =
   ## Forces the render scale (headless testing); 0 restores the real density.
   gForcedScale = s
   for f in gForms:
     let w = f.fUi.win
     if w == nil: continue
+    let old = w.coordScale
     w.forcedScale = s
-    w.setLogicalSize(f.width, f.height)   # keep the logical size: the window follows
+    discard f.rescale(old)
     f.fUi.syncScale()
 
 proc forcedScale*(): float32 = gForcedScale
+
+proc setUserZoom*(z: float32) =
+  ## Application zoom on top of the display scale (0.5 .. 3; <= 0 resets to
+  ## 1). Open windows keep their logical size; the window and the render scale
+  ## follow. Ignored while a forced scale is set.
+  gUserZoom = if z > 0: clamp(z, 0.5'f32, 3.0'f32) else: 1'f32
+  for f in gForms:
+    let w = f.fUi.win
+    if w == nil: continue
+    let old = w.coordScale
+    w.userZoom = gUserZoom
+    discard f.rescale(old)
+    f.fUi.syncScale()
+
+proc userZoom*(): float32 = gUserZoom
+
+proc handleScaleChange*(f: Form) =
+  ## A window geometry or display scale event: re-derives the scales, keeps
+  ## the logical size when the coordinate scale moved, then re-syncs scale and
+  ## size. A maximized window keeps its pixel size and re-derives its logical
+  ## size from it.
+  let w = f.fUi.win
+  if w == nil: return
+  if f.rescale(w.coordScale) and not w.isMaximized:
+    f.fUi.syncScale()        # the new window size arrives with its resize event
+  else:
+    f.syncMetrics()
 
 method doResize*(f: Form) =
   procCall doResize(Container(f))
   let w = f.fUi.win
   if w != nil:               # a size that came from the window is already there
-    let cur = w.logicalSize
-    if cur.w != f.width or cur.h != f.height: w.setLogicalSize(f.width, f.height)
+    let s = w.coordScale
+    let want = (int(round(max(f.width * s, 1'f32))), int(round(max(f.height * s, 1'f32))))
+    if w.pointSize != want: w.setLogicalSize(f.width, f.height)
 
 # ----------------------------------------------------------- show and hide
 

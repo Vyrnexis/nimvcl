@@ -40,3 +40,9 @@ export designsurface
 export codemodel, highlight, nimlexer, folding, brackets, search, codecommands,
        findbar, codeedit
 export formmacro
+
+proc primaryScreenArea*(): tuple[ok: bool, w, h: int] =
+  ## Usable area of the primary display in logical px, for the current forced
+  ## scale and user zoom (ok = false when no display is known).
+  initPlatform()
+  primaryScreenArea(forcedScale(), userZoom())

@@ -2,10 +2,12 @@
 ## Core code (`Form`, `Host`) never calls SDL directly.
 ##
 ## "Points" are SDL window units. "Logical px" are nimvcl units: points divided
-## by `forcedScale` when one is set (headless testing), else equal to points.
-## The render scale (device px per logical px) is `scale`.
+## by `coordScale`. The render scale (device px per logical px) is `scale`.
+## Both come from `computeScales`: on Wayland and macOS the compositor already
+## scales points (coordScale = userZoom); on X11 and Windows points are device
+## pixels, so the display content scale goes into coordScale.
 
-import std/strutils
+import std/[strutils, math]
 import sdl3 except Color, Cursor
 from sdl3_image import nil
 import ../graphics/[geometry, image]
@@ -19,27 +21,111 @@ type
     renderer*: Renderer
     owned*: bool               ## destroy window and renderer in `destroy`
     forcedScale*: float32      ## 0 = use the real pixel density
+    userZoom*: float32         ## extra application zoom on top of the display scale
+    fCoordScale, fScale: float32   ## cached by `refreshScale`
+    fKeyForced, fKeyZoom: float32  ## `forcedScale` / `userZoom` the cache was built for
     textInputOn: bool
     popup*: bool               ## created through `createPlatformPopup`
     popupFallback*: bool       ## a popup emulated with a borderless top-level window
     backbuf: Texture           ## persistent render target (partial repaints), device px
     bbW, bbH: cint             ## size the backbuffer was last (re)built for
 
+func computeScales*(displayScale, pixelDensity, forcedScale,
+                    userZoom: float32): tuple[coordScale, scale: float32] =
+  ## Points per logical px (`coordScale`) and device px per logical px
+  ## (`scale`) from SDL's window display scale and pixel density. A
+  ## `forcedScale` > 0 fixes the render scale (and ignores `userZoom`).
+  let pd = if pixelDensity > 0: pixelDensity else: 1'f32
+  let ds = if displayScale > 0: displayScale else: pd
+  let uz = if userZoom > 0: userZoom else: 1'f32
+  if forcedScale > 0:
+    (coordScale: forcedScale / pd, scale: forcedScale)
+  else:
+    let cs = (ds / pd) * uz
+    (coordScale: cs, scale: cs * pd)
+
+proc isWaylandDriver*(): bool = $getCurrentVideoDriver() == "wayland"
+
+proc compositorScales(): bool =
+  ## True when window points are already scaled by the compositor (Wayland,
+  ## macOS), false when points are device pixels (X11, Windows).
+  when defined(macosx): true
+  else: isWaylandDriver()
+
+proc expectedCoordScale(display: DisplayID, forcedScale, userZoom: float32): float32 =
+  ## The `coordScale` a window on `display` will get (before it exists).
+  let d = if display != 0: float32(getDisplayContentScale(display)) else: 0'f32
+  let ds = if d > 0: d else: 1'f32
+  let pd = if compositorScales(): ds else: 1'f32
+  computeScales(ds, pd, forcedScale, userZoom).coordScale
+
+proc pointSize*(w: PlatformWindow): tuple[w, h: int] =
+  var a, b: cint
+  discard getWindowSize(w.window, a, b)
+  (int(a), int(b))
+
+proc pixelSize*(w: PlatformWindow): tuple[w, h: int] =
+  var a, b: cint
+  discard getWindowSizeInPixels(w.window, a, b)
+  (int(a), int(b))
+
+proc refreshScale*(w: PlatformWindow) =
+  ## Re-reads the display scale and pixel density of the window and recomputes
+  ## `coordScale` and `scale` (after creation, a scale event, or a change of
+  ## `forcedScale` / `userZoom`).
+  var ds, pd = 0'f32
+  if w.window != nil:
+    ds = float32(getWindowDisplayScale(w.window))
+    pd = float32(getWindowPixelDensity(w.window))
+    if pd <= 0:
+      let (pw, _) = w.pixelSize
+      let (lw, _) = w.pointSize
+      if lw > 0 and pw > 0: pd = float32(pw) / float32(lw)
+  if pd <= 0: pd = 1'f32
+  (w.fCoordScale, w.fScale) = computeScales(ds, pd, w.forcedScale, w.userZoom)
+  w.fKeyForced = w.forcedScale
+  w.fKeyZoom = w.userZoom
+
+proc ensureScale(w: PlatformWindow) {.inline.} =
+  ## Rebuilds the cache when it was never built or `forcedScale` / `userZoom`
+  ## were changed directly.
+  if w.fScale <= 0 or w.fCoordScale <= 0 or w.fKeyForced != w.forcedScale or
+     w.fKeyZoom != w.userZoom:
+    w.refreshScale()
+
+proc coordScale*(w: PlatformWindow): float32 =
+  ## Window points per logical px.
+  w.ensureScale()
+  if w.fCoordScale > 0: w.fCoordScale else: 1'f32
+
+proc scale*(w: PlatformWindow): float32 =
+  ## Device pixels per logical pixel.
+  w.ensureScale()
+  if w.fScale > 0: w.fScale else: 1'f32
+
 proc wrapWindow*(window: Window, renderer: Renderer): PlatformWindow =
   ## Wraps a window and renderer owned by the caller (host mode).
-  PlatformWindow(window: window, renderer: renderer, owned: false)
+  result = PlatformWindow(window: window, renderer: renderer, owned: false,
+                          userZoom: 1'f32)
+  result.refreshScale()
+
+proc setLogicalSize*(w: PlatformWindow, lw, lh: float32) =
+  let s = w.coordScale
+  discard setWindowSize(w.window, cint(round(max(lw * s, 1'f32))),
+                        cint(round(max(lh * s, 1'f32))))
 
 proc createPlatformWindow*(title: string, logicalW, logicalH: float32,
                            resizable, borderless, stayOnTop: bool,
-                           forcedScale: float32 = 0): PlatformWindow =
+                           forcedScale: float32 = 0,
+                           userZoom: float32 = 1'f32): PlatformWindow =
   ## Creates a hidden high-density window with a vsynced renderer.
-  let fs = if forcedScale > 0: forcedScale else: 1'f32
+  let initCoord = expectedCoordScale(getPrimaryDisplay(), forcedScale, userZoom)
   var flags = WINDOW_HIGH_PIXEL_DENSITY or WINDOW_HIDDEN
   if resizable: flags = flags or WINDOW_RESIZABLE
   if borderless: flags = flags or WINDOW_BORDERLESS
   if stayOnTop: flags = flags or WINDOW_ALWAYS_ON_TOP
-  let w = createWindow(title.cstring, cint(max(logicalW * fs, 1)),
-                       cint(max(logicalH * fs, 1)), flags)
+  let w = createWindow(title.cstring, cint(round(max(logicalW * initCoord, 1'f32))),
+                       cint(round(max(logicalH * initCoord, 1'f32))), flags)
   if w == nil: raise newException(IOError, "createWindow: " & sdlError())
   let r = createRenderer(w, nil)
   if r == nil:
@@ -47,7 +133,11 @@ proc createPlatformWindow*(title: string, logicalW, logicalH: float32,
     destroyWindow(w)
     raise newException(IOError, "createRenderer: " & e)
   discard setRenderVSync(r, 1)
-  PlatformWindow(window: w, renderer: r, owned: true, forcedScale: forcedScale)
+  result = PlatformWindow(window: w, renderer: r, owned: true, forcedScale: forcedScale,
+                          userZoom: (if userZoom > 0: userZoom else: 1'f32))
+  result.refreshScale()
+  if abs(result.coordScale - initCoord) > 0.001'f32:
+    result.setLogicalSize(logicalW, logicalH)
 
 proc dropBackbuffer*(w: PlatformWindow) =
   ## Frees the backbuffer texture (the next `ensureBackbuffer` rebuilds it).
@@ -71,40 +161,12 @@ proc destroy*(w: PlatformWindow) =
 func id*(w: PlatformWindow): uint32 =
   if w.window == nil: 0'u32 else: uint32(getWindowID(w.window))
 
-func coordScale(w: PlatformWindow): float32 =
-  if w.forcedScale > 0: w.forcedScale else: 1'f32
-
-func toLogical*(w: PlatformWindow, points: float32): float32 =
+proc toLogical*(w: PlatformWindow, points: float32): float32 =
   points / w.coordScale
-
-proc pointSize*(w: PlatformWindow): tuple[w, h: int] =
-  var a, b: cint
-  discard getWindowSize(w.window, a, b)
-  (int(a), int(b))
-
-proc pixelSize*(w: PlatformWindow): tuple[w, h: int] =
-  var a, b: cint
-  discard getWindowSizeInPixels(w.window, a, b)
-  (int(a), int(b))
 
 proc logicalSize*(w: PlatformWindow): SizeF =
   let (a, b) = w.pointSize
   sizeF(float32(a) / w.coordScale, float32(b) / w.coordScale)
-
-proc scale*(w: PlatformWindow): float32 =
-  ## Device pixels per logical pixel: SDL's window pixel density (a float that
-  ## does not wobble with the integer window size), else the pixel/point ratio.
-  if w.forcedScale > 0: return w.forcedScale
-  if w.window != nil:
-    let d = getWindowPixelDensity(w.window)
-    if d > 0: return float32(d)
-  let (pw, _) = w.pixelSize
-  let (lw, _) = w.pointSize
-  if lw > 0 and pw > 0: float32(pw) / float32(lw) else: 1'f32
-
-proc setLogicalSize*(w: PlatformWindow, lw, lh: float32) =
-  let s = w.coordScale
-  discard setWindowSize(w.window, cint(max(lw * s, 1)), cint(max(lh * s, 1)))
 
 proc setTitle*(w: PlatformWindow, title: string) =
   discard setWindowTitle(w.window, title.cstring)
@@ -141,13 +203,15 @@ proc setMinSize*(w: PlatformWindow, lw, lh: float32) =
   ## The smallest size the window manager lets the user resize to (logical
   ## units; 0 = no limit).
   let s = w.coordScale
-  discard setWindowMinimumSize(w.window, cint(max(lw, 0) * s), cint(max(lh, 0) * s))
+  discard setWindowMinimumSize(w.window, cint(ceil(max(lw, 0'f32) * s)),
+                               cint(ceil(max(lh, 0'f32) * s)))
 
 proc setMaxSize*(w: PlatformWindow, lw, lh: float32) =
   ## The largest size the window manager lets the user resize to (logical
   ## units; 0 = no limit).
   let s = w.coordScale
-  discard setWindowMaximumSize(w.window, cint(max(lw, 0) * s), cint(max(lh, 0) * s))
+  discard setWindowMaximumSize(w.window, cint(floor(max(lw, 0'f32) * s)),
+                               cint(floor(max(lh, 0'f32) * s)))
 
 proc show*(w: PlatformWindow) = discard showWindow(w.window)
 proc hide*(w: PlatformWindow) = discard hideWindow(w.window)
@@ -278,12 +342,13 @@ proc createPlatformPopup*(parent: PlatformWindow, offX, offY, logicalW, logicalH
   ## from the top-left of `parent`'s client area. When the video driver cannot
   ## make popups (for example `offscreen`) it falls back to a borderless,
   ## always-on-top, utility top-level window at the same place
-  ## (`popupFallback` is set); tooltips are then also not focusable.
-  let fs = if forcedScale > 0: forcedScale else: 1'f32
-  let w = cint(max(logicalW * fs, 1))
-  let h = cint(max(logicalH * fs, 1))
+  ## (`popupFallback` is set); tooltips are then also not focusable. The popup
+  ## inherits the parent's `forcedScale` (unless one is given) and `userZoom`.
+  let fs = parent.coordScale
+  let w = cint(round(max(logicalW * fs, 1'f32)))
+  let h = cint(round(max(logicalH * fs, 1'f32)))
   let kind = if style == psMenu: WINDOW_POPUP_MENU else: WINDOW_TOOLTIP
-  var win = createPopupWindow(parent.window, cint(offX * fs), cint(offY * fs), w, h,
+  var win = createPopupWindow(parent.window, cint(round(offX * fs)), cint(round(offY * fs)), w, h,
                               kind or WINDOW_HIGH_PIXEL_DENSITY or WINDOW_HIDDEN)
   var fallback = false
   if win == nil:
@@ -295,22 +360,22 @@ proc createPlatformPopup*(parent: PlatformWindow, offX, offY, logicalW, logicalH
     if win == nil: raise newException(IOError, "createPopup: " & sdlError())
     var px, py: cint
     discard getWindowPosition(parent.window, px, py)
-    discard setWindowPosition(win, px + cint(offX * fs), py + cint(offY * fs))
+    discard setWindowPosition(win, px + cint(round(offX * fs)), py + cint(round(offY * fs)))
   let r = createRenderer(win, nil)
   if r == nil:
     let e = sdlError()
     destroyWindow(win)
     raise newException(IOError, "createRenderer: " & e)
   discard setRenderVSync(r, 1)
-  PlatformWindow(window: win, renderer: r, owned: true, forcedScale: forcedScale,
-                 popup: true, popupFallback: fallback)
+  result = PlatformWindow(window: win, renderer: r, owned: true,
+                          forcedScale: (if forcedScale > 0: forcedScale else: parent.forcedScale),
+                          userZoom: parent.userZoom, popup: true, popupFallback: fallback)
+  result.refreshScale()
 
 proc keyboardFocusId*(): uint32 =
   ## ID of the window with keyboard focus, 0 when none.
   let w = getKeyboardFocus()
   if w == nil: 0'u32 else: uint32(getWindowID(w))
-
-proc isWaylandDriver*(): bool = $getCurrentVideoDriver() == "wayland"
 
 proc clampToDisplay*(w: PlatformWindow, r: RectF): RectF =
   ## Moves (and, if needed, shrinks) the screen rect `r` (logical px, the
@@ -341,3 +406,14 @@ proc displayUsableBounds*(w: PlatformWindow): tuple[ok: bool, x, y, w, h: float3
   var r: Rect
   if not getDisplayUsableBounds(getDisplayForWindow(w.window), r): return
   (true, float32(r.x), float32(r.y), float32(r.w), float32(r.h))
+
+proc primaryScreenArea*(forcedScale, userZoom: float32): tuple[ok: bool, w, h: int] =
+  ## Usable area of the primary display in logical px for a window with the
+  ## given `forcedScale` / `userZoom`; ok = false when SDL knows no display.
+  let id = getPrimaryDisplay()
+  if id == 0: return
+  var r: Rect
+  if not getDisplayUsableBounds(id, r): return
+  if r.w <= 0 or r.h <= 0: return
+  let cs = expectedCoordScale(id, forcedScale, userZoom)
+  (true, int(float32(r.w) / cs), int(float32(r.h) / cs))

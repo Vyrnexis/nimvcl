@@ -390,7 +390,7 @@ proc newPanel(owner: Form, root: MenuItem): MenuPanel =
   var maxH = menuMaxHeight
   if maxH <= 0 and owner.hasWindow:
     let d = owner.win.displayUsableBounds()
-    if d.ok: maxH = d.h / (if owner.win.forcedScale > 0: owner.win.forcedScale else: 1'f32) - 8
+    if d.ok: maxH = d.h / owner.win.coordScale - 8
   if maxH > 0 and h > maxH:
     result.fullH = h
     h = max(maxH, 3 * RowH)
