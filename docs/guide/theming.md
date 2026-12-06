@@ -126,9 +126,18 @@ an old `textColor = #rrggbb` still loads.
 
 ## HiDPI
 
-Sizes are logical pixels. nimvcl reads the display scale from SDL and
-renders text and shapes sharply at 1x, 1.5x, 2x and so on. To test another
-scale, set `Application.forceScale = 1.5` before creating windows.
+Sizes are logical pixels. nimvcl follows `SDL_GetWindowDisplayScale()` across
+Wayland, macOS, X11, and Windows, separating window coordinate scaling from
+pixel density so text, shapes, popups, and menus stay sharp at 1x, 1.5x, 2x,
+and fractional desktop scales.
+
+- **`Application.userZoom`** (`0.5`–`3.0`, default `1.0`): application-level
+  zoom multiplied on top of the OS display scale. Changing it live rescales
+  open windows while preserving their logical size.
+- **`Application.forceScale`**: overrides the render scale for headless
+  testing (0 restores the OS scale).
+- **`primaryScreenArea()`**: returns the primary display's usable bounds in
+  logical pixels for sizing new windows.
 
 ## In your own controls
 
