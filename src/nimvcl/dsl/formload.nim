@@ -51,6 +51,11 @@ macro eventClosure*(evType: typedesc, selfExpr: typed, handler: untyped): untype
 
 var declSeen {.compileTime.}: HashSet[string]
 
+proc resetDeclSeen*() {.compileTime.} =
+  ## Clears per-form forward-declaration deduplication before a `loadForm`
+  ## expansion, so incremental re-checks in `nimsuggest` never skip handlers.
+  declSeen.clear()
+
 macro declHandler*(evType: typedesc, formType: typed, handler: untyped,
                    exported: static[bool] = false): untyped =
   ## Forward-declares `proc handler(self: formType, <event parameters>)`; the
@@ -424,6 +429,8 @@ macro loadForm*(name: untyped, path: static[string]): untyped =
   src.add "type " & formName & "* = ref object of " & baseType & "\n"
   for f in fields: src.add f & "\n"
   src.add "\n"
+  if decls.len > 0:
+    src.add "static: resetDeclSeen()\n"
   for d in decls: src.add d & "\n"
   let baseInit = "init" & baseType
   src.add "proc init" & formName & "*(self: " & formName & ", owner: Component = nil) =\n"
