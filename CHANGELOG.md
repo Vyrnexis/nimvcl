@@ -7,6 +7,13 @@ between minor versions.
 
 ## Unreleased
 
+## [0.6.0] - 2026-12-08
+
+### Added
+
+- `CodeEdit` range decorations (`DecorationKind`, `Decoration`, `setDecorations`, `clearDecorations`, `decorations`, `decorationsAt`) supporting error/warning/info wavy squiggles, underlines, and background highlights, with edit/undo range tracking.
+- `CodeEdit` mouse hover callbacks (`HoverArea`, `onHover`, `onHoverEnd`, `hoverDelay`, `checkHover`, `endHover`, `isHovering`, `hoverPos`) with automatic timer cleanup in `releaseResources`.
+
 ## [0.5.1] - 2026-12-06
 
 ### Added
