@@ -75,6 +75,7 @@ UTF-8 line (the status bar of an editor shows `line + 1`).
 | `font` | `FontSpec` | Default: the theme's monospace font (bundled Noto Sans Mono) |
 | `markerPainter` | `MarkerPainter` | Draws your own marker icons (return false for the built-in one) |
 | `gotoLineDialog` | `proc(e: CodeEdit)` | What Ctrl+G does; default asks with `inputQuery` |
+| `hoverDelay` | float | Rest delay in seconds before `onHover` fires (default `0.4`; `0` fires immediately on mouse move) |
 
 `wordWrap` is **not supported yet**: long lines scroll horizontally.
 
@@ -87,6 +88,8 @@ UTF-8 line (the status bar of an editor shows `line + 1`).
 | `onModifiedChanged` | `modified` changed |
 | `onOverwriteChange` | Insert toggled overwrite mode |
 | `onGutterClick(sender, line, area, button, handled)` | A click on the marker column (`gaMarkers`) or on a line number (`gaNumbers`). Set `handled = true` to skip the default (selecting the line); an IDE toggles a breakpoint here |
+| `onHover(e, pos, area, pt)` | The mouse rested over text (`haText`) or the gutter (`haGutter`) for `hoverDelay` seconds; `pt` is in editor coordinates |
+| `onHoverEnd(e)` | Fired once when an active hover ends (mouse moved to another position, left the control, scrolled, clicked, or a key was pressed) |
 
 Attach a `PopupMenu` with `attachPopupMenu(ed, menu)`: a right click moves the
 caret first unless it lands inside the selection.
@@ -109,6 +112,8 @@ caret first unless it lands inside the selection.
 | `replaceCurrent(text)`, `replaceAll(pattern, text, opts)` | Replace; `replaceAll` is one undo step and returns the count |
 | `showFindBar(replace = false)`, `hideFindBar()`, `findBarVisible`, `findBar` | The built-in find bar |
 | `addMarker(line, kind)`, `removeMarker`, `toggleMarker`, `hasMarker`, `clearMarkers([kind])`, `markerLines(kind)`, `nextMarker(kind, fromLine)` | Gutter markers |
+| `setDecorations(layer, items)`, `clearDecorations(layer)`, `decorations(layer)`, `decorationsAt(pos)` | Layered range decorations (error/warning/info wavy squiggles, underlines, backgrounds) that track edits and undo |
+| `checkHover()`, `endHover()`, `isHovering()`, `hoverPos()` | Programmatic hover helpers |
 | `posAtPoint(x, y)`, `pointOfPos(pos)`, `caretRect` | Hit testing in client coordinates |
 | `model`, `foldMap` | The underlying `CodeModel` and `FoldMap` for advanced use |
 
@@ -185,6 +190,32 @@ ed.onGutterClick = proc(sender: Control, line: int, area: GutterArea,
 Markers follow their line when lines are inserted or removed above them; a line
 deleted with Ctrl+Shift+K takes its markers along, lines merged away by other
 edits hand theirs to the surviving line. `mkCurrent` also tints the line.
+
+## Range decorations and hover
+
+Layered range decorations (`DecorationKind`: `dkSquiggleError`,
+`dkSquiggleWarning`, `dkSquiggleInfo`, `dkUnderline`, `dkBackground`) paint
+squiggles, underlines or background spans over `startPos ..< endPos` (empty
+ranges highlight one character) and shift/shrink/drop automatically on edits
+and undo:
+
+```nim
+ed.setDecorations("lsp", @[
+  Decoration(
+    startPos: (line: 4, col: 2),
+    endPos: (line: 4, col: 9),
+    kind: dkSquiggleError,
+    tip: "undeclared identifier: 'foo'"
+  )
+])
+ed.onHover = proc(e: CodeEdit, pos: CodePos, area: HoverArea, pt: PointF) =
+  for d in e.decorationsAt(pos):
+    if d.tip.len > 0: echo d.tip
+```
+
+Passing a `color` with alpha `0` uses the default palette colour for that
+`DecorationKind`. `setDecorations(layer, @[])` or `clearDecorations(layer)`
+removes only that layer; `text =` and `loadFromFile` clear all layers.
 
 ## Tips
 
