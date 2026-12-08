@@ -81,6 +81,14 @@
 ## before the lines swap: lets a holder of line numbers, such as numbered
 ## bookmarks, move them with the lines).
 ##
+## Decorations: `setDecorations(layer, items)` draws ranges with an error,
+## warning or info squiggle, an underline or a background (diagnostics,
+## references); each layer is replaced or cleared on its own, the ranges follow
+## the edits and `decorationsAt(pos)` returns those under a position (with
+## their `tag` and `tip`). Hover: `onHover(e, pos, area, pt)` fires when the
+## mouse rests `hoverDelay` seconds on a character or a gutter row, and
+## `onHoverEnd` when it moves on, leaves, scrolls, or a key or button is pressed.
+##
 ## IME: the composition is drawn inline at the caret and underlined; the commit
 ## arrives as text input. The clipboard hooks are those of `Edit`.
 
@@ -114,6 +122,23 @@ type
   MarkerPainter* = proc(c: Canvas, r: RectF, kind: MarkerKind): bool {.closure.}
     ## Draws the icon of `kind` inside `r` (the marker cell of one row) and
     ## returns true, or returns false to get the built-in icon.
+
+  DecorationKind* = enum
+    dkSquiggleError, dkSquiggleWarning, dkSquiggleInfo, dkUnderline, dkBackground
+
+  Decoration* = object
+    ## A range of the text drawn with a squiggle, an underline or a background
+    ## (diagnostics, references, ...). `startPos` is inclusive, `endPos`
+    ## exclusive; an empty range covers the character at `startPos` (or one
+    ## cell past the end of the line). `color.a == 0` picks the default of
+    ## `kind`. `tag` and `tip` are the caller's (an id, a hover text).
+    startPos*, endPos*: CodePos
+    kind*: DecorationKind
+    color*: Color
+    tag*: int
+    tip*: string
+
+  HoverArea* = enum haText, haGutter
 
   GutterArea* = enum gaMarkers, gaNumbers
 
@@ -190,6 +215,10 @@ type
     fChord: bool
     fGutterHot: bool
     fLineClip: string
+    fDecos: seq[tuple[layer: string, items: seq[Decoration]]]
+    fHover: tuple[armed, shown: bool, pos: CodePos, area: HoverArea, pt: PointF,
+                  at: MonoTime]
+    hoverTimer: Timer
     onChange*: NotifyEvent
     onModifiedChanged*: NotifyEvent
     onOverwriteChange*: NotifyEvent
@@ -200,6 +229,16 @@ type
       ## `nbFirst .. nbLast` (above them when `up`); called before the text changes.
     gotoLineDialog*: proc(e: CodeEdit)
       ## Ctrl+G; the default asks with `inputQuery`. Replace it to use your own UI.
+    onHover*: proc(e: CodeEdit, pos: CodePos, area: HoverArea, pt: PointF) {.closure.}
+      ## The mouse rested `hoverDelay` seconds on `pos` (the character under
+      ## the mouse; in the gutter `(line, 0)`); `pt` is the mouse in client
+      ## coordinates. Fires once per position.
+    onHoverEnd*: proc(e: CodeEdit) {.closure.}
+      ## The hover reported by `onHover` is over: the mouse moved to another
+      ## position or left, the view scrolled, a key or button was pressed.
+    hoverDelay*: float
+      ## Seconds the mouse must rest before `onHover` (default 0.4; 0 fires
+      ## on the move itself).
 
 const
   BlinkMs = 530
@@ -795,6 +834,112 @@ proc nextMarker*(e: CodeEdit, kind: MarkerKind, fromLine: int, forward = true): 
       if ls[i] < fromLine: return ls[i]
     ls[^1]
 
+# -------------------------------------------------------------- decorations
+
+proc decoRange(m: CodeModel, d: Decoration): (CodePos, CodePos) =
+  ## The range `d` covers, never empty: an empty one covers the character at
+  ## its start (or one cell past the end of the line).
+  var a = d.startPos
+  var b = d.endPos
+  if b < a: swap a, b
+  if a == b:
+    if a.line >= 0 and a.line < m.lineCount and a.col < m.lineLen(a.line):
+      b = (a.line, nextBoundary(m.line(a.line), a.col))
+    else: b = (a.line, a.col + 1)
+  (a, b)
+
+proc setDecorations*(e: CodeEdit, layer: string, items: seq[Decoration]) =
+  ## Replaces the decorations of `layer` (each owner - diagnostics, search
+  ## hits, ... - keeps its own layer); an empty `items` removes the layer.
+  ## Positions are clamped to the text; decorations then follow the edits
+  ## (an edit that deletes the whole range drops it).
+  var v = newSeqOfCap[Decoration](items.len)
+  for d0 in items:
+    var d = d0
+    if d.endPos < d.startPos: swap d.startPos, d.endPos
+    d.startPos = e.fModel.snapPos(d.startPos)
+    d.endPos = e.fModel.snapPos(d.endPos)
+    v.add d
+  for i in 0 ..< e.fDecos.len:
+    if e.fDecos[i].layer == layer:
+      if v.len == 0: e.fDecos.delete i
+      else: e.fDecos[i].items = v
+      e.invalidate()
+      return
+  if v.len > 0:
+    e.fDecos.add (layer, v)
+    e.invalidate()
+
+proc clearDecorations*(e: CodeEdit, layer: string) =
+  ## Removes the decorations of `layer` (the other layers stay).
+  e.setDecorations(layer, @[])
+
+proc decorations*(e: CodeEdit, layer: string): seq[Decoration] =
+  ## The decorations of `layer`, where the edits since `setDecorations` moved them.
+  for l in e.fDecos:
+    if l.layer == layer: return l.items
+
+proc decorationsAt*(e: CodeEdit, pos: CodePos): seq[Decoration] =
+  ## Every decoration, of all layers, whose range contains `pos`.
+  for l in e.fDecos:
+    for d in l.items:
+      let (a, b) = decoRange(e.fModel, d)
+      if a <= pos and pos < b: result.add d
+
+proc decosChanged(e: CodeEdit, first, oldN, newN: int) =
+  ## A change that is not an edit (a load): decorations on the replaced lines
+  ## are dropped, those below shift.
+  if e.fDecos.len == 0: return
+  let delta = newN - oldN
+  var k = 0
+  while k < e.fDecos.len:
+    var keep: seq[Decoration]
+    for d in e.fDecos[k].items:
+      if d.endPos.line < first: keep.add d
+      elif d.startPos.line >= first + oldN:
+        var n = d
+        n.startPos.line += delta
+        n.endPos.line += delta
+        keep.add n
+    if keep.len == 0: e.fDecos.delete k
+    else:
+      e.fDecos[k].items = keep
+      inc k
+
+proc decosSplice(e: CodeEdit, a, b: CodePos, repl: string) =
+  ## Called before [a, b) is replaced by `repl`: moves the decorations with
+  ## the text. A decoration whose whole range is deleted is dropped; one cut
+  ## at an end shrinks. Text inserted at the start of a range goes before it,
+  ## at its end after it.
+  if e.fDecos.len == 0: return
+  let stop = insertionEnd(a, repl)
+  proc shift(p: CodePos): CodePos =
+    if p.line == b.line: (stop.line, stop.col + p.col - b.col)
+    else: (p.line + stop.line - b.line, p.col)
+  proc mapStart(p: CodePos): CodePos =
+    if p < a: p elif b <= p: shift(p) else: stop
+  proc mapEnd(p: CodePos): CodePos =
+    if p <= a: p elif b <= p: shift(p) else: stop
+  var k = 0
+  while k < e.fDecos.len:
+    var keep: seq[Decoration]
+    for d in e.fDecos[k].items:
+      var n = d
+      if d.startPos == d.endPos:
+        if a < b and a <= d.startPos and d.startPos < b: continue   # its character went
+        n.startPos = mapStart(d.startPos)
+        n.endPos = n.startPos
+      else:
+        if a < b and a <= d.startPos and d.endPos <= b: continue    # the whole range went
+        n.startPos = mapStart(d.startPos)
+        n.endPos = mapEnd(d.endPos)
+        if not (n.startPos < n.endPos): continue
+      keep.add n
+    if keep.len == 0: e.fDecos.delete k
+    else:
+      e.fDecos[k].items = keep
+      inc k
+
 # ---------------------------------------------------------------- fold map
 
 proc rebuildFold(e: CodeEdit) =
@@ -816,7 +961,9 @@ proc rebuildFold(e: CodeEdit) =
 proc modelChanged(e: CodeEdit, first, oldN, newN: int) =
   e.fChanged = true
   if e.fSpliced: e.fSpliced = false
-  else: e.markersChanged(first, oldN, newN)
+  else:
+    e.markersChanged(first, oldN, newN)
+    e.decosChanged(first, oldN, newN)
   # widest line bookkeeping: when the widest line itself changed the figure is
   # only an upper bound until `syncContent` rescans (documents up to 200k lines)
   let m = e.fModel
@@ -875,12 +1022,13 @@ proc `autoHighlighter=`*(e: CodeEdit, v: bool) = e.fAutoHl = v
 
 proc text*(e: CodeEdit): string = e.fModel.text
 proc `text=`*(e: CodeEdit, v: string) =
-  ## Replaces everything: clears the undo history and the markers and scrolls
-  ## to the top. Works when `readOnly`.
+  ## Replaces everything: clears the undo history, the markers and the
+  ## decorations and scrolls to the top. Works when `readOnly`.
   e.stopDrag()
   e.composition = ""
   e.fModel.setText(v)
   e.fMarkers.setLen 0
+  e.fDecos.setLen 0
   e.rebuildFold()
   e.fMaxStale = true
   e.rescanMax()
@@ -1618,9 +1766,112 @@ proc setDragRange(e: CodeEdit, p: CodePos, mode: DragMode) =
     e.dragB = p
   e.dragMode = mode
 
+# -------------------------------------------------------------------- hover
+
+proc charColAtX(e: CodeEdit, text: string, x: float32): int =
+  ## The byte index of the character under `x` (from the text origin);
+  ## `text.len` past the end of the line.
+  if x < 0: return 0
+  let tabW = e.tabPx
+  let a = e.adv
+  var i = 0
+  var cx = 0'f32
+  while i < text.len:
+    let ch = text[i]
+    var w: float32
+    var j: int
+    if ch == '\t':
+      w = (floor(cx / tabW + 0.001'f32) + 1) * tabW - cx
+      j = i + 1
+    elif ch < '\x80':
+      w = a
+      j = i + 1
+    else:
+      j = nextBoundary(text, i)
+      w = e.measureRun(text[i ..< j])
+    if x < cx + w: return i
+    cx += w
+    i = j
+  text.len
+
+proc endHover*(e: CodeEdit) =
+  ## Cancels a pending hover and, when `onHover` fired for it, fires
+  ## `onHoverEnd`. Called on mouse moves to another position, leave, scroll,
+  ## keys and clicks; call it yourself to drop the hover.
+  if e.hoverTimer != nil: e.hoverTimer.enabled = false
+  let shown = e.fHover.shown
+  e.fHover.armed = false
+  e.fHover.shown = false
+  if shown and e.onHoverEnd != nil: e.onHoverEnd(e)
+
+proc fireHover(e: CodeEdit) =
+  if e.hoverTimer != nil: e.hoverTimer.enabled = false
+  if not e.fHover.armed or e.fHover.shown: return
+  e.fHover.shown = true
+  if e.onHover != nil:
+    let h = e.fHover
+    e.onHover(e, h.pos, h.area, h.pt)
+
+proc checkHover*(e: CodeEdit) =
+  ## Fires `onHover` when the mouse has rested `hoverDelay` seconds on the
+  ## pending position (the hover timer calls it; tests may call it directly).
+  if e.fHover.armed and not e.fHover.shown and
+     float((getMonoTime() - e.fHover.at).inMicroseconds) / 1e6 >= e.hoverDelay:
+    e.fireHover()
+
+proc isHovering*(e: CodeEdit): bool = e.fHover.shown
+  ## `onHover` fired and `onHoverEnd` has not yet.
+
+proc hoverPos*(e: CodeEdit): CodePos = e.fHover.pos
+  ## The position of the pending or current hover.
+
+proc trackHover(e: CodeEdit, x, y: float32, buttons: bool) =
+  if e.onHover == nil or buttons or e.dragging or e.compActive or
+     e.fModel.lineCount == 0:
+    e.endHover()
+    return
+  let vp = e.viewport
+  let row = e.rowAtY(y)
+  if not vp.contains(pointF(x, y)) or row < 0 or row >= e.rowCount:
+    e.endHover()
+    return
+  let line = e.rowLine(row)
+  let area = if e.gutterAreaAt(x) >= 0: haGutter else: haText
+  let pos: CodePos = if area == haGutter: (line, 0)
+                     else: (line, e.charColAtX(e.fModel.line(line), x - e.textX0))
+  if (e.fHover.armed or e.fHover.shown) and e.fHover.pos == pos and e.fHover.area == area:
+    return                                    # resting: keep the pending or shown hover
+  e.endHover()
+  e.fHover = (armed: true, shown: false, pos: pos, area: area, pt: pointF(x, y),
+              at: getMonoTime())
+  if e.hoverDelay <= 0:
+    e.fireHover()
+    return
+  if e.hoverTimer == nil:
+    e.hoverTimer = newTimer(nil, 400)
+    e.hoverTimer.onTimer = proc(t: Timer) =
+      t.enabled = false
+      if e.fHover.armed and e.isShowing: e.fireHover()
+  e.hoverTimer.enabled = false
+  e.hoverTimer.interval = max(int(e.hoverDelay * 1000), 1)
+  e.hoverTimer.enabled = true
+
+method contentScrolled*(e: CodeEdit) =
+  procCall contentScrolled(ScrollingControl(e))
+  e.endHover()
+
+method releaseResources*(e: CodeEdit) =
+  ## `free` stops the editor's timers (none of them stays registered).
+  e.fHover.armed = false
+  e.fHover.shown = false
+  for t in [e.hoverTimer, e.blink, e.dragTimer, e.warmTimer, e.findTimer]:
+    if t != nil: t.enabled = false
+  procCall releaseResources(ScrollingControl(e))
+
 method doMouseDown*(e: CodeEdit, button: MouseButton, shift: ShiftState,
                     x, y: float32) =
   procCall doMouseDown(Control(e), button, shift, x, y)
+  e.endHover()
   if e.composition.len > 0: return
   if button == mbMiddle: return
   let m = e.fModel
@@ -1718,6 +1969,7 @@ method doMouseMove*(e: CodeEdit, shift: ShiftState, x, y: float32) =
   if hot != e.fGutterHot:
     e.fGutterHot = hot
     e.invalidate(rectF(e.viewport.x, e.viewport.y, e.gutterW, e.viewport.h))
+  e.trackHover(x, y, shift * {ssLeft, ssRight, ssMiddle} != {})
   if not e.dragging: return
   if ssLeft notin shift:
     e.stopDrag()
@@ -1749,6 +2001,7 @@ method doMouseMove*(e: CodeEdit, shift: ShiftState, x, y: float32) =
 
 method doMouseLeave*(e: CodeEdit) =
   procCall doMouseLeave(ScrollingControl(e))
+  e.endHover()
   if e.fGutterHot:
     e.fGutterHot = false
     e.invalidate(rectF(e.viewport.x, e.viewport.y, e.gutterW, e.viewport.h))
@@ -1772,6 +2025,7 @@ proc chordKey(e: CodeEdit, key: var Key, shift: ShiftState): bool =
   true
 
 method doKeyDown*(e: CodeEdit, key: var Key, shift: ShiftState) =
+  e.endHover()
   procCall doKeyDown(Control(e), key, shift)
   if key == Key(0): return
   if ssSuper in shift: return
@@ -1868,6 +2122,7 @@ method doKeyDown*(e: CodeEdit, key: var Key, shift: ShiftState) =
     if not touchedAlready: e.touched(follow)
 
 method doKeyPress*(e: CodeEdit, text: var string) =
+  e.endHover()
   procCall doKeyPress(Control(e), text)
   let had = e.composition.len > 0
   if had: e.composition = ""
@@ -1945,6 +2200,29 @@ proc underline(c: Canvas, x0, x1, baseline: float32, thick: float32, col: Color)
   let s = c.scale
   let h = max(round(thick * s), 1'f32) / s
   c.fillRect(rectF(x0, baseline, max(x1 - x0, 0), h), col)
+
+proc squiggle(c: Canvas, x0, x1, top: float32, col: Color, left, right: float32) =
+  ## A wavy line from x0 to x1 whose crests sit on `top`: 45 degree strokes
+  ## between device-pixel centres, two logical px high. Only the part inside
+  ## [left, right] is drawn; the phase stays tied to x0 so scrolling does not
+  ## make the wave crawl.
+  let s = c.scale
+  let h = max(round(2 * s), 2'f32) / s
+  let th = max(round(1 * s), 1'f32) / s
+  let y0 = (floor(top * s) + 0.5'f32) / s
+  let y1 = y0 + h
+  let xs = round(x0 * s) / s
+  var k = 0
+  if left > xs: k = int(floor((left - xs) / (2 * h))) * 2
+  var x = xs + float32(k) * h
+  let stop = min(x1, right)
+  while x < stop:
+    let nx = min(x + h, x1)
+    let f = (nx - x) / h
+    let (ya, yb) = if k mod 2 == 0: (y1, y1 - (y1 - y0) * f) else: (y0, y0 + (y1 - y0) * f)
+    c.line(x, ya, nx, yb, col, th)
+    x = nx
+    inc k
 
 func charStrings(): array[128, string] =
   for i in 0 .. 127: result[i] = $char(i)
@@ -2112,6 +2390,35 @@ method paint*(e: CodeEdit, c: Canvas) =
   let guideCol = mix(bg, ink, 0.12'f32)
   let wsCol = mix(bg, ink, 0.30'f32)
   let matchCol = hex"#f59e0b"
+  # the decorations that touch the rows in view, with their colours
+  var decos: seq[tuple[a, b: CodePos, kind: DecorationKind, col: Color, empty: bool]]
+  if rowLines.len > 0 and e.fDecos.len > 0 and enabled:
+    let l0 = rowLines[0]
+    let l1 = rowLines[^1]
+    for l in e.fDecos:
+      for d in l.items:
+        let (a, b) = decoRange(m, d)
+        if b.line < l0 or a.line > l1: continue
+        let col =
+          if d.color.a != 0: d.color
+          else:
+            case d.kind
+            of dkSquiggleError: t.danger
+            of dkSquiggleWarning: hex"#f59e0b"
+            of dkSquiggleInfo: hex"#3b82f6"
+            of dkUnderline: t.accent
+            of dkBackground: t.accent.withAlpha(46)
+        decos.add (a, b, d.kind, col, d.startPos == d.endPos)
+  template decoSpan(dc: untyped, line: int, text: string, body: untyped) =
+    ## Runs `body` with `xa`, `xb` set to the part of `dc` on `line` (if any).
+    if line >= dc.a.line and line <= dc.b.line:
+      let lo = if line == dc.a.line: min(dc.a.col, text.len) else: 0
+      let hi = if line == dc.b.line: dc.b.col else: text.len
+      let xa {.inject.} = x0 + e.xOfCol(text, lo)
+      var xb {.inject.} = x0 + e.xOfCol(text, min(hi, text.len))
+      if hi > text.len: xb += adv * float32(hi - text.len)   # past the end of the line
+      if dc.empty and xb - xa < adv: xb = xa + adv
+      if xb > xa: body
 
   c.pushClip(textArea)
   for ri in 0 ..< rowLines.len:
@@ -2126,6 +2433,11 @@ method paint*(e: CodeEdit, c: Canvas) =
       c.fillRect(rowRect, lineHi)
     elif e.hasMarker(line, mkCurrent):
       c.fillRect(rowRect, hex"#eab308".withAlpha(46))
+    # background decorations
+    for dc in decos:
+      if dc.kind == dkBackground:
+        decoSpan(dc, line, plainText):
+          c.fillRect(rectF(xa, y, xb - xa, rh), dc.col)
     # matches of the find bar
     while mi < matches.len and matches[mi].a.line < line: inc mi
     var mj = mi
@@ -2205,6 +2517,17 @@ method paint*(e: CodeEdit, c: Canvas) =
       let cy = pr.y + pr.h / 2 + 2
       for k in -1 .. 1:
         c.fillRect(rectF(pr.x + pr.w / 2 + float32(k) * 4.5 - 1, cy - 1.5, 2, 2), t.textMuted)
+    # squiggles and underlines
+    if decos.len > 0:
+      let base = y + baseOff + fm.ascent
+      for dc in decos:
+        if dc.kind == dkBackground: continue
+        decoSpan(dc, line, plainText):
+          if dc.kind == dkUnderline:
+            underline(c, xa, xb, min(base + 1.5'f32, y + rh - 1), 1, dc.col)
+          else:
+            let top = min(base + 1'f32, y + rh - 3)
+            squiggle(c, xa, xb, top, dc.col, textArea.x - 4, textArea.right + 4)
     # IME underline
     if composing and line == e.compLine:
       let ca = e.xOfCol(text, e.compCol)
@@ -2317,7 +2640,10 @@ proc initCodeEdit*(e: CodeEdit, owner: Component = nil) =
   discard e.fModel.addChangeListener(proc(first, oldN, newN: int) =
     ed.modelChanged(first, oldN, newN))
   e.fModel.onSelection = proc() = ed.selectionChanged()
-  e.fModel.onSplice = proc(a, b: CodePos, repl: string) = ed.markersSplice(a, b, repl)
+  e.fModel.onSplice = proc(a, b: CodePos, repl: string) =
+    ed.markersSplice(a, b, repl)
+    ed.decosSplice(a, b, repl)
+  e.hoverDelay = 0.4
   e.fEmptyHit = ((-1, -1), -1)
 
 proc newCodeEdit*(parent: Container = nil, text = "", left = 0'f32, top = 0'f32,
@@ -2345,6 +2671,7 @@ proc loadFromFile*(e: CodeEdit, path: string): LoadReport {.discardable.} =
       if h != nil: h.attach(e.fModel)
   result = e.fModel.loadText(data)
   e.fMarkers.setLen 0
+  e.fDecos.setLen 0
   e.rebuildFold()
   e.fMaxStale = true
   e.rescanMax()
