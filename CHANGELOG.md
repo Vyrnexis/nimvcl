@@ -7,6 +7,12 @@ between minor versions.
 
 ## Unreleased
 
+## [0.6.1] - 2026-12-08
+
+### Fixed
+
+- `loadForm` now resets its compile-time handler forward-declaration deduplication set (`resetDeclSeen`) before each expansion, preventing false `undeclared identifier` diagnostics during incremental `nimsuggest` / `nimlangserver` re-checks.
+
 ## [0.6.0] - 2026-12-08
 
 ### Added
