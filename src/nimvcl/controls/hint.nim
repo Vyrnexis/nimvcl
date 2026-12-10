@@ -144,7 +144,10 @@ proc showNow() =
       gHasFallback = true
       gFallbackAt = getMonoTime()
     gPopup.onClosed = proc(q: PopupWindow) =
-      if gPopup == q: gPopup = nil
+      if gPopup == q:
+        gPopup = nil
+        gForm = nil
+        gCtrl = nil
 
 proc startTimer(ms: int) =
   if gTimer == nil:

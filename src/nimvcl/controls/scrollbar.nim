@@ -88,9 +88,12 @@ proc `position=`*(s: ScrollBar, v: float32) = s.setPosition64(float64(v))
 
 proc setRange64*(s: ScrollBar, min, max: float64, pageSize = 0.0) =
   ## `setRange` with float64 precision.
+  let mx = system.max(max, min)
+  let pg = system.max(pageSize, 0.0)
+  if min == s.fMin and mx == s.fMax and pg == s.fPage: return
   s.fMin = min
-  s.fMax = system.max(max, min)
-  s.fPage = system.max(pageSize, 0)
+  s.fMax = mx
+  s.fPage = pg
   let n = s.clampPos(s.fPos)
   s.invalidate()
   if n != s.fPos:

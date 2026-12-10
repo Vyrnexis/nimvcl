@@ -85,6 +85,13 @@ proc syncTimer(p: ProgressBar) =
 
 method visibilityChanged*(p: ProgressBar) =
   p.syncTimer()
+  procCall visibilityChanged(Control(p))
+
+method releaseResources*(p: ProgressBar) =
+  if p.fTimer != nil:
+    p.fTimer.free()
+    p.fTimer = nil
+  procCall releaseResources(Control(p))
 
 proc `style=`*(p: ProgressBar, v: ProgressStyle) =
   if v == p.fStyle: return

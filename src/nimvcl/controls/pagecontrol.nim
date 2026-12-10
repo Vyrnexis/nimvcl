@@ -361,7 +361,7 @@ method doMouseDown*(t: TabBase, button: MouseButton, shift: ShiftState,
     elif i == -2 and t.fFirst > 0:
       dec t.fFirst
       t.invalidate()
-    elif i == -3 and t.tabsRight > t.stripRight:
+    elif i == -3 and t.fFirst < t.stripTabs - 1 and t.tabsRight > t.stripRight:
       inc t.fFirst
       t.invalidate()
   procCall doMouseDown(Control(t), button, shift, x, y)
@@ -428,7 +428,7 @@ method doMouseWheel*(t: TabBase, shift: ShiftState, dx, dy: float32,
   if not t.isOverflowing: return
   let d = if dy != 0: dy else: dx
   if d > 0 and t.fFirst > 0: dec t.fFirst
-  elif d < 0 and t.tabsRight > t.stripRight: inc t.fFirst
+  elif d < 0 and t.fFirst < t.stripTabs - 1 and t.tabsRight > t.stripRight: inc t.fFirst
   else: return
   t.invalidate()
   handled = true
@@ -453,7 +453,7 @@ method paint*(t: TabBase, c: Canvas) =
   let en = t.isEnabled
   let h = t.stripHeight
   let w = t.width
-  t.refreshMetrics(force = true)
+  t.refreshMetrics()
   t.normalizeFirst()
   if t.fEnsure:
     t.fEnsure = false
@@ -511,7 +511,7 @@ method paint*(t: TabBase, c: Canvas) =
       let r = t.place(t.arrowRect(left))
       let canGo =
         if left: t.fFirst > 0
-        else: t.tabsRight > right
+        else: t.fFirst < t.stripTabs - 1 and t.tabsRight > right
       let hot = t.fHotTab == (if left: -2 else: -3) and canGo and en
       c.fillRoundRect(r, th.radius, if hot: t.rowHover(th, bodyBg) else: (if own: bodyBg else: th.surface))
       c.strokeRoundRect(r, th.radius, th.border, 1)

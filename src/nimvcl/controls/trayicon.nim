@@ -44,6 +44,7 @@ type
     fSubmenu: TrayMenu             ## SDL backend only
     fIconPath: string
     fIconPng: seq[byte]            ## encoded once, when the path is set
+    fOwner: TrayIcon
 
   TrayIcon* = ref object of Component
     fTooltip: string
@@ -54,6 +55,7 @@ type
     fItems: seq[TrayMenuItem]
     fSni: Sni
     fPoll: Timer
+    fMenuDirty: bool
     onClick*: proc ()   ## left click on the icon (StatusNotifierItem backend only)
 
 var
@@ -114,7 +116,8 @@ proc snapshot(items: seq[TrayMenuItem]): seq[SniMenuItem] =
       iconPng: item.fIconPng)
 
 proc syncMenu(t: TrayIcon) =
-  if t.fSni != nil:
+  if t.fSni != nil and t.fMenuDirty:
+    t.fMenuDirty = false
     t.fSni.setItems(snapshot(t.fItems))
 
 proc newTrayIcon*(owner: Component = nil, tooltip = "",
@@ -199,6 +202,8 @@ proc setIcon*(item: TrayMenuItem, iconPath: string) =
     return
   item.fIconPath = iconPath
   item.fIconPng = loadMenuIconPng(iconPath)
+  if item.fOwner != nil:
+    item.fOwner.fMenuDirty = true
 
 proc newEntry(caption: string, onClick: proc (), enabled: bool,
               iconPath: string): TrayMenuItem =
@@ -218,13 +223,17 @@ func isOpenSubmenu(item: TrayMenuItem): bool =
   item != nil and item.isSubmenu and item.fId != 0
 
 proc append(t: TrayIcon, item: TrayMenuItem) =
+  item.fOwner = t
   t.fItems.add(item)
   attachNativeEntry(t.fMenu, item)
+  t.fMenuDirty = true
   t.syncMenu()
 
 proc append(t: TrayIcon, parent, item: TrayMenuItem) =
+  item.fOwner = t
   parent.children.add(item)
   attachNativeEntry(parent.fSubmenu, item)
+  t.fMenuDirty = true
   t.syncMenu()
 
 proc addItem*(t: TrayIcon, caption: string, onClick: proc (),
@@ -272,6 +281,8 @@ proc setEnabled*(item: TrayMenuItem, enabled: bool) =
   if item == nil or item.isSeparator:
     return
   item.enabled = enabled
+  if item.fOwner != nil:
+    item.fOwner.fMenuDirty = true
   if item.fHandle != nil:
     setTrayEntryEnabled(item.fHandle, enabled)
 
@@ -280,6 +291,8 @@ proc setChecked*(item: TrayMenuItem, checked: bool) =
   if item == nil or item.isSeparator:
     return
   item.checked = checked
+  if item.fOwner != nil:
+    item.fOwner.fMenuDirty = true
   if item.fHandle != nil:
     setTrayEntryChecked(item.fHandle, checked)
 
@@ -288,6 +301,8 @@ proc setCaption*(item: TrayMenuItem, caption: string) =
   if item == nil or item.isSeparator:
     return
   item.caption = caption
+  if item.fOwner != nil:
+    item.fOwner.fMenuDirty = true
   if item.fHandle != nil:
     setTrayEntryLabel(item.fHandle, caption.cstring)
 
@@ -295,6 +310,7 @@ proc release(items: var seq[TrayMenuItem]) =
   ## Removes native entries and callbacks, submenu contents first.
   for item in items:
     release(item.children)
+    item.fOwner = nil
     item.fSubmenu = nil
     if item.fHandle != nil:
       removeTrayEntry(item.fHandle)
@@ -309,6 +325,7 @@ proc clearMenu*(t: TrayIcon) =
   if t == nil:
     return
   release(t.fItems)
+  t.fMenuDirty = true
   t.syncMenu()
 
 proc clearChildren*(t: TrayIcon, parent: TrayMenuItem) =
@@ -316,6 +333,7 @@ proc clearChildren*(t: TrayIcon, parent: TrayMenuItem) =
   if t == nil or parent == nil:
     return
   release(parent.children)
+  t.fMenuDirty = true
   t.syncMenu()
 
 func findEntry(items: seq[TrayMenuItem], id: int): TrayMenuItem =
@@ -331,6 +349,7 @@ proc sniMenuClicked(t: TrayIcon, id: int32) =
   if item != nil and item.enabled:
     if item.isCheckbox:                 # SDL toggles checkboxes itself, too
       item.checked = not item.checked
+      t.fMenuDirty = true
     dispatchTrayItem(item.fId)
 
 proc showSni(t: TrayIcon): bool =
@@ -341,6 +360,7 @@ proc showSni(t: TrayIcon): bool =
   t.fSni = newSni(name, t.fTooltip, loadSniPixmaps(t.fIconPath), snapshot(t.fItems))
   if t.fSni == nil:
     return false
+  t.fMenuDirty = false
   t.fSni.onActivate = proc () =
     let cb = t.onClick
     if cb != nil: cb()

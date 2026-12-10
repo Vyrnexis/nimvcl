@@ -425,6 +425,10 @@ method enabledChanged*(c: ComboBox) =
   procCall enabledChanged(Container(c))
   if not c.enabled: c.closeUp()
 
+method releaseResources*(c: ComboBox) =
+  c.closeUp()
+  procCall releaseResources(Container(c))
+
 method doExit*(c: ComboBox) =
   procCall doExit(Container(c))
   c.invalidate()
@@ -526,9 +530,12 @@ proc delete*(c: ComboBox, i: int) =
   if i < c.fIndex:
     dec c.fIndex
     c.fLastIndex = c.fIndex
-  c.itemsChanged()
-  if i == c.fIndex:                       # the committed item is gone
+    c.itemsChanged()
+  elif i == c.fIndex:                     # the committed item is gone
+    c.itemsChanged()
     c.commit(-1, false, false, false)
+  else:
+    c.itemsChanged()
 proc clear*(c: ComboBox) =
   c.fItems.setLen(0)
   c.itemsChanged()

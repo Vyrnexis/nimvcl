@@ -160,7 +160,7 @@ func increment*(s: SpinEdit): int = s.fInc
 
 proc stopRepeat(s: SpinEdit) =
   s.repeatDir = 0
-  s.repeat.enabled = false
+  if s.repeat != nil: s.repeat.enabled = false
 
 proc syncText(s: SpinEdit) =
   let txt = $s.fRng.pos
@@ -234,6 +234,11 @@ proc spinFilter(s: SpinEdit, text: string): string =
 method doExit*(s: SpinEdit) =
   s.stopRepeat()
   procCall doExit(Control(s))
+
+method releaseResources*(s: SpinEdit) =
+  s.repeatDir = 0
+  if s.repeat != nil: s.repeat.free()
+  procCall releaseResources(Container(s))
 
 method focusTarget*(s: SpinEdit): Control = s.edit
 

@@ -399,6 +399,17 @@ proc showOverflowMenu*(t: ToolBar): PopupWindow {.discardable.} =
       if il != nil and b.listIcon: it.imageIndex = b.fImageIndex
   let p = t.clientToForm(pointF(t.fChevron.right, t.fChevron.bottom))
   result = m.popup(f, p.x, p.y)
+  if result != nil:
+    let prev = result.onClosed
+    let bar = t
+    result.onClosed = proc(q: PopupWindow) =
+      if prev != nil: prev(q)
+      if bar.fChevDown:
+        bar.fChevDown = false
+        bar.invalidate()
+  elif t.fChevDown:
+    t.fChevDown = false
+    t.invalidate()
 
 method doMouseMove*(t: ToolBar, shift: ShiftState, x, y: float32) =
   let hot = t.fChevron.w > 0 and t.fChevron.contains(pointF(x, y))
@@ -419,7 +430,9 @@ method doMouseDown*(t: ToolBar, button: MouseButton, shift: ShiftState,
   if button == mbLeft and t.fChevron.w > 0 and t.fChevron.contains(pointF(x, y)):
     t.fChevDown = true
     t.invalidate()
-    t.showOverflowMenu()
+    if t.showOverflowMenu() == nil and t.fChevDown:
+      t.fChevDown = false
+      t.invalidate()
   procCall doMouseDown(Container(t), button, shift, x, y)
 
 method doMouseUp*(t: ToolBar, button: MouseButton, shift: ShiftState,

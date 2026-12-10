@@ -632,7 +632,12 @@ proc layoutEditor(ins: ObjectInspector) =
   if ins.fEditKind == ekNone: return
   let r = ins.valueRect(ins.fEditRow)
   let e = ins.editorOf
-  e.setBounds(r.x + 1, r.y + 1, max(r.w - 2, 20), r.h - 2)
+  let vis = rectF(r.x + 1, r.y + 1, max(r.w - 2, 20), r.h - 2).intersect(ins.viewport)
+  if vis.isEmpty:
+    if ins.fEditCombo != nil and ins.fEditCombo.droppedDown: ins.fEditCombo.closeUp()
+    e.setBounds(-100, -100, 1, 1)
+  else:
+    e.setBounds(vis.x, vis.y, vis.w, vis.h)
 
 proc endEditor(ins: ObjectInspector, refocus: bool) =
   ## Hides the editor. `refocus`: the inspector takes the focus back (the
@@ -750,16 +755,15 @@ proc fontFamilyItems*(ins: ObjectInspector): seq[string] =
     proj = ins.onGetFontFamilies(ins, ins.fTargets[0])
   else:
     proj = registeredFontFamilies()
-  var seen = @[DefaultFamily, MonoFamily]
+  var seen = [DefaultFamily.toLowerAscii, MonoFamily.toLowerAscii].toHashSet
   var group: seq[string]
   for n in proj:
-    if n.len > 0 and n.toLowerAscii notin seen:
-      seen.add n.toLowerAscii
+    if n.len > 0 and not seen.containsOrIncl(n.toLowerAscii):
       group.add n
   if group.len > 0: result.add FontGroupProject; result.add group
   group.setLen 0
   for n in systemFontFamilies():
-    if n.toLowerAscii notin seen: group.add n
+    if n.len > 0 and not seen.containsOrIncl(n.toLowerAscii): group.add n
   if group.len > 0: result.add FontGroupSystem; result.add group
 
 proc paletteIndex(c: Color): int =
@@ -1020,8 +1024,9 @@ method paint*(ins: ObjectInspector, c: Canvas) =
   # --- error line
   if ins.fError.len > 0:
     if ins.fEditKind != ekNone:
-      let er = ins.valueRect(ins.fEditRow)
-      c.strokeRoundRect(rectF(er.x, er.y, er.w, er.h), 2, t.danger, 1.5)
+      let er = ins.valueRect(ins.fEditRow).intersect(vp)
+      if not er.isEmpty:
+        c.strokeRoundRect(rectF(er.x, er.y, er.w, er.h), 2, t.danger, 1.5)
     c.fillRect(rectF(1, r.h - 23, r.w - 2, 22), t.surface)
     c.textRect(ins.fError, fnt, rectF(8, r.h - 22, r.w - 16, 20), t.danger, taLeft, vaCenter)
   c.strokeRoundRect(r, t.radius, if ins.focused: t.focusRing else: t.borderStrong,
@@ -1055,7 +1060,7 @@ method doMouseDown*(ins: ObjectInspector, button: MouseButton, shift: ShiftState
                     x, y: float32) =
   if button == mbLeft:
     if ins.fEditKind != ekNone:
-      if not ins.commitEdit(): ins.cancelEdit()
+      if not ins.commitEdit(): ins.endEditor(refocus = true)
     ins.setFocus()
     if y < TopH:
       for tb in InspectorTab:
@@ -1083,7 +1088,7 @@ method doMouseDown*(ins: ObjectInspector, button: MouseButton, shift: ShiftState
   elif button == mbRight:
     ins.setFocus()
     if ins.fEditKind != ekNone:
-      if not ins.commitEdit(): ins.cancelEdit()
+      if not ins.commitEdit(): ins.endEditor(refocus = true)
     if y >= TopH:
       let i = ins.rowAt(y)
       if i >= 0: ins.selectRow i
@@ -1109,16 +1114,20 @@ proc handleDouble(ins: ObjectInspector, i: int) =
     let (v, mixed) = ins.valueOf(row.info)
     if mixed or v.handler.len > 0: return
     ins.endEditor(refocus = true)
-    for t in ins.fTargets:
-      let q = infoFor(t, row.info.name)
-      if q == nil: continue
-      var name = ""
-      if ins.onCreateHandler != nil: name = ins.onCreateHandler(ins, t, q.name)
-      else: name = defaultHandlerName(t, q.name)
-      if name.len == 0: continue
-      if ins.vetoed(t, q.name, pvEvent(name)): continue
-      try: ins.assign(t, q, q.name, pvEvent(name))
-      except CatchableError as e: ins.fError = e.msg
+    if ins.designer != nil: ins.designer.beginGroup()
+    try:
+      for t in ins.fTargets:
+        let q = infoFor(t, row.info.name)
+        if q == nil: continue
+        var name = ""
+        if ins.onCreateHandler != nil: name = ins.onCreateHandler(ins, t, q.name)
+        else: name = defaultHandlerName(t, q.name)
+        if name.len == 0: continue
+        if ins.vetoed(t, q.name, pvEvent(name)): continue
+        try: ins.assign(t, q, q.name, pvEvent(name))
+        except CatchableError as e: ins.fError = e.msg
+    finally:
+      if ins.designer != nil: ins.designer.endGroup()
     ins.dropValueCache()
     ins.invalidate()
   else: discard
@@ -1213,7 +1222,7 @@ proc initObjectInspector*(ins: ObjectInspector, owner: Component = nil) =
     ins.editorKey(key, shift)
   e.onExit = proc(s: Control) =
     if ins.fEditKind == ekText:
-      if not ins.commitEdit(refocus = false): ins.cancelEdit(refocus = false)
+      if not ins.commitEdit(refocus = false): ins.endEditor(refocus = false)
   ins.fEditText = e
   let cb = newComboBox(ins, csDropDownList)
   cb.visible = false
@@ -1226,7 +1235,7 @@ proc initObjectInspector*(ins: ObjectInspector, owner: Component = nil) =
     if ins.fEditKind == ekCombo: ins.commitEdit()
   cb.onExit = proc(s: Control) =
     if ins.fEditKind == ekCombo and not cb.droppedDown:
-      if not ins.commitEdit(refocus = false): ins.cancelEdit(refocus = false)
+      if not ins.commitEdit(refocus = false): ins.endEditor(refocus = false)
   cb.onDrawItem = proc(s: Control, cv: Canvas, index: int, rect: RectF,
                                 state: ItemStates) =
     if not ins.fColorEdit: return

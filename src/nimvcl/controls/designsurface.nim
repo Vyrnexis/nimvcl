@@ -57,7 +57,7 @@
 ## go through the designer. After you change the geometry of a selected control
 ## yourself (an inspector editing `left`), call `refresh()`.
 
-import std/[algorithm, strutils, sequtils]
+import std/[algorithm, strutils, sequtils, sets]
 import ./common, ./panel, ./scrolling, ./scrollbar, ./scrollbox, ./pagecontrol
 import ../graphics/image
 import ../core/design
@@ -438,31 +438,37 @@ proc identOnly(s: string): string =
   for ch in s:
     if ch in IdentChars: result.add ch
 
-proc nameUsed(d: FormDesigner, name: string): bool =
-  ## True when a control or component under the design root (also one owned by
-  ## another component: a menu item, a timer in a panel) has this name. Compared
-  ## like Nim identifiers (case and underscores do not count), since the form
-  ## file turns each name into a field.
-  var seen: seq[Component]
-  proc walk(c: Component, name: string): bool =
-    if c == nil or c in seen: return false
-    seen.add c
-    if c.name.len > 0 and cmpIgnoreStyle(c.name, name) == 0: return true
-    for x in c.components:
-      if walk(x, name): return true
+func normName(s: string): string =
+  result = newStringOfCap(s.len)
+  for ch in s:
+    if ch != '_': result.add toLowerAscii(ch)
+
+proc collectNames(d: FormDesigner): HashSet[string] =
+  ## Normalized names of every control or component under the design root
+  ## (also those owned by another component: a menu item, a timer in a panel).
+  ## Compared like Nim identifiers (case and underscores do not count), since
+  ## the form file turns each name into a field.
+  var seen = initHashSet[Component]()
+  var names = initHashSet[string]()
+  proc walk(c: Component) =
+    if c == nil or seen.containsOrIncl(c): return
+    if c.name.len > 0: names.incl normName(c.name)
+    for x in c.components: walk(x)
     if c of Container:
-      for k in Container(c).children:
-        if walk(k, name): return true
-  if walk(d.scope, name): return true
-  walk(if d.componentOwner != nil: d.componentOwner else: Component(d.scope), name)
+      for k in Container(c).children: walk(k)
+  walk(d.scope)
+  walk(if d.componentOwner != nil: d.componentOwner else: Component(d.scope))
+  names
 
 proc uniqueName*(d: FormDesigner, className: string): string =
   ## `className` plus the smallest number that no control or component under
   ## the design root uses: "Button1", "Button2"...
   var base = identOnly(className)
   if base.len == 0: base = "Control"
+  let used = d.collectNames()
+  let normBase = normName(base)
   var n = 1
-  while d.nameUsed(base & $n) or isReservedFieldName(base & $n): inc n
+  while (normBase & $n) in used or isReservedFieldName(base & $n): inc n
   base & $n
 
 proc placementOf(d: FormDesigner, c: Control): Placement =
@@ -560,6 +566,18 @@ proc attachItem(d: FormDesigner, op: DesignOp, i: int, pl: Placement) =
 proc modified(d: FormDesigner) =
   if d.onModified != nil: d.onModified(d)
 
+proc freeDetached(op: DesignOp, inUndo: bool) =
+  ## Releases controls held detached for undo (deleted items in `fUndo`,
+  ## undone creations in `fRedo`) once `op` leaves the stack.
+  for it in op.items.mitems:
+    let detached = if inUndo: it.hasBefore and not it.hasAfter
+                   else: not it.hasBefore and it.hasAfter
+    if detached and it.c != nil and not it.c.isTile and it.snap.len == 0 and
+       it.c.parent == nil and it.c.owner == nil:
+      let c = it.c
+      it.c = nil
+      c.free()
+
 proc record(d: FormDesigner, op: DesignOp) =
   if op.items.len == 0 and op.props.len == 0: return
   if d.fGroup != nil:                  # inside beginGroup: one step in the end
@@ -567,7 +585,10 @@ proc record(d: FormDesigner, op: DesignOp) =
     d.fGroup.props.add op.props
     return
   d.fUndo.add op
-  if d.undoLimit > 0 and d.fUndo.len > d.undoLimit: d.fUndo.delete 0
+  if d.undoLimit > 0 and d.fUndo.len > d.undoLimit:
+    freeDetached(d.fUndo[0], inUndo = true)
+    d.fUndo.delete 0
+  for ro in d.fRedo: freeDetached(ro, inUndo = false)
   d.fRedo.setLen 0
   d.modified()
 
@@ -581,6 +602,8 @@ proc samePlacement(a, b: Placement): bool =
   a.parent == b.parent and a.index == b.index and sameRect(a.bounds, b.bounds)
 
 proc clearUndo*(d: FormDesigner) =
+  for op in d.fUndo: freeDetached(op, inUndo = true)
+  for op in d.fRedo: freeDetached(op, inUndo = false)
   d.fUndo.setLen 0
   d.fRedo.setLen 0
 
@@ -722,7 +745,6 @@ proc removeNonVisual*(d: FormDesigner, comp: Component) =
     if d.fTiles[i].component == comp:
       let t = d.fTiles[i]
       d.fTiles.delete i
-      d.prune()
       d.setSelection(d.fSel.filterIt(it != Control(t)))
       d.refresh()
       return
@@ -1446,7 +1468,9 @@ proc paintTile(cv: Canvas, tl: NonVisualTile, t: Theme) =
   if tl.icon != nil:
     cv.drawImage(tl.icon, r.inflate(-6))
   else:
-    var s = if tl.kind.len > 0: tl.kind else: tl.component.name
+    var s = if tl.kind.len > 0: tl.kind
+            elif tl.component != nil: tl.component.name
+            else: tl.name
     s = s[0 ..< min(s.len, 2)]
     var f = t.font
     f.size = f.size * 1.15

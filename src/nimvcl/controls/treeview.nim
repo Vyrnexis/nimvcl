@@ -84,7 +84,6 @@
 
 import std/[sets, hashes, strutils]
 import ../graphics/context
-import ../core/timer
 import ./common, ./scrolling, ./edit, ./imagelist, ./viewsupport, ./rowview
 export scrolling, imagelist, viewsupport.CheckBoxState, viewsupport.ItemState,
        viewsupport.ItemStates
@@ -856,8 +855,6 @@ proc makeVisible*(n: TreeNode) =
 
 # ------------------------------------------------------------- node editing
 
-proc growCount(tv: TreeView, delta: int) = tv.fCount += delta
-
 proc attach(tv: TreeView, parent: TreeNode, index: int, text: string): TreeNode =
   let i = min(max(index, 0), parent.fKids.len)
   result = TreeNode(fTree: tv, fParent: parent, fText: text, fIdx: i, fRow: -1,
@@ -1139,7 +1136,9 @@ proc `images=`*(tv: TreeView, v: ImageList) =
   tv.fExtentStale = true
   tv.refresh()
 method releaseResources*(tv: TreeView) =
+  tv.fSlow.free()
   tv.images = nil
+  procCall releaseResources(ScrollingControl(tv))
 proc `indent=`*(tv: TreeView, v: float32) =
   tv.fIndent = max(v, 8)
   tv.fExtentStale = true
@@ -1211,11 +1210,15 @@ method doMouseDown*(tv: TreeView, button: MouseButton, shift: ShiftState,
         if button == mbLeft: tv.toggleCheck(n)
       of thIcon, thLabel, thRow:
         if part != thRow or tv.fRowSelect:
-          let wasOnly = n == tv.fFocus and tv.fSel.len == 1 and
-                        shift * {ssShift, ssCtrl, ssDouble} == {} and
-                        button == mbLeft and part == thLabel
-          tv.applyClick(n, shift)
-          if wasOnly and not tv.fReadOnly: tv.armSlow(n)
+          if button == mbRight:
+            if not tv.isSelected(n):
+              tv.applyClick(n, {})
+          else:
+            let wasOnly = n == tv.fFocus and tv.fSel.len == 1 and
+                          shift * {ssShift, ssCtrl, ssDouble} == {} and
+                          part == thLabel
+            tv.applyClick(n, shift)
+            if wasOnly and not tv.fReadOnly: tv.armSlow(n)
       else: discard
   procCall doMouseDown(Control(tv), button, shift, x, y)
 

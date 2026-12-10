@@ -94,7 +94,6 @@
 
 import std/[sets, algorithm, strutils]
 import ../graphics/context
-import ../core/timer
 import ./common, ./scrolling, ./edit, ./imagelist, ./viewsupport, ./indexset, ./rowview
 export scrolling, imagelist, viewsupport.CheckBoxState, viewsupport.ItemState,
        viewsupport.ItemStates
@@ -838,30 +837,33 @@ proc deleteItem(lv: ListView, i: int) =
   let wasAnchor = lv.fAnchor == i
   if lv.fDownIdx == i: lv.fDownIdx = -1
   if lv.fSlowIdx == i: lv.fSlowIdx = -1
-  if wasSel and lv.onSelectItem != nil: lv.onSelectItem(lv, lv.fItems[i], false)
-  if wasSel and lv.onSelectionChanged != nil:
-    lv.onSelectionChanged(lv, [], [i])   # later indices shift down: not reported
+  let removed = lv.fItems[i]
   lv.fSel.excl i
   lv.shiftIndices(i + 1, -1)
   if wasFocus: lv.fIndex = -1
   if wasAnchor: lv.fAnchor = -1
-  lv.fItems[i].fView = nil
+  removed.fView = nil
   lv.fItems.delete(i)
   lv.renumber(i)
   if wasSel or wasFocus: lv.touch()
   lv.refresh()
   lv.scrollBy(0, 0)
   lv.hotUpdate()
+  if wasSel and lv.onSelectItem != nil: lv.onSelectItem(lv, removed, false)
+  if wasSel and lv.onSelectionChanged != nil:
+    lv.onSelectionChanged(lv, [], [i])   # later indices shift down: not reported
   lv.notify(v, SelSnap())
 
 proc clearItems(lv: ListView) =
   if lv.fEditIdx >= 0: lv.endEdit(cancel = true)
   let v = lv.fVer
   let had = lv.fSel.len > 0 or lv.fIndex >= 0
-  if lv.onSelectItem != nil and lv.fSel.len > 0:
-    for i in lv.selectedIndices: lv.onSelectItem(lv, lv.bareItem(i), false)
-  if lv.onSelectionChanged != nil and lv.fSel.len > 0:
-    lv.onSelectionChanged(lv, [], lv.selectedIndices)
+  var removedIdx: seq[int]
+  var removedItems: seq[ListItem]
+  if lv.fSel.len > 0 and (lv.onSelectItem != nil or lv.onSelectionChanged != nil):
+    removedIdx = lv.selectedIndices
+    if lv.onSelectItem != nil:
+      for i in removedIdx: removedItems.add lv.bareItem(i)
   for it in lv.fItems: it.fView = nil
   lv.fItems.setLen(0)
   lv.fCount = 0
@@ -876,6 +878,10 @@ proc clearItems(lv: ListView) =
   if had: lv.touch()
   lv.refresh()
   lv.scrollTo(0, 0)
+  if removedItems.len > 0 and lv.onSelectItem != nil:
+    for it in removedItems: lv.onSelectItem(lv, it, false)
+  if removedIdx.len > 0 and lv.onSelectionChanged != nil:
+    lv.onSelectionChanged(lv, [], removedIdx)
   lv.notify(v, SelSnap())
 
 func items*(lv: ListView): ListItems = ListItems(lv: lv)
@@ -1069,8 +1075,11 @@ proc `largeImages=`*(lv: ListView, v: ImageList) =
     lv.invalidate())
   lv.refresh()
 method releaseResources*(lv: ListView) =
+  lv.fSlow.free()
+  lv.fDragScroll.free()
   lv.smallImages = nil
   lv.largeImages = nil
+  procCall releaseResources(ScrollingControl(lv))
 proc `itemHeight=`*(lv: ListView, v: float32) =
   lv.fItemHeight = max(v, 0)
   lv.refresh()
@@ -1560,7 +1569,7 @@ method paint*(lv: ListView, c: Canvas) =
       c.strokeRoundRect(box, rad, t.focusRing, 1)
     var def = true
     if lv.onCustomDrawItem != nil: lv.onCustomDrawItem(lv, c, item, cell, st, def)
-    if lv.fStyle == vsReport: gridRows.add cell.bottom - 1
+    if lv.fStyle == vsReport and lv.fGridLines: gridRows.add cell.bottom - 1
     if not def: continue
     let col = lv.textColorOf(st, focused)
     if lv.fStyle != vsReport:

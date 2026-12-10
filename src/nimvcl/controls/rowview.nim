@@ -226,6 +226,11 @@ type
 proc cancel*(s: SlowClick) =
   if s.timer != nil: s.timer.enabled = false
 
+proc free*(s: var SlowClick) =
+  if s.timer != nil:
+    s.timer.free()
+    s.timer = nil
+
 proc arm*(s: var SlowClick, delay: int, fire: proc() {.closure.}) =
   ## Calls `fire` once after `delay` ms unless cancelled or re-armed.
   if s.timer == nil: s.timer = newTimer(nil, max(delay, 1))
@@ -247,6 +252,11 @@ type
 
 proc stop*(d: DragScroll) =
   if d.timer != nil: d.timer.enabled = false
+
+proc free*(d: var DragScroll) =
+  if d.timer != nil:
+    d.timer.free()
+    d.timer = nil
 
 proc start*(d: var DragScroll, interval: int, tick: proc(): bool {.closure.}) =
   ## Runs `tick` every `interval` ms until `stop` or until it returns false.

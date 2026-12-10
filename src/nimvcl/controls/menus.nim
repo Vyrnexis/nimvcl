@@ -661,9 +661,15 @@ method doKeyDown*(p: MenuPanel, key: var Key, shift: ShiftState) =
   if k == keyDown: p.setHot(p.step(1), false)
   elif k == keyUp: p.setHot(p.step(-1), false)
   elif k == keyHome:
-    p.setHot((if p.selectable(0): 0 else: p.step(1)), false)
+    var idx = -1
+    for i in 0 ..< p.entries.len:
+      if p.selectable(i): idx = i; break
+    p.setHot(idx, false)
   elif k == keyEnd:
-    p.setHot((if p.selectable(p.entries.high): p.entries.high else: p.step(-1)), false)
+    var idx = -1
+    for i in countdown(p.entries.high, 0):
+      if p.selectable(i): idx = i; break
+    p.setHot(idx, false)
   elif k == keyRight:
     if p.selectable(p.hot) and p.entries[p.hot].hasSubmenu: p.openSub(p.hot, true)
     elif isTop and p.navigate != nil: p.navigate(1)
@@ -793,7 +799,10 @@ proc popup*(m: PopupMenu, form: Form, x, y: float32,
   if not any: return nil
   if RootRef(m) notin form.popupMenus: form.popupMenus.add m
   registerForm(form)
-  result = showPanel(form, m.fRoot, rectF(x, y, 0, 0), plBelow, nil, selectFirst)
+  let pm = m
+  result = showPanel(form, m.fRoot, rectF(x, y, 0, 0), plBelow, nil, selectFirst,
+    onClosed = proc(q: PopupWindow) =
+      if pm.fShown == q: pm.fShown = nil)
   m.fShown = result
 
 proc popupAt*(m: PopupMenu, c: Control, selectFirst = false): PopupWindow {.discardable.} =
@@ -925,9 +934,15 @@ proc `images=`*(m: MainMenu, v: ImageList) =
   m.fImgRef.attach(v, proc() =
     m.invalidate()
     if m.fDrop != nil and m.fDrop.isOpen: m.fDrop.content.invalidate())
+proc closeMenus*(m: MainMenu) =
+  ## Closes an open dropdown.
+  if m.fDrop != nil: closePopup(m.fDrop)
+
 method releaseResources*(m: MainMenu) =
+  m.closeMenus()
   m.images = nil
   m.fRoot.releaseLinks()
+  procCall releaseResources(Control(m))
 proc add*(m: MainMenu, item: MenuItem): MenuItem {.discardable.} = m.fRoot.add item
 proc addItem*(m: MainMenu, caption: string, onClick: MenuItemEvent = nil,
               shortcut = noShortcut): MenuItem {.discardable.} =
@@ -935,10 +950,6 @@ proc addItem*(m: MainMenu, caption: string, onClick: MenuItemEvent = nil,
 
 func openIndex*(m: MainMenu): int = m.fOpen
   ## Index (in `items`) of the top menu whose dropdown is open, or -1.
-
-proc closeMenus*(m: MainMenu) =
-  ## Closes an open dropdown.
-  if m.fDrop != nil: closePopup(m.fDrop)
 
 proc openOverflow*(m: MainMenu, select = -1, selectFirst = false)
 proc openDropdown*(m: MainMenu, idx: int, selectFirst = false)
@@ -954,7 +965,10 @@ proc barNav(m: MainMenu): proc(dir: int) =
     var cur = m.fOpen
     if cur < 0 and m.fOverflow:           # the overflow popup without an item open
       let hi = m.fRoot.indexOf(hotMenuItem(m.fDrop))
-      cur = if hi >= 0: hi else: m.layoutBar().hidden[0]
+      if hi >= 0: cur = hi
+      else:
+        let hidden = m.layoutBar().hidden
+        if hidden.len > 0: cur = hidden[0]
     var n = v.find(cur)
     for _ in 0 ..< v.len:                     # next enabled one with a dropdown
       n = (n + dir + v.len) mod v.len
@@ -1136,7 +1150,7 @@ method doMouseMove*(m: MainMenu, shift: ShiftState, x, y: float32) =
   procCall doMouseMove(Control(m), shift, x, y)
 
 method doMouseLeave*(m: MainMenu) =
-  if m.fHot >= 0:
+  if m.fHot != -1:
     m.fHot = -1
     m.invalidate()
   procCall doMouseLeave(Control(m))

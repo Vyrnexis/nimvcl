@@ -56,11 +56,11 @@
 ## Not part of the `import nimvcl` umbrella: `import nimvcl/controls/propeditors`.
 
 import std/[os, strutils, sequtils]
-import ../graphics/[color, geometry, canvas, image]
+import ../graphics/[geometry, canvas, image]
 import ../core/[types, component, control, form, theme]
 import ../dsl/[formmacro, props_std]
 import ./[common, label, button, edit, memo, listbox, imagectl, dialogs, inspector,
-          grids, listview, treeview, spinedit, checkbox, viewsupport]
+          designsurface, grids, listview, treeview, spinedit, checkbox, viewsupport]
 export props_std
 
 type
@@ -961,6 +961,14 @@ proc moveItem*(d: CollectionDlgForm, delta: int) =
 
 proc attachEditors*(ins: ObjectInspector, host: PropEditorHost)
 
+proc relabelList(d: CollectionDlgForm) =
+  ## Updates the visible list labels in place without re-entering `d.insp`.
+  let its = d.itemsOf
+  d.syncing = true
+  for i, o in its:
+    if i < d.list.count: d.list.items[i] = itemLabel(o)
+  d.syncing = false
+
 proc newCollectionDlg*(host: PropEditorHost, target: Obj, collection: PropInfo,
                        title = ""): CollectionDlgForm =
   ## The dialog without showing it. `collection` is a `pkCollection` property
@@ -979,7 +987,7 @@ proc newCollectionDlg*(host: PropEditorHost, target: Obj, collection: PropInfo,
   let inner = d.insp.onPropertyChanged
   d.insp.onPropertyChanged = proc(s: Control, t: Obj, prop: string) =
     if inner != nil: inner(s, t, prop)
-    d.syncList()
+    d.relabelList()
     d.peHost.changed(t, prop)
   d.list.onChange = proc(s: Control) =
     if not d.syncing: d.syncEditor()
@@ -1016,10 +1024,14 @@ proc editExtra*(ins: ObjectInspector, host: PropEditorHost, target: Obj, prop: s
     let d = newItemsDlg(tree, v.strs, strs("itemImages"), strs("itemSelectedImages"),
                         strs("checkedItems"), title)
     if host.run(d) == mrOk:
-      ins.setValue("items", pvStrings(d.itemLines))
-      ins.setValue("itemImages", pvStrings(d.itemImages))
-      if tree: ins.setValue("itemSelectedImages", pvStrings(d.itemSelectedImages))
-      ins.setValue("checkedItems", pvStrings(d.checkedItems))
+      if ins.designer != nil: ins.designer.beginGroup()
+      try:
+        ins.setValue("items", pvStrings(d.itemLines))
+        ins.setValue("itemImages", pvStrings(d.itemImages))
+        if tree: ins.setValue("itemSelectedImages", pvStrings(d.itemSelectedImages))
+        ins.setValue("checkedItems", pvStrings(d.checkedItems))
+      finally:
+        if ins.designer != nil: ins.designer.endGroup()
     return
   if info.kind == pkStrings and prop == "cells" and target of StringGrid:
     let wp = ci.findProp("colWidths")
@@ -1027,9 +1039,13 @@ proc editExtra*(ins: ObjectInspector, host: PropEditorHost, target: Obj, prop: s
                              intOf("fixedRows"), v.strs,
                              if wp != nil: wp.get(target).s else: "", title)
     if host.run(d) == mrOk:
-      ins.setValue("colCount", pvInt(d.colCountOf))
-      ins.setValue("rowCount", pvInt(d.rowCountOf))
-      ins.setValue("cells", pvStrings(d.cellsOf))
+      if ins.designer != nil: ins.designer.beginGroup()
+      try:
+        ins.setValue("colCount", pvInt(d.colCountOf))
+        ins.setValue("rowCount", pvInt(d.rowCountOf))
+        ins.setValue("cells", pvStrings(d.cellsOf))
+      finally:
+        if ins.designer != nil: ins.designer.endGroup()
     return
   case info.kind
   of pkStrings:

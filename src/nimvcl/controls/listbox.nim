@@ -55,9 +55,8 @@
 ## jump to the next item starting with the typed prefix, reset after
 ## `typeAheadTimeout` ms, 1000 by default).
 
-import std/[monotimes, algorithm, strutils]
+import std/[algorithm, strutils]
 import ../graphics/context
-import ../core/timer
 import ./common, ./scrolling, ./indexset, ./rowview
 export scrolling, rowview.nowMs, rowview.prefixIC, rowview.typeAheadChar
 
@@ -618,6 +617,10 @@ method doExit*(lb: ListBox) =
   lb.stopDrag()
   lb.invalidate()
   procCall doExit(Control(lb))
+
+method releaseResources*(lb: ListBox) =
+  lb.fDragScroll.free()
+  procCall releaseResources(ScrollingControl(lb))
 
 # -------------------------------------------------------------------- paint
 

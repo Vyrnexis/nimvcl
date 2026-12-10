@@ -6,7 +6,7 @@ type
   RangeValue* = object
     lo*, hi*, pos*: int
 
-func initRange*(lo, hi, pos = 0): RangeValue =
+func initRange*(lo, hi: int, pos = 0): RangeValue =
   RangeValue(lo: lo, hi: max(hi, lo), pos: clamp(pos, lo, max(hi, lo)))
 
 proc setPos*(r: var RangeValue, v: int): bool =

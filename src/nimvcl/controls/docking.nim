@@ -668,6 +668,7 @@ proc disposeFloat(s: DockSite) =
   let i = ps.fFloats.find(s)
   if i >= 0: ps.fFloats.delete(i)
   let f = s.fForm
+  s.fForm = nil
   if f != nil:
     f.onClose = nil
     # Usually reached from an event of this very window (its last tab dragged
@@ -1020,21 +1021,26 @@ proc setSize*(p: DockPanel, size: float32) =
   let par = g.parent
   if par == nil or not (par of DockSplit): return
   let s = DockSplit(par)
+  if s.children.len < 2: return
   s.syncWeights()
   let i = s.indexOfNode(g)
+  if i < 0: return
   let nb = if i + 1 < s.children.len: i + 1 else: i - 1
   let total = (if s.fOrient == orHorizontal: s.width else: s.height) -
               GapSize * float32(s.children.len - 1)
   if total <= 0: return
   var sum = 0'f32
   for w in s.fWeights: sum += w
+  if sum <= 0: return
   let pair = s.fWeights[i] + s.fWeights[nb]
-  let want = clamp(size / total * sum, MinPane / total * sum, pair - MinPane / total * sum)
+  let lo = min(MinPane / total * sum, pair / 2)
+  let want = clamp(size / total * sum, lo, pair - lo)
   s.fWeights[i] = want
   s.fWeights[nb] = pair - want
   s.relayout()
   s.invalidate()
-  siteOf(s).layoutChanged()
+  let st = siteOf(s)
+  if st != nil: st.layoutChanged()
 
 # ------------------------------------------------------------------ persist
 
@@ -1218,9 +1224,9 @@ proc applyLayout(ps: DockSite, j: JsonNode) =
   var placed: seq[DockPanel]
   ps.setRoot(buildNode(ps, j["root"], placed))
   for fj in j{"floats"}.getElems():
-    let r = rectF(float32(fj{"x"}.getInt(60)), float32(fj{"y"}.getInt(60)),
-                  float32(max(fj{"w"}.getInt(320), 160)),
-                  float32(max(fj{"h"}.getInt(260), 120)))
+    let r = rectF(float32(fj{"x"}.getFloat(60)), float32(fj{"y"}.getFloat(60)),
+                  float32(max(fj{"w"}.getFloat(320), 160.0)),
+                  float32(max(fj{"h"}.getFloat(260), 120.0)))
     let node = buildNode(ps, fj{"root"}, placed)
     if node == nil: continue
     let fs = newFloatSite(ps, r, "")
@@ -1232,8 +1238,8 @@ proc applyLayout(ps: DockSite, j: JsonNode) =
     let p = ps.findPanel(hj{"name"}.getStr)
     if p == nil or p in placed: continue
     p.fWasFloating = hj{"float"}.getBool(false)
-    p.fFloatRect = rectF(float32(hj{"x"}.getInt(0)), float32(hj{"y"}.getInt(0)),
-                         float32(hj{"w"}.getInt(0)), float32(hj{"h"}.getInt(0)))
+    p.fFloatRect = rectF(float32(hj{"x"}.getFloat(0)), float32(hj{"y"}.getFloat(0)),
+                         float32(hj{"w"}.getFloat(0)), float32(hj{"h"}.getFloat(0)))
     p.fDockPlace = placeFromJson(hj{"place"})
     placed.add p
   # panels the layout does not mention: tabs of the first group
@@ -1510,6 +1516,8 @@ proc computeTarget(s: DockSite, pt: PointF, dp: DockPanel): tuple[t: DockTarget,
 
 proc setOverlay(s: DockSite, group: DockTabs, edges, empty: bool, t: DockTarget) =
   let o = s.fOverlay
+  if o.visible and o.group == group and o.edges == edges and
+     o.empty == empty and o.target == t: return
   o.group = group
   o.edges = edges
   o.empty = empty
@@ -1718,6 +1726,15 @@ method visibilityChanged*(s: DockSite) =
       ui.addKeyHandler("dock", proc(key: var Key, shift: ShiftState) =
         keyHook(s, ui, key, shift))
 
+method releaseResources*(s: DockSite) =
+  if gDrag != nil and (gDrag.site == s or
+      (gDrag.panel != nil and gDrag.panel.fSite == s) or
+      (gDrag.source != nil and siteOf(gDrag.source) == s)):
+    cancelDrag()
+  let floats = s.fFloats
+  for f in floats: f.disposeFloat()
+  procCall releaseResources(Container(s))
+
 # ---------------------------------------------------------------- DockSplit
 
 proc distribute(w: seq[float32], total, minSize: float32): seq[float32] =
@@ -1862,7 +1879,6 @@ method paint*(g: DockTabs, c: Canvas) =
   c.fillRect(rectF(0, h - 1, g.width, 1), if active: th.accent.withAlpha(150) else: th.border)
   c.frameRect(g.clientRect, if active: th.accent.withAlpha(150) else: th.border, 1)
   let ps = g.panels
-  discard g.tabMetrics(force = true)             # texts may have changed under us
   let rs = g.tabRects
   c.pushClip(rectF(1, 0, max(g.width - 2, 0), h))
   for i, p in ps:
