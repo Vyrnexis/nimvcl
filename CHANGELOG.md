@@ -7,6 +7,13 @@ between minor versions.
 
 ## Unreleased
 
+## [0.6.2] - 2026-12-10
+
+### Added
+
+- `CodeEdit.setSyntaxStyles`, `clearSyntaxStyles`, `hasCustomSyntaxStyles`, and `syntaxStyles` (re-exporting `TokenStyle`, `SyntaxStyles`, and `syntaxStylesFor`) for custom syntax highlighting palettes that persist across theme changes until cleared.
+- Design-time right-click `popupMenu` support in `input.nim`: right-clicking a `FormDesigner` surface invokes the designed container's own `popupMenu` at the click point while keeping runtime menus of designed controls inert.
+
 ## [0.6.1] - 2026-12-08
 
 ### Fixed
