@@ -126,7 +126,7 @@ proc collectAncestors(root: NfmNode, dir, shownFile: string, site: NimNode,
   ## Reads the ancestor of the inherited form `root` (and its ancestors).
   if depth > 16:
     error("loadForm: the ancestor chain of `" & shownFile & "` is too deep (a cycle?)", site)
-  let apath = if root.ancestor.isAbsolute: root.ancestor else: dir / root.ancestor
+  let apath = normalizedPath(if root.ancestor.isAbsolute: root.ancestor else: dir / root.ancestor)
   if not fileExists(apath):
     error("loadForm: " & nfmPos(shownFile, root.line, root.col) & ": the ancestor form file `" &
           apath & "` does not exist", site)
@@ -182,7 +182,6 @@ proc scanHandlerDefs(src: string): HandlerDefs =
       var e = i
       while e < n and src[e] notin {'\n', '\r'}: inc e
       e
-    skipWs()
     if expect("proc ") or expect("func "):
       i += 5
       skipWs()
@@ -255,7 +254,7 @@ macro loadForm*(name: untyped, path: static[string]): untyped =
     error("loadForm: expected `loadForm Name, \"file.nfm\"`", name)
   let formName = name.strVal
   let srcFile = site.lineInfoObj.filename
-  let nfmPath = if path.isAbsolute: path else: srcFile.parentDir / path
+  let nfmPath = normalizedPath(if path.isAbsolute: path else: srcFile.parentDir / path)
   let nfmDir = nfmPath.parentDir
   if not fileExists(nfmPath):
     error("loadForm: cannot read `" & nfmPath & "` (the path is relative to the calling module)", site)
@@ -276,6 +275,7 @@ macro loadForm*(name: untyped, path: static[string]): untyped =
 
   var anc: AncestorInfo
   if root.inherited:
+    anc.files.add nfmPath
     collectAncestors(root, nfmDir, file, site, anc)
 
   proc checkInheritedNesting(n: NfmNode) =
@@ -333,8 +333,9 @@ macro loadForm*(name: untyped, path: static[string]): untyped =
         if p.value.kind != nvIdent:
           error("loadForm: " & pos & ": `" & p.name & "` expects a handler name", site)
         let ev = target & "." & p.name
-        decls.add "when compiles(typeof(" & n.className & "(nil)." & p.name & ")):\n" &
-                  "  declHandler(typeof(" & n.className & "(nil)." & p.name & "), " &
+        let evTypeOwner = if n == root: formName else: n.className
+        decls.add "when compiles(typeof(" & evTypeOwner & "(nil)." & p.name & ")):\n" &
+                  "  declHandler(typeof(" & evTypeOwner & "(nil)." & p.name & "), " &
                   formName & ", " & p.value.text & ", " &
                   $(handlerDef(callerDefs, p.value.text, formName) == 2) & ")"
         assigns.add "when compiles(typeof(" & ev & ")):\n  " & ev &
@@ -356,10 +357,12 @@ macro loadForm*(name: untyped, path: static[string]): untyped =
         # image properties: the file bytes are embedded in the program
         var imgBranch = ""
         proc embed(rel: string): string =
-          "nfmImage(nfmEmbed(" & nimStr(nfmDir / rel) & "), " & nimStr(rel) & ")"
-        if p.value.kind == nvString and p.value.text.len > 0:
+          let full = if rel.isAbsolute: rel else: nfmDir / rel
+          "nfmImage(nfmEmbed(" & nimStr(full) & "), " & nimStr(rel) & ")"
+        if p.value.kind == nvString:
+          let rhs = if p.value.text.len > 0: embed(p.value.text) else: "nil"
           imgBranch = "  when nfmIsImage(typeof(" & access & ")):\n    " & access & " = " &
-                      embed(p.value.text) & "\n  el"
+                      rhs & "\n  el"
         elif p.value.kind == nvList and p.value.items.len > 0:
           var parts: seq[string]
           for it in p.value.items: parts.add embed(it)
@@ -406,7 +409,7 @@ macro loadForm*(name: untyped, path: static[string]): untyped =
       if c.name.len > 0:
         fields.add "  " & c.name & "*: " & c.className
         creates.add "self." & c.name & " = " & sym
-        creates.add sym & ".name = " & nimStr(c.name)
+        creates.add "when " & sym & " is Component:\n  " & sym & ".name = " & nimStr(c.name)
       genNode(c, sym, false)
   genNode(root, "self", true)
   if root.inherited:
@@ -448,9 +451,11 @@ macro loadForm*(name: untyped, path: static[string]): untyped =
             "  result.placeControl(parent, left, top, width, height)\n"
   else:
     src.add "proc new" & formName & "*(owner: Component = nil): " & formName & " =\n" &
-            "  new result\n  result.init" & formName & "(owner)\n"
+            "  new result\n  result.init" & formName & "(owner)\n" &
+            "  result.notifyCreated()\n"
   src.add "static: discard staticRead(" & nimStr(nfmPath) & ")\n"
-  for f in anc.files: src.add "static: discard staticRead(" & nimStr(f) & ")\n"
+  for f in anc.files:
+    if f != nfmPath: src.add "static: discard staticRead(" & nimStr(f) & ")\n"
   when defined(nfmDump): echo src
   result = parseStmt(src)
   setLineInfoRec(result, site)

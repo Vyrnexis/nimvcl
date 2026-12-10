@@ -30,7 +30,7 @@
 ##   other caret change forgets it. A view that moves by visual lines (wrap)
 ##   keeps its own pixel column instead.
 
-import std/[unicode, strutils]
+import std/strutils
 import ./textutil
 export textutil.snapIndex, textutil.prevBoundary, textutil.nextBoundary,
        textutil.runeCount, textutil.runeColOf, textutil.byteOfRuneCol,

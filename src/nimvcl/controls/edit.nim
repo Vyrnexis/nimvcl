@@ -438,6 +438,13 @@ method visibilityChanged*(e: Edit) =
     e.blink.enabled = e.isShowing
     if e.isShowing: e.resetBlink()
 
+method releaseResources*(e: Edit) =
+  ## `free` stops the edit's timers (none of them stays registered).
+  e.stopDrag()
+  for t in [e.blink, e.dragTimer]:
+    if t != nil: t.free()
+  procCall releaseResources(Control(e))
+
 method doExit*(e: Edit) =
   e.composition = ""
   e.stopDrag()

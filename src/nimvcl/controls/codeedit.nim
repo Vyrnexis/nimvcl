@@ -196,7 +196,7 @@ type
     lastDblX, lastDblY: float32
     fStyles: SyntaxStyles
     fFonts: array[TokenKind, FontSpec]
-    fStylesKey: tuple[theme: Theme, surface, text, muted, danger: Color, size: float32]
+    fStylesKey: tuple[theme: Theme, surface, text, muted, danger: Color, size: float32, family: string]
     fStylesInit: bool
     fCustomStyles: SyntaxStyles
     fHasCustomStyles: bool
@@ -459,7 +459,7 @@ proc refreshStyles(e: CodeEdit) =
   let t = e.theme
   let f = e.font
   let key = (theme: t, surface: t.surface, text: t.text, muted: t.textMuted,
-             danger: t.danger, size: f.size)
+             danger: t.danger, size: f.size, family: f.family)
   if e.fStylesInit and e.fStylesKey == key: return
   e.fStylesKey = key
   e.fStylesInit = true
@@ -659,6 +659,8 @@ proc touched*(e: CodeEdit, follow = true) =
 proc stopDrag(e: CodeEdit) =
   e.dragging = false
   if e.dragTimer != nil: e.dragTimer.enabled = false
+
+proc endHover*(e: CodeEdit)
 
 # ------------------------------------------------------------------ markers
 
@@ -1048,6 +1050,7 @@ proc text*(e: CodeEdit): string = e.fModel.text
 proc `text=`*(e: CodeEdit, v: string) =
   ## Replaces everything: clears the undo history, the markers and the
   ## decorations and scrolls to the top. Works when `readOnly`.
+  e.endHover()
   e.stopDrag()
   e.composition = ""
   e.fModel.setText(v)
@@ -1192,7 +1195,10 @@ proc gutterWidth*(e: CodeEdit): float32 = e.gutterW
 proc markerWidth*(e: CodeEdit): float32 = e.markerW
 proc numbersWidth*(e: CodeEdit): float32 = e.numbersW
 proc foldWidth*(e: CodeEdit): float32 = e.foldW
-proc caretVisible*(e: CodeEdit): bool = e.caretOn and e.focused
+proc caretVisible*(e: CodeEdit): bool =
+  let h = e.host
+  e.caretOn and e.focused and e.isEnabled and
+    not (h of UiRoot and UiRoot(h).windowInactive)
 proc isComposing*(e: CodeEdit): bool = e.compActive
 proc compositionText*(e: CodeEdit): string = e.composition
 proc approximateHighlight*(e: CodeEdit): bool = e.fApprox
@@ -1398,9 +1404,14 @@ proc duplicateLine*(e: CodeEdit) =
 
 proc moveLines(e: CodeEdit, up: bool) =
   let m = e.fModel
+  if m.readOnly: return
   var (f, l) = selectedLines(m)
+  let lastReal = if m.trailingNewline: m.lineCount - 2 else: m.lineCount - 1
+  l = min(l, lastReal)
+  if l < f: return
   for ln in f .. l:
     if e.isCollapsed(ln): l = max(l, e.fFold.foldEnd(ln))
+  l = min(l, lastReal)
   var nf = -1
   var nl = -1
   if up:
@@ -1409,10 +1420,11 @@ proc moveLines(e: CodeEdit, up: bool) =
     nl = f - 1
   else:
     nf = l + 1
-    if nf >= m.lineCount: return
+    if nf > lastReal: return
     nl = if e.isCollapsed(nf): e.fFold.foldEnd(nf) else: nf
+    if nl > lastReal: return
   e.fMove = (true, f, l, nf, nl, up)       # the markers go with their lines
-  if e.onLinesMove != nil and not m.readOnly: e.onLinesMove(e, f, l, nf, nl, up)
+  if e.onLinesMove != nil: e.onLinesMove(e, f, l, nf, nl, up)
   let moved = try: moveLines(m, f, l, up, nf, nl)
               finally: e.fMove.active = false
   if moved:
@@ -2502,8 +2514,8 @@ method paint*(e: CodeEdit, c: Canvas) =
     if text.len > 0:
       let useTokens = e.fHl != nil and not (composing and line == e.compLine)
       if not useTokens:
-        discard e.drawPiece(c, text, 0, text.len, x0, ty, e.font, ink,
-                            textArea.x - 4, textArea.right + 4)
+        e.drawTokens(c, text, [Token(start: 0, len: text.len, kind: tkText)],
+                     x0, ty, enabled, textArea)
       else:
         if e.fApprox:
           let k = e.winIndex(line)
@@ -2527,7 +2539,8 @@ method paint*(e: CodeEdit, c: Canvas) =
             let d = max(rh * 0.09'f32, 1.4'f32)
             c.fillRect(rectF(xs + adv / 2 - d / 2, y + rh / 2 - d / 2, d, d), wsCol)
           else:
-            let xe = x0 + e.xOfCol(text, i + 1)
+            e.walkTo(text, w, i + 1)
+            let xe = x0 + w.x
             let cy = y + rh / 2
             c.line(xs + 2, cy, xe - 3, cy, wsCol, 1)
             c.line(xe - 6, cy - 3, xe - 3, cy, wsCol, 1)
@@ -2562,7 +2575,7 @@ method paint*(e: CodeEdit, c: Canvas) =
       if sa < cb: underline(c, x0 + sa, x0 + cb, base, 2, t.accent)
 
   # caret
-  if e.caretOn and foc and enabled and rowLines.len > 0 and not e.isHidden(caretLine):
+  if e.caretVisible and rowLines.len > 0 and not e.isHidden(caretLine):
     let cr = e.caretRect
     if cr.y + cr.h > vp.y and cr.y < vp.bottom:
       let s = c.scale
@@ -2684,6 +2697,7 @@ proc loadFromFile*(e: CodeEdit, path: string): LoadReport {.discardable.} =
   ## preserved by `saveToFile` (except that mixed endings become the dominant
   ## one).
   let data = readFile(path)         # first: an unreadable file changes nothing
+  e.endHover()
   e.stopDrag()
   e.composition = ""
   e.fFileName = path

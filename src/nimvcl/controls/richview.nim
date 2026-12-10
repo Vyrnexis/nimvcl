@@ -5,7 +5,7 @@
 ## chips, and clickable underlined links (`onLinkClick`).
 
 import std/strutils
-import ./common, ./scrolling
+import ./common, ./scrolling, ./textutil
 
 type
   RichRunStyle* = enum rsBold, rsItalic, rsCode, rsLink
@@ -142,7 +142,7 @@ proc layoutRuns(r: RichView, runs: seq[RichRun], baseFont: FontSpec,
       if tok == "\n":
         finishLine()
         continue
-      let isSpace = tok.strip.len == 0
+      let isSpace = tok[0] in {' ', '\t'}
       if isSpace and x == startX:
         continue
       let tw = r.textWidth(tok, f)
@@ -220,7 +220,8 @@ proc rebuildLayout(r: RichView, availW: float32) =
             let approxChars = max(int(floor(innerW / max(lw / float32(ln.len), 1'f32))), 1)
             var pos = 0
             while pos < ln.len:
-              let endPos = min(pos + approxChars, ln.len)
+              var endPos = snapIndex(ln, min(pos + approxChars, ln.len))
+              if endPos <= pos: endPos = nextBoundary(ln, pos)
               let chunk = ln[pos ..< endPos]
               r.fSpans.add LaidSpan(
                 text: chunk,

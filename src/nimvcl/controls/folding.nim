@@ -92,14 +92,14 @@ proc computeLine(f: FoldMap, i: int): bool =
     if not codeLine: f.ind[i] = -1
   f.mark[i] = 0
   if fkMarkers in f.fKinds:
-    let t = line[firstNonSpace(line) .. ^1]
+    let p = firstNonSpace(line)
     for s in f.markerStarts:
-      if t.startsWith(s):
+      if line.continuesWith(s, p):
         f.mark[i] = 1
         break
     if f.mark[i] == 0:
       for s in f.markerEnds:
-        if t.startsWith(s):
+        if line.continuesWith(s, p):
           f.mark[i] = -1
           break
   f.brk[i] = ""
@@ -147,12 +147,13 @@ proc modelChanged(f: FoldMap, first, oldN, newN: int) =
   f.dirtyHi = max(f.dirtyHi, first + newN - 1)
   f.dirty = true
   f.hiddenDirty = true
-  var keep: seq[int]
-  for s in f.collapsed:
-    if s < first: keep.add s
-    elif s >= first + oldN: keep.add s + delta
-    elif s == first: keep.add s
-  f.collapsed = keep
+  if f.collapsed.len > 0 and delta != 0:
+    var keep: seq[int]
+    for s in f.collapsed:
+      if s < first: keep.add s
+      elif s >= first + oldN: keep.add s + delta
+      elif s == first: keep.add s
+    f.collapsed = keep
 
 # --------------------------------------------------------------- regions
 
@@ -238,9 +239,9 @@ proc regions*(f: FoldMap): lent seq[FoldRegion] =
 
 proc regionAt*(f: FoldMap, line: int): int =
   ## Index in `regions` of the region whose header is `line`, or -1.
-  let rs = f.regions
-  let k = rs.lowerBound(line, proc(r: FoldRegion, v: int): int = cmp(r.startLine, v))
-  if k < rs.len and rs[k].startLine == line: k else: -1
+  if f.dirty: f.rebuild()
+  let k = f.fRegions.lowerBound(line, proc(r: FoldRegion, v: int): int = cmp(r.startLine, v))
+  if k < f.fRegions.len and f.fRegions[k].startLine == line: k else: -1
 
 proc canFold*(f: FoldMap, line: int): bool = f.regionAt(line) >= 0
 
@@ -280,7 +281,8 @@ proc toggle*(f: FoldMap, line: int) =
 
 proc collapseAll*(f: FoldMap) =
   f.collapsed.setLen 0
-  for r in f.regions: f.collapsed.add r.startLine
+  if f.dirty: f.rebuild()
+  for r in f.fRegions: f.collapsed.add r.startLine
   f.changed()
 
 proc expandAll*(f: FoldMap) =
@@ -288,8 +290,7 @@ proc expandAll*(f: FoldMap) =
     f.collapsed.setLen 0
     f.changed()
 
-proc hiddenRanges*(f: FoldMap): lent seq[tuple[a, b: int]] =
-  ## Sorted, disjoint line ranges hidden by the collapsed headers.
+proc ensureHidden(f: FoldMap) =
   if f.dirty: f.rebuild()
   if f.hiddenDirty:
     f.hiddenCache.setLen 0
@@ -306,13 +307,17 @@ proc hiddenRanges*(f: FoldMap): lent seq[tuple[a, b: int]] =
       f.hiddenBefore[k] = sum
       sum += r.b - r.a + 1
     f.hiddenDirty = false
+
+proc hiddenRanges*(f: FoldMap): lent seq[tuple[a, b: int]] =
+  ## Sorted, disjoint line ranges hidden by the collapsed headers.
+  f.ensureHidden()
   f.hiddenCache
 
 proc isHidden*(f: FoldMap, line: int): bool =
-  let h = f.hiddenRanges
-  let k = h.lowerBound(line, proc(r: tuple[a, b: int], v: int): int =
+  f.ensureHidden()
+  let k = f.hiddenCache.lowerBound(line, proc(r: tuple[a, b: int], v: int): int =
     if r.b < v: -1 else: 0)
-  k < h.len and h[k].a <= line
+  k < f.hiddenCache.len and f.hiddenCache[k].a <= line
 
 proc expandTo*(f: FoldMap, line: int) =
   ## Expands every collapsed region hiding `line` (e.g. before jumping there).
@@ -329,9 +334,10 @@ proc expandTo*(f: FoldMap, line: int) =
 
 proc visibleLineCount*(f: FoldMap): int =
   result = f.model.lineCount
-  for r in f.hiddenRanges: result -= r.b - r.a + 1
+  f.ensureHidden()
+  for r in f.hiddenCache: result -= r.b - r.a + 1
 
-proc hiddenIndex(h: seq[tuple[a, b: int]], line: int): int =
+proc hiddenIndex(h: openArray[tuple[a, b: int]], line: int): int =
   ## Index of the range containing `line`, or -1.
   let k = h.lowerBound(line, proc(r: tuple[a, b: int], v: int): int =
     if r.b < v: -1 else: 0)
@@ -340,42 +346,42 @@ proc hiddenIndex(h: seq[tuple[a, b: int]], line: int): int =
 proc lineToRow*(f: FoldMap, line: int): int =
   ## Row of `line` in the folded view; a hidden line maps to the row of the
   ## header that hides it.
-  let h = f.hiddenRanges
-  let k = h.lowerBound(line, proc(r: tuple[a, b: int], v: int): int =
+  f.ensureHidden()
+  let k = f.hiddenCache.lowerBound(line, proc(r: tuple[a, b: int], v: int): int =
     if r.a <= v: -1 else: 0)           # k = ranges starting at or before `line`
   if k == 0: return line
-  result = line - f.hiddenBefore[k - 1] - (min(h[k - 1].b, line) - h[k - 1].a + 1)
+  result = line - f.hiddenBefore[k - 1] - (min(f.hiddenCache[k - 1].b, line) - f.hiddenCache[k - 1].a + 1)
 
 proc rowToLine*(f: FoldMap, row: int): int =
   ## First document line shown on `row` of the folded view.
-  let h = f.hiddenRanges
+  f.ensureHidden()
   # the first row hidden by range k, a - hiddenBefore, never decreases with k
   var lo = 0
-  var hi = h.len
+  var hi = f.hiddenCache.len
   while lo < hi:
     let mid = (lo + hi) shr 1
-    if h[mid].a - f.hiddenBefore[mid] <= row: lo = mid + 1 else: hi = mid
+    if f.hiddenCache[mid].a - f.hiddenBefore[mid] <= row: lo = mid + 1 else: hi = mid
   result = row
-  if lo > 0: result += f.hiddenBefore[lo - 1] + h[lo - 1].b - h[lo - 1].a + 1
+  if lo > 0: result += f.hiddenBefore[lo - 1] + f.hiddenCache[lo - 1].b - f.hiddenCache[lo - 1].a + 1
   result = min(result, f.model.lineCount - 1)
 
 proc nextVisibleLine*(f: FoldMap, line: int): int =
   ## The visible line after `line`, or -1 at the end.
-  let h = f.hiddenRanges
+  f.ensureHidden()
   var l = line + 1
-  var k = h.hiddenIndex(l)
+  var k = f.hiddenCache.hiddenIndex(l)
   while k >= 0:                        # adjacent ranges chain
-    l = h[k].b + 1
-    k = h.hiddenIndex(l)
+    l = f.hiddenCache[k].b + 1
+    k = f.hiddenCache.hiddenIndex(l)
   if l >= f.model.lineCount: -1 else: l
 
 proc prevVisibleLine*(f: FoldMap, line: int): int =
-  let h = f.hiddenRanges
+  f.ensureHidden()
   var l = line - 1
-  var k = h.hiddenIndex(l)
+  var k = f.hiddenCache.hiddenIndex(l)
   while k >= 0:
-    l = h[k].a - 1
-    k = h.hiddenIndex(l)
+    l = f.hiddenCache[k].a - 1
+    k = f.hiddenCache.hiddenIndex(l)
   l
 
 # ----------------------------------------------------------------- set up

@@ -134,7 +134,8 @@ const hardReservedNames = [
   "onClick", "onDblClick", "onMouseEnter", "onMouseLeave", "onEnter", "onExit",
   "onResize", "onMouseDown", "onMouseUp", "onMouseMove", "onShow", "onHide",
   "onActivate", "onDeactivate", "onClose", "onCloseQuery", "onCreate",
-  "windowState"]
+  "windowState", "designLeft", "designTop", "handlerNames", "handlerOverrides",
+  "ancestorFile", "ancestorPath"]
 
 proc sameName(r, s: string): bool =
   s.len > 0 and r[0] == s[0] and cmpIgnoreStyle(r, s) == 0
@@ -610,6 +611,12 @@ proc nimExpr(cls, prop: string, v: NfmValue,
       var parts: seq[string]
       for s in v.items: parts.add nimStr(s)
       result.expr = "@[" & parts.join(", ") & "]"
+    elif cls == "Action" and prop == "secondaryShortcuts":
+      if v.items.len == 0: result.expr = "@[]"
+      else:
+        var parts: seq[string]
+        for s in v.items: parts.add "shortcut(" & nimStr(s) & ")"
+        result.expr = "@[" & parts.join(", ") & "]"
     else:
       var parts: seq[string]
       for s in v.items: parts.add nimStr(s)

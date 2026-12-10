@@ -9,6 +9,8 @@
 ## A dependency names properties that an object may not have (`text` after
 ## `itemIndex` for a class without an `itemIndex`): those are ignored.
 
+import std/strutils
+
 const propDeps*: array[13, (string, seq[string])] = [
   ("tabIndex", @["tabs"]),                       # a page must exist before it is selected
   ("itemIndex", @["items"]),                     # ... likewise a list row
@@ -34,9 +36,8 @@ proc place(names: seq[string], i: int, state: var seq[int], order: var seq[int])
   state[i] = 1
   for dep in depsOf(names[i]):
     for j in 0 ..< names.len:
-      if names[j] == dep:
+      if names[j] == dep or names[j].startsWith(dep & "."):
         place(names, j, state, order)
-        break
   state[i] = 2
   order.add i
 

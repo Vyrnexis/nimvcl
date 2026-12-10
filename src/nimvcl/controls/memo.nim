@@ -56,7 +56,7 @@
 ## arrives as text input. The clipboard hooks are those of `Edit`
 ## (`editClipboardGet` / `editClipboardSet`).
 
-import std/[unicode, monotimes, times, strutils]
+import std/[monotimes, times, strutils]
 import ../graphics/context
 import ../core/[timer, form]
 import ./common, ./scrolling, ./memomodel, ./edit, ./textutil
@@ -942,6 +942,13 @@ method doExit*(e: Memo) =
   e.caretOn = false
   procCall doExit(ScrollingControl(e))
   e.invalidate()
+
+method releaseResources*(e: Memo) =
+  ## `free` stops the memo's timers (none of them stays registered).
+  e.stopDrag()
+  for t in [e.blink, e.dragTimer, e.sweeper]:
+    if t != nil: t.free()
+  procCall releaseResources(ScrollingControl(e))
 
 method doMouseDown*(e: Memo, button: MouseButton, shift: ShiftState,
                     x, y: float32) =

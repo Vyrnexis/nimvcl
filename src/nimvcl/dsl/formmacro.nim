@@ -29,7 +29,7 @@
 ## (and a type `T` for the field). Custom controls only have to follow that
 ## convention.
 
-import std/[macros, strutils, tables]
+import std/[macros, tables]
 import ./nfmsyntax {.all.}
 
 type

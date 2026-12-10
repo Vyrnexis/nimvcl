@@ -675,6 +675,19 @@ proc findProp*(ci: ClassInfo, name: string): PropInfo =
   result = ci.lookupProp(name)
   ci.propIndex[name] = result
 
+proc modProp*(ci: ClassInfo, name: string): PropInfo =
+  ## Finds `name` for a `registerClass` modifier; raises `PropError` if unknown
+  ## and shallow-copies an inherited `PropInfo` so subclasses do not mutate the
+  ## parent's entry.
+  let p = ci.findProp(name)
+  if p == nil:
+    raise newException(PropError, "registerClass " & ci.name & ": unknown property `" & name & "`")
+  if p.declaredIn == ci: return p
+  result = PropInfo()
+  result[] = p[]
+  result.subs = @[]
+  ci.addProp(result)
+
 # ------------------------------------------------------------ object access
 
 proc defaultEventOf*(o: Obj): string =
@@ -936,26 +949,26 @@ macro registerClass*(args: varargs[untyped]): untyped =
           for j in 1 ..< st.len:
             let nm = newLit(st[j].strVal)
             stmts.add quote do:
-              findProp(`ci`, `nm`).stored = false
+              modProp(`ci`, `nm`).stored = false
         elif head.kind == nnkIdent and head.eqIdent("hide"):
           for j in 1 ..< st.len:
             let nm = newLit(st[j].strVal)
             stmts.add quote do:
-              findProp(`ci`, `nm`).hidden = true
+              modProp(`ci`, `nm`).hidden = true
         elif head.kind == nnkIdent and head.eqIdent("skipWhen") and st.len == 3:
           let nm = newLit(st[1].strVal)
           let cond = st[2]
           let selfId = ident"self"
           let o = ident"o"
           stmts.add quote do:
-            findProp(`ci`, `nm`).skipWhen = proc(`o`: Obj): bool =
+            modProp(`ci`, `nm`).skipWhen = proc(`o`: Obj): bool =
               let `selfId` = `cls`(`o`)
               `cond`
         elif head.kind == nnkIdent and head.eqIdent("defaultWhen") and st.len == 3:
           let nm = newLit(st[1].strVal)
           let flag = newLit(st[2].strVal)
           stmts.add quote do:
-            findProp(`ci`, `nm`).defaultWhen = `flag`
+            modProp(`ci`, `nm`).defaultWhen = `flag`
         elif head.kind == nnkIdent and st.len == 2 and st[1].kind == nnkStmtList and
              st[1].len == 1:
           stmts.add propStmt(cls, ci, head.strVal, st[1][0], cat, nil, nil)

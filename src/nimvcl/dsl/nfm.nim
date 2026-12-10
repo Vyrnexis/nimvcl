@@ -29,10 +29,10 @@
 ## What is defined here is the run-time use of the registry: `loadNfm`,
 ## `formToNfm`, `nfmToFormMacro`.
 
-import std/[strutils, tables, macros, os, sets, hashes, math, times]
+import std/[strutils, tables, os, sets, hashes, math, times]
 import ../graphics/[color, image]
 import ../core/[component, control, form]
-import ../controls/[menus, statusbar, listview, actions, flowpanel]
+import ../controls/[menus, listview, actions, flowpanel]
 import ./props_std
 import ./nfmsyntax {.all.}
 import ./formload
@@ -361,7 +361,7 @@ proc buildNfmImpl(root: NfmNode, owner: Component, opt: NfmOptions,
     raise nfmError(fileName, root.line, root.col,
                    "the ancestor form file `" & apath & "` does not exist")
   let aroot = parseCached(apath)
-  let aobj = buildNfmImpl(aroot, owner, opt, apath, byName, chain & @[absolutePath(fileName)])
+  let aobj = buildNfmImpl(aroot, owner, opt, apath, byName, chain & @[key])
   if aobj == nil:
     raise nfmError(fileName, root.line, root.col, "the ancestor `" & root.ancestor &
                    "` did not build a form")
@@ -411,12 +411,17 @@ proc buildNfm*(root: NfmNode, owner: Component = nil, options: NfmOptions = nil,
   var byName: Table[string, Obj]
   let ownedBefore = if owner != nil: owner.components.len else: 0
   try:
-    result = buildNfmImpl(root, owner, opt, fileName, byName, @[absolutePath(fileName)])
+    let initChain = if fileName.len > 0: @[absolutePath(fileName)] else: @[]
+    result = buildNfmImpl(root, owner, opt, fileName, byName, initChain)
   except CatchableError:
     # a failed load leaves nothing of the half-built tree in `owner`
     if owner != nil:
       while owner.components.len > ownedBefore:
-        owner.removeComponent(owner.components[^1])
+        let comp = owner.components[^1]
+        if comp of Control: Control(comp).free()
+        else:
+          owner.removeComponent(comp)
+          comp.releaseResources()
     raise
 
 proc loadRoot(root: NfmNode, owner: Component, options: NfmOptions,
@@ -624,6 +629,7 @@ proc formToNfmNode*(f: Form, kids: openArray[Obj], rootName = ""): NfmNode =
     for x in kc.nested: ctx.nested.incl x
     for x in kc.scope: ctx.scope.incl x
   var anc: Obj
+  defer: (if anc != nil and anc of Control: Control(anc).free())
   if f.ancestorPath.len > 0:
     anc = loadRoot(parseCached(f.ancestorPath), nil, newNfmOptions(strict = false),
                    f.ancestorPath)

@@ -66,6 +66,7 @@ const
   MaxStack = 2_000_000
   MemoMaxBits = 32 * 1024 * 1024     # largest visited-state table (4 MiB)
   Inf = high(int)
+  MaxGroupDepth = 128
 
 # ------------------------------------------------------------------- parser
 
@@ -75,6 +76,7 @@ type
     i: int
     re: Regex
     ngroups: int
+    depth: int
 
 func peekc(p: Parser): char = (if p.i < p.s.len: p.s[p.i] else: '\0')
 
@@ -103,8 +105,9 @@ proc parseEscapeCodepoint(p: var Parser): int =
   of 'x', 'u':
     let n = if c == 'x': 2 else: 4
     if p.i + n > p.s.len: fail("bad \\" & c & " escape")
-    try: result = parseHexInt(p.s[p.i ..< p.i + n])
-    except ValueError: fail("bad \\" & c & " escape")
+    for k in p.i ..< p.i + n:
+      if p.s[k] notin HexDigits: fail("bad \\" & c & " escape")
+    result = parseHexInt(p.s[p.i ..< p.i + n])
     p.i += n
   of 'd', 'D', 'w', 'W', 's', 'S', 'b', 'B': result = -1
   else:
@@ -197,6 +200,8 @@ proc parseAtom(p: var Parser): seq[Instr] =
   let c = p.s[p.i]
   case c
   of '(':
+    if p.depth >= MaxGroupDepth: fail("groups nested too deeply")
+    inc p.depth
     inc p.i
     var capture = true
     if p.i + 1 < p.s.len and p.s[p.i] == '?' and p.s[p.i + 1] == ':':
@@ -210,6 +215,7 @@ proc parseAtom(p: var Parser): seq[Instr] =
     let inner = p.parseAlt()
     if p.peekc != ')': fail("missing )")
     inc p.i
+    dec p.depth
     if capture:
       result.add ins(ikSave, x = 2 * slot)
       result.add inner
@@ -274,7 +280,7 @@ proc parseSeq(p: var Parser): seq[Instr] =
             hi = if parts[1].len == 0: Inf else: parseInt(parts[1])
           else: break                       # a literal brace
         except ValueError: break
-        if hi < lo: fail("bad {n,m}")
+        if lo < 0 or hi < lo: fail("bad {n,m}")
         if lo > 1000 or (hi != Inf and hi > 1000): fail("repeat count too large")
         p.i = close + 1
       else: break
