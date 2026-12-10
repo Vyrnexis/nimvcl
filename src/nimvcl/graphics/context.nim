@@ -280,10 +280,12 @@ proc getText*(ctx: RenderContext, str: string, spec: FontSpec, wrapPx = 0,
   let al = if wrapPx > 0: uint8(ord(align)) else: 0'u8
   let fk = ctx.fontKey(spec, al)
   let key: TextKey = (str, fk, int32(max(wrapPx, 0)))
-  let f = ctx.fontFor(fk, str)
   ctx.texts.withValue(key, e):
+    # the font stays alive (the text holds a ref) and its fallbacks were
+    # attached when this text was shaped
     e.lastUsed = ctx.frame
     return e.text
+  let f = ctx.fontFor(fk, str)
   let t = createText(ctx.engine, f, str.cstring, str.len.csize_t)
   if t == nil:
     raise newException(IOError, "createText: " & $getError())
@@ -383,20 +385,20 @@ proc textureFor*(ctx: RenderContext, img: Image): Texture =
   ## Texture for `img`, created on first use and re-uploaded when the image's
   ## generation changed.
   ctx.checkOpen()
-  var e = ctx.textures.getOrDefault(img.id)
   let surf = img.surface
-  if e.tex == nil:
-    let t = createTextureFromSurface(ctx.renderer, surf)
-    if t == nil:
-      raise newException(IOError, "createTextureFromSurface: " & $getError())
-    discard setTextureScaleMode(t, SCALEMODE_LINEAR)
-    e = TexEntry(tex: t, generation: img.generation)
-  elif e.generation != img.generation:
-    discard updateTexture(e.tex, nil, cast[ptr uint8](surf.pixels), surf.pitch)
-    e.generation = img.generation
-  e.lastUsed = ctx.frame
-  ctx.textures[img.id] = e
-  e.tex
+  ctx.textures.withValue(img.id, e):
+    if e.generation != img.generation:
+      discard updateTexture(e.tex, nil, cast[ptr uint8](surf.pixels), surf.pitch)
+      e.generation = img.generation
+    e.lastUsed = ctx.frame
+    return e.tex
+  let t = createTextureFromSurface(ctx.renderer, surf)
+  if t == nil:
+    raise newException(IOError, "createTextureFromSurface: " & $getError())
+  discard setTextureScaleMode(t, SCALEMODE_LINEAR)
+  ctx.textures[img.id] = TexEntry(tex: t, generation: img.generation,
+                                  lastUsed: ctx.frame)
+  t
 
 type FontFileInfo* = object
   ## What a font file says about itself.

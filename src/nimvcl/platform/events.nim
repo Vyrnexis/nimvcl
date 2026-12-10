@@ -63,7 +63,10 @@ proc initPlatform*() =
     evWake = base
     evTimer = base + 1
   except CatchableError:
-    quitSdl()                # not half-initialised: a later call starts over
+    if ttfInitialised:       # not half-initialised: a later call starts over
+      quitTtf()
+      ttfInitialised = false
+    quitSdl()
     raise
   sdlInitialised = true
 

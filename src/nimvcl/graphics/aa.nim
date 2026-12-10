@@ -63,21 +63,23 @@ var
   quarterCache: Table[int, seq[(float32, float32)]]   ## seg -> (cos t, sin t), t in 0 .. PI/2
   circleCache: Table[int, seq[(float32, float32)]]    ## seg -> (cos a, sin a), a = 2 PI i / seg
 
-proc quarterTable(seg: int): seq[(float32, float32)] =
+proc quarterTable(seg: int): ptr seq[(float32, float32)] =
   ## The unit quarter-circle points of a rounded corner (cached per `seg`: the
-  ## same few sizes are drawn every frame).
-  quarterCache.withValue(seg, v): return v[]
-  for i in 0 .. seg:
-    let t = (PI / 2) * i.float / seg.float
-    result.add (cos(t).float32, sin(t).float32)
-  quarterCache[seg] = result
+  ## same few sizes are drawn every frame). Points into the cache, no copy:
+  ## valid until the next table is added.
+  result = addr quarterCache.mgetOrPut(seg, @[])
+  if result[].len == 0:
+    for i in 0 .. seg:
+      let t = (PI / 2) * i.float / seg.float
+      result[].add (cos(t).float32, sin(t).float32)
 
-proc circleTable(seg: int): seq[(float32, float32)] =
-  circleCache.withValue(seg, v): return v[]
-  for i in 0 ..< seg:
-    let a = 2 * PI * i.float / seg.float
-    result.add (cos(a).float32, sin(a).float32)
-  circleCache[seg] = result
+proc circleTable(seg: int): ptr seq[(float32, float32)] =
+  ## Like `quarterTable` for the whole unit circle.
+  result = addr circleCache.mgetOrPut(seg, @[])
+  if result[].len == 0:
+    for i in 0 ..< seg:
+      let a = 2 * PI * i.float / seg.float
+      result[].add (cos(a).float32, sin(a).float32)
 
 # Adds the ring of the shape inset by `d` (negative grows it); returns the first
 # vertex index. Rings of one shape all have the same vertex count, so ring k and
@@ -92,7 +94,7 @@ proc addRing(g: var GeoBuf, s: Shape, d: float32, c: Color, alpha: float32): cin
     let cy = [s.y + ci, s.y + ci, s.y + s.h - ci, s.y + s.h - ci]
     let q = quarterTable(s.seg)
     for k in 0 .. 3:
-      for (ct, st) in q:
+      for (ct, st) in q[]:
         # the corner's start angle is a multiple of a quarter turn: rotate (cos t, sin t)
         let (ca, sa) = case k
           of 0: (-ct, -st)        # from PI
@@ -105,7 +107,7 @@ proc addRing(g: var GeoBuf, s: Shape, d: float32, c: Color, alpha: float32): cin
     let ry = s.h / 2
     let mx = s.x + rx
     let my = s.y + ry
-    for (ca, sa) in circleTable(s.seg):
+    for (ca, sa) in circleTable(s.seg)[]:
       # offset along the outward normal of the ellipse
       var nx = ca / rx
       var ny = sa / ry

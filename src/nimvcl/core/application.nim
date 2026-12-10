@@ -39,7 +39,7 @@
 ## Application.queue(job(42))
 ## ```
 
-import std/[locks, isolation]
+import std/[locks, isolation, deques]
 from sdl3 import setHint, HINT_APP_ID
 
 when not (defined(gcOrc) or defined(gcArc) or defined(gcAtomicArc)):
@@ -78,7 +78,7 @@ type
 var
   Application* = TApplication()           ## the singleton
   queueLock: Lock
-  queued: seq[Job]
+  queued: Deque[Job]
   observers: seq[EventObserver]
   notifying = 0                 ## `notify` calls in progress
 
@@ -139,7 +139,7 @@ proc `appId=`*(a: TApplication, v: string) =
 proc push(j: sink Job) =
   {.cast(gcsafe).}:
     withLock queueLock:
-      queued.add j
+      queued.addLast j
   pushWake()
 
 proc queue*(a: TApplication, p: sink QueuedProc) =
@@ -165,20 +165,6 @@ proc dropBox[T](box: pointer) {.nimcall.} =
   `=destroy`(b[])
   deallocShared(box)
 
-proc queue*[T](a: TApplication, data: sink T, handler: proc(data: T) {.nimcall.}) =
-  ## Moves `data` to the UI thread and calls `handler(data)` there. Thread-safe.
-  ## `data` must own what it references (see the module comment); `handler`
-  ## cannot capture anything, so nothing else is shared between the threads.
-  let box = cast[ptr T](allocShared0(sizeof(T)))
-  box[] = move data
-  push Job(run: trampoline[T], box: box, handler: cast[pointer](handler),
-           drop: dropBox[T])
-
-proc queue*[T](a: TApplication, data: sink Isolated[T],
-               handler: proc(data: T) {.nimcall.}) =
-  ## Like the plain `data` overload for an isolated ref graph.
-  a.queue(extract(data), handler)
-
 proc runOnUi*(handler: proc() {.nimcall.}) {.gcsafe.} =
   ## Same as `Application.queue(handler)`, callable from worker threads
   ## without `{.cast(gcsafe).}` (it does not touch the `Application` global).
@@ -191,6 +177,17 @@ proc runOnUi*[T](data: sink T, handler: proc(data: T) {.nimcall.}) {.gcsafe.} =
   box[] = move data
   push Job(run: trampoline[T], box: box, handler: cast[pointer](handler),
            drop: dropBox[T])
+
+proc queue*[T](a: TApplication, data: sink T, handler: proc(data: T) {.nimcall.}) =
+  ## Moves `data` to the UI thread and calls `handler(data)` there. Thread-safe.
+  ## `data` must own what it references (see the module comment); `handler`
+  ## cannot capture anything, so nothing else is shared between the threads.
+  runOnUi(move data, handler)
+
+proc queue*[T](a: TApplication, data: sink Isolated[T],
+               handler: proc(data: T) {.nimcall.}) =
+  ## Like the plain `data` overload for an isolated ref graph.
+  a.queue(extract(data), handler)
 
 proc handleError(a: TApplication, e: ref Exception) =
   ## Without `onException`, an exception is re-raised (the loop ends), but a
@@ -220,8 +217,7 @@ proc runQueued(a: TApplication) =
       {.cast(gcsafe).}:
         withLock queueLock:
           if queued.len > 0:
-            j = move queued[0]
-            queued.delete(0)
+            j = queued.popFirst()
             got = true
       if not got: break
       try:
@@ -238,7 +234,7 @@ proc runQueued(a: TApplication) =
 
 proc dropQueued() =
   ## Discards the queued jobs, freeing the data boxed for the UI thread.
-  var batch: seq[Job]
+  var batch: Deque[Job]
   {.cast(gcsafe).}:
     withLock queueLock:
       swap(batch, queued)

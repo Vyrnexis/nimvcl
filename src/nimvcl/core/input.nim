@@ -189,8 +189,7 @@ proc updateCursor(ui: UiRoot) =
     ui.cursorApplied = false
 
 method scrollChanged*(ui: UiRoot, c: Container) =
-  ui.hoverStale = true
-  ui.dirty = true
+  ui.hoverStale = true        # `setScrollOffset` already invalidated `c`
 
 method cursorChanged*(ui: UiRoot, c: Control) =
   if ui.fHovered != nil and inside(c, ui.fHovered): ui.updateCursor()
@@ -216,8 +215,7 @@ proc setHover(ui: UiRoot, c: Control) =
 
 method controlLost*(ui: UiRoot, c: Control) =
   if inside(c, ui.fHovered):
-    ui.hoverStale = true
-    ui.dirty = true
+    ui.hoverStale = true      # callers invalidate the area `c` covered
     let old = ui.fHovered
     ui.fHovered = nil
     old.doMouseLeave()
@@ -768,8 +766,9 @@ proc paintRegions(ui: UiRoot, cv: Canvas, clear, full: bool,
       cv.popClip()
 
 proc drawFrame(ui: UiRoot, clear, present, full, bb: bool,
-               rects: openArray[RectF]) =
-  ## Paints one frame (see `paintFrame`).
+               rects: sink seq[RectF]) =
+  ## Paints one frame (see `paintFrame`). `rects` ends up, without a copy, in
+  ## `lastPaintRects`.
   if not bb:
     let cv = beginFrame(ui.ctx)
     try:
@@ -782,12 +781,13 @@ proc drawFrame(ui: UiRoot, clear, present, full, bb: bool,
     if present and ui.win != nil: ui.win.present()
     return
   ui.lastPaintFull = full
-  ui.lastPaintRects = if full: @[] else: @rects
-  if full or rects.len > 0:
+  if full: ui.lastPaintRects.setLen 0
+  else: ui.lastPaintRects = move(rects)
+  if full or ui.lastPaintRects.len > 0:
     ui.win.beginBackbuffer()
     try:
       let cv = beginFrame(ui.ctx)
-      try: ui.paintRegions(cv, clear, full, rects)
+      try: ui.paintRegions(cv, clear, full, ui.lastPaintRects)
       finally: cv.endFrame()
     finally:
       ui.win.endBackbuffer()
@@ -800,7 +800,7 @@ proc drawFrame(ui: UiRoot, clear, present, full, bb: bool,
       if full:
         dev.add (0, 0, int(round(ui.root.width * s)), int(round(ui.root.height * s)))
       else:
-        for r in rects:
+        for r in ui.lastPaintRects:
           dev.add (int(round(r.x * s)), int(round(r.y * s)),
                    int(round(r.w * s)), int(round(r.h * s)))
       ui.win.drawDebugRects(dev)
@@ -834,8 +834,8 @@ proc paintFrame*(ui: UiRoot, clear, present: bool) =
     bb = ui.win.hasBackbuffer
   var rects = move(ui.dirtyRects)
   ui.dirty = false
-  try: ui.drawFrame(clear, present, full, bb, rects)
-  except CatchableError:
+  try: ui.drawFrame(clear, present, full, bb, move(rects))
+  except Exception:           # Defects too: the next frame must repaint
     ui.invalidateAll()
     raise
 

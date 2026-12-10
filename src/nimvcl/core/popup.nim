@@ -147,6 +147,8 @@ proc closePopup*(p: PopupWindow) =
   if ui.win != nil:
     ui.win.destroy()
     ui.win = nil
+  if p.content != nil:
+    p.content.host = nil    # reusing `content` must not reach the dead UiRoot
   let h = p.onClosed        # copy: the handler may clear or replace itself
   if h != nil: h(p)
 

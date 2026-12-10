@@ -250,7 +250,7 @@ proc notify*(n: Notifier, summary, body: string,
 
   var err: DBusError
   api.errorInit(addr err)
-  let reply = api.sendWithReplyAndBlock(n.conn, msg, 5000.cint, addr err)
+  let reply = api.sendWithReplyAndBlock(n.conn, msg, 1000.cint, addr err)
   let failed = api.errorIsSet(addr err) != 0
   api.errorFree(addr err)
   if failed or reply == nil:

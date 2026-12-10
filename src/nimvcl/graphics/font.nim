@@ -4,9 +4,12 @@
 ## logical size and a style. It holds no SDL handle; the `RenderContext`
 ## resolves it to a rasterised font at `size * scale` when text is drawn.
 
-import std/[os, tables, sets, strutils, algorithm, streams, times]
-from std/unicode import Rune, toUTF8
-when not (defined(windows) or defined(macosx)): import std/osproc
+import std/[os, tables, sets, strutils, algorithm, streams]
+when defined(windows) or defined(macosx) or defined(nimvclFontScan):
+  import std/times                       # scan cache stamps (`HaveFontScan`)
+  from std/unicode import Rune, toUTF8   # name tables (`HaveFontScan`)
+when (defined(linux) or defined(bsd)) and not defined(nimvclFontScan):
+  import std/osproc                      # fc-list (`HaveFontconfig`)
 import ./color
 
 type
@@ -333,103 +336,105 @@ var
   scanDone = false                 ## every installed font was read
   scanFamilies: HashSet[string]    ## families read one by one (fontconfig)
 
-proc scanDirs(): seq[string] =
-  when defined(windows):
-    result.add winFontsDir()
-    let local = getEnv("LOCALAPPDATA")
-    if local.len > 0: result.add local / "Microsoft" / "Windows" / "Fonts"
-  elif defined(macosx):
-    result = @["/System/Library/Fonts", "/Library/Fonts",
-               getHomeDir() / "Library" / "Fonts"]
-  else:
-    result = @["/usr/share/fonts", getHomeDir() / ".local" / "share" / "fonts"]
+when HaveFontScan:
+  # Only the folder scan reads font files itself.
+  proc scanDirs(): seq[string] =
+    when defined(windows):
+      result.add winFontsDir()
+      let local = getEnv("LOCALAPPDATA")
+      if local.len > 0: result.add local / "Microsoft" / "Windows" / "Fonts"
+    elif defined(macosx):
+      result = @["/System/Library/Fonts", "/Library/Fonts",
+                 getHomeDir() / "Library" / "Fonts"]
+    else:
+      result = @["/usr/share/fonts", getHomeDir() / ".local" / "share" / "fonts"]
 
-proc u16(b: string, o: int): int =
-  (ord(b[o]) shl 8) or ord(b[o + 1])
+  proc u16(b: string, o: int): int =
+    (ord(b[o]) shl 8) or ord(b[o + 1])
 
-proc u32(b: string, o: int): int =
-  (u16(b, o) shl 16) or u16(b, o + 2)
+  proc u32(b: string, o: int): int =
+    (u16(b, o) shl 16) or u16(b, o + 2)
 
-proc decodeName(b: string, platform: int): string =
-  if platform == 3 or platform == 0:      # UTF-16BE (BMP only is enough here)
-    var i = 0
-    while i + 1 < b.len:
-      result.add Rune(u16(b, i)).toUTF8
-      i += 2
-  else:
-    result = b
+  proc decodeName(b: string, platform: int): string =
+    if platform == 3 or platform == 0:      # UTF-16BE (BMP only is enough here)
+      var i = 0
+      while i + 1 < b.len:
+        result.add Rune(u16(b, i)).toUTF8
+        i += 2
+    else:
+      result = b
 
-proc readNameTable(path: string): tuple[family, sub: string] =
-  ## Family and subfamily from a TTF/OTF/TTC file's `name` table; ("", "") when
-  ## it cannot be read. Typographic names (ids 16/17) win over ids 1/2.
-  try:
-    let f = newFileStream(path, fmRead)
-    if f == nil: return
-    defer: f.close()
-    var head = f.readStr(12)
-    if head.len < 12: return
-    if head[0 ..< 4] == "ttcf":
-      var more = f.readStr(4)           # offset of the first face
-      if more.len < 4: return
-      f.setPosition(u32(more, 0))
-      head = f.readStr(12)
+  proc readNameTable(path: string): tuple[family, sub: string] =
+    ## Family and subfamily from a TTF/OTF/TTC file's `name` table; ("", "") when
+    ## it cannot be read. Typographic names (ids 16/17) win over ids 1/2.
+    try:
+      let f = newFileStream(path, fmRead)
+      if f == nil: return
+      defer: f.close()
+      var head = f.readStr(12)
       if head.len < 12: return
-    let numTables = u16(head, 4)
-    let dir = f.readStr(numTables * 16)
-    if dir.len < numTables * 16: return
-    var nameOff, nameLen = -1
-    for i in 0 ..< numTables:
-      if dir[i * 16 ..< i * 16 + 4] == "name":
-        nameOff = u32(dir, i * 16 + 8)
-        nameLen = u32(dir, i * 16 + 12)
-    if nameOff < 0 or nameLen < 6 or nameLen > 4_000_000: return
-    f.setPosition(nameOff)
-    let t = f.readStr(nameLen)
-    if t.len < nameLen: return
-    let count = u16(t, 2)
-    let strOff = u16(t, 4)
-    var best: array[4, (int, string)]   # ids 1, 2, 16, 17: (rank, text)
-    for i in 0 ..< count:
-      let r = 6 + i * 12
-      if r + 12 > t.len: break
-      let plat = u16(t, r)
-      let lang = u16(t, r + 4)
-      let id = u16(t, r + 6)
-      let slot = case id
-        of 1: 0
-        of 2: 1
-        of 16: 2
-        of 17: 3
-        else: -1
-      if slot < 0: continue
-      let len = u16(t, r + 8)
-      let so = strOff + u16(t, r + 10)
-      if so + len > t.len: continue
-      # English Windows name beats other Windows names beats Mac names
-      let rank = if plat == 3 and lang == 0x409: 3
-                 elif plat == 3: 2
-                 elif plat == 1 and lang == 0: 1
-                 else: 0
-      if rank > best[slot][0]:
-        best[slot] = (rank, decodeName(t[so ..< so + len], plat))
-    result.family = if best[2][1].len > 0: best[2][1] else: best[0][1]
-    result.sub = if best[3][1].len > 0: best[3][1] else: best[1][1]
-  except CatchableError:
-    discard
+      if head[0 ..< 4] == "ttcf":
+        var more = f.readStr(4)           # offset of the first face
+        if more.len < 4: return
+        f.setPosition(u32(more, 0))
+        head = f.readStr(12)
+        if head.len < 12: return
+      let numTables = u16(head, 4)
+      let dir = f.readStr(numTables * 16)
+      if dir.len < numTables * 16: return
+      var nameOff, nameLen = -1
+      for i in 0 ..< numTables:
+        if dir[i * 16 ..< i * 16 + 4] == "name":
+          nameOff = u32(dir, i * 16 + 8)
+          nameLen = u32(dir, i * 16 + 12)
+      if nameOff < 0 or nameLen < 6 or nameLen > 4_000_000: return
+      f.setPosition(nameOff)
+      let t = f.readStr(nameLen)
+      if t.len < nameLen: return
+      let count = u16(t, 2)
+      let strOff = u16(t, 4)
+      var best: array[4, (int, string)]   # ids 1, 2, 16, 17: (rank, text)
+      for i in 0 ..< count:
+        let r = 6 + i * 12
+        if r + 12 > t.len: break
+        let plat = u16(t, r)
+        let lang = u16(t, r + 4)
+        let id = u16(t, r + 6)
+        let slot = case id
+          of 1: 0
+          of 2: 1
+          of 16: 2
+          of 17: 3
+          else: -1
+        if slot < 0: continue
+        let len = u16(t, r + 8)
+        let so = strOff + u16(t, r + 10)
+        if so + len > t.len: continue
+        # English Windows name beats other Windows names beats Mac names
+        let rank = if plat == 3 and lang == 0x409: 3
+                   elif plat == 3: 2
+                   elif plat == 1 and lang == 0: 1
+                   else: 0
+        if rank > best[slot][0]:
+          best[slot] = (rank, decodeName(t[so ..< so + len], plat))
+      result.family = if best[2][1].len > 0: best[2][1] else: best[0][1]
+      result.sub = if best[3][1].len > 0: best[3][1] else: best[1][1]
+    except CatchableError:
+      discard
 
-proc guessFromFileName(path: string): tuple[family, sub: string] =
-  ## Fallback when the name table is unreadable: "Arial Bold Italic.ttf" ->
-  ## ("Arial", "Bold Italic"); "Foo-BoldItalic.otf" likewise.
-  var stem = path.splitFile.name.replace('_', ' ').replace('-', ' ')
-  var sub: seq[string]
-  for w in ["BoldItalic", "BoldOblique", "Bold", "Italic", "Oblique", "Regular"]:
-    if stem.endsWith(w) and stem.len > w.len:
-      stem = stem[0 ..< stem.len - w.len]
-      sub.insert(w, 0)
-  var words = stem.strip.splitWhitespace
-  while words.len > 1 and words[^1].toLowerAscii in ["bold", "italic", "oblique", "regular"]:
-    sub.insert(words.pop, 0)
-  result = (words.join(" "), sub.join(" "))
+  proc guessFromFileName(path: string): tuple[family, sub: string] =
+    ## Fallback when the name table is unreadable: "Arial Bold Italic.ttf" ->
+    ## ("Arial", "Bold Italic"); "Foo-BoldItalic.otf" likewise.
+    var stem = path.splitFile.name.replace('_', ' ').replace('-', ' ')
+    var sub: seq[string]
+    for w in ["BoldItalic", "BoldOblique", "Bold", "Italic", "Oblique", "Regular"]:
+      if stem.endsWith(w) and stem.len > w.len:
+        stem = stem[0 ..< stem.len - w.len]
+        sub.insert(w, 0)
+    var words = stem.strip.splitWhitespace
+    while words.len > 1 and words[^1].toLowerAscii in ["bold", "italic", "oblique", "regular"]:
+      sub.insert(words.pop, 0)
+    result = (words.join(" "), sub.join(" "))
 
 proc runTool(cmd: string, args: openArray[string]): string =
   ## Standard output of `cmd` ("" when it is missing or fails).
@@ -492,6 +497,8 @@ elif HaveFontScan:
         o.add path & "\t" & e.stamp & "\t" & e.family & "\t" & e.sub & "\n"
       let tmp = scanCachePath() & ".tmp"
       writeFile(tmp, o)
+      when defined(windows):
+        removeFile(scanCachePath())   # do not rely on moveFile replacing it
       moveFile(tmp, scanCachePath())
     except CatchableError:
       discard

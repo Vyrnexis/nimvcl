@@ -125,7 +125,7 @@ type
     children*: seq[SniMenuItem]
     iconPng*: seq[byte]      ## PNG file bytes sent as `icon-data`; empty: no icon
 
-  Sni* = ref object
+  SniObj = object
     onActivate*: proc ()                    ## left click on the icon
     onMenuItemClick*: proc (id: int32)
     conn: DBusConnection
@@ -134,6 +134,7 @@ type
     pixmaps: seq[SniPixmap]
     items: seq[SniMenuItem]
     revision: uint32
+  Sni* = ref SniObj
 
 var
   api: DBusApi
@@ -272,11 +273,13 @@ proc addBool(it: var Iter, v: bool) =
   discard api.iterAppendBasic(addr it, TBool, addr x)
 
 template container(it: var Iter, kind: cint, sig: cstring, sub, body: untyped) =
+  ## Runs `body` against the open container `sub`; skipped (and the container
+  ## left unclosed) when libdbus fails to open it, e.g. out of memory.
   block:
     var sub: Iter
-    discard api.iterOpenContainer(addr it, kind, sig, addr sub)
-    body
-    discard api.iterCloseContainer(addr it, addr sub)
+    if api.iterOpenContainer(addr it, kind, sig, addr sub) != 0:
+      body
+      discard api.iterCloseContainer(addr it, addr sub)
 
 template variant(it: var Iter, sig: cstring, sub, body: untyped) =
   container(it, TVariant, sig, sub): body
@@ -711,6 +714,15 @@ proc close*(s: Sni) =
   api.connectionUnref(s.conn)
   s.conn = nil
 
+proc `=destroy`(x: SniObj) =
+  ## Drops a connection the owner forgot to `close`.
+  if x.conn != nil:
+    api.flush(x.conn)
+    api.connectionClose(x.conn)
+    api.connectionUnref(x.conn)
+
+proc `=copy`(a: var SniObj, b: SniObj) {.error.}
+
 proc hostMissing(s: Sni): bool =
   ## True only when the watcher answers that no host displays tray items.
   let msg = api.newMethodCall(WatcherName, WatcherPath, PropsIface, "Get")
@@ -823,9 +835,9 @@ proc poll*(s: Sni) =
   if s == nil or s.conn == nil: return
   GC_ref(s)                     # a callback may drop the caller's last reference
   defer: GC_unref(s)            # (TrayIcon.hide), so keep `s` alive until we return
+  discard api.readWrite(s.conn, 0)              # fill the queue once
   for _ in 1 .. MaxMessagesPerPoll:
     if s.conn == nil: return                    # a callback closed the item
-    discard api.readWrite(s.conn, 0)
     let msg = api.popMessage(s.conn)
     if msg == nil: break
     var pending: Pending
