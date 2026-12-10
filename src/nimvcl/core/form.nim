@@ -437,6 +437,7 @@ proc show*(f: Form) =
     if h != nil: h(f)
   finally:
     discard f.centerOnOwner()    # onShow may have resized the form
+    f.fUi.updateTextInput()      # start SDL text input if activeControl was set before show()
 
 proc hide*(f: Form) =
   if not f.fShown: return
