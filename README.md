@@ -6,7 +6,7 @@ events, actions, menus, and a `form` macro that works like a `.dfm` checked by
 the compiler. Forms can also live in `.nfm` text files, which is what the
 visual designer edits.
 
-**Status:** version 0.6.1. The API can still change before 1.0; see the
+**Status:** version 0.6.2. The API can still change before 1.0; see the
 [changelog](CHANGELOG.md). Source: <https://github.com/Vyrnexis/nimvcl>.
 
 The companion IDE, a Delphi 7-style RAD environment with a visual form designer
@@ -127,7 +127,7 @@ Requirements: Nim 2.2+, SDL3, SDL3_ttf and SDL3_image, and the
 - **macOS**: `brew install sdl3 sdl3_ttf sdl3_image`; SDL is linked at build
   time (see Platform support).
 
-Then `nimble install https://github.com/Vyrnexis/nimvcl`, or work from a clone
+Then `nimble install nimvcl`, or work from a clone
 (`nim.cfg` already puts `src` on the path). The `requires` line for your own
 `.nimble` file is in [Getting started](docs/getting-started.md).
 

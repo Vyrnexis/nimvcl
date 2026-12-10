@@ -16,14 +16,14 @@ SDL3_ttf (text) and SDL3_image (image loading).
 Package names differ between releases. If your distro has no SDL3 packages
 yet, build SDL3, SDL3_ttf and SDL3_image from source.
 
-Then add nimvcl to your `.nimble` file. The official SDL3 binding is referenced
-by URL (the nimble package list maps bare `"sdl3"` to a different package), so
-list it too:
+Then install nimvcl with `nimble install nimvcl`, or add it to your `.nimble`
+file. The official SDL3 binding is referenced by URL (the nimble package list
+maps bare `"sdl3"` to a different package), so list it too:
 
 ```nim
 requires "nim >= 2.2.0"
 requires "https://github.com/nim-lang/sdl3 >= 1.1"
-requires "https://github.com/Vyrnexis/nimvcl >= 0.5.1"
+requires "nimvcl >= 0.6.2"
 ```
 
 Working from a clone of this repository, `nim.cfg` already points the compiler
