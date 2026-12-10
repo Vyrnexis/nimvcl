@@ -101,7 +101,8 @@ export scrolling, findbar.FindBar
 export codemodel.CodePos, codemodel.Selection, codemodel.LineEnding, codemodel.LoadReport,
        codemodel.CodeModel
 export search.SearchOptions, search.Match, search.RegexError
-export highlight.Highlighter, highlight.TokenKind, folding.FoldKind
+export highlight.Highlighter, highlight.TokenKind, folding.FoldKind,
+       highlight.TokenStyle, highlight.SyntaxStyles, highlight.syntaxStylesFor
 
 type
   MarkerKind* = enum
@@ -197,6 +198,8 @@ type
     fFonts: array[TokenKind, FontSpec]
     fStylesKey: tuple[theme: Theme, surface, text, muted, danger: Color, size: float32]
     fStylesInit: bool
+    fCustomStyles: SyntaxStyles
+    fHasCustomStyles: bool
     fWinLines: seq[int]
     fWinToks: seq[seq[Token]]
     fApprox: bool
@@ -460,7 +463,7 @@ proc refreshStyles(e: CodeEdit) =
   if e.fStylesInit and e.fStylesKey == key: return
   e.fStylesKey = key
   e.fStylesInit = true
-  e.fStyles = syntaxStylesFor(t)
+  e.fStyles = if e.fHasCustomStyles: e.fCustomStyles else: syntaxStylesFor(t)
   for k in TokenKind:
     e.fFonts[k] = f.withStyle(e.fStyles[k].style)
 
@@ -987,6 +990,27 @@ proc selectionChanged(e: CodeEdit) =
 
 proc model*(e: CodeEdit): CodeModel = e.fModel
 proc highlighter*(e: CodeEdit): Highlighter = e.fHl
+
+proc setSyntaxStyles*(e: CodeEdit, styles: SyntaxStyles) =
+  ## Overrides the theme's token colours/styles until `clearSyntaxStyles`.
+  e.fCustomStyles = styles
+  e.fHasCustomStyles = true
+  e.fStylesInit = false
+  e.refreshStyles()
+  e.invalidate()
+
+proc clearSyntaxStyles*(e: CodeEdit) =
+  ## Back to `syntaxStylesFor(theme)`.
+  e.fHasCustomStyles = false
+  e.fStylesInit = false
+  e.refreshStyles()
+  e.invalidate()
+
+proc hasCustomSyntaxStyles*(e: CodeEdit): bool = e.fHasCustomStyles
+
+proc syntaxStyles*(e: CodeEdit): SyntaxStyles =
+  e.refreshStyles()
+  e.fStyles
 proc foldMap*(e: CodeEdit): FoldMap = e.fFold
 
 proc `highlighter=`*(e: CodeEdit, h: Highlighter) =

@@ -1066,6 +1066,26 @@ suite "codeedit":
     settle(f)
     check e.fStyles[tkKeyword].color == syntaxStylesFor(themeLight())[tkKeyword].color
 
+  test "custom syntax styles survive theme changes until cleared":
+    let f = newShown()
+    let e = f.mk("proc a() = discard # c", "nim")
+    settle(f)
+    var st = syntaxStylesFor(themeLight())
+    st[tkKeyword] = TokenStyle(color: rgb(1, 2, 3), style: {fsBold})
+    e.setSyntaxStyles(st)
+    check e.hasCustomSyntaxStyles
+    check e.syntaxStyles[tkKeyword].color == rgb(1, 2, 3)
+    check e.fFonts[tkKeyword].style == {fsBold}
+    f.theme = themeDark()
+    settle(f)
+    check e.fStyles[tkKeyword].color == rgb(1, 2, 3)
+    e.clearSyntaxStyles()
+    check not e.hasCustomSyntaxStyles
+    check e.syntaxStyles[tkKeyword].color == syntaxStylesFor(themeDark())[tkKeyword].color
+    check e.fFonts[tkKeyword].style == syntaxStylesFor(themeDark())[tkKeyword].style
+    f.theme = nil
+    settle(f)
+
   test "caret blink repaints only the caret area":
     let f = newShown()
     let e = f.mk(Sample, "nim")
