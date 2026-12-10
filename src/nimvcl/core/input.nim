@@ -495,6 +495,10 @@ proc mouseUp(ui: UiRoot, p: PointF, button: MouseButton, shift: ShiftState): boo
     ui.buttons.excl button
     if ui.buttons == {}: ui.fDesignCap = nil
     dc.designMouseUp(dc.scope.formToClient(p), button, shift + ui.buttonShift)
+    if button == mbRight and popupHook != nil and
+       dc.scope.popupMenuRef != nil and dc.scope.root == Control(ui.root):
+      # the designed container's own `popupMenu` (not parent or runtime menus)
+      popupHook(dc.scope, phMouseUp, button, p)
     if ui.buttons == {}: ui.setHover(ui.hoverAt(p))
     return true
   let t = ui.fCaptured

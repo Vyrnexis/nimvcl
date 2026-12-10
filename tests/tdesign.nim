@@ -907,6 +907,25 @@ suite "form designer drags and history":
     check x.d.selection == @[Control(x.a)]
     x.done
 
+  test "right click selects an unselected target, keeps a multi-selection, opens the popup":
+    let x = build(grid = false)
+    let pm = newPopupMenu(x.f)
+    pm.addItem("&Copy")
+    x.f.popupMenu = pm
+    x.d.select([Control(x.a), Control(x.b)])
+    x.f.down(x.a.fcx, x.a.fcy, button = mbRight)
+    x.f.up(x.a.fcx, x.a.fcy, button = mbRight)
+    check x.d.selection == @[Control(x.a), Control(x.b)]
+    check menuChain(x.f).len == 1
+    pm.close()
+    check menuChain(x.f).len == 0
+    x.f.down(x.c.fcx, x.c.fcy, button = mbRight)
+    x.f.up(x.c.fcx, x.c.fcy, button = mbRight)
+    check x.d.selection == @[Control(x.c)]
+    check menuChain(x.f).len == 1
+    pm.close()
+    x.done
+
   test "a second button pressed during a drag does not move the drag origin":
     let x = build(grid = false)
     let x0 = x.a.fcx
