@@ -70,7 +70,7 @@ container is not in a form yet.
 | Ctrl+C, Ctrl+X, Ctrl+V | Raise `onCopy`, `onCut`, `onPaste` |
 | Ctrl+Z, Ctrl+Y (or Ctrl+Shift+Z) | Undo, redo |
 | Double click | Raises `onDoubleClick` |
-| Right click | Selects the control (if not selected) and raises `onContextMenu` |
+| Right click | Selects the control (if not selected), raises `onContextMenu`, and opens the designed container's own `popupMenu` if set |
 
 The first selected control is the primary one (blue handles); the others have
 grey handles. Moving, resizing and the align commands act on the whole
@@ -143,7 +143,7 @@ All events receive the designer first.
 | `onDeleting(controls, allow)` | Before a delete; set `allow = false` to veto |
 | `onDeleted(controls)` | After a delete |
 | `onDoubleClick(control)` | Double click (an IDE adds the default handler here) |
-| `onContextMenu(control, point)` | Right click; `point` is in form coordinates |
+| `onContextMenu(control, point)` | Right click; `point` is in form coordinates. If the designed container itself has a `popupMenu`, it opens automatically at the click point after selection updates (runtime `popupMenu`s on designed child controls remain inert at design time) |
 | `onCopy(controls)`, `onCut(controls)` | Ctrl+C, Ctrl+X (cut falls back to `onCopy` and then deletes) |
 | `onPaste(target)` | Ctrl+V; `target` is the container the paste goes into |
 

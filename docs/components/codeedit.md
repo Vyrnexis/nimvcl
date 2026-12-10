@@ -113,6 +113,7 @@ caret first unless it lands inside the selection.
 | `showFindBar(replace = false)`, `hideFindBar()`, `findBarVisible`, `findBar` | The built-in find bar |
 | `addMarker(line, kind)`, `removeMarker`, `toggleMarker`, `hasMarker`, `clearMarkers([kind])`, `markerLines(kind)`, `nextMarker(kind, fromLine)` | Gutter markers |
 | `setDecorations(layer, items)`, `clearDecorations(layer)`, `decorations(layer)`, `decorationsAt(pos)` | Layered range decorations (error/warning/info wavy squiggles, underlines, backgrounds) that track edits and undo |
+| `setSyntaxStyles(styles)`, `clearSyntaxStyles()`, `hasCustomSyntaxStyles()`, `syntaxStyles()` | Override the theme's syntax highlighting palette (`SyntaxStyles`, `TokenStyle`, `syntaxStylesFor`) persistently across theme changes until cleared |
 | `checkHover()`, `endHover()`, `isHovering()`, `hoverPos()` | Programmatic hover helpers |
 | `posAtPoint(x, y)`, `pointOfPos(pos)`, `caretRect` | Hit testing in client coordinates |
 | `model`, `foldMap` | The underlying `CodeModel` and `FoldMap` for advanced use |
@@ -220,7 +221,9 @@ removes only that layer; `text =` and `loadFromFile` clear all layers.
 ## Tips
 
 * **Theme**: syntax colours come from `syntaxStylesFor(theme)`, so switching
-  between `themeLight()` and `themeDark()` repaints in the matching palette.
+  between `themeLight()` and `themeDark()` repaints in the matching palette
+  unless a custom palette was applied with `setSyntaxStyles(styles)` (call
+  `clearSyntaxStyles()` to follow the theme again).
 * **Large files**: only the rows in view are measured and painted, positions
   are float64 and the buffer is a line array that loads 100 MB / 2 million
   lines in about a second (release build). Highlighting is incremental. When
