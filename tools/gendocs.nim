@@ -16,8 +16,9 @@
 ## Usage: `gendocs [--out:<dir>] [--examples:<dir>]`
 ##
 ## * `--out:<dir>`       output directory (default `build/docs_site`)
-## * `--examples:<dir>`  also write every code example as `<Class>.nim`, so a
-##                       script can compile-check them
+## * `--examples:<dir>`  also write every code example, as `<Class>_dsl.nim`
+##                       (the declarative `form` DSL) and `<Class>_imp.nim` (the
+##                       imperative version), so a script can compile-check both
 
 import std/[os, strutils, algorithm, tables, parseopt]
 import nimvcl
@@ -1053,6 +1054,617 @@ proc autoExample(ci: ClassInfo): Example =
       break
   (420, 200, body)
 
+# The same examples as a declarative `form` (docs/forms.md). `pre` is
+# declared before the form (a `frame`, say), `body` goes inside `form MainForm:`
+# after the caption and size. Whatever builds items at run time (nodes, cells,
+# menus, ...) sits in an `init:` block.
+type DslExample = tuple[pre, body: string]
+
+proc dslTable(): Table[string, DslExample] =
+  result = initTable[string, DslExample]()
+  result["Form"] = ("", """
+position = poScreenCenter
+onCloseQuery = proc(sender: Form, canClose: var bool) =
+  echo "closing?"
+  canClose = true
+onClose = proc(sender: Form, action: var CloseAction) =
+  echo "closed"
+
+Button bye:
+  caption = "Close"
+  left = 16; top = 16; width = 90; height = 30
+  onClick: self.close()""")
+  result["Label"] = ("", """
+Label nameLbl:
+  caption = "&Name:"
+  left = 16; top = 20
+  focusControl = self.nameEdit           # Alt+N focuses the edit
+Edit nameEdit:
+  left = 80; top = 16; width = 200
+
+Label note:
+  caption = "Long text that wraps inside the label."
+  left = 16; top = 60; width = 200; height = 60
+  wordWrap = true
+  muted = true                           # follows theme switches""")
+  result["Button"] = ("", """
+Button ok:
+  caption = "&OK"
+  left = 16; top = 16; width = 90; height = 30
+  isDefault = true                       # Enter anywhere clicks it
+  onClick: showMessage("Saved")
+
+Button closeBtn:
+  caption = "Close"
+  left = 116; top = 16; width = 90; height = 30
+  modalResult = mrCancel                 # closes a modal form
+  isCancel = true                        # Esc clicks it""")
+  result["CheckBox"] = ("", """
+CheckBox wrap:
+  caption = "&Word wrap"
+  checked = true
+  left = 16; top = 16
+  onChange: echo "wrap is ", self.wrap.checked
+
+CheckBox tri:
+  caption = "Three states"
+  left = 16; top = 48
+  allowGrayed = true
+  state = cbGrayed""")
+  result["RadioButton"] = ("", """
+proc picked(sender: Control) =
+  if RadioButton(sender).checked: echo RadioButton(sender).caption
+
+GroupBox sizeBox:
+  caption = "Size"
+  left = 16; top = 16; width = 180; height = 110
+  RadioButton small:
+    caption = "Small"; checked = true
+    left = 12; top = 28
+    onChange = picked
+  RadioButton medium:
+    caption = "Medium"
+    left = 12; top = 54
+    onChange = picked
+  RadioButton large:
+    caption = "Large"
+    left = 12; top = 80
+    onChange = picked""")
+  result["ToggleSwitch"] = ("", """
+ToggleSwitch dark:
+  caption = "&Dark mode"
+  left = 16; top = 16
+  onChange: echo "dark mode: ", self.dark.checked
+
+ToggleSwitch compact:
+  checked = true
+  left = 16; top = 52""")
+  result["SegmentedControl"] = ("", """
+SegmentedControl view:
+  items = @["Day", "Week", "Month"]
+  itemIndex = 1
+  left = 16; top = 16; width = 240
+  onChange: echo "selected: ", self.view.items[self.view.itemIndex]""")
+  result["Panel"] = ("", """
+Panel card:
+  left = 16; top = 16; width = 260; height = 140
+  borderStyle = pbSingle                 # rounded card
+  padding = spacing(8)
+  Label cardTitle:
+    caption = "Account"
+    align = alTop
+  Edit user:
+    align = alTop""")
+  result["GroupBox"] = ("", """
+GroupBox group:
+  caption = "Options"
+  left = 16; top = 16; width = 200; height = 130
+  CheckBox enabledBox:
+    caption = "Enabled"; checked = true
+    left = 12; top = 28
+  CheckBox visibleBox:
+    caption = "Visible"
+    left = 12; top = 56
+  CheckBox sortedBox:
+    caption = "Sorted"
+    left = 12; top = 84""")
+  result["Frame"] = ("""
+frame AddressFrame:
+  width = 260; height = 140
+  Edit street:
+    placeholder = "Street"
+    left = 12; top = 12; width = 230
+  Edit city:
+    placeholder = "City"
+    left = 12; top = 48; width = 230
+  Button apply:
+    caption = "Apply"
+    left = 12; top = 90; width = 90; height = 28
+""", """
+AddressFrame address:                    # a frame is a child like any other
+  left = 16; top = 16
+init:
+  self.address.street.text = "Main St" """)
+  result["Bevel"] = ("", """
+Label heading:
+  caption = "Settings"
+  left = 16; top = 12
+
+Bevel line:                              # horizontal rule
+  shape = bsTopLine
+  left = 16; top = 40; width = 300; height = 1
+  anchors = {akLeft, akTop, akRight}
+
+Bevel outline:                           # outline only
+  shape = bsFrame
+  left = 16; top = 56; width = 300; height = 60""")
+  result["PaintBox"] = ("", """
+var level = 0.6'f32
+
+PaintBox box:
+  left = 16; top = 16; width = 240; height = 120
+  onPaint = proc(sender: Control, c: Canvas) =
+    let r = sender.clientRect
+    c.fillRoundRect(r, 6, rgb(30, 41, 59))
+    c.fillRoundRect(rectF(0, 0, r.w * self.level, r.h), 6, rgb(34, 197, 94))
+    c.textRect($int(self.level * 100) & "%", font(size = 16), r, clWhite,
+               taCenter, vaCenter)
+  onClick:
+    self.level = if self.level > 0.9: 0.1 else: self.level + 0.1
+    sender.invalidate()                  # ask for a repaint""")
+  result["ImageControl"] = ("", """
+ImageControl pic:
+  left = 16; top = 16; width = 160; height = 120
+  proportional = true                    # keep the aspect ratio
+  center = true
+init:
+  # draw your own pixels, or use loadImage("logo.png")
+  let gradient = newImage(64, 64)
+  for y in 0 ..< 64:
+    for x in 0 ..< 64:
+      gradient.setPixel(x, y, rgb(x * 4, y * 4, 128))
+  self.pic.picture = gradient""")
+  result["ScrollBox"] = ("", """
+ScrollBox box:
+  left = 16; top = 16; width = 300; height = 200
+  vScrollMode = sbmAuto                  # bars only when needed
+init:
+  for i in 0 ..< 20:
+    newCheckBox(self.box, "Option " & $i, left = 8, top = float32(8 + i * 28))""")
+  result["Splitter"] = ("", """
+Panel leftPanel:
+  caption = "Left"
+  align = alLeft
+  width = 180
+Splitter split:                          # right after the control it resizes
+  align = alLeft
+  minSize = 80
+Panel rightPanel:
+  caption = "Right"
+  align = alClient""")
+  result["FlowPanel"] = ("", """
+FlowPanel flow:
+  left = 16; top = 16; width = 320; height = 160
+  hGap = 8; vGap = 8
+  padding = spacing(8)
+init:
+  for i in 1 .. 10:
+    newButton(self.flow, "Item " & $i, 0, 0, 80, 28)   # wraps at the panel width""")
+  result["GridPanel"] = ("", """
+GridPanel grid:
+  left = 16; top = 16; width = 360; height = 100
+  columns = @[gsAbsolute(90), gsPercent(100)]   # fixed, then the rest
+  rows = @[gsAuto(), gsAuto()]                  # as tall as the content
+  padding = spacing(8)
+  Label nameLbl:                         # cell 0,0
+    caption = "Name:"
+  Edit nameEdit:                         # cell 0,1
+    placeholder = "Your name"
+  Label cityLbl:                         # cell 1,0
+    caption = "City:"
+  Edit cityEdit:                         # cell 1,1
+    placeholder = "Your city" """)
+  result["StatusBar"] = ("", """
+StatusBar status:                        # alBottom by default
+  sizeGrip = true
+init:
+  let msg = self.status.addPanel("Ready", 220)
+  let pos = self.status.addPanel("Ln 1, Col 1", 120, taRight)
+  msg.text = "Saved"                     # panels repaint themselves
+  pos.text = "Ln 4, Col 12" """)
+  result["StatusPanel"] = ("", """
+StatusBar status
+init:
+  let msg = self.status.addPanel("Ready", 220)   # addPanel returns the StatusPanel
+  let pos = self.status.addPanel("Ln 1, Col 1", 120, taRight)
+  msg.text = "Saved"
+  pos.text = "Ln 4, Col 12"
+  pos.alignment = taCenter""")
+  result["ToolBar"] = ("", """
+ToolBar bar:
+  ToolButton openBtn:
+    caption = "Open"
+    hint = "Open a file"
+    onClick: echo "open"
+  ToolButton gap:                        # a gap
+    kind = tbsSeparator
+  ToolButton boldBtn:                    # toggles `down`
+    caption = "Bold"
+    kind = tbsCheck
+    onClick: echo "bold is ", self.boldBtn.down""")
+  result["ToolButton"] = ("", """
+ToolBar bar:
+  ToolButton saveBtn:
+    caption = "Save"
+    hint = "Save the document"
+    onClick: echo "saved"
+  ToolButton boldBtn:                    # a check button
+    caption = "Bold"
+    kind = tbsCheck
+    down = true
+    onClick: echo "bold is ", self.boldBtn.down""")
+  result["TabControl"] = ("", """
+TabControl tabs:
+  tabs = @["One", "Two", "Three"]
+  left = 16; top = 16; width = 380; height = 150
+  tabIndex = 1
+  onChange: echo "tab ", self.tabs.tabIndex""")
+  result["PageControl"] = ("", """
+PageControl pages:
+  left = 16; top = 16; width = 380; height = 180
+  TabSheet general:
+    caption = "&General"
+    CheckBox startup:
+      caption = "Start with the system"
+      left = 12; top = 12
+  TabSheet advanced:
+    caption = "&Advanced"
+    CheckBox verbose:
+      caption = "Verbose logging"
+      left = 12; top = 12
+  activePage = self.advanced
+  onChange: echo "page ", self.pages.activePageIndex""")
+  result["TabSheet"] = ("", """
+PageControl pages:
+  left = 16; top = 16; width = 380; height = 180
+  TabSheet sheet:                        # the page and its tab
+    caption = "&Settings"
+    tabVisible = true
+    Label hello:                         # anything a container can hold
+      caption = "Anything a container can hold:"
+      left = 12; top = 12
+    Button apply:
+      caption = "Apply"
+      left = 12; top = 40; width = 90; height = 28""")
+  result["Edit"] = ("", """
+Edit nameEdit:
+  placeholder = "Your name"
+  left = 16; top = 16; width = 240
+  maxLength = 40
+  onChange: echo "now: ", self.nameEdit.text
+
+Edit passEdit:
+  left = 16; top = 56; width = 240
+  password = true                        # shows dots""")
+  result["Memo"] = ("", """
+Memo memo:
+  left = 16; top = 16; width = 380; height = 180
+  wordWrap = true
+  text = "First line\nSecond line"
+  onChange: echo self.memo.lines.len, " lines"
+init:
+  echo self.memo.text                    # lines joined with "\n" """)
+  result["SpinEdit"] = ("", """
+SpinEdit qty:
+  left = 16; top = 16; width = 100
+  value = 1
+  minValue = 1
+  maxValue = 99
+  increment = 1
+  onChange: echo "quantity: ", self.qty.value""")
+  result["ComboBox"] = ("", """
+ComboBox combo:
+  style = csDropDownList
+  left = 16; top = 16; width = 200
+  items = ["Red", "Green", "Blue"]
+  itemIndex = 0
+  onChange: echo "picked ", self.combo.text, " (", self.combo.itemIndex, ")"
+
+ComboBox editable:                        # editable
+  style = csDropDown
+  left = 16; top = 56; width = 200
+init:
+  self.editable.add "apple"
+  self.editable.add "banana" """)
+  result["ListBox"] = ("", """
+ListBox list:
+  left = 16; top = 16; width = 200; height = 160
+  items = ["Apples", "Pears", "Plums"]
+  itemIndex = 0
+  onChange:
+    if self.list.itemIndex >= 0: echo "selected: ", self.list[self.list.itemIndex]
+init:
+  self.list.add "Cherries" """)
+  result["TrackBar"] = ("", """
+TrackBar volume:
+  left = 16; top = 16; width = 220; height = 32
+  min = 0
+  max = 100
+  frequency = 10                         # tick mark every 10
+  position = 40
+  onChange: echo "volume ", self.volume.position""")
+  result["ProgressBar"] = ("", """
+ProgressBar bar:
+  left = 16; top = 16; width = 260; height = 18
+  max = 100
+  step = 10
+ProgressBar busy:
+  left = 16; top = 48; width = 260; height = 18
+  style = pbsMarquee                     # indeterminate
+init:
+  let timer = newTimer(self, 300)
+  timer.onTimer = proc(sender: Timer) =
+    self.bar.stepIt()                    # position += step
+    if self.bar.position >= self.bar.max: timer.enabled = false
+  timer.enabled = true""")
+  result["ScrollBar"] = ("", """
+ScrollBar bar:
+  kind = sbVertical
+  left = 300; top = 16; width = 12; height = 200
+  smallChange = 10
+  largeChange = 100
+  onChange: echo "top is ", self.bar.position
+init:
+  self.bar.setRange(0, 1000, pageSize = 100)   # position goes 0 .. 900""")
+  result["TreeView"] = ("", """
+TreeView tree:
+  left = 16; top = 16; width = 240; height = 220
+  onChange = proc(sender: Control, node: TreeNode) =
+    echo "selected ", node.text
+init:
+  let root = self.tree.items.addChild(nil, "Projects")  # nil parent = top level
+  let app = root.addChild("app")
+  app.addChild("main.nim")
+  app.addChild("util.nim")
+  root.addChild("docs")
+  root.expand()""")
+  result["ListView"] = ("", """
+ListView lv:
+  left = 16; top = 16; width = 420; height = 200
+  viewStyle = vsReport
+  onSelectItem = proc(sender: Control, item: ListItem, selected: bool) =
+    if selected: echo item.caption, " / ", item.subItems[0]
+init:
+  self.lv.columns.add("Name", 180)
+  self.lv.columns.add("Size", 80)
+  self.lv.items.add("readme.md", "2 KB")   # caption, then sub-items
+  self.lv.items.add("main.nim", "14 KB")""")
+  result["ListColumn"] = ("", """
+ListView lv:
+  left = 16; top = 16; width = 420; height = 200
+  viewStyle = vsReport
+init:
+  let nameCol = self.lv.columns.add("Name", 180)   # add returns the ListColumn
+  nameCol.minWidth = 80
+  let sizeCol = self.lv.columns.add("Size", 80)
+  sizeCol.alignment = taRight
+  self.lv.items.add("readme.md", "2 KB")""")
+  result["DrawGrid"] = ("", """
+DrawGrid big:
+  left = 16; top = 16; width = 420; height = 160
+  colCount = 50
+  rowCount = 1_000_000
+  fixedRows = 1
+  onDrawCell = proc(sender: Control, c: Canvas, col, row: int,
+                    rect: RectF, state: GridDrawStates) =
+    self.big.drawCellText(c, rect, $col & "," & $row, state)""")
+  result["StringGrid"] = ("", """
+StringGrid grid:
+  left = 16; top = 16; width = 420; height = 200
+  colCount = 3
+  rowCount = 4
+  fixedRows = 1                          # header row
+  options = {goColSizing, goEditing, goTabs}   # resize columns, edit in place
+  onSelectionChanged:
+    echo "cell ", self.grid.col, ",", self.grid.row, " = ",
+         self.grid.cells[self.grid.col, self.grid.row]
+init:
+  self.grid.colWidths[0] = 160
+  self.grid.cells[0, 0] = "Item"
+  self.grid.cells[1, 0] = "Qty"
+  self.grid.cells[2, 0] = "Price"
+  self.grid.cells[0, 1] = "Pen"
+  self.grid.cells[1, 1] = "12" """)
+  result["CodeEdit"] = ("", """
+CodeEdit ed:
+  align = alClient
+  language = "nim"                       # or highlighter = newNimHighlighter()
+  text = "proc hello() =\n  echo \"hi\"\n"
+  tabWidth = 2
+  onCaretMove = proc(sender: Control, line, col: int) =
+    echo "Ln ", line + 1, ", Col ", col + 1
+  onModifiedChanged: echo "modified: ", self.ed.modified
+init:
+  self.ed.addMarker(0, mkBreakpoint)     # an icon in the gutter
+  discard self.ed.find("echo")           # selects the first match""")
+  result["RichView"] = ("", """
+RichView view:
+  left = 16; top = 16; width = 440; height = 300
+  document = RichDocument(blocks: @[
+    RichBlock(kind: rbHeading, level: 1, runs: @[
+      RichRun(text: "Release notes")]),
+    RichBlock(kind: rbParagraph, runs: @[
+      RichRun(text: "Use "),
+      RichRun(text: "nimvcl", styles: {rsCode}),
+      RichRun(text: " with "),
+      RichRun(text: "bold", styles: {rsBold}),
+      RichRun(text: " and "),
+      RichRun(text: "clickable links", styles: {rsLink},
+              href: "https://github.com/Vyrnexis/nimvcl"),
+      RichRun(text: ".")]),
+    RichBlock(kind: rbListItem, runs: @[
+      RichRun(text: "Word-wrapped layout with automatic vertical scrollbar.")]),
+    RichBlock(kind: rbCodeBlock, code: "import nimvcl\nApplication.run(newForm())")])
+  onLinkClick = proc(sender: Control, href: string) =
+    echo "clicked link: ", href""")
+  result["Timer"] = ("", """
+Label clock:
+  left = 16; top = 16; width = 200
+init:
+  let tick = newTimer(self, 1000)       # owner, interval in ms
+  tick.onTimer = proc(sender: Timer) =
+    self.clock.caption = "tick"
+  tick.enabled = true                   # a new timer is off""")
+  result["ImageList"] = ("", """
+TreeView tree:
+  left = 16; top = 16; width = 220; height = 200
+init:
+  let icons = newImageList(16, 16)       # logical size of every icon
+  let dot = newImage(16, 16)
+  for y in 0 ..< 16:
+    for x in 0 ..< 16:
+      dot.setPixel(x, y, rgb(40 + x * 12, 110, 220 - y * 8))
+  let folder = icons.add(dot)            # returns index 0
+  let file = icons.add(dot)
+
+  self.tree.images = icons
+  let root = self.tree.items.addChild(nil, "Project")
+  root.imageIndex = folder
+  root.addChild("main.nim").imageIndex = file""")
+  result["MainMenu"] = ("", """
+init:
+  let menu = newMainMenu(self)           # becomes form.menu
+  let file = menu.addItem("&File")
+  file.addItem("&Open...", proc(s: MenuItem) = echo "open", shortcut("Ctrl+O"))
+  file.addSeparator()
+  file.addItem("E&xit", proc(s: MenuItem) = self.close(), shortcut("Alt+F4"))""")
+  result["PopupMenu"] = ("", """
+Panel area:
+  caption = "Right-click me"
+  left = 16; top = 16; width = 240; height = 120
+init:
+  let ctx = newPopupMenu(self)           # right click menu
+  ctx.addItem("Copy", proc(s: MenuItem) = echo "copy")
+  ctx.addItem("Paste")
+  attachPopupMenu(self.area, ctx)        # right click, Shift+F10, Menu key""")
+  result["MenuItem"] = ("", """
+init:
+  let menu = newMainMenu(self)
+  let view = menu.addItem("&View")
+  let status = view.addItem("&Status bar")   # addItem returns the MenuItem
+  status.checked = true
+  status.autoCheck = true                # toggles itself when clicked
+  status.onClick = proc(s: MenuItem) = echo "status bar: ", s.checked
+  view.addSeparator()
+  view.addItem("&Zoom in", proc(s: MenuItem) = echo "zoom", shortcut("Ctrl++"))""")
+  result["ActionList"] = ("", """
+Button btn:
+  left = 16; top = 16; width = 90; height = 30
+init:
+  let acts = newActionList(self)         # owned by the form: shortcuts work
+  let save = newAction(acts, "&Save", shortcut = shortcut("Ctrl+S"))
+  save.onExecute = proc(a: Action) = echo "saving"
+  self.btn.action = save                 # takes the caption and the hint""")
+  result["Action"] = ("", """
+Button btn:
+  left = 16; top = 16; width = 90; height = 30
+init:
+  let acts = newActionList(self)
+  let save = newAction(acts, "&Save", shortcut = shortcut("Ctrl+S"))
+  save.hint = "Save the document"
+  save.onExecute = proc(a: Action) = echo "saving"
+
+  let menu = newMainMenu(self)
+  let file = menu.addItem("&File")
+  file.addItem("Save").action = save     # menu item
+  self.btn.action = save                 # button: takes caption and hint""")
+  result["Component"] = ("", """
+# Every control and every non-visual component is a Component: it has a name
+# and an owner, and the owner frees it. A named child gets its field name.
+Button hello:
+  caption = "Hello"
+  left = 16; top = 16; width = 100; height = 30
+init:
+  echo self.hello.name, " is owned by ", self.hello.owner.name""")
+  result["Control"] = ("", """
+# Control is abstract: these properties and events work on every control.
+Button hover:
+  caption = "Hover me"
+  hint = "A tooltip"
+  left = 16; top = 16; width = 120; height = 32
+  anchors = {akLeft, akTop}
+  visible = true
+  enabled = true
+  onMouseEnter: echo "enter"
+  onMouseLeave: echo "leave" """)
+  result["Container"] = ("", """
+# Container is abstract: panels, group boxes and forms are containers.
+Panel panel:
+  left = 16; top = 16; width = 280; height = 100
+  padding = spacing(8)
+  Label header:
+    caption = "Aligned to the top"
+    align = alTop
+  Button rest:
+    caption = "Fills the rest"
+    align = alClient""")
+  result["ScrollingControl"] = ("", """
+# ScrollingControl is abstract: list boxes, trees, grids and editors share
+# its scroll bar properties.
+ListBox list:
+  left = 16; top = 16; width = 200; height = 120
+  items = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"]
+  vScrollMode = sbmAuto
+  wheelLines = 3
+  onScroll: echo "scrolled" """)
+  result["TabBase"] = ("", """
+# TabBase is abstract: PageControl and TabControl share the tab strip options.
+PageControl pages:
+  left = 16; top = 16; width = 380; height = 160
+  tabPosition = tpBottom
+  closeButtons = true
+  onChange: echo "tab changed"
+  TabSheet one:
+    caption = "One"
+  TabSheet two:
+    caption = "Two" """)
+
+proc autoDsl(ci: ClassInfo): DslExample =
+  ## A `form` equivalent of `autoExample`: a control becomes a child, anything
+  ## else is created in `init:`.
+  let ts = ci.nimType
+  var ev = ""
+  for p in ci.propsOf:
+    if p.kind == pkEvent and p.params.len == 1 and p.params[0].typeName == "Control" and
+       p.returnType.len == 0:
+      ev = p.name
+      break
+  if ci.isA(classByName("Control")):
+    var b = ts & " c:\n  left = 16; top = 16\n"
+    if ev.len > 0: b.add "  " & ev & ": echo \"" & ev & "\"\n"
+    ("", b)
+  else:
+    var b = "init:\n  let c = new" & ts & "(self)\n"
+    if ev.len > 0: b.add "  c." & ev & " = proc(sender: Control) = echo \"" & ev & "\"\n"
+    ("", b)
+
+proc indentBody(s: string, n: int): string =
+  ## Indent every non-blank line by `n` spaces.
+  let pad = ' '.repeat(n)
+  for line in s.strip(leading = false, trailing = true).strip(chars = {'\n'}).splitLines:
+    result.add (if line.len > 0: pad & line else: "") & "\n"
+
+proc dslProgramOf(name: string, ex: Example, d: DslExample): string =
+  ## The `form MainForm:` version of `programOf`.
+  result = "import nimvcl\n\n"
+  if d.pre.strip.len > 0:
+    result.add d.pre.strip(leading = false, trailing = true).strip(chars = {'\n'}) & "\n\n"
+  result.add "form MainForm:\n" &
+    "  caption = \"" & name & "\"\n" &
+    "  width = " & $ex.w & "; height = " & $ex.h & "\n" &
+    indentBody(d.body, 2) & "\n" &
+    "Application.run(newMainForm())\n"
+
 # ------------------------------------------------------------ formatting
 
 proc fmtFloat(f: float): string =
@@ -1240,6 +1852,25 @@ pre code { background: none; padding: 0; font-size: .9rem; }
 }
 pre:hover .copy, .copy:focus { opacity: 1; }
 
+/* example block: `form` DSL | Imperative tabs (site.js adds the bar; no JS shows both listings) */
+.example { margin: 10px 0; }
+.example pre { margin: 0; }
+.example:not(.ready) pre + pre { margin-top: 10px; }
+.example.ready pre { border-radius: 0 0 8px 8px; }
+.example.ready pre[hidden] { display: none; }
+.extabs {
+  display: flex; align-items: center; gap: 2px; padding: 4px 8px 0;
+  background: var(--bg-alt); border: 1px solid var(--border); border-bottom: 0; border-radius: 8px 8px 0 0;
+}
+.extab {
+  padding: 4px 12px 5px; font: inherit; font-size: .84rem; color: var(--fg-muted);
+  background: none; border: 0; border-bottom: 2px solid transparent; cursor: pointer;
+}
+.extab:hover { color: var(--fg); }
+.extab[aria-selected="true"] { color: var(--fg); font-weight: 600; border-bottom-color: var(--accent); }
+.extab:focus-visible, .extabs .copy:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 4px; }
+.extabs .copy { position: static; margin: 0 0 4px auto; opacity: 1; }
+
 .preview {
   display: inline-block; max-width: 100%; padding: 14px; background: var(--thumb-bg);
   border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow);
@@ -1366,25 +1997,81 @@ const SiteJs = """
       }
     });
 
-    // copy buttons on code blocks
-    document.querySelectorAll("pre").forEach(function (pre) {
+    // copy buttons: on plain code blocks, and in the tab bar of an example
+    function copyText(text, b) {
+      function done() { b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy"; }, 1400); }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done, function () {});
+      } else {
+        var ta = document.createElement("textarea");
+        ta.value = text; document.body.appendChild(ta); ta.select();
+        try { document.execCommand("copy"); done(); } catch (e) {}
+        document.body.removeChild(ta);
+      }
+    }
+    function codeOf(pre) {
+      var code = pre.querySelector("code");
+      return code ? code.textContent : pre.textContent;
+    }
+    function copyButton() {
       var b = document.createElement("button");
       b.className = "copy"; b.type = "button"; b.textContent = "Copy";
-      b.addEventListener("click", function () {
-        var code = pre.querySelector("code");
-        var text = code ? code.textContent : pre.textContent;
-        function done() { b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy"; }, 1400); }
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(text).then(done, function () {});
-        } else {
-          var ta = document.createElement("textarea");
-          ta.value = text; document.body.appendChild(ta); ta.select();
-          try { document.execCommand("copy"); done(); } catch (e) {}
-          document.body.removeChild(ta);
-        }
-      });
+      return b;
+    }
+    document.querySelectorAll("pre").forEach(function (pre) {
+      if (pre.closest(".example")) return;
+      var b = copyButton();
+      b.addEventListener("click", function () { copyText(codeOf(pre), b); });
       pre.appendChild(b);
     });
+
+    // example tabs: `form` DSL | Imperative, the choice is remembered
+    var styleKey = "nimvcl-example-style";
+    function savedStyle() {
+      try { if (localStorage.getItem(styleKey) === "imperative") return "imperative"; } catch (e) {}
+      return "dsl";
+    }
+    var examples = [];
+    document.querySelectorAll(".example").forEach(function (box) {
+      var pres = {};
+      box.querySelectorAll("pre[data-style]").forEach(function (p) { pres[p.getAttribute("data-style")] = p; });
+      if (!pres.dsl || !pres.imperative) return;
+      var bar = document.createElement("div");
+      bar.className = "extabs"; bar.setAttribute("role", "tablist");
+      var tabs = {};
+      [["dsl", "form DSL"], ["imperative", "Imperative"]].forEach(function (t) {
+        var tab = document.createElement("button");
+        tab.className = "extab"; tab.type = "button"; tab.setAttribute("role", "tab");
+        tab.textContent = t[1];
+        tab.addEventListener("click", function () { choose(t[0], true); });
+        tab.addEventListener("keydown", function (e) {
+          if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+            e.preventDefault(); choose(t[0] === "dsl" ? "imperative" : "dsl", true);
+            tabs[current()].focus();
+          }
+        });
+        tabs[t[0]] = tab; bar.appendChild(tab);
+      });
+      var cp = copyButton();
+      cp.addEventListener("click", function () { copyText(codeOf(pres[current()]), cp); });
+      bar.appendChild(cp);
+      box.insertBefore(bar, box.firstChild);
+      box.classList.add("ready");
+      function current() { return pres.dsl.hidden ? "imperative" : "dsl"; }
+      function show(style) {
+        ["dsl", "imperative"].forEach(function (k) {
+          pres[k].hidden = k !== style;
+          tabs[k].setAttribute("aria-selected", k === style ? "true" : "false");
+          tabs[k].tabIndex = k === style ? 0 : -1;
+        });
+      }
+      examples.push(show);
+      show(savedStyle());
+    });
+    function choose(style, save) {
+      examples.forEach(function (show) { show(style); });
+      if (save) { try { localStorage.setItem(styleKey, style); } catch (e) {} }
+    }
   });
 })();
 """
@@ -1511,7 +2198,17 @@ proc eventTable(props: seq[PropInfo], showFrom: bool): string =
 proc section(title, content: string): string =
   "<h2>" & title & "</h2>\n" & content
 
-proc classHtml(s: Site, ci: ClassInfo, examples: Table[string, Example]): string =
+proc exampleHtml(name: string, ex: Example, d: DslExample): string =
+  ## The example block: a `form` DSL and an imperative listing behind a tab bar
+  ## (site.js adds the buttons; without it both listings are shown).
+  let imp = "<pre data-style=\"imperative\"" & (if d.body.len > 0: " hidden" else: "") &
+    "><code class=\"language-nim\">" & escHtml(programOf(name, ex)) & "</code></pre>\n"
+  if d.body.len == 0: return imp
+  "<div class=\"example\">\n<pre data-style=\"dsl\"><code class=\"language-nim\">" &
+    escHtml(dslProgramOf(name, ex, d)) & "</code></pre>\n" & imp & "</div>\n"
+
+proc classHtml(s: Site, ci: ClassInfo, examples: Table[string, Example],
+               dslExamples: Table[string, DslExample]): string =
   let cat = Cats[catIndex(categoryOf(ci))]
   var chain: seq[ClassInfo]
   var c = ci
@@ -1560,8 +2257,8 @@ proc classHtml(s: Site, ci: ClassInfo, examples: Table[string, Example]): string
 
   # example
   let ex = if ci.name in examples: examples[ci.name] else: autoExample(ci)
-  body.add section("Example", "<pre><code class=\"language-nim\">" &
-    escHtml(programOf(ci.name, ex)) & "</code></pre>\n")
+  let dsl = if ci.name in dslExamples: dslExamples[ci.name] else: autoDsl(ci)
+  body.add section("Example", exampleHtml(ci.name, ex, dsl))
 
   # properties
   var declared, inherited, devents, ievents: seq[PropInfo]
@@ -1633,17 +2330,20 @@ proc main() =
   site.shots = takeShots(outDir, site.classes)
 
   let examples = exampleTable()
+  let dslExamples = dslTable()
   writeFile(outDir / "style.css", SiteCss)
   writeFile(outDir / "site.js", SiteJs)
   writeFile(outDir / "index.html", indexHtml(site))
   for ci in site.classes:
-    writeFile(outDir / "components" / (ci.name & ".html"), classHtml(site, ci, examples))
+    writeFile(outDir / "components" / (ci.name & ".html"), classHtml(site, ci, examples, dslExamples))
 
   if examplesDir.len > 0:
     createDir(examplesDir)
     for ci in site.classes:
       let ex = if ci.name in examples: examples[ci.name] else: autoExample(ci)
-      writeFile(examplesDir / (ci.name & ".nim"), programOf(ci.name, ex))
+      let dsl = if ci.name in dslExamples: dslExamples[ci.name] else: autoDsl(ci)
+      writeFile(examplesDir / (ci.name & "_dsl.nim"), dslProgramOf(ci.name, ex, dsl))
+      writeFile(examplesDir / (ci.name & "_imp.nim"), programOf(ci.name, ex))
 
   Application.shutdown()
   echo "nimvcl ", site.version, ": ", site.classes.len, " class pages, ",
