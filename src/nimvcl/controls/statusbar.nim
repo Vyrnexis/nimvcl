@@ -86,16 +86,31 @@ proc clearPanels*(b: StatusBar) =
   b.fPanels.setLen 0
   b.invalidate()
 
+proc spanOf(b: StatusBar, i: int, x: float32): RectF =
+  ## Rectangle of panel `i` whose left edge is `x` (the running sum of the
+  ## widths before it). The last panel takes what is left, minus the size
+  ## grip. `paint`, `panelRect` and `panelAt` all go through here.
+  let grip = if b.fSizeGrip: GripSize else: 0'f32
+  if i == b.fPanels.high: rectF(x, 0, max(b.width - x - grip, 0), b.height)
+  else: rectF(x, 0, b.fPanels[i].width, b.height)
+
 proc panelRect*(b: StatusBar, i: int): RectF =
   ## Client rectangle of panel `i` (empty when `i` is out of range).
   if i < 0 or i > b.fPanels.high: return rectF(0, 0, 0, 0)
-  let grip = if b.fSizeGrip: GripSize else: 0'f32
   var x = 0'f32
   for k in 0 ..< i: x += b.fPanels[k].width
-  if i == b.fPanels.high:
-    rectF(x, 0, max(b.width - x - grip, 0), b.height)
-  else:
-    rectF(x, 0, b.fPanels[i].width, b.height)
+  b.spanOf(i, x)
+
+proc panelAt*(s: StatusBar, x: float32): int =
+  ## Index of the panel at client coordinate `x`, or -1 when `simplePanel` is
+  ## on, `x` is outside `[0, width]`, or there are no panels. The last panel
+  ## reaches the right edge of the bar (the size grip belongs to it).
+  if s.fSimple or s.fPanels.len == 0 or x < 0 or x > s.width: return -1
+  var left = 0'f32
+  for i in 0 .. s.fPanels.high:
+    if i == s.fPanels.high or x < s.spanOf(i, left).right: return i
+    left += s.fPanels[i].width
+  -1
 
 method paint*(b: StatusBar, c: Canvas) =
   let t = b.theme
@@ -110,10 +125,8 @@ method paint*(b: StatusBar, c: Canvas) =
                col, taLeft, vaCenter)
   else:
     var x = 0'f32                     # left edge of panel i (running sum: linear)
-    let grip = if b.fSizeGrip: GripSize else: 0'f32
     for i, p in b.fPanels:
-      let pr = if i == b.fPanels.high: rectF(x, 0, max(b.width - x - grip, 0), b.height)
-               else: rectF(x, 0, p.width, b.height)
+      let pr = b.spanOf(i, x)
       x += p.width
       c.textRect(p.text, b.font, rectF(pr.x + t.spacing, 1, max(pr.w - 2 * t.spacing, 0), r.h - 1),
                  col, p.alignment, vaCenter)
