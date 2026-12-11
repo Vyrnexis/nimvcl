@@ -656,6 +656,116 @@ suite "codeedit":
     f.clickAt(e.gutterX(0), f.rowY(e, 1))
     check got == (1, gaMarkers)
 
+  test "onCtrlClick: Ctrl+click fires with (line, col); Ctrl+hover shows crHand":
+    let f = newShown()
+    let e = f.mk("foo bar\n  baz(qux)\n\nlast")
+    settle(f)
+    var hits: seq[(int, int)]
+    # without a handler nothing changes: Ctrl+hover is an I-beam, Ctrl+click moves the caret
+    var (x, y) = f.pt(e, 0, 1)
+    f.mouse(ekMouseMove, x, y, shift = {ssCtrl})
+    check e.cursor == crIBeam
+    f.clickAt(x, y, 1, {ssCtrl})
+    check e.caretPos == (0, 1)
+    e.onCtrlClick = proc(s: CodeEdit, line, col: int) = hits.add (line, col)
+    # Ctrl+hover over an identifier character
+    f.mouse(ekMouseMove, x, y, shift = {ssCtrl})
+    check e.cursor == crHand
+    # over whitespace, past the line end and on an empty line: I-beam
+    (x, y) = f.pt(e, 0, 3)                          # the space in "foo bar"
+    f.mouse(ekMouseMove, x, y, shift = {ssCtrl})
+    check e.cursor == crIBeam
+    (x, y) = f.pt(e, 0, 7)                          # the line end
+    f.mouse(ekMouseMove, x + 40, y, shift = {ssCtrl})
+    check e.cursor == crIBeam
+    (x, y) = f.pt(e, 1, 0)                          # indentation
+    f.mouse(ekMouseMove, x, y, shift = {ssCtrl})
+    check e.cursor == crIBeam
+    (x, y) = f.pt(e, 1, 5)                          # "("
+    f.mouse(ekMouseMove, x, y, shift = {ssCtrl})
+    check e.cursor == crIBeam
+    # without Ctrl, or with Ctrl+Alt / Ctrl+Shift: I-beam over an identifier
+    (x, y) = f.pt(e, 1, 4)
+    f.mouse(ekMouseMove, x, y, shift = {ssCtrl})
+    check e.cursor == crHand
+    f.mouse(ekMouseMove, x, y)
+    check e.cursor == crIBeam
+    f.mouse(ekMouseMove, x, y, shift = {ssCtrl, ssAlt})
+    check e.cursor == crIBeam
+    f.mouse(ekMouseMove, x, y, shift = {ssCtrl, ssShift})
+    check e.cursor == crIBeam
+    # the gutter keeps its arrow even with Ctrl
+    f.mouse(ekMouseMove, e.gutterX(1), f.rowY(e, 0), shift = {ssCtrl})
+    check e.cursor == crArrow
+    # Ctrl+click: exact (line, col), caret moves, selection and extra carets go
+    e.select((0, 0), (0, 7))
+    e.addCaret((3, 1))
+    check e.hasMultipleCarets
+    (x, y) = f.pt(e, 1, 4)
+    f.clickAt(x, y, 1, {ssCtrl})
+    check hits == @[(1, 4)]
+    check e.caretPos == (1, 4) and not e.hasSelection and not e.hasMultipleCarets
+    f.clickPos(e, 0, 5, {ssCtrl})
+    check hits == @[(1, 4), (0, 5)]
+    check e.caretPos == (0, 5)
+    # no drag selection starts after a Ctrl+click
+    f.mouse(ekMouseDown, x, y, 1, {ssCtrl})
+    f.mouse(ekMouseMove, x + 60, y, shift = {ssCtrl, ssLeft})
+    f.mouse(ekMouseUp, x + 60, y, shift = {ssCtrl})
+    check not e.hasSelection and e.caretPos == (1, 4)
+    check hits.len == 3
+    # Ctrl+click on whitespace falls through to a normal click
+    f.clickPos(e, 0, 3, {ssCtrl})
+    check hits.len == 3 and e.caretPos == (0, 3)
+    # the gutter ignores Ctrl+click
+    f.clickAt(e.gutterX(1), f.rowY(e, 3), 1, {ssCtrl})
+    check hits.len == 3
+    # Ctrl+Alt / Ctrl+Shift / Alt / plain clicks never fire
+    f.clickPos(e, 1, 4, {ssCtrl, ssAlt})
+    f.clickPos(e, 1, 4, {ssCtrl, ssShift})
+    f.clickPos(e, 1, 4, {ssAlt})
+    f.clickPos(e, 1, 4)
+    check hits.len == 3
+    # right click is not a Ctrl+LeftClick
+    (x, y) = f.pt(e, 3, 1)
+    f.mouse(ekMouseDown, x, y, 1, {ssCtrl}, mbRight)
+    f.mouse(ekMouseUp, x, y, 1, {ssCtrl}, mbRight)
+    check hits.len == 3
+
+  test "onCtrlClick set: normal click, drag and Alt+click are unaffected":
+    let f = newShown()
+    let e = f.mk("foo bar\nbaz qux\nlast line")
+    settle(f)
+    var fired = 0
+    e.onCtrlClick = proc(s: CodeEdit, line, col: int) = inc fired
+    f.clickPos(e, 1, 2)
+    check e.caretPos == (1, 2) and not e.hasSelection
+    # drag selection
+    var (x0, y0) = f.pt(e, 0, 1)
+    let (x1, y1) = f.pt(e, 0, 5)
+    f.mouse(ekMouseDown, x0, y0)
+    f.mouse(ekMouseMove, x1, y1, shift = {ssLeft})
+    f.mouse(ekMouseUp, x1, y1)
+    check e.selection.startPos == (0, 1) and e.selection.endPos == (0, 5)
+    # Alt+click still adds (and removes) a caret
+    e.caretPos = (0, 1)
+    f.clickPos(e, 1, 4, {ssAlt})
+    check e.extraCaretCount == 1 and e.extraCarets[0].pos == (1, 4)
+    check e.caretPos == (0, 1)
+    f.clickPos(e, 1, 4, {ssAlt})
+    check e.extraCaretCount == 0
+    # Shift+click extends, a double click selects the word
+    e.caretPos = (0, 0)
+    f.clickPos(e, 1, 3, {ssShift})
+    check e.selection.startPos == (0, 0) and e.selection.endPos == (1, 3)
+    (x0, y0) = f.pt(e, 2, 1)
+    f.doubleClick(x0, y0)
+    check e.selectedText == "last"
+    # hovering without Ctrl is an I-beam
+    f.mouse(ekMouseMove, x0, y0)
+    check e.cursor == crIBeam
+    check fired == 0
+
   test "wheel scrolls without moving the caret; line numbers follow the line count":
     let f = newShown()
     var s = ""

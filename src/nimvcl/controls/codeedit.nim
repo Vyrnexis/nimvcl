@@ -248,6 +248,10 @@ type
     onCaretMove*: CaretMoveEvent
     onGutterClick*: GutterClickEvent
     onLinesMove*: proc(e: CodeEdit, first, last, nbFirst, nbLast: int, up: bool) {.closure.}
+    onCtrlClick*: proc(e: CodeEdit, line, col: int) {.closure.}
+      ## Ctrl+left-click on an identifier character in the text area (0-based
+      ## `line` and byte `col` of the character). While set, Ctrl+hover over
+      ## an identifier shows `crHand`.
       ## The lines `first .. last` swap places with the neighbouring block
       ## `nbFirst .. nbLast` (above them when `up`); called before the text changes.
     gotoLineDialog*: proc(e: CodeEdit)
@@ -2383,6 +2387,26 @@ method releaseResources*(e: CodeEdit) =
     if t != nil: t.enabled = false
   procCall releaseResources(ScrollingControl(e))
 
+proc ctrlTarget(e: CodeEdit, shift: ShiftState, x, y: float32,
+                pos: var CodePos): bool =
+  ## True when Ctrl (alone) at client (x, y) is over an identifier character
+  ## of the text area (not the gutter, minimap or scrollbars); `pos` is that
+  ## character.
+  if e.onCtrlClick == nil or ssCtrl notin shift or ssAlt in shift or
+     ssShift in shift or e.fModel.lineCount == 0:
+    return false
+  if not e.viewport.contains(pointF(x, y)) or e.inMinimap(x, y) or
+     e.gutterAreaAt(x) >= 0:
+    return false
+  let row = e.rowAtY(y)
+  if row < 0 or row >= e.rowCount: return false
+  let line = e.rowLine(row)
+  let text = e.fModel.line(line)
+  let col = e.charColAtX(text, x - e.textX0)
+  if col >= text.len or text[col] notin IdentChars: return false
+  pos = (line, col)
+  true
+
 method doMouseDown*(e: CodeEdit, button: MouseButton, shift: ShiftState,
                     x, y: float32) =
   procCall doMouseDown(Control(e), button, shift, x, y)
@@ -2401,6 +2425,13 @@ method doMouseDown*(e: CodeEdit, button: MouseButton, shift: ShiftState,
       e.touched()
     return
   if button != mbLeft: return
+  var ctrlPos: CodePos
+  if e.ctrlTarget(shift, x, y, ctrlPos):
+    e.clearExtraCarets()
+    m.setCaret(ctrlPos)
+    e.touched()
+    e.onCtrlClick(e, ctrlPos.line, ctrlPos.col)
+    return
   if e.inMinimap(x, y):
     e.fMiniFirst = e.minimapFirst
     e.dragMode = dmMinimap
@@ -2506,7 +2537,10 @@ proc dragTo(e: CodeEdit) =
 method doMouseMove*(e: CodeEdit, shift: ShiftState, x, y: float32) =
   procCall doMouseMove(Control(e), shift, x, y)
   let inMini = e.inMinimap(x, y)
-  let want = if e.gutterAreaAt(x) >= 0 or inMini: crArrow else: crIBeam
+  var ctrlPos: CodePos
+  let want = if not e.dragging and ssLeft notin shift and e.ctrlTarget(shift, x, y, ctrlPos): crHand
+             elif e.gutterAreaAt(x) >= 0 or inMini: crArrow
+             else: crIBeam
   if e.cursor != want: e.cursor = want
   let hot = e.gutterAreaAt(x) >= 0
   if hot != e.fGutterHot:
