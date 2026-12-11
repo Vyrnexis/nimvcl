@@ -7,6 +7,21 @@ between minor versions.
 
 ## Unreleased
 
+## [0.6.4] - 2026-12-11
+
+### Added
+
+- **Multi-cursor editing in `CodeEdit`:** Sublime-style multi-cursor support (`Ctrl+D` select next occurrence, `Shift+Ctrl+L` split selection into lines, `Alt+Click` add/remove extra caret, `Esc` collapse, single undo step across all carets; duplicate line moved to `Ctrl+Shift+D`).
+- **Optional minimap in `CodeEdit`:** `showMinimap` property (off by default) reserving a right-edge overview strip with click-and-drag scrolling.
+- **`CodeEdit.onCtrlClick` & `Ctrl+Hover`:** `crHand` hover cursor over identifiers when holding `Ctrl` and `onCtrlClick(line, col)` callback.
+- **`StatusBar.panelAt*(x)`:** hit-testing helper for clickable status bar segments (returns `-1` when `simplePanel` is active or `x` is out of bounds).
+
+### Fixed
+
+- **Standard Nim compatibility:** fixed `parseColor` / `hex"..."` so `const c = hex"#ff5500"` evaluates cleanly at compile time, and fixed `loadForm` / macro compatibility issues with standard Nim constructs.
+- **`FormDesigner` full-edge resizing:** the design root can now be resized from anywhere along its empty right or bottom border (not only the 6×6 midpoint handles), while keeping docked edge children clickable and locking `d.cursor` during drags.
+- **`DockSplit` cursor leak:** reset `s.cursor = crDefault` in `doMouseLeave`, `doMouseUp`, and `captureLost` so crossing a dock splitter no longer leaves resize cursors stuck over child tabs, panels, or menus.
+
 ## [0.6.3] - 2026-12-11
 
 ### Fixed
