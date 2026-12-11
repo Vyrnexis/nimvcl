@@ -1,7 +1,7 @@
 ## CodeEdit tests, headless (offscreen SDL): events go through
 ## Application.dispatch like the loop does.
 
-import std/[unittest, strutils, monotimes, times, os, importutils]
+import std/[unittest, strutils, monotimes, times, os, importutils, sequtils]
 import nimvcl
 import nimvcl/controls/codeedit
 privateAccess(CodeEdit)
@@ -286,16 +286,16 @@ suite "codeedit":
     f.key(keyInsert, {ssShift})
     check e.canUndo
 
-  test "Ctrl+D duplicates, Ctrl+Shift+K deletes lines":
+  test "Ctrl+Shift+D duplicates, Ctrl+Shift+K deletes lines":
     let f = newShown()
     let e = f.mk("a\nb\nc")
     e.caretPos = (1, 1)
-    f.ctrl('d')
+    f.ctrl('d', {ssShift})
     check e.lines == @["a", "b", "b", "c"] and e.caretPos == (2, 1)
     f.ctrl('z')
     check e.lines == @["a", "b", "c"]
     e.select((0, 0), (1, 1))
-    f.ctrl('d')
+    f.ctrl('d', {ssShift})
     check e.lines == @["a", "b", "a", "b", "c"]
     f.ctrl('k', {ssShift})
     check e.lines == @["a", "b", "c"]
@@ -1153,6 +1153,301 @@ suite "codeedit":
     settle(f)
     check not e.approximateHighlight
 
+  test "multi-cursor: Ctrl+D selects the word, then the next occurrences, wrapping":
+    let f = newShown()
+    let e = f.mk("foo bar foo\nbaz foo\nqux")
+    e.caretPos = (0, 1)
+    f.ctrl('d')                                     # no selection: the word
+    check e.selection == sel((0, 0), (0, 3)) and not e.hasMultipleCarets
+    f.ctrl('d')
+    check e.extraCaretCount == 1 and e.hasMultipleCarets
+    check e.extraCarets[0] == ExtraCaret(anchor: (0, 8), pos: (0, 11))
+    check e.selection == sel((0, 0), (0, 3))        # the primary stays
+    f.ctrl('d')
+    check e.extraCaretCount == 2
+    check e.extraCarets[1] == ExtraCaret(anchor: (1, 4), pos: (1, 7))
+    check not e.selectNextOccurrence()              # every foo is selected
+    check e.extraCaretCount == 2
+    # from the last occurrence the search wraps to the start of the file
+    e.caretPos = (1, 5)
+    check not e.hasMultipleCarets
+    f.ctrl('d')
+    check e.selection == sel((1, 4), (1, 7))
+    f.ctrl('d')
+    check e.extraCarets == @[ExtraCaret(anchor: (0, 0), pos: (0, 3))]
+    f.ctrl('d')
+    check e.extraCaretCount == 2
+    # no word under the caret: nothing to select
+    e.caretPos = (2, 3)
+    e.text = "a  b"
+    e.caretPos = (0, 2)
+    check not e.selectNextOccurrence()
+    check not e.hasSelection
+    # a one-off selection has no further occurrence
+    e.text = "alpha beta"
+    e.select((0, 0), (0, 5))
+    check not e.selectNextOccurrence()
+    # a selection made backwards works too; a multi-line text is found as a whole
+    e.text = "x\ny\nz x\ny"
+    e.select((1, 1), (0, 0))
+    check e.hasSelection
+    f.ctrl('d')
+    check e.extraCarets == @[ExtraCaret(anchor: (2, 2), pos: (3, 1))]
+
+  test "multi-cursor: typing, Enter, Tab, Backspace and Delete act on every caret; one undo":
+    let f = newShown()
+    let e = f.mk("foo\nfoo\nfoo")
+    e.caretPos = (0, 3)
+    e.addCaret((1, 3))
+    e.addCaret((2, 3))
+    check e.extraCaretCount == 2
+    f.typeText("xy")
+    check e.lines == @["fooxy", "fooxy", "fooxy"]
+    check e.caretPos == (0, 5)
+    check e.extraCarets == @[ExtraCaret(pos: (1, 5), anchor: (1, 5)),
+                             ExtraCaret(pos: (2, 5), anchor: (2, 5))]
+    f.typeText("z")                                 # keeps typing at every caret
+    check e.lines == @["fooxyz", "fooxyz", "fooxyz"]
+    check e.undo()                                  # one step reverts the three carets
+    check e.lines == @["fooxy", "fooxy", "fooxy"]
+    check e.extraCaretCount == 2
+    check e.undo()
+    check e.lines == @["foo", "foo", "foo"]
+    check e.caretPos == (0, 3) and e.extraCaretCount == 2
+    check e.redo()
+    check e.lines == @["fooxy", "fooxy", "fooxy"]
+    # Backspace
+    f.key(keyBackspace)
+    check e.lines == @["foox", "foox", "foox"]
+    f.ctrl('z')
+    check e.lines == @["fooxy", "fooxy", "fooxy"]
+    # Delete at the start of each line
+    e.clearExtraCarets()
+    e.caretPos = (0, 0)
+    e.addCaret((1, 0))
+    e.addCaret((2, 0))
+    f.key(keyDelete)
+    check e.lines == @["ooxy", "ooxy", "ooxy"]
+    f.ctrl('z')
+    check e.lines == @["fooxy", "fooxy", "fooxy"]
+    # Enter keeps the indentation of each line; Tab inserts a tab stop each
+    e.text = "  a\n  b\n  c"
+    e.caretPos = (0, 3)
+    e.addCaret((1, 3))
+    e.addCaret((2, 3))
+    f.key(keyEnter)
+    check e.lines == @["  a", "  ", "  b", "  ", "  c", "  "]
+    check e.caretPos == (1, 2) and e.extraCarets[1].pos == (5, 2)
+    f.key(keyTab)
+    check e.lines == @["  a", "    ", "  b", "    ", "  c", "    "]
+    f.ctrl('z')
+    f.ctrl('z')
+    check e.lines == @["  a", "  b", "  c"]
+    check e.extraCaretCount == 2
+    # selections are replaced; carets that end up together merge
+    e.text = "one two\none two"
+    e.select((0, 0), (0, 3))
+    e.addCaret((1, 3), (1, 0))
+    f.typeText("1")
+    check e.lines == @["1 two", "1 two"]
+    f.key(keyBackspace)
+    check e.lines == @[" two", " two"]
+    f.key(keyBackspace)                             # the first caret cannot, the second joins the lines
+    check e.lines == @[" two two"] and e.caretPos == (0, 0) and e.extraCarets[0].pos == (0, 4)
+    # a plain edit made some other way drops the extras
+    e.text = "ab\nab"
+    e.caretPos = (0, 2)
+    e.addCaret((1, 2))
+    e.replaceRange((0, 0), (0, 1), "Z")
+    check not e.hasMultipleCarets
+
+  test "multi-cursor: Backspace joins lines and merges carets that meet":
+    let f = newShown()
+    let e = f.mk("a\nb\nc")
+    e.caretPos = (1, 0)
+    e.addCaret((2, 0))
+    f.key(keyBackspace)
+    check e.lines == @["abc"] and e.caretPos == (0, 1) and e.extraCarets[0].pos == (0, 2)
+    f.ctrl('z')
+    check e.lines == @["a", "b", "c"]
+    # the same position twice is one caret
+    e.clearExtraCarets()
+    e.caretPos = (0, 1)
+    e.addCaret((0, 1))
+    check not e.hasMultipleCarets
+    # overlapping delete ranges (Ctrl+Backspace and soft-tab Backspace) do not eat text after
+    e.clearExtraCarets()
+    e.text = "abcdefghij"
+    e.caretPos = (0, 5)
+    e.addCaret((0, 7))
+    f.key(keyBackspace, {ssCtrl})
+    check e.text == "hij"
+    f.ctrl('z')
+    check e.text == "abcdefghij"
+    e.clearExtraCarets()
+    e.insertSpaces = true
+    e.tabWidth = 4
+    e.text = "        x"
+    e.caretPos = (0, 6)
+    e.addCaret((0, 8))
+    f.key(keyBackspace)
+    check e.text == "    x"
+
+  test "multi-cursor: cut, copy and paste with several carets":
+    let f = newShown()
+    let e = f.mk("aa bb cc")
+    e.select((0, 0), (0, 2))
+    e.addCaret((0, 5), (0, 3))
+    e.addCaret((0, 8), (0, 6))
+    f.ctrl('c')
+    check clip == "aa\nbb\ncc"
+    f.ctrl('x')
+    check e.lines == @["  "]
+    check e.caretPos == (0, 0) and e.extraCaretCount == 2
+    f.ctrl('z')
+    check e.lines == @["aa bb cc"]
+    check e.extraCaretCount == 2
+    # as many clipboard lines as carets: one line each
+    e.clearExtraCarets()
+    e.text = "1 2 3"
+    e.caretPos = (0, 1)
+    e.addCaret((0, 3))
+    e.addCaret((0, 5))
+    clip = "x\ny\nz"
+    f.ctrl('v')
+    check e.lines == @["1x 2y 3z"]
+    f.ctrl('z')
+    # any other number of lines: the whole text at every caret
+    clip = "q\nr"
+    f.ctrl('v')
+    check e.text == "1q\nr 2q\nr 3q\nr"
+    f.ctrl('z')
+    check e.text == "1 2 3"
+
+  test "multi-cursor: addCaret merges overlaps; Alt+click toggles; Esc, click and Ctrl+A collapse":
+    let f = newShown()
+    let e = f.mk("hello world\nsecond line\nthird")
+    e.caretPos = (0, 2)
+    e.addCaret((0, 2))                              # on the primary: nothing
+    check e.extraCaretCount == 0
+    e.addCaret((1, 3))
+    e.addCaret((2, 1))
+    e.addCaret((1, 3))                              # again: still one
+    check e.extraCaretCount == 2
+    check e.extraCarets[0].pos == (1, 3) and e.extraCarets[1].pos == (2, 1)
+    e.addCaret((1, 5), (1, 2))                      # overlaps (1, 3): merged
+    check e.extraCaretCount == 2
+    check e.extraCarets[0] == ExtraCaret(anchor: (1, 2), pos: (1, 5))
+    e.select((0, 0), (0, 4))
+    e.addCaret((2, 1))
+    e.addCaret((0, 8), (0, 3))                      # overlaps the primary selection
+    check e.extraCaretCount == 1 and e.selection == sel((0, 0), (0, 8))
+    # Escape drops the extras and keeps the primary caret
+    f.key(keyEscape)
+    check not e.hasMultipleCarets and e.selection == sel((0, 0), (0, 8))
+    # Alt+click adds a caret, and removes an extra one
+    e.caretPos = (0, 1)
+    var (x, y) = f.pt(e, 1, 4)
+    f.clickAt(x, y, 1, {ssAlt})
+    check e.extraCaretCount == 1 and e.extraCarets[0].pos == (1, 4)
+    check e.caretPos == (0, 1)
+    (x, y) = f.pt(e, 2, 2)
+    f.clickAt(x, y, 1, {ssAlt})
+    check e.extraCaretCount == 2
+    (x, y) = f.pt(e, 1, 4)
+    f.clickAt(x, y, 1, {ssAlt})
+    check e.extraCaretCount == 1 and e.extraCarets[0].pos == (2, 2)
+    # a plain click collapses
+    f.clickPos(e, 0, 3)
+    check not e.hasMultipleCarets and e.caretPos == (0, 3)
+    e.addCaret((1, 1))
+    f.ctrl('a')
+    check not e.hasMultipleCarets
+    e.caretPos = (0, 0)
+    e.addCaret((1, 1))
+    e.selectAll()
+    check not e.hasMultipleCarets
+    # painting with extra carets and selections works
+    e.caretPos = (0, 0)
+    e.addCaret((1, 6), (1, 2))
+    e.addCaret((2, 3))
+    settle(f)
+    check e.hasMultipleCarets
+
+  test "multi-cursor: Shift+Ctrl+L splits a selection into one caret per line":
+    let f = newShown()
+    let e = f.mk("alpha\nbe\n\ngamma delta")
+    e.select((0, 2), (3, 5))
+    f.ctrl('l', {ssShift})
+    check e.caretPos == (3, 5)
+    check e.extraCarets == @[ExtraCaret(pos: (0, 5), anchor: (0, 5)),
+                             ExtraCaret(pos: (1, 2), anchor: (1, 2)),
+                             ExtraCaret(pos: (2, 0), anchor: (2, 0))]
+    check not e.hasSelection
+    f.typeText("!")
+    check e.lines == @["alpha!", "be!", "!", "gamma! delta"]
+    f.ctrl('z')
+    check e.lines == @["alpha", "be", "", "gamma delta"]
+    # a selection that ends at column 0 leaves that line out
+    e.select((0, 1), (2, 0))
+    check e.splitSelectionIntoLines()
+    check e.caretPos == (1, 2) and e.extraCaretCount == 1
+    check e.extraCarets[0].pos == (0, 5)
+    # a selection inside one line (or none): nothing to split
+    e.clearExtraCarets()
+    e.select((0, 1), (0, 3))
+    check not e.splitSelectionIntoLines()
+    e.caretPos = (1, 1)
+    check not e.splitSelectionIntoLines()
+
+  test "multi-cursor: arrow keys move every caret and merge the ones that meet":
+    let f = newShown()
+    let e = f.mk("abc\nabc\nab\n")
+    e.caretPos = (0, 1)
+    e.addCaret((1, 2))
+    e.addCaret((2, 2))
+    f.key(keyRight)
+    check e.caretPos == (0, 2)
+    check e.extraCarets.mapIt(it.pos) == @[(1, 3), (3, 0)]    # (2, 2) went over the line break
+    f.key(keyRight)
+    check e.caretPos == (0, 3)
+    check e.extraCarets.mapIt(it.pos) == @[(2, 0), (3, 0)]
+    f.key(keyDown)                                  # the last two meet at the end of the text
+    check e.caretPos == (1, 3)
+    check e.extraCarets.mapIt(it.pos) == @[(3, 0)]
+    f.key(keyLeft, {ssShift})                       # Shift extends every selection
+    check e.selection == sel((1, 3), (1, 2))
+    check e.extraCarets == @[ExtraCaret(anchor: (3, 0), pos: (2, 2))]
+    f.key(keyEscape)
+    check not e.hasMultipleCarets and e.selection == sel((1, 3), (1, 2))
+    # Home and End go to the ends of every line
+    e.text = "abc\n  de\nfg"
+    e.caretPos = (0, 1)
+    e.addCaret((1, 3))
+    e.addCaret((2, 1))
+    f.key(keyEnd)
+    check e.caretPos == (0, 3)
+    check e.extraCarets.mapIt(it.pos) == @[(1, 4), (2, 2)]
+    f.key(keyHome)                                  # smart Home: the first non-blank
+    check e.caretPos == (0, 0)
+    check e.extraCarets.mapIt(it.pos) == @[(1, 2), (2, 0)]
+    f.key(keyUp)
+    check e.caretPos == (0, 0)
+    check e.extraCarets.mapIt(it.pos) == @[(0, 2), (1, 0)]
+    f.key(keyUp)                                    # all of them reach the start: one caret
+    check e.caretPos == (0, 0) and not e.hasMultipleCarets
+    # Left merges carets that meet
+    e.text = "ab\ncd"
+    e.caretPos = (0, 1)
+    e.addCaret((0, 2))
+    f.key(keyRight)
+    check e.caretPos == (0, 2) and e.extraCarets.mapIt(it.pos) == @[(1, 0)]
+    f.key(keyLeft)
+    f.key(keyLeft)
+    check e.caretPos == (0, 0) and e.extraCarets.mapIt(it.pos) == @[(0, 1)]
+    f.key(keyLeft)
+    check e.caretPos == (0, 0) and not e.hasMultipleCarets
+
   test "large file: scroll to the end and paint time":
     let f = newShown()
     let n = when defined(release): 2_000_000 else: 200_000
@@ -1200,3 +1495,96 @@ suite "codeedit":
       check worst < 40 and endMs < 200
     else:
       check worst < 400 and endMs < 2000
+
+  test "minimap: off by default, reserves its strip, paints and scrolls on click and drag":
+    let f = newShown()
+    var small = f.mk(Sample, "nim")
+    f.settle()
+    check not small.showMinimap
+    check small.minimapWidth == 0
+    # a long line gives a horizontal extent that shrinks with the text area
+    small.text = repeat("x", 2000)
+    f.settle()
+    let extentOff = small.maxScrollX
+    small.showMinimap = true
+    f.settle()
+    check small.showMinimap
+    check small.minimapWidth == MinimapWidth
+    check small.maxScrollX == extentOff + float64(MinimapWidth)
+    small.showMinimap = false
+    f.settle()
+    check small.minimapWidth == 0
+    check small.maxScrollX == extentOff
+    # too narrow for a minimap: nothing is reserved
+    let narrow = f.mk(Sample, "", 150, 200)
+    narrow.showMinimap = true
+    f.settle()
+    check narrow.minimapWidth == 0
+    narrow.visible = false
+
+    # a short file paints cleanly
+    small.text = Sample
+    small.showMinimap = true
+    f.settle()
+    check small.minimapWidth > 0
+    # a click in the strip is not a click in the text
+    small.gotoLine(2, 3)
+    let caret = small.caretPos
+    let vp = small.viewport
+    f.clickAt(small.left + vp.right - 10, small.top + vp.y + 3)
+    check small.caretPos == caret
+
+    # a 500-line file: paint, click to scroll, drag to scroll
+    var big: seq[string]
+    for i in 0 ..< 500: big.add "  let value" & $i & " = compute(" & $i & ") # note"
+    let e = f.mk(big.join("\n"), "nim")
+    e.showMinimap = true
+    e.addMarker(300, mkError)
+    f.settle()
+    check e.scrollPos.y == 0
+    let mx = e.left + e.viewport.right - e.minimapWidth / 2
+    let top = e.top + e.viewport.y
+    # the minimap shows a window of fewer rows than the file has: clicking its
+    # middle centres a row around the middle of the window
+    f.mouse(ekMouseDown, mx, top + e.viewport.h / 2)
+    f.settle()
+    let mid = e.scrollPos.y
+    check mid > 0
+    f.mouse(ekMouseMove, mx, top + e.viewport.h / 2 + 60, shift = {ssLeft})
+    f.settle()
+    check e.scrollPos.y > mid
+    check e.dragging
+    f.mouse(ekMouseUp, mx, top + e.viewport.h / 2 + 60)
+    check not e.dragging
+    let after = e.scrollPos.y
+    # plain moves after the release do nothing
+    f.mouse(ekMouseMove, mx, top + 10)
+    check e.scrollPos.y == after
+    # the caret never moved
+    check e.caretPos == (0, 0)
+    # a click at the top of the strip (the window has slid down) scrolls up
+    f.clickAt(mx, top + 1)
+    f.settle()
+    check e.scrollPos.y < after
+
+    # a very long file (sliding window) paints; a click near the bottom of the
+    # strip scrolls into the window, dragging past it goes further
+    var huge: seq[string]
+    for i in 0 ..< 10_000: huge.add "line " & $i
+    let h = f.mk(huge.join("\n"), "")
+    h.showMinimap = true
+    h.find "line 77"
+    f.settle()
+    h.scrollTo(0, 0)
+    f.settle()
+    let hx = h.left + h.viewport.right - h.minimapWidth / 2
+    let hy = h.top + h.viewport.bottom - 2
+    f.mouse(ekMouseDown, hx, hy)
+    f.settle()
+    let hClick = h.scrollPos.y
+    check hClick > 0
+    f.mouse(ekMouseMove, hx, hy + 40, shift = {ssLeft})
+    f.settle()
+    check h.scrollPos.y > hClick
+    f.mouse(ekMouseUp, hx, hy + 40)
+    check h.selectedText == "line 77"     # the strip never touches the selection

@@ -61,7 +61,7 @@
 ## Arrows, Ctrl+Left/Right (word), Home (first non-blank, then column 0), End,
 ## PgUp/PgDn, Ctrl+Home/End, Ctrl+Up/Down (scroll); Shift extends. Ctrl+A,
 ## Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z, Ctrl+X/C/V (without a selection copy and cut
-## the line), Ctrl+Insert, Shift+Insert, Shift+Delete, Ctrl+D (duplicate
+## the line), Ctrl+Insert, Shift+Insert, Shift+Delete, Ctrl+Shift+D (duplicate
 ## line), Ctrl+Shift+K (delete line), Alt+Up/Down (move lines), Tab and
 ## Shift+Tab (indent and outdent; spaces by default, `insertSpaces = false`
 ## for TABs), Backspace in the indentation removes back to the previous tab
@@ -69,7 +69,18 @@
 ## line ending in `:`, `=` or an open bracket, and a bracket pair is split
 ## over three lines), Ctrl+/ (toggle line comment), Ctrl+F / Ctrl+H (find /
 ## replace bar), F3 / Shift+F3, Ctrl+G (go to line, `gotoLineDialog`), Insert
-## (overwrite mode with a block caret), Esc (closes the find bar).
+## (overwrite mode with a block caret), Esc (collapses several carets, else
+## closes the find bar).
+##
+## Multi-cursor: Ctrl+D selects the word under the caret, then adds the next
+## occurrence of the selected text as a secondary caret (`selectNextOccurrence`);
+## Alt+click adds a caret (or removes the extra caret clicked); Ctrl+Shift+L
+## splits a multi-line selection into one caret per line
+## (`splitSelectionIntoLines`). With several carets (`hasMultipleCarets`,
+## `extraCarets`, `addCaret`, `clearExtraCarets`) typing, Enter, Tab, Backspace,
+## Delete, cut, copy, paste and the arrow, Home, End and Page keys act on
+## every caret, and one undo reverts the whole edit. Any other edit, a plain
+## click or Ctrl+A collapses to the primary caret.
 ##
 ## Mouse: click, Shift+click, double click (word), triple click (line; both
 ## extend by words or lines while dragging), drag with auto-scroll, wheel
@@ -92,7 +103,7 @@
 ## IME: the composition is drawn inline at the caret and underlined; the commit
 ## arrives as text input. The clipboard hooks are those of `Edit`.
 
-import std/[unicode, monotimes, times, strutils, algorithm, os]
+import std/[unicode, monotimes, times, strutils, algorithm, os, syncio]
 import ../graphics/context
 import ../core/[timer, form]
 import ./[common, scrolling, edit, codemodel, highlight, nimlexer, folding,
@@ -147,7 +158,12 @@ type
                            button: MouseButton, handled: var bool)
   CaretMoveEvent* = proc(sender: Control, line, col: int)
 
-  DragMode = enum dmChar, dmWord, dmLine, dmGutter
+  DragMode = enum dmChar, dmWord, dmLine, dmGutter, dmMinimap
+
+  ExtraCaret* = object
+    ## A secondary caret (Sublime-style multi-cursor): `pos` is the caret,
+    ## `anchor` the fixed end of its selection (equal to `pos`: no selection).
+    pos*, anchor*: CodePos
 
   CodeEdit* = ref object of ScrollingControl
     fBorder: BorderStyle
@@ -159,6 +175,8 @@ type
     fFoldKindsSet: bool
     fInsertSpaces, fShowWs, fShowNums, fShowGuides, fHiLine, fHiBrackets: bool
     fOverwrite, fMarkerCol, fAutoHl: bool
+    fShowMinimap: bool               ## the optional minimap strip at the right edge
+    fMiniFirst: int                  ## first row the minimap showed when a drag began
     fLineComment, fIndentAfter: string
     fLineCommentSet, fIndentAfterSet: bool
     fFileName: string
@@ -183,6 +201,8 @@ type
     fChanged: bool
     fLastCaret: CodePos
     fLastModified, fLastOverwrite: bool
+    fExtraCarets: seq[ExtraCaret]    ## the secondary carets, in document order
+    fMultiEdit: bool                 ## a multi-caret edit is running (keeps the extras)
     caretOn: bool
     blink, dragTimer, warmTimer: Timer
     dragging: bool
@@ -248,6 +268,8 @@ const
   DragScrollMs = 45
   PadX = 6'f32
   PadY = 4'f32
+  MinimapWidth* = 72'f32         ## width of the optional minimap strip
+  MiniRowH = 2'f32               ## height of one text row in the minimap
   MarkerColW = 18'f32
   FoldColW = 16'f32
   NumPadL = 6'f32
@@ -412,6 +434,11 @@ proc foldW(e: CodeEdit): float32 =
 proc gutterW(e: CodeEdit): float32 =
   e.markerW + e.numbersW + e.foldW
 
+func minimapWidth*(e: CodeEdit): float32 =
+  ## Width the minimap takes at the right edge of the viewport (0: hidden, or
+  ## the editor is too narrow for one).
+  if e.fShowMinimap and e.viewport.w > MinimapWidth * 2.5'f32: MinimapWidth else: 0'f32
+
 proc textX0(e: CodeEdit): float32 =
   ## Client x of column 0 of every line.
   e.viewport.x + e.gutterW + PadX - float32(e.scrollPosX)
@@ -447,7 +474,7 @@ proc syncContent(e: CodeEdit) =
       e.fMaxColsKey = key
   else: e.fMaxCols = 0
   e.fContentRows = e.rowCount
-  e.setContentSize(float64(e.gutterW + 2 * PadX) + float64(e.fMaxCols + 2) * float64(e.adv),
+  e.setContentSize(float64(e.gutterW + e.minimapWidth + 2 * PadX) + float64(e.fMaxCols + 2) * float64(e.adv),
                    float64(2 * PadY) + float64(e.fContentRows) * float64(e.rowH))
 
 # ----------------------------------------------------------------- styles
@@ -536,7 +563,7 @@ proc scrollCaretIntoView*(e: CodeEdit) =
            (if row >= e.fContentRows - 1: float64(PadY) else: 0.0)
   let cx = float64(PadX + x)
   # the gutter covers the left part of the viewport, the text area starts after it
-  e.scrollIntoView(cx - float64(m), y0, float64(2 * m + 1 + e.gutterW), y1 - y0)
+  e.scrollIntoView(cx - float64(m), y0, float64(2 * m + 1 + e.gutterW + e.minimapWidth), y1 - y0)
 
 proc updateIme(e: CodeEdit) =
   if e.focused:
@@ -658,6 +685,7 @@ proc touched*(e: CodeEdit, follow = true) =
 
 proc stopDrag(e: CodeEdit) =
   e.dragging = false
+  if e.dragMode == dmMinimap: e.dragMode = dmChar
   if e.dragTimer != nil: e.dragTimer.enabled = false
 
 proc endHover*(e: CodeEdit)
@@ -965,6 +993,8 @@ proc rebuildFold(e: CodeEdit) =
 
 proc modelChanged(e: CodeEdit, first, oldN, newN: int) =
   e.fChanged = true
+  if not e.fMultiEdit and e.fExtraCarets.len > 0:
+    e.fExtraCarets.setLen 0           # an edit that is not ours: the extras are stale
   if e.fSpliced: e.fSpliced = false
   else:
     e.markersChanged(first, oldN, newN)
@@ -1054,6 +1084,7 @@ proc `text=`*(e: CodeEdit, v: string) =
   e.stopDrag()
   e.composition = ""
   e.fModel.setText(v)
+  e.fExtraCarets.setLen 0
   e.fMarkers.setLen 0
   e.fDecos.setLen 0
   e.rebuildFold()
@@ -1121,6 +1152,16 @@ proc `showWhitespace=`*(e: CodeEdit, v: bool) =
 proc showLineNumbers*(e: CodeEdit): bool = e.fShowNums
 proc `showLineNumbers=`*(e: CodeEdit, v: bool) =
   e.fShowNums = v
+  e.syncContent()
+  e.invalidate()
+func showMinimap*(e: CodeEdit): bool = e.fShowMinimap
+proc `showMinimap=`*(e: CodeEdit, v: bool) =
+  ## A compact overview of the whole text at the right edge (a sliding window
+  ## on long files) with the visible part marked; click or drag to scroll.
+  ## Off by default.
+  if v == e.fShowMinimap: return
+  e.fShowMinimap = v
+  if not v: e.stopDrag()
   e.syncContent()
   e.invalidate()
 proc showIndentGuides*(e: CodeEdit): bool = e.fShowGuides
@@ -1237,14 +1278,179 @@ proc ensureVisible*(e: CodeEdit, line: int, col = 0, center = false) =
     e.scrollIntoView(0, (if row == 0: 0.0 else: top), 1, rh + (if row == 0: top else: 0.0))
   let x = e.xOfCol(e.fModel.line(l), min(col, e.fModel.lineLen(l)))
   let m = min(24'f32, max(vp.w / 4, 1))
-  e.scrollIntoView(float64(PadX + x - m), top, float64(2 * m + 1 + e.gutterW), rh)
+  e.scrollIntoView(float64(PadX + x - m), top, float64(2 * m + 1 + e.gutterW + e.minimapWidth), rh)
   e.invalidate()
+
+# ------------------------------------------------------------- multi-cursor
+
+func extraCaretCount*(e: CodeEdit): int =
+  ## The number of secondary carets (0: a single caret).
+  e.fExtraCarets.len
+
+func hasMultipleCarets*(e: CodeEdit): bool = e.fExtraCarets.len > 0
+
+func extraCarets*(e: CodeEdit): seq[ExtraCaret] =
+  ## The secondary carets in document order (the primary caret is `caretPos`).
+  e.fExtraCarets
+
+proc clearExtraCarets*(e: CodeEdit) =
+  ## Collapses to the primary caret.
+  if e.fExtraCarets.len == 0: return
+  e.fExtraCarets.setLen 0
+  if e.fModel.selections.len > 1: e.fModel.setSelection(e.fModel.selection)
+  e.invalidate()
+
+proc allCarets(e: CodeEdit): seq[Selection] =
+  ## The primary selection first, then the extras.
+  result = @[e.fModel.selection]
+  for x in e.fExtraCarets: result.add sel(x.anchor, x.pos)
+
+proc normalizeCarets(list: seq[Selection], primary: int): (seq[Selection], int) =
+  ## `list` in document order, overlapping or coinciding selections merged;
+  ## also the index of the one holding `list[primary]`.
+  var idx = newSeq[int](list.len)
+  for i in 0 ..< idx.len: idx[i] = i
+  idx.sort(proc(x, y: int): int =
+    result = cmp(list[x].startPos, list[y].startPos)
+    if result == 0: result = cmp(list[x].endPos, list[y].endPos))
+  var res: seq[Selection]
+  var pri = 0
+  for k in idx:
+    let s = list[k]
+    if res.len > 0 and (s.startPos < res[^1].endPos or s.startPos == res[^1].startPos):
+      let prev = res[^1]
+      let lo = prev.startPos
+      let hi = max(prev.endPos, s.endPos)
+      let fwd = if k == primary: s.anchor <= s.caret else: prev.anchor <= prev.caret
+      res[^1] = if fwd: sel(lo, hi) else: sel(hi, lo)
+      if k == primary: pri = res.high
+    else:
+      res.add s
+      if k == primary: pri = res.high
+  (res, pri)
+
+proc applyCarets(e: CodeEdit, list: seq[Selection], primary: int) =
+  ## Makes `list[primary]` the primary selection and the rest the extras
+  ## (merged, in document order).
+  if list.len == 0: return
+  let (res, pri) = normalizeCarets(list, primary)
+  e.fExtraCarets.setLen 0
+  for i, s in res:
+    if i != pri: e.fExtraCarets.add ExtraCaret(pos: s.caret, anchor: s.anchor)
+  e.fModel.setSelection(res[pri])
+
+proc mapCarets(e: CodeEdit, f: proc(s: Selection, primary: bool): Selection {.closure.}) =
+  ## Replaces every selection (the primary one first) by `f` of it; carets
+  ## that collide merge.
+  var l = e.allCarets
+  for i in 0 ..< l.len: l[i] = f(l[i], i == 0)
+  e.applyCarets(l, 0)
+
+proc addCaret*(e: CodeEdit, pos: CodePos, anchor = pos) =
+  ## Adds a secondary caret at `pos` (with the selection `anchor` .. `pos`).
+  ## A caret that overlaps an existing one merges with it, so the carets
+  ## stay distinct.
+  let m = e.fModel
+  var l = e.allCarets
+  let p = m.snapPos(pos)
+  if e.fFold != nil: e.fFold.expandTo(p.line)
+  l.add sel(m.snapPos(anchor), p)
+  e.fDesiredX = -1
+  e.applyCarets(l, 0)
+  e.touched(follow = false)
+
+proc selectNextOccurrence*(e: CodeEdit): bool {.discardable.} =
+  ## Ctrl+D. Without a selection it selects the word under the caret; with
+  ## one it adds the next occurrence of the selected text (searching on
+  ## from the primary selection and wrapping around the document) that no
+  ## caret covers yet as a secondary selection. False when there is nothing
+  ## to select or no further occurrence.
+  let m = e.fModel
+  let s = m.selection
+  if s.isEmpty:
+    let c = m.snapPos(s.caret)
+    let (a, b) = identRangeIn(m.line(c.line), c.col)
+    if a == b: return false
+    e.fDesiredX = -1
+    m.setSelection(sel((c.line, a), (c.line, b)))
+    e.touched()
+    return true
+  let parts = m.selectedText.split('\n')
+  let carets = e.allCarets
+  let nl = m.lineCount
+  let start = s.endPos
+  var hitA, hitB: CodePos
+  var found = false
+  for step in 0 .. nl:
+    let li = (start.line + step) mod nl
+    var col = if step == 0: start.col else: 0
+    while not found:
+      let ln = m.line(li)
+      var hit = -1
+      var hb: CodePos
+      if col > ln.len: break
+      if parts.len == 1:
+        hit = ln.find(parts[0], col)
+        hb = (li, hit + parts[0].len)
+      else:
+        let at = ln.len - parts[0].len
+        if at >= col and ln.endsWith(parts[0]) and li + parts.high < nl:
+          var ok = m.line(li + parts.high).startsWith(parts[^1])
+          for k in 1 ..< parts.high:
+            if m.line(li + k) != parts[k]: ok = false
+          if ok:
+            hit = at
+            hb = (li + parts.high, parts[^1].len)
+      if hit < 0: break
+      let ha: CodePos = (li, hit)
+      var covered = false
+      for c in carets:
+        if not c.isEmpty and c.startPos < hb and ha < c.endPos:
+          covered = true
+          break
+      if not covered:
+        hitA = ha
+        hitB = hb
+        found = true
+      else:
+        col = hit + 1
+    if found: break
+  if not found: return false
+  var l = carets
+  l.add sel(hitA, hitB)
+  e.fDesiredX = -1
+  e.applyCarets(l, 0)
+  e.ensureVisible(hitB.line, hitB.col)
+  e.touched(follow = false)
+  true
+
+proc splitSelectionIntoLines*(e: CodeEdit): bool {.discardable.} =
+  ## Shift+Ctrl+L. A selection over several lines becomes one caret at the
+  ## end of the selected part of each line (the primary one on the last line;
+  ## a last line the selection only enters at column 0 gets none). False when
+  ## the selection lies within one line.
+  let m = e.fModel
+  let s = m.selection
+  if s.startPos.line == s.endPos.line: return false
+  let a = s.startPos
+  let b = s.endPos
+  let lastLine = if b.col == 0: b.line - 1 else: b.line
+  var l: seq[Selection]
+  for ln in a.line .. lastLine:
+    let col = if ln == b.line: b.col else: m.lineLen(ln)
+    l.add sel((ln, col))
+  for x in e.fExtraCarets: l.add sel(x.anchor, x.pos)
+  e.fDesiredX = -1
+  e.applyCarets(l, lastLine - a.line)
+  e.touched()
+  true
 
 proc gotoLine*(e: CodeEdit, line: int, col = 0) =
   ## Puts the caret at (line, col), both zero based and clamped, expanding
   ## folds and scrolling the line into view.
   let l = clamp(line, 0, e.fModel.lineCount - 1)
   if e.fFold != nil: e.fFold.expandTo(l)
+  e.clearExtraCarets()
   e.fModel.setCaret((l, col))
   e.fDesiredX = -1
   e.ensureVisible(l, col, center = true)     # before `touched`, which would scroll minimally
@@ -1252,12 +1458,14 @@ proc gotoLine*(e: CodeEdit, line: int, col = 0) =
 
 proc `caretPos=`*(e: CodeEdit, p: CodePos) =
   e.fDesiredX = -1
+  e.clearExtraCarets()
   if e.fFold != nil: e.fFold.expandTo(clamp(p.line, 0, e.fModel.lineCount - 1))
   e.fModel.setCaret(p)
   e.touched()
 
 proc `selection=`*(e: CodeEdit, s: Selection) =
   e.fDesiredX = -1
+  e.clearExtraCarets()
   e.fModel.setSelection(s)
   e.touched()
 
@@ -1308,6 +1516,7 @@ proc endUndoGroup*(e: CodeEdit) =
   e.touched(follow = false)
 
 proc selectAll*(e: CodeEdit) =
+  e.clearExtraCarets()
   e.fModel.selectAll()
   e.fDesiredX = -1
   e.touched()
@@ -1316,18 +1525,180 @@ proc selectAll*(e: CodeEdit) =
 
 proc indentUnit(e: CodeEdit): string = indentUnit(e.fInsertSpaces, e.fModel.tabWidth)
 
+proc restoreCarets(e: CodeEdit) =
+  ## After undo / redo: the step's selections are the carets again.
+  let l = e.fModel.selections
+  e.fExtraCarets.setLen 0
+  for i in 1 ..< l.len: e.fExtraCarets.add ExtraCaret(pos: l[i].caret, anchor: l[i].anchor)
+
 proc undo*(e: CodeEdit): bool {.discardable.} =
   result = e.fModel.undo()
+  if result: e.restoreCarets()
   e.fDesiredX = -1
   e.touched()
 
 proc redo*(e: CodeEdit): bool {.discardable.} =
   result = e.fModel.redo()
+  if result: e.restoreCarets()
   e.fDesiredX = -1
   e.touched()
 
+# ------------------------------------------------------ multi-caret editing
+
+type CaretEdit = tuple[a, b: CodePos, text: string, caret: CodePos]
+  ## One caret's edit: [a, b) becomes `text`, the caret then sits at `caret`
+  ## (in the text as it is right after this edit).
+
+proc carryPos(p, b, stop: CodePos): CodePos =
+  ## Where `p` (at or after `b`) lies once the text up to `b` was replaced by
+  ## text ending at `stop`.
+  if p.line == b.line: (stop.line, stop.col + p.col - b.col)
+  else: (p.line + stop.line - b.line, p.col)
+
+proc multiEdit(e: CodeEdit, plan: proc(s: Selection, rank: int): CaretEdit {.closure.}) =
+  ## One edit per caret (primary and extras), `plan` says which; all of them
+  ## are one undo step. They are applied from the bottom up so that the
+  ## positions of the ones above stay valid; the carets end up collapsed
+  ## after their edit (merged if they meet).
+  let m = e.fModel
+  if m.readOnly: return
+  let (cs, pri) = normalizeCarets(e.allCarets, 0)
+  let n = cs.len
+  var plans = newSeq[CaretEdit](n)
+  for i in 0 ..< n: plans[i] = plan(cs[i], i)
+  # Prevent overlapping delete ranges (e.g. Ctrl+Backspace or soft-tab Backspace
+  # from two close carets) from deleting shifted text below.
+  for i in 1 ..< n:
+    if plans[i].a < plans[i - 1].b:
+      plans[i].a = plans[i - 1].b
+      if plans[i].b < plans[i].a: plans[i].b = plans[i].a
+      if plans[i].caret < plans[i].a: plans[i].caret = plans[i].a
+  var ms = @[cs[pri]]                    # an undo step restores them all
+  for i in 0 ..< n:
+    if i != pri: ms.add cs[i]
+  e.fDesiredX = -1
+  m.setSelections(ms)
+  e.fMultiEdit = true
+  e.beginUndoGroup()
+  try:
+    var landed = newSeq[CodePos](n)
+    for i in countdown(n - 1, 0):
+      let p = plans[i]
+      landed[i] = p.caret
+      if m.replaceInGroup(p.a, p.b, p.text):
+        let stop = insertionEnd(p.a, p.text)
+        for j in i + 1 ..< n: landed[j] = carryPos(landed[j], p.b, stop)
+    var res = newSeq[Selection](n)
+    for i in 0 ..< n: res[i] = sel(landed[i])
+    let (nr, np) = normalizeCarets(res, pri)
+    var fin = @[nr[np]]
+    for i in 0 ..< nr.len:
+      if i != np: fin.add nr[i]
+    m.setSelections(fin)
+    e.fExtraCarets.setLen 0
+    for i in 1 ..< fin.len:
+      e.fExtraCarets.add ExtraCaret(pos: fin[i].caret, anchor: fin[i].anchor)
+  finally:
+    e.fMultiEdit = false
+    e.endUndoGroup()
+
+proc multiType(e: CodeEdit, t: string) =
+  e.multiEdit(proc(s: Selection, rank: int): CaretEdit =
+    (s.startPos, s.endPos, t, insertionEnd(s.startPos, t)))
+
+proc multiNewline(e: CodeEdit) =
+  let m = e.fModel
+  e.multiEdit(proc(s: Selection, rank: int): CaretEdit =
+    let start = s.startPos
+    let ni = newlineInsert(m, e.fHl, start, e.indentUnit, e.indentAfter)
+    let caret = if ni.text.len != ni.caretOffset: (start.line + 1, ni.caretOffset - 1)
+                else: insertionEnd(start, ni.text)
+    (start, s.endPos, ni.text, caret))
+
+proc multiTab(e: CodeEdit) =
+  let m = e.fModel
+  e.multiEdit(proc(s: Selection, rank: int): CaretEdit =
+    let st = s.startPos
+    let t = if e.fInsertSpaces:
+              let v = visualCol(m.line(st.line), st.col, m.tabWidth)
+              ' '.repeat(m.tabWidth - v mod m.tabWidth)
+            else: "\t"
+    (st, s.endPos, t, insertionEnd(st, t)))
+
+proc backFrom(e: CodeEdit, c: CodePos, word: bool): CodePos =
+  ## Where Backspace at `c` (no selection) starts deleting; `c` when it can't.
+  let m = e.fModel
+  if c.col > 0:
+    let ln = m.line(c.line)
+    if not word and e.fInsertSpaces:
+      var spaces = true
+      for i in 0 ..< c.col:
+        if ln[i] != ' ':
+          spaces = false
+          break
+      if spaces:
+        var n = c.col mod m.tabWidth
+        if n == 0: n = m.tabWidth
+        return (c.line, c.col - min(n, c.col))
+    (c.line, if word: wordLeftIn(ln, c.col) else: prevBoundary(ln, c.col))
+  elif c.line > 0: (c.line - 1, m.lineLen(c.line - 1))
+  else: c
+
+proc forwardFrom(e: CodeEdit, c: CodePos, word: bool): CodePos =
+  ## Where Delete at `c` (no selection) stops deleting; `c` when it can't.
+  let m = e.fModel
+  if c.col < m.lineLen(c.line):
+    let ln = m.line(c.line)
+    (c.line, if word: wordRightIn(ln, c.col) else: nextBoundary(ln, c.col))
+  elif c.line < m.lineCount - 1: (c.line + 1, 0)
+  else: c
+
+proc multiBackspace(e: CodeEdit, word: bool) =
+  e.multiEdit(proc(s: Selection, rank: int): CaretEdit =
+    if not s.isEmpty: (s.startPos, s.endPos, "", s.startPos)
+    else:
+      let a = e.backFrom(s.caret, word)
+      (a, s.caret, "", a))
+
+proc multiDelete(e: CodeEdit, word: bool) =
+  e.multiEdit(proc(s: Selection, rank: int): CaretEdit =
+    if not s.isEmpty: (s.startPos, s.endPos, "", s.startPos)
+    else: (s.caret, e.forwardFrom(s.caret, word), "", s.caret))
+
+proc multiTexts(e: CodeEdit): seq[string] =
+  ## The selected text of every caret that has a selection, top to bottom.
+  let (cs, _) = normalizeCarets(e.allCarets, 0)
+  for s in cs:
+    if not s.isEmpty: result.add e.fModel.textBetween(s.startPos, s.endPos)
+
+proc multiCopy(e: CodeEdit): bool =
+  ## Copies the selections joined by newlines; false when none has one.
+  let t = e.multiTexts
+  if t.len == 0: return false
+  editClipboardSet(t.join("\n"))
+  true
+
+proc multiCut(e: CodeEdit): bool =
+  if not e.multiCopy(): return false
+  e.multiEdit(proc(s: Selection, rank: int): CaretEdit =
+    (s.startPos, s.endPos, "", s.startPos))
+  true
+
+proc multiPaste(e: CodeEdit, clip: string) =
+  ## A clipboard with as many lines as there are carets gives each caret one
+  ## line; otherwise every caret gets the whole text.
+  let s = clip.replace("\r\n", "\n")
+  let lines = s.split('\n')
+  let each = lines.len == e.fExtraCarets.len + 1
+  e.multiEdit(proc(sl: Selection, rank: int): CaretEdit =
+    let t = if each: lines[rank] else: s
+    (sl.startPos, sl.endPos, t, insertionEnd(sl.startPos, t)))
+
+
 proc copyToClipboard*(e: CodeEdit) =
-  ## Copies the selection, or the whole line when nothing is selected.
+  ## Copies the selection, or the whole line when nothing is selected. With
+  ## several carets: their selections, one per line.
+  if e.fExtraCarets.len > 0 and e.multiCopy(): return
   let m = e.fModel
   if m.hasSelection: editClipboardSet(m.selectedText)
   else:
@@ -1347,6 +1718,9 @@ proc deleteLine*(e: CodeEdit) =
 
 proc cutToClipboard*(e: CodeEdit) =
   if e.readOnly: return
+  if e.fExtraCarets.len > 0 and e.multiCut():
+    e.touched()
+    return
   let m = e.fModel
   if m.hasSelection:
     editClipboardSet(m.selectedText)
@@ -1361,6 +1735,10 @@ proc pasteFromClipboard*(e: CodeEdit) =
   if e.readOnly: return
   let s = editClipboardGet()
   if s.len == 0: return
+  if e.fExtraCarets.len > 0:
+    e.multiPaste(s)
+    e.touched()
+    return
   let m = e.fModel
   e.fDesiredX = -1
   if s == e.fLineClip and not m.hasSelection:
@@ -1573,7 +1951,7 @@ proc replaceAll*(e: CodeEdit, pattern, replacement: string,
 proc positionBar(e: CodeEdit) =
   if e.fBar == nil: return
   let vp = e.viewport
-  e.fBar.setBounds(max(vp.right - e.fBar.width + 2, vp.x), vp.y - 2,
+  e.fBar.setBounds(max(vp.right - e.minimapWidth - e.fBar.width + 2, vp.x), vp.y - 2,
                    e.fBar.width, e.fBar.height)
 
 proc hideFindBar*(e: CodeEdit) =
@@ -1659,11 +2037,73 @@ proc moveRows(e: CodeEdit, delta: int, extend: bool) =
 
 proc pageRows(e: CodeEdit): int = max(int(e.viewport.h / e.rowH) - 1, 1)
 
+proc moveHorizSel(e: CodeEdit, s: Selection, forward, word, extend: bool): Selection =
+  let m = e.fModel
+  var p: CodePos
+  if not extend and not word and not s.isEmpty:
+    p = if forward: s.endPos else: s.startPos
+  else:
+    let c = s.caret
+    p = if forward: (if word: m.wordRightPos(c) else: m.nextPos(c))
+        else: (if word: m.wordLeftPos(c) else: m.prevPos(c))
+    p = e.fixHidden(p, forward)
+  if extend: sel(s.anchor, p) else: sel(p)
+
+proc moveRowsSel(e: CodeEdit, s: Selection, delta: int, extend: bool,
+                 desiredX: float32): Selection =
+  let m = e.fModel
+  let c = s.caret
+  let x = if desiredX >= 0: desiredX else: e.xOfCol(m.line(c.line), c.col)
+  let target = e.lineRow(c.line) + delta
+  var p: CodePos
+  if target < 0: p = (0, 0)
+  elif target >= e.rowCount: p = m.docEnd
+  else:
+    let l = e.rowLine(target)
+    p = (l, e.colAtX(m.line(l), x))
+  if extend: sel(s.anchor, p) else: sel(p)
+
+proc multiMove(e: CodeEdit, key: Key, ctrl, shf: bool): bool =
+  ## Arrow, Home, End and Page keys with several carets: every caret moves
+  ## and the ones that meet merge. False when `key` is not one of those.
+  if e.fExtraCarets.len == 0: return false
+  let m = e.fModel
+  if key == keyLeft or key == keyRight:
+    let fwd = key == keyRight
+    e.mapCarets(proc(s: Selection, primary: bool): Selection =
+      e.moveHorizSel(s, fwd, ctrl, shf))
+  elif (key == keyUp or key == keyDown or key == keyPageUp or key == keyPageDown) and
+       not (ctrl and not shf and (key == keyUp or key == keyDown)):
+    var delta = if key == keyUp or key == keyPageUp: -1 else: 1
+    if key == keyPageUp or key == keyPageDown:
+      delta *= e.pageRows
+      e.scrollBy(0, float64(delta) * float64(e.rowH))
+    let c = m.caret
+    if e.fDesiredX < 0: e.fDesiredX = e.xOfCol(m.line(c.line), c.col)
+    let dx = e.fDesiredX
+    e.mapCarets(proc(s: Selection, primary: bool): Selection =
+      e.moveRowsSel(s, delta, shf, if primary: dx else: -1'f32))
+  elif key == keyHome:
+    e.mapCarets(proc(s: Selection, primary: bool): Selection =
+      let c = s.caret
+      let p: CodePos = if ctrl: (0, 0) else: (c.line, smartHomeCol(m.line(c.line), c.col))
+      if shf: sel(s.anchor, p) else: sel(p))
+  elif key == keyEnd:
+    e.mapCarets(proc(s: Selection, primary: bool): Selection =
+      let c = s.caret
+      let p: CodePos = if ctrl: m.docEnd else: (c.line, m.lineLen(c.line))
+      if shf: sel(s.anchor, p) else: sel(p))
+  else: return false
+  true
+
 # --------------------------------------------------------------- typing
 
 proc insertNewline(e: CodeEdit) =
   let m = e.fModel
   if m.readOnly: return
+  if e.fExtraCarets.len > 0:
+    e.multiNewline()
+    return
   let s = m.selection
   let start = s.startPos
   let ni = newlineInsert(m, e.fHl, start, e.indentUnit, e.indentAfter)
@@ -1674,6 +2114,9 @@ proc insertNewline(e: CodeEdit) =
 proc insertTab(e: CodeEdit, shift: bool) =
   let m = e.fModel
   if m.readOnly: return
+  if e.fExtraCarets.len > 0 and not shift:
+    e.multiTab()
+    return
   let (f, l) = selectedLines(m)
   if shift:
     discard outdentLines(m, f, l, m.tabWidth)
@@ -1687,6 +2130,9 @@ proc insertTab(e: CodeEdit, shift: bool) =
     discard m.typeText("\t")
 
 proc backspace(e: CodeEdit, word: bool) =
+  if e.fExtraCarets.len > 0:
+    e.multiBackspace(word)
+    return
   let m = e.fModel
   let c = m.caret
   if not word and not m.hasSelection and e.fInsertSpaces and c.col > 0:
@@ -1705,6 +2151,9 @@ proc backspace(e: CodeEdit, word: bool) =
   discard m.deleteBackward(word)
 
 proc deleteForward(e: CodeEdit, word: bool) =
+  if e.fExtraCarets.len > 0:
+    e.multiDelete(word)
+    return
   let m = e.fModel
   let c = m.caret
   if not m.hasSelection and c.col >= m.lineLen(c.line) and e.isCollapsed(c.line):
@@ -1712,6 +2161,9 @@ proc deleteForward(e: CodeEdit, word: bool) =
   discard m.deleteForward(word)
 
 proc typeChars(e: CodeEdit, t: string) =
+  if e.fExtraCarets.len > 0:
+    e.multiType(t)
+    return
   let m = e.fModel
   if e.fOverwrite and not m.hasSelection and t.find({'\n', '\r'}) < 0:
     # every typed character replaces the one after the caret (not at the line end)
@@ -1747,7 +2199,8 @@ method doEnter*(e: CodeEdit) =
       let h = e.host
       if not e.focused or (h of UiRoot and UiRoot(h).windowInactive): return
       e.caretOn = not e.caretOn
-      e.invalidate(e.caretRect.inflate(1, 1))   # only the caret area
+      if e.fExtraCarets.len > 0: e.invalidate()
+      else: e.invalidate(e.caretRect.inflate(1, 1))   # only the caret area
   e.caretOn = true
   e.blink.enabled = true
   e.touched(follow = false)
@@ -1892,6 +2345,32 @@ proc trackHover(e: CodeEdit, x, y: float32, buttons: bool) =
   e.hoverTimer.interval = max(int(e.hoverDelay * 1000), 1)
   e.hoverTimer.enabled = true
 
+proc minimapRect(e: CodeEdit): RectF =
+  let mw = e.minimapWidth
+  let vp = e.viewport
+  rectF(vp.right - mw, vp.y, mw, vp.h)
+
+proc inMinimap(e: CodeEdit, x, y: float32): bool =
+  e.minimapWidth > 0 and e.minimapRect.contains(pointF(x, y))
+
+proc minimapFirst(e: CodeEdit): int =
+  ## The first row the minimap shows: 0 when every row fits, else a window
+  ## that slides with the scroll position.
+  let fit = max(int(e.viewport.h / MiniRowH), 1)
+  let total = max(e.rowCount, 1)
+  if total <= fit: return 0
+  let ms = e.maxScrollY
+  let frac = if ms > 0: e.scrollPosY / ms else: 0.0
+  clamp(int(round(frac * float64(total - fit))), 0, total - fit)
+
+proc minimapScrollTo(e: CodeEdit, y: float32, first: int) =
+  ## Scrolls so that the row under minimap height `y` is in the middle.
+  let row = clamp(first + int(floor((y - e.viewport.y) / MiniRowH)), 0,
+                  max(e.rowCount - 1, 0))
+  let mid = float64(PadY) + (float64(row) + 0.5) * float64(e.rowH)
+  e.scrollTo(e.scrollPosX, mid - float64(e.viewport.h) / 2)
+  e.invalidate()
+
 method contentScrolled*(e: CodeEdit) =
   procCall contentScrolled(ScrollingControl(e))
   e.endHover()
@@ -1914,13 +2393,39 @@ method doMouseDown*(e: CodeEdit, button: MouseButton, shift: ShiftState,
   e.fDesiredX = -1
   let p = e.posAtPoint(x, y)
   if button == mbRight:
+    if e.inMinimap(x, y): return
     let s = m.selection
     if s.isEmpty or p < s.startPos or s.endPos < p:
+      e.clearExtraCarets()
       m.setCaret(p)
       e.touched()
     return
   if button != mbLeft: return
+  if e.inMinimap(x, y):
+    e.fMiniFirst = e.minimapFirst
+    e.dragMode = dmMinimap
+    e.dragging = true
+    e.dragX = x
+    e.dragY = y
+    e.minimapScrollTo(y, e.fMiniFirst)
+    return
   let area = e.gutterAreaAt(x)
+  if ssAlt in shift and area < 0:
+    # Alt+click: a caret more, or one less when the click lands on an extra caret
+    var at = -1
+    for i, xc in e.fExtraCarets:
+      if p >= min(xc.pos, xc.anchor) and p <= max(xc.pos, xc.anchor):
+        at = i
+        break
+    if at >= 0:
+      e.fExtraCarets.delete at
+      var ms = @[m.selection]
+      for xc in e.fExtraCarets: ms.add Selection(anchor: xc.anchor, caret: xc.pos)
+      m.setSelections(ms)
+      e.touched(follow = false)
+    else: e.addCaret(p)
+    return
+  e.clearExtraCarets()
   if area >= 0:
     let row = e.rowAtY(y)
     if row < 0 or row >= e.rowCount: return
@@ -1977,6 +2482,7 @@ proc dragTo(e: CodeEdit) =
   let p = e.posAtPoint(e.dragX, e.dragY)
   case e.dragMode
   of dmChar: m.setCaret(p, extend = true)
+  of dmMinimap: discard
   of dmGutter:
     let row = clamp(e.rowAtY(e.dragY), 0, max(e.rowCount - 1, 0))
     let line = e.rowLine(row)
@@ -1999,23 +2505,28 @@ proc dragTo(e: CodeEdit) =
 
 method doMouseMove*(e: CodeEdit, shift: ShiftState, x, y: float32) =
   procCall doMouseMove(Control(e), shift, x, y)
-  let want = if e.gutterAreaAt(x) >= 0: crArrow else: crIBeam
+  let inMini = e.inMinimap(x, y)
+  let want = if e.gutterAreaAt(x) >= 0 or inMini: crArrow else: crIBeam
   if e.cursor != want: e.cursor = want
   let hot = e.gutterAreaAt(x) >= 0
   if hot != e.fGutterHot:
     e.fGutterHot = hot
     e.invalidate(rectF(e.viewport.x, e.viewport.y, e.gutterW, e.viewport.h))
-  e.trackHover(x, y, shift * {ssLeft, ssRight, ssMiddle} != {})
+  e.trackHover(x, y, shift * {ssLeft, ssRight, ssMiddle} != {} or inMini)
   if not e.dragging: return
   if ssLeft notin shift:
     e.stopDrag()
     return
   e.dragX = x
   e.dragY = y
+  if e.dragMode == dmMinimap:
+    e.minimapScrollTo(y, e.fMiniFirst)
+    return
   let before = e.fModel.selections
   e.dragTo()
   let vp = e.viewport
-  let outside = y < vp.y or y > vp.bottom or x < vp.x + e.gutterW or x > vp.right
+  let textRight = vp.right - e.minimapWidth
+  let outside = y < vp.y or y > vp.bottom or x < vp.x + e.gutterW or x > textRight
   if outside:
     if e.dragTimer == nil:
       e.dragTimer = newTimer(nil, DragScrollMs)
@@ -2026,7 +2537,7 @@ method doMouseMove*(e: CodeEdit, shift: ShiftState, x, y: float32) =
         if e.dragY < vp.y: e.scrollBy(0, -rh)
         elif e.dragY > vp.bottom: e.scrollBy(0, rh)
         if e.dragX < vp.x + e.gutterW: e.scrollBy(-20, 0)
-        elif e.dragX > vp.right: e.scrollBy(20, 0)
+        elif e.dragX > vp.right - e.minimapWidth: e.scrollBy(20, 0)
         let before = e.fModel.selections
         e.dragTo()
         if e.fModel.selections != before: e.touched(follow = false)
@@ -2087,7 +2598,8 @@ method doKeyDown*(e: CodeEdit, key: var Key, shift: ShiftState) =
   var follow = true
   var touchedAlready = false
   if not keepV: e.fDesiredX = -1
-  if key == keyLeft: e.moveHoriz(false, ctrl, shf)
+  if e.multiMove(key, ctrl, shf): discard
+  elif key == keyLeft: e.moveHoriz(false, ctrl, shf)
   elif key == keyRight: e.moveHoriz(true, ctrl, shf)
   elif key == keyUp and ctrl and not shf:
     e.scrollBy(0, -float64(e.rowH))
@@ -2118,7 +2630,10 @@ method doKeyDown*(e: CodeEdit, key: var Key, shift: ShiftState) =
     else: e.deleteForward(ctrl)
   elif key == keyEnter and not m.readOnly and not (ctrl and shf):
     if ctrl: # Ctrl+Enter: a new line below, whatever the caret column
-      m.setCaret((m.caret.line, m.lineLen(m.caret.line)))
+      if e.fExtraCarets.len > 0:
+        e.mapCarets(proc(s: Selection, primary: bool): Selection =
+          sel((s.caret.line, m.lineLen(s.caret.line))))
+      else: m.setCaret((m.caret.line, m.lineLen(m.caret.line)))
     e.insertNewline()
   elif key == keyTab and not ctrl:
     if m.readOnly: handled = false
@@ -2129,7 +2644,10 @@ method doKeyDown*(e: CodeEdit, key: var Key, shift: ShiftState) =
     elif not ctrl and not shf: e.overwrite = not e.fOverwrite
     else: handled = false
   elif key == keyEscape:
-    if e.findBarVisible: e.hideFindBar()
+    if e.hasMultipleCarets:
+      e.clearExtraCarets()
+      follow = false
+    elif e.findBarVisible: e.hideFindBar()
     else: handled = false
   elif key == keyF3 and not ctrl and not alt:
     e.findStep(not shf)
@@ -2138,14 +2656,19 @@ method doKeyDown*(e: CodeEdit, key: var Key, shift: ShiftState) =
   elif ctrl and shf and (key == ']'.key or key == '}'.key): e.unfoldCaret(); touchedAlready = true
   elif ctrl and shf and key == 'k'.key: e.deleteLine(); touchedAlready = true
   elif ctrl and not shf and key == 'k'.key: e.fChord = true
-  elif ctrl and key == 'a'.key: m.selectAll()
+  elif ctrl and key == 'a'.key:
+    e.clearExtraCarets()
+    m.selectAll()
   elif ctrl and key == 'c'.key: e.copyToClipboard(); touchedAlready = true
   elif ctrl and key == 'x'.key: e.cutToClipboard(); touchedAlready = true
   elif ctrl and key == 'v'.key: e.pasteFromClipboard(); touchedAlready = true
   elif ctrl and key == 'z'.key:
-    if shf: discard m.redo() else: discard m.undo()
-  elif ctrl and key == 'y'.key: discard m.redo()
-  elif ctrl and key == 'd'.key: e.duplicateLine(); touchedAlready = true
+    if shf: e.redo() else: e.undo()
+    touchedAlready = true
+  elif ctrl and key == 'y'.key: e.redo(); touchedAlready = true
+  elif ctrl and shf and key == 'd'.key: e.duplicateLine(); touchedAlready = true
+  elif ctrl and shf and key == 'l'.key: e.splitSelectionIntoLines(); touchedAlready = true
+  elif ctrl and key == 'd'.key: e.selectNextOccurrence(); touchedAlready = true
   elif ctrl and (key == '/'.key or key == '?'.key): e.toggleComment(); touchedAlready = true
   elif ctrl and key == 'f'.key: e.showFindBar(false); touchedAlready = true
   elif ctrl and key == 'h'.key: e.showFindBar(true); touchedAlready = true
@@ -2365,6 +2888,41 @@ proc drawTokens(e: CodeEdit, c: Canvas, text: string, toks: openArray[Token],
       p = q + 1
     if w.x + x0 > textArea.right + 4: break
 
+proc paintMiniRow(e: CodeEdit, c: Canvas, s: string, toks: openArray[Token],
+                  x, y, maxW: float32, ink: Color, tabW: int) =
+  ## One text row in the minimap: a 1px bar of a pixel per column for every
+  ## run of non-blank characters of one token kind.
+  let lim = int(maxW)
+  var col = 0
+  var i = 0
+  var ti = 0
+  var runStart = -1
+  var runKind = tkText
+  template flush(endCol: int) =
+    if runStart >= 0:
+      let ec = min(endCol, lim)
+      if ec > runStart:
+        let base = if runKind == tkText: ink else: e.fStyles[runKind].color
+        c.fillRect(rectF(x + float32(runStart), y, float32(ec - runStart), 1),
+                   base.withAlpha(120))
+      runStart = -1
+  while i < s.len and col < lim:
+    let ch = s[i]
+    if ch == ' ' or ch == '\t':
+      flush(col)
+      col += (if ch == '\t': tabW else: 1)
+      inc i
+      continue
+    while ti < toks.len and toks[ti].stop <= i: inc ti
+    let k = if ti < toks.len and toks[ti].start <= i: toks[ti].kind else: tkText
+    if runStart >= 0 and k != runKind: flush(col)
+    if runStart < 0:
+      runStart = col
+      runKind = k
+    if (ord(ch) and 0xC0) != 0x80: inc col
+    inc i
+  flush(col)
+
 method paint*(e: CodeEdit, c: Canvas) =
   e.refreshMetrics()
   e.refreshStyles()
@@ -2388,7 +2946,8 @@ method paint*(e: CodeEdit, c: Canvas) =
   let adv = e.fAdv
   let gw = e.gutterW
   let m = e.fModel
-  let textArea = rectF(vp.x + gw, vp.y, max(vp.w - gw, 0), vp.h)
+  let mw = e.minimapWidth
+  let textArea = rectF(vp.x + gw, vp.y, max(vp.w - gw - mw, 0), vp.h)
   let x0 = e.textX0
   let fm = c.fontMetrics(e.font)
   let baseOff = max(floor((rh - (fm.ascent + fm.descent)) / 2), 0)
@@ -2417,6 +2976,13 @@ method paint*(e: CodeEdit, c: Canvas) =
                        (e.fBar.findEdit.focused or e.fBar.replaceEdit.focused))
   let selCol = if selFoc: t.selection else: t.selectionInactive
   let caretLine = m.caret.line
+  # the selections of the extra carets that touch the rows in view
+  var extraSels: seq[Selection]
+  if not composing and enabled and rowLines.len > 0:
+    for xc in e.fExtraCarets:
+      let s = sel(xc.anchor, xc.pos)
+      if not s.isEmpty and s.endPos.line >= rowLines[0] and s.startPos.line <= rowLines[^1]:
+        extraSels.add s
   let bm = if e.fHiBrackets and enabled: e.matchingBracket() else: BracketMatch()
   if rowLines.len > 0: discard e.visibleMatches(rowLines[0], rowLines[^1])
   else: e.fVisMatches.setLen 0
@@ -2492,6 +3058,16 @@ method paint*(e: CodeEdit, c: Canvas) =
       var xb = x0 + e.xOfCol(plainText, hi)
       if line < selB.line: xb += adv * 0.7'f32          # the selected line break
       if xb > xa: c.fillRect(rectF(xa, y, xb - xa, rh), selCol)
+    for xs in extraSels:
+      let sa = xs.startPos
+      let sb = xs.endPos
+      if line >= sa.line and line <= sb.line:
+        let lo = if line == sa.line: sa.col else: 0
+        let hi = if line == sb.line: sb.col else: plainText.len
+        let xa = x0 + e.xOfCol(plainText, lo)
+        var xb = x0 + e.xOfCol(plainText, hi)
+        if line < sb.line: xb += adv * 0.7'f32
+        if xb > xa: c.fillRect(rectF(xa, y, xb - xa, rh), selCol)
     # bracket match
     if bm.found:
       for p in [bm.a, bm.b]:
@@ -2575,16 +3151,24 @@ method paint*(e: CodeEdit, c: Canvas) =
       if sa < cb: underline(c, x0 + sa, x0 + cb, base, 2, t.accent)
 
   # caret
-  if e.caretVisible and rowLines.len > 0 and not e.isHidden(caretLine):
-    let cr = e.caretRect
-    if cr.y + cr.h > vp.y and cr.y < vp.bottom:
-      let s = c.scale
-      if e.fOverwrite:
-        c.fillRect(rectF(floor(cr.x * s) / s, cr.y, cr.w, cr.h), ink.withAlpha(90))
-        c.frameRect(rectF(floor(cr.x * s) / s, cr.y, cr.w, cr.h), ink, 1)
-      else:
-        c.fillRect(rectF(floor(cr.x * s) / s, cr.y, max(round(1.5'f32 * s), 1'f32) / s, cr.h),
-                   ink)
+  if e.caretVisible and rowLines.len > 0:
+    var carets: seq[RectF]
+    if not e.isHidden(caretLine): carets.add e.caretRect
+    for xc in e.fExtraCarets:
+      let l = xc.pos.line
+      if l < rowLines[0] or l > rowLines[^1] or e.isHidden(l): continue
+      let w = if e.fOverwrite: adv else: 2'f32
+      carets.add rectF(e.textX0 + e.xOfCol(m.line(l), xc.pos.col),
+                       e.rowTop(e.lineRow(l)), w, rh)
+    for cr in carets:
+      if cr.y + cr.h > vp.y and cr.y < vp.bottom:
+        let s = c.scale
+        if e.fOverwrite:
+          c.fillRect(rectF(floor(cr.x * s) / s, cr.y, cr.w, cr.h), ink.withAlpha(90))
+          c.frameRect(rectF(floor(cr.x * s) / s, cr.y, cr.w, cr.h), ink, 1)
+        else:
+          c.fillRect(rectF(floor(cr.x * s) / s, cr.y, max(round(1.5'f32 * s), 1'f32) / s, cr.h),
+                     ink)
   c.popClip()
 
   # gutter
@@ -2622,6 +3206,49 @@ method paint*(e: CodeEdit, c: Canvas) =
         let folded = e.fFold.isCollapsed(line)
         let col = if folded: ink elif e.fGutterHot: t.textMuted else: numMuted
         drawChevron(c, cell, not folded, col)
+    c.popClip()
+
+  # minimap
+  if mw > 0:
+    let mr = rectF(vp.right - mw, vp.y, mw, vp.h)
+    c.pushClip(mr)
+    c.fillRect(mr, mix(bg, t.surfaceAlt, 0.35'f32))
+    c.fillRect(rectF(mr.x, mr.y, 1, mr.h), t.border)
+    let first = e.minimapFirst
+    let shown = max(min(nRows - first, int(mr.h / MiniRowH)), 0)
+    # the part of the text in view
+    let topRow = (e.scrollPosY - float64(PadY)) / float64(rh)
+    let thumbH = min(max(vp.h / rh * MiniRowH, 4'f32), mr.h)
+    let thumbY = clamp(mr.y + float32((topRow - float64(first)) * float64(MiniRowH)),
+                       mr.y, max(mr.bottom - thumbH, mr.y))
+    let thumb = rectF(mr.x + 1, thumbY, mr.w - 1, thumbH)
+    c.fillRect(thumb, t.accent.withAlpha(36))
+    c.frameRect(thumb, t.accent.withAlpha(110), 1)
+    # the text, one 2px strip per row
+    if shown > 0:
+      var line = e.rowLine(first)
+      for k in 0 ..< shown:
+        if line < 0: break
+        let y = mr.y + float32(k) * MiniRowH
+        let hl = e.fHl != nil and line < e.fHl.cleanCount
+        if hl: e.paintMiniRow(c, m.line(line), e.fHl.tokens(line), mr.x + 4, y,
+                              mw - 8, ink, m.tabWidth)
+        else: e.paintMiniRow(c, m.line(line), emptyTokens, mr.x + 4, y, mw - 8, ink,
+                             m.tabWidth)
+        line = e.nextVisible(line)
+    # hotspots: the matches in view and the markers of the gutter
+    template tick(ln: int, x: float32, col: Color) =
+      let rw = e.lineRow(ln) - first
+      if rw >= 0 and rw < shown:
+        c.fillRect(rectF(x, mr.y + float32(rw) * MiniRowH, 3, MiniRowH), col)
+    for mt in matches: tick(mt.a.line, mr.x + 1, matchCol)
+    for mk in e.fMarkers:
+      let col =
+        case mk.kind
+        of mkError, mkBreakpoint: t.danger
+        of mkWarning: matchCol
+        else: t.accent
+      tick(mk.line, mr.right - 4, col)
     c.popClip()
 
   # border over everything inside
@@ -2708,6 +3335,7 @@ proc loadFromFile*(e: CodeEdit, path: string): LoadReport {.discardable.} =
       e.fHl = h
       if h != nil: h.attach(e.fModel)
   result = e.fModel.loadText(data)
+  e.fExtraCarets.setLen 0
   e.fMarkers.setLen 0
   e.fDecos.setLen 0
   e.rebuildFold()
