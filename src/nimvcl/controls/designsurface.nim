@@ -346,7 +346,31 @@ proc handleCursor(h: DesignHandle): Cursor =
 proc handleAt(d: FormDesigner, p: PointF, h: var DesignHandle): bool =
   for c in d.fSel:
     let r = d.boundsOf(c)
-    for k in d.visibleHandles(c):
+    let vis = d.visibleHandles(c)
+    if c == Control(d.scope):
+      # The design root's corner and 6x6 midpoint dots always work; the full
+      # right and bottom edge strips only apply over empty form area so child
+      # controls docked against an edge (e.g. an alBottom StatusBar) stay clickable.
+      let edge = HandleSize + 2
+      if dhSE in vis and p.x >= r.right - edge and p.x <= r.right + 2 and
+         p.y >= r.bottom - edge and p.y <= r.bottom + 2:
+        h = dhSE
+        return true
+      for k in vis:
+        if d.handleRectOf(c, r, k).inflate(2).contains(p):
+          h = k
+          return true
+      if d.hit(p) == Control(d.scope):
+        if dhE in vis and p.x >= r.right - edge and p.x <= r.right + 2 and
+           p.y >= r.y and p.y <= r.bottom + 2:
+          h = dhE
+          return true
+        if dhS in vis and p.y >= r.bottom - edge and p.y <= r.bottom + 2 and
+           p.x >= r.x and p.x <= r.right + 2:
+          h = dhS
+          return true
+      continue
+    for k in vis:
       if d.handleRectOf(c, r, k).inflate(2).contains(p):
         h = k
         return true
@@ -1130,6 +1154,7 @@ proc commitMove(d: FormDesigner) =
 proc startResize(d: FormDesigner, h: DesignHandle) =
   d.fMode = dmResize
   d.fResHandle = h
+  d.cursor = handleCursor(h)
   d.fResSet = d.fSel.filterIt(d.handleMask(it).len > 0)
   d.fResOrig = d.fResSet.mapIt(d.item(it))
 
@@ -1167,6 +1192,8 @@ proc updateResize(d: FormDesigner, p: PointF, shift: ShiftState) =
     c.setLocal(l, t, w, hh)
   d.refresh()
 
+proc updateCursor(d: FormDesigner, p: PointF)
+
 proc commitResize(d: FormDesigner) =
   let op = DesignOp()
   for i in 0 ..< d.fResSet.len:
@@ -1175,6 +1202,7 @@ proc commitResize(d: FormDesigner) =
     if not samePlacement(it.before, it.after): op.items.add it
   d.endDrag()
   d.record op
+  d.updateCursor(d.fLast)
 
 proc cancelDrag*(d: FormDesigner) =
   ## Aborts the drag in progress (what Esc does): a move or a band is
@@ -1186,6 +1214,7 @@ proc cancelDrag*(d: FormDesigner) =
     d.setSelection(d.fSelBeforeBand)
   else: discard
   d.endDrag()
+  d.updateCursor(d.fLast)
 
 proc updateBand(d: FormDesigner, p: PointF, shift: ShiftState) =
   let x0 = min(d.fStart.x, p.x)

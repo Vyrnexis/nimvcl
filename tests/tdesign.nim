@@ -761,6 +761,32 @@ suite "form designer":
     check x.f.left == 0 and x.f.top == 0
     x.done
 
+  test "the design root's whole right/bottom edges resize and set the cursor":
+    let x = build(grid = false)
+    check x.d.selection == @[Control(x.f)]
+    check x.f.width == 500 and x.f.height == 400
+    # right edge, far from the midpoint: width only
+    x.f.moveTo(498, 20)
+    check x.d.cursor == crSizeWE
+    x.f.drag(498, 20, 508, 20)
+    check x.f.width == 510 and x.f.height == 400
+    check x.f.left == 0 and x.f.top == 0
+    # bottom edge, far from the midpoint: height only
+    x.f.moveTo(20, 398)
+    check x.d.cursor == crSizeNS
+    x.f.drag(20, 398, 20, 408)
+    check x.f.width == 510 and x.f.height == 410
+    # bottom-right corner wins over both edge strips: both dimensions
+    x.f.moveTo(508, 408)
+    check x.d.cursor == crSizeNWSE
+    x.f.drag(508, 408, 518, 413)
+    check x.f.width == 520 and x.f.height == 415
+    # well inside the root there is no resize cursor
+    x.f.moveTo(250, 200)
+    check x.d.cursor != crSizeWE and x.d.cursor != crSizeNS and
+          x.d.cursor != crSizeNWSE
+    x.done
+
   test "an embedded design root (a panel) resizes too, in its parent":
     Application.init()
     let host = newForm(nil, 700, 500)
