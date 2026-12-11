@@ -55,6 +55,8 @@
 ##
 ## Not part of the `import nimvcl` umbrella: `import nimvcl/controls/propeditors`.
 
+import std/syncio
+import std/assertions
 import std/[os, strutils, sequtils]
 import ../graphics/[geometry, canvas, image]
 import ../core/[types, component, control, form, theme]

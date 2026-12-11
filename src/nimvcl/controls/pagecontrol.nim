@@ -217,7 +217,7 @@ func tabWidth(t: TabBase, i: int): float32 =
 func stripTabs(t: TabBase): int = max(t.fMetrics.xs.len - 1, 0)
 
 func isOverflowing(t: TabBase): bool =
-  t.fMetrics.xs.len > 0 and StripLeft + t.fMetrics.xs[^1] > t.width - 2
+  t.fMetrics.xs.len > 0 and StripLeft + t.fMetrics.xs[t.fMetrics.xs.high] > t.width - 2
 
 proc overflowing*(t: TabBase): bool =
   t.refreshMetrics()

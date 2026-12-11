@@ -88,6 +88,7 @@
 ## (`(ok, reason)`). `removePanel(panel)` takes a panel out of the dock system
 ## for good (frees it and its content).
 
+import std/assertions
 import std/[json, math]
 import ../platform/[window, events]
 import ../core/[form, application]

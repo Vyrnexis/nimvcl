@@ -10,6 +10,7 @@
 ## device pixels. `line` and `fillPolygon`/ellipses are not snapped (the caller
 ## picks the coordinates), and are anti-aliased.
 
+import std/assertions
 import std/[math, strutils]
 import sdl3 except Color
 import sdl3_ttf
@@ -114,11 +115,11 @@ func clipDepth*(c: Canvas): int = c.clips.len - 1
 
 func currentClip*(c: Canvas): RectF =
   ## Current clip in LOCAL coordinates (the target bounds when nothing is pushed).
-  c.clips[^1].offset(-c.ox, -c.oy)
+  c.clips[c.clips.high].offset(-c.ox, -c.oy)
 
 func isClippedOut*(c: Canvas, rect: RectF): bool =
   ## True when `rect` (local coordinates) cannot touch any visible pixel.
-  not c.clips[^1].intersects(rect.offset(c.ox, c.oy))
+  not c.clips[c.clips.high].intersects(rect.offset(c.ox, c.oy))
 
 # ---------------------------------------------------------- device helpers
 

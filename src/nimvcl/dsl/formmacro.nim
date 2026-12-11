@@ -30,7 +30,12 @@
 ## convention.
 
 import std/[macros, tables]
+import ../core/[component, control, form]
+import ../controls/common
 import ./nfmsyntax {.all.}
+## The core symbols the generated code uses are bound with `bindSym`, so the
+## `form` / `frame` macros work for a caller that only imports the control
+## modules (`nimvcl/controls/button`) and not `core/control` or `core/form`.
 
 type
   Gen = object
@@ -113,13 +118,13 @@ proc eventStmt(target: NimNode, tname: string, st: NimNode): NimNode =
   let access = dot(target, ev, st[0])
   let lam = nn(nnkLambda, st, newEmptyNode(), newEmptyNode(), newEmptyNode(),
                nn(nnkFormalParams, st, newEmptyNode(),
-                  nn(nnkIdentDefs, st, idn("sender", st), idn("Control", st),
+                  nn(nnkIdentDefs, st, idn("sender", st), bindSym"Control",
                      newEmptyNode())),
                newEmptyNode(), newEmptyNode(), st[1])
   let asg = nn(nnkAsgn, st, access, lam)
   let isNotify = nn(nnkInfix, st, idn("is", st),
                     nn(nnkCall, st, idn("typeof", st), access),
-                    idn("NotifyEvent", st))
+                    bindSym"NotifyEvent")
   let inner = whenElse(isNotify, asg,
     errorStmt("nimvcl form: `" & ev & "` of `" & tname &
               "` is not a NotifyEvent; the `" & ev & ": ...` shorthand only " &
@@ -186,7 +191,7 @@ proc walk(g: var Gen, body, target: NimNode, tname: string, top: bool) =
       let sym = genSym(nskLet, "ch")
       let newCall = nn(nnkCall, st, idn("new" & ts, typeId), target)
       let probe = nn(nnkCall, st, idn("new" & ts, typeId),
-                     nn(nnkCall, st, idn("Container", st), newNilLit()))
+                     nn(nnkCall, st, bindSym"Container", newNilLit()))
       let known = nn(nnkInfix, st, idn("and", st),
                      nn(nnkCall, st, idn("declared", st), idn(ts, typeId)),
                      nn(nnkCall, st, idn("compiles", st), probe))
@@ -212,10 +217,10 @@ proc walk(g: var Gen, body, target: NimNode, tname: string, top: bool) =
 
 proc generate(head, body: NimNode, isFrame: bool): NimNode =
   var nameId = head
-  var baseId = idn(if isFrame: "Frame" else: "Form", head)
+  var baseId = if isFrame: idn("Frame", head) else: bindSym"Form"
   if head.kind == nnkInfix and head[0].eqIdent("of"):
     nameId = head[1]; baseId = head[2]
-  if nameId.kind != nnkIdent or baseId.kind != nnkIdent:
+  if nameId.kind != nnkIdent or baseId.kind notin {nnkIdent, nnkSym}:
     error("nimvcl form: expected `" & (if isFrame: "frame" else: "form") &
           " Name:` or `Name of Base:`", head)
   var g = Gen(checks: newStmtList(), defaults: newStmtList(), build: newStmtList(), props: newStmtList(),
@@ -225,8 +230,13 @@ proc generate(head, body: NimNode, isFrame: bool): NimNode =
 
   let initName = ident("init" & nameId.strVal)
   let newName = ident("new" & nameId.strVal)
-  let baseInit = ident("init" & baseId.strVal)
+  let baseInit = if baseId.kind == nnkSym: bindSym"initForm"
+                 else: ident("init" & baseId.strVal)
   let selfId = g.selfId
+  let compSym = bindSym"Component"
+  let contSym = bindSym"Container"
+  let placeSym = bindSym"placeControl"
+  let notifySym = bindSym"notifyCreated"
   let recList = if g.fields.len == 0: newEmptyNode()
                 else: nn(nnkRecList, head, g.fields)
   let typeDef = nn(nnkTypeSection, head,
@@ -239,7 +249,7 @@ proc generate(head, body: NimNode, isFrame: bool): NimNode =
   stmts.add g.props
   stmts.add g.inits
   let initProc = quote do:
-    proc `initName`*(`selfId`: `nameId`, owner: Component = nil) =
+    proc `initName`*(`selfId`: `nameId`, owner: `compSym` = nil) =
       when compiles(`baseInit`(`selfId`, owner)):
         `baseInit`(`selfId`, owner)
       else:
@@ -248,17 +258,17 @@ proc generate(head, body: NimNode, isFrame: bool): NimNode =
   let newProc =
     if isFrame:
       quote do:
-        proc `newName`*(parent: Container = nil, left = 0'f32, top = 0'f32,
+        proc `newName`*(parent: `contSym` = nil, left = 0'f32, top = 0'f32,
                         width = -1'f32, height = -1'f32): `nameId` =
           new result
           result.`initName`(parent)
-          result.placeControl(parent, left, top, width, height)
+          `placeSym`(result, parent, left, top, width, height)
     else:
       quote do:
-        proc `newName`*(owner: Component = nil): `nameId` =
+        proc `newName`*(owner: `compSym` = nil): `nameId` =
           new result
           result.`initName`(owner)
-          result.notifyCreated()
+          `notifySym`(result)
   result = newStmtList(g.checks)     # first, so unknown types are reported by us
   result.add typeDef
   for p in g.procs: result.add p

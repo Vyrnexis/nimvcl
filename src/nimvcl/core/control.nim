@@ -38,6 +38,7 @@
 ##   `visualRect` for where it currently appears in the parent's client area.
 ## * `core` imports no SDL; it uses `graphics` (Canvas etc.) only.
 
+import std/assertions
 import ../graphics/[geometry, color, font, canvas]
 import ./types, ./component, ./theme
 export types, component, theme

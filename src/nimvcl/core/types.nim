@@ -2,7 +2,7 @@
 ## (Event callback types mention `Control` and live in control.nim.)
 
 import std/[hashes, strutils, unicode]
-export unicode.Rune, unicode.`==`
+export unicode.Rune, unicode.`==`, unicode.`$`
 
 type
   Align* = enum

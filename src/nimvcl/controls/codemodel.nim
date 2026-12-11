@@ -46,6 +46,7 @@
 ##   the lines `firstLine ..< firstLine + oldCount` were replaced by
 ##   `newCount` lines. The highlighter cache and the fold map subscribe to it.
 
+import std/syncio
 import std/[strutils, os]
 import ./textutil
 export textutil.snapIndex, textutil.prevBoundary, textutil.nextBoundary,
@@ -194,7 +195,7 @@ func indentWidth*(line: string, tabWidth: int): int =
 func lineCount*(m: CodeModel): int = m.lines.len
 func line*(m: CodeModel, i: int): lent string = m.lines[i]
 func lineLen*(m: CodeModel, i: int): int = m.lines[i].len
-func docEnd*(m: CodeModel): CodePos = (m.lines.high, m.lines[^1].len)
+func docEnd*(m: CodeModel): CodePos = (m.lines.high, m.lines[m.lines.high].len)
 func tabWidth*(m: CodeModel): int = m.fTabWidth
 func lineEnding*(m: CodeModel): LineEnding = m.fLineEnding
 func mixedEndings*(m: CodeModel): bool = m.fMixed
@@ -212,7 +213,7 @@ func selection*(m: CodeModel): Selection = m.sels[0]
 func caret*(m: CodeModel): CodePos = m.sels[0].caret
 func anchor*(m: CodeModel): CodePos = m.sels[0].anchor
 func hasSelection*(m: CodeModel): bool = not m.sels[0].isEmpty
-func trailingNewline*(m: CodeModel): bool = m.lines.len > 1 and m.lines[^1].len == 0
+func trailingNewline*(m: CodeModel): bool = m.lines.len > 1 and m.lines[m.lines.high].len == 0
 proc `readOnly=`*(m: CodeModel, v: bool) = m.fReadOnly = v
 proc `maxUndoSteps=`*(m: CodeModel, v: int) = m.maxUndo = max(v, 1)
 proc `maxUndoBytes=`*(m: CodeModel, v: int) =

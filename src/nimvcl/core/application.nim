@@ -39,6 +39,7 @@
 ## Application.queue(job(42))
 ## ```
 
+import std/syncio
 import std/[locks, isolation, deques]
 from sdl3 import setHint, HINT_APP_ID
 
@@ -64,7 +65,7 @@ type
     ## owner for popup windows), nil for events of no form. Used by hints and
     ## menus; must not raise.
 
-  QueuedProc* = proc() {.closure, gcsafe.}
+  QueuedProc* = proc() {.closure.}
 
   Job = object
     ## One queued unit of work: a closure, a plain proc, or boxed data plus the

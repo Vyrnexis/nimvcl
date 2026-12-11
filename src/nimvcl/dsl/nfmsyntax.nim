@@ -4,6 +4,8 @@
 ## costs a program that only uses `loadForm` almost nothing to compile.
 ## See docs/guide/form-files.md for the format.
 
+when defined(nimPreviewSlimSystem):
+  import std/formatfloat    # `$` of floats
 import std/[strutils, sets]
 
 

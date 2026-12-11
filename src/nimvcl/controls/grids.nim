@@ -88,6 +88,8 @@
 ## toggle the direction, with an arrow indicator; `onHeaderClick(sender, col)`
 ## fires first.
 
+when defined(nimPreviewSlimSystem):
+  import std/formatfloat    # `$` of floats
 import std/[algorithm, parseutils, strutils, math]
 import ./common, ./scrolling, ./edit, ./gridmodel, ./rowview
 export scrolling, gridmodel.AxisSizes

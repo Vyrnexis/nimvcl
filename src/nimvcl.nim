@@ -7,6 +7,9 @@
 ## `OpenDialog` / `SaveDialog` / `SelectFolderDialog` components of
 ## `controls/dialogs`.
 
+when not defined(gcDestructors):
+  {.error: "nimvcl requires --mm:orc or --mm:arc".}
+
 import nimvcl/graphics/[color, geometry, font, image, context, canvas]
 import nimvcl/platform/[sdlutil, events, window, dbus]
 import nimvcl/core/[types, component, theme, control, layout, input, form,

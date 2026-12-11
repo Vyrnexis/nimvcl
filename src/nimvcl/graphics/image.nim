@@ -5,6 +5,7 @@
 ## The GPU texture is created lazily by the `RenderContext` that draws it and
 ## re-uploaded when `generation` changes.
 
+import std/assertions
 import std/atomics
 import sdl3 except Color
 import sdl3_image

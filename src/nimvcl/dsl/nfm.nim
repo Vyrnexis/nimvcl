@@ -29,6 +29,7 @@
 ## What is defined here is the run-time use of the registry: `loadNfm`,
 ## `formToNfm`, `nfmToFormMacro`.
 
+import std/syncio
 import std/[strutils, tables, os, sets, hashes, math, times]
 import ../graphics/[color, image]
 import ../core/[component, control, form]

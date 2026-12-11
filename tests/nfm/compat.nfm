@@ -1,0 +1,24 @@
+object CompatForm: Form
+  width = 300
+  height = 200
+  object renamed: Button
+    caption = 'renamed'
+    onClick = renamedClick
+  end
+  object viaFunc: Button
+    caption = 'func'
+    onClick = funcClick
+  end
+  object pragma: Button
+    caption = 'pragma'
+    onClick = pragmaClick
+  end
+  object forward: Button
+    caption = 'forward'
+    onClick = forwardClick
+  end
+  object shared: Button
+    caption = 'shared'
+    onClick = renamedClick
+  end
+end

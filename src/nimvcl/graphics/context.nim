@@ -11,6 +11,7 @@
 ## Cache entries record the frame they were last used in; `endFrame` (through
 ## `sweep`) destroys the ones idle for more than `maxIdleFrames` frames.
 
+import std/assertions
 import std/[tables, math, algorithm, hashes]
 import sdl3, sdl3_ttf
 import ./font, ./image, ./aa

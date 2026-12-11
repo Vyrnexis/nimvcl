@@ -19,6 +19,7 @@
 ## generated code uses (`core/control`, `core/form`; `controls/flowpanel` for a
 ## `GridPanel`'s `columns`, `controls/menus` for `shortcut`).
 
+import std/syncio
 import std/[macros, os, sets, strutils, tables]
 import ../graphics/[color, font, image]
 import ../core/component
@@ -165,13 +166,33 @@ proc collectAncestors(root: NfmNode, dir, shownFile: string, site: NimNode,
         if not found:
           info.events.add (target: target, className: cls, event: p.name, handler: p.value.text)
 
-type HandlerDefs = Table[string, int]
-  ## "name/FormType" -> 1 (defined) or 2 (defined and exported)
+type
+  HandlerDef = object
+    exported: bool
+    forward: bool     ## a forward declaration (no body) the user wrote
+    line: int         ## 1-based line of the `proc`
+    header: string    ## `proc name(...): T {.pragma.}` up to (not incl.) the `=`
+  HandlerDefs = Table[string, seq[HandlerDef]]
+    ## "name/FormType" -> every `proc`/`func` of that name taking the form first
+
+proc squeeze(s: string): string =
+  ## `s` with every run of whitespace turned into one space.
+  var space = false
+  for ch in s:
+    if ch in {' ', '\t', '\n', '\r'}:
+      space = true
+    else:
+      if space and result.len > 0: result.add ' '
+      space = false
+      result.add ch
 
 proc scanHandlerDefs(src: string): HandlerDefs =
-  ## One pass over `src`: every `proc name(self: T` / `func name*(self: T` at
-  ## the start of a line. Index based, so the VM stays cheap on big units.
+  ## One pass over `src`: every `proc name(self: T` / `func name*(x: T` at
+  ## the start of a line, with its header text (from `proc`/`func` to the `=`
+  ## that starts the body; a header without one is a forward declaration).
+  ## Index based, so the VM stays cheap on big units.
   var i = 0
+  var line = 1
   let n = src.len
   template skipWs() =
     while i < n and src[i] in {' ', '\t'}: inc i
@@ -183,6 +204,7 @@ proc scanHandlerDefs(src: string): HandlerDefs =
       while e < n and src[e] notin {'\n', '\r'}: inc e
       e
     if expect("proc ") or expect("func "):
+      let start = i
       i += 5
       skipWs()
       let s0 = i
@@ -196,8 +218,10 @@ proc scanHandlerDefs(src: string): HandlerDefs =
       if name.len > 0 and i < lineEnd and src[i] == '(':
         inc i
         skipWs()
-        if expect("self") and i + 4 < lineEnd and not isIdentChar(src[i + 4]):
-          i += 4
+        # the first parameter: any name, then `: FormType`
+        let p0 = i
+        while i < lineEnd and isIdentChar(src[i]): inc i
+        if i > p0:
           skipWs()
           if i < lineEnd and src[i] == ':':
             inc i
@@ -206,14 +230,70 @@ proc scanHandlerDefs(src: string): HandlerDefs =
             while i < lineEnd and isIdentChar(src[i]): inc i
             if i > t0:
               let key = name & "/" & src[t0 ..< i]
-              result[key] = max(result.getOrDefault(key), if exp: 2 else: 1)
+              # the header: up to the `=` at nesting depth 0 (or the end of a
+              # forward declaration)
+              var j = t0
+              var depth = 1                # inside the parameter list
+              var hdrEnd = -1
+              var forward = false
+              var hasComment = false
+              while j < n and hdrEnd < 0:
+                let ch = src[j]
+                case ch
+                of '(', '[', '{': inc depth
+                of ')', ']', '}': dec depth
+                of '#':
+                  if depth <= 0:
+                    hdrEnd = j
+                    forward = true
+                  else: hasComment = true
+                of '=':
+                  if depth <= 0: hdrEnd = j
+                of '\n', '\r':
+                  if depth <= 0:
+                    # a header goes on when the next line opens with `{` or `=`
+                    var k = j
+                    while k < n and src[k] in {' ', '\t', '\n', '\r'}: inc k
+                    if k < n and src[k] in {'{', '='}: discard
+                    else:
+                      hdrEnd = j
+                      forward = true
+                else: discard
+                inc j
+              if hdrEnd < 0: hdrEnd = n
+              var d = HandlerDef(exported: exp, forward: forward, line: line)
+              if not hasComment: d.header = squeeze(src[start ..< hdrEnd])
+              result.mgetOrPut(key, @[]).add d
     i = lineEnd
-    while i < n and src[i] in {'\n', '\r'}: inc i
+    while i < n and src[i] in {'\n', '\r'}:
+      if src[i] == '\n': inc line
+      inc i
 
-proc handlerDef(defs: HandlerDefs, name, formType: string): int =
-  ## 0: no `proc name(self: formType, ...)` (or `func`) at the start of a
-  ## line; 1: there is one; 2: it is exported (`name*`).
-  defs.getOrDefault(name & "/" & formType)
+proc handlerExported(defs: HandlerDefs, name, formType: string): bool =
+  ## whether a `proc name*(self: formType, ...)` exists at the start of a line
+  for d in defs.getOrDefault(name & "/" & formType):
+    if d.exported: return true
+
+proc handlerDefined(defs: HandlerDefs, name, formType: string): bool =
+  ## whether there is a `proc name(self: formType, ...)` (or `func`) at the
+  ## start of a line
+  (name & "/" & formType) in defs
+
+proc handlerHeaders(defs: HandlerDefs, name, formType: string, siteLine: int,
+                    headers: var seq[string]): bool =
+  ## Adds the headers of the definitions of the handler `name` that need a
+  ## forward declaration (none for one the user forward-declared before the
+  ## `loadForm` line, `siteLine`) to `headers`. False when a header could not
+  ## be captured: the caller then declares by event type.
+  let all = defs.getOrDefault(name & "/" & formType)
+  var fwd: seq[string]
+  for d in all:
+    if d.header.len == 0: return false
+    if d.forward and d.line < siteLine: fwd.add d.header
+  for d in all:
+    if d.header notin fwd and d.header notin headers:
+      headers.add d.header
+  true
 
 macro loadForm*(name: untyped, path: static[string]): untyped =
   ## Reads the form file `path` (relative to the calling module) at compile time
@@ -230,7 +310,10 @@ macro loadForm*(name: untyped, path: static[string]): untyped =
   ## every named object, `initMainForm` and `newMainForm`. Handlers named in the
   ## file must be defined by the calling module, after the `loadForm` line, as
   ## `proc name(self: MainForm, <the event's parameters>)`; a missing one is a
-  ## compile error. Parse errors are reported as `file:line:col: message` at the
+  ## compile error. The calling module's source is scanned for each handler's
+  ## header, which is forward-declared as written: parameters may be renamed,
+  ## and `func` and pragmas (`{.gcsafe.}`) are fine. A forward declaration the
+  ## module wrote itself before the `loadForm` line is not repeated. Parse errors are reported as `file:line:col: message` at the
   ## `loadForm` line.
   ##
   ## A form file that starts with `inherited Form2: Form2` and names its ancestor
@@ -254,6 +337,7 @@ macro loadForm*(name: untyped, path: static[string]): untyped =
     error("loadForm: expected `loadForm Name, \"file.nfm\"`", name)
   let formName = name.strVal
   let srcFile = site.lineInfoObj.filename
+  let siteLine = site.lineInfoObj.line
   let nfmPath = normalizedPath(if path.isAbsolute: path else: srcFile.parentDir / path)
   let nfmDir = nfmPath.parentDir
   if not fileExists(nfmPath):
@@ -321,6 +405,24 @@ macro loadForm*(name: untyped, path: static[string]): untyped =
 
   proc errStmt(msg: string): string = "{.error: " & nimStr(msg) & ".}"
 
+  var declaredHeaders = initHashSet[string]()
+  proc declareHandler(evOwner, event, handler: string) =
+    ## The forward declaration of `handler` for the form: the header of the
+    ## calling module's own definition (so renamed parameters, `func`, and
+    ## pragmas all match), or else a proc of the event's signature.
+    var headers: seq[string]
+    if handlerDefined(callerDefs, handler, formName) and
+       handlerHeaders(callerDefs, handler, formName, siteLine, headers):
+      for h in headers:
+        if h notin declaredHeaders:
+          declaredHeaders.incl h
+          decls.add h
+      return
+    decls.add "when compiles(typeof(" & evOwner & "(nil)." & event & ")):\n" &
+              "  declHandler(typeof(" & evOwner & "(nil)." & event & "), " &
+              formName & ", " & handler & ", " &
+              $handlerExported(callerDefs, handler, formName) & ")"
+
   proc genProps(n: NfmNode, target: string) =
     # a file written before a property depended on another (`tabIndex` ahead of
     # `tabs`) is applied in the order the registry would write it
@@ -334,10 +436,7 @@ macro loadForm*(name: untyped, path: static[string]): untyped =
           error("loadForm: " & pos & ": `" & p.name & "` expects a handler name", site)
         let ev = target & "." & p.name
         let evTypeOwner = if n == root: formName else: n.className
-        decls.add "when compiles(typeof(" & evTypeOwner & "(nil)." & p.name & ")):\n" &
-                  "  declHandler(typeof(" & evTypeOwner & "(nil)." & p.name & "), " &
-                  formName & ", " & p.value.text & ", " &
-                  $(handlerDef(callerDefs, p.value.text, formName) == 2) & ")"
+        declareHandler(evTypeOwner, p.name, p.value.text)
         assigns.add "when compiles(typeof(" & ev & ")):\n  " & ev &
           " = eventClosure(typeof(" & ev & "), self, " & p.value.text & ")\n  nfmNote(" &
           target & ", " & nimStr(p.name) & ", " & nimStr(p.value.text) & ")\nelse:\n  " &
@@ -414,12 +513,9 @@ macro loadForm*(name: untyped, path: static[string]): untyped =
   genNode(root, "self", true)
   if root.inherited:
     for e in anc.events:
-      let def = handlerDef(callerDefs, e.handler, formName)
-      if def == 0: continue
+      if not handlerDefined(callerDefs, e.handler, formName): continue
       let ev = e.target & "." & e.event
-      decls.add "when compiles(typeof(" & e.className & "(nil)." & e.event & ")):\n" &
-                "  declHandler(typeof(" & e.className & "(nil)." & e.event & "), " &
-                formName & ", " & e.handler & ", " & $(def == 2) & ")"
+      declareHandler(e.className, e.event, e.handler)
       rebinds.add "when compiles(typeof(" & ev & ")):\n  " & ev &
         " = eventClosure(typeof(" & ev & "), self, " & e.handler & ")\n  nfmNote(" &
         e.target & ", " & nimStr(e.event) & ", " & nimStr(e.handler) & ")"

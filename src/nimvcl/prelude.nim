@@ -16,6 +16,9 @@
 ## `import nimvcl` for everything (slower to compile). The `dsl` modules
 ## (`formload`, `formmacro`) are not included either.
 
+when not defined(gcDestructors):
+  {.error: "nimvcl requires --mm:orc or --mm:arc".}
+
 import ./core/[control, form, application, timer]
 import ./controls/[common, dialogs]
 import ./graphics/[color, font]

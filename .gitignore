@@ -13,6 +13,7 @@ outputGotten.txt
 !/tests/golden/
 !/tests/macro_fail/
 !/tests/nfm/
+!/tests/nimcompat/
 !/tests/lightapp/
 /tests/lightapp/*
 !/tests/lightapp/*.nim

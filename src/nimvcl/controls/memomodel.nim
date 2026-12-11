@@ -146,11 +146,11 @@ func posAtOffset*(m: MemoModel, off: int): MemoPos =
   for i, l in m.lines:
     if rest <= l.len: return m.snapPos((i, rest))
     rest -= l.len + 1
-  (m.lines.high, m.lines[^1].len)
+  (m.lines.high, m.lines[m.lines.high].len)
 
 func selStart*(m: MemoModel): int = m.offsetOf(m.selStartPos)
 func selLength*(m: MemoModel): int = m.offsetOf(m.selEndPos) - m.offsetOf(m.selStartPos)
-func docEnd*(m: MemoModel): MemoPos = (m.lines.high, m.lines[^1].len)
+func docEnd*(m: MemoModel): MemoPos = (m.lines.high, m.lines[m.lines.high].len)
 
 # -------------------------------------------------------------- construction
 

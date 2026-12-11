@@ -25,6 +25,8 @@
 ## rectangle. Children of both panels keep their `autoSize` sizing (computed
 ## before the panel arranges them; a grid then stretches them to their cell).
 
+when defined(nimPreviewSlimSystem):
+  import std/formatfloat    # `$` of floats
 import std/[tables, hashes, strutils]
 import ./[common, panel]
 export panel
