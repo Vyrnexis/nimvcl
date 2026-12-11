@@ -884,3 +884,16 @@ suite "docking":
       ide.f.up(pointF(0, 0))
       settle()
     Application.theme = themeLight()
+
+  test "leaving a DockSplit gap resets its cursor so children do not inherit resize arrows":
+    let ide = buildIde()
+    let f = ide.f
+    let sp = DockSplit(ide.ed1.group.parent) # vertical split: ed1/ed2 over messages
+    let topR = ide.ed1.group.boundsRect
+    # move into the gap between ed1.group and messages.group
+    let gapPt = sp.clientToForm(pointF(topR.x + topR.w / 2, topR.bottom + 2))
+    f.moveTo(gapPt)
+    check sp.cursor == crSizeNS
+    # now move onto a child tab inside ed1.group; parent DockSplit must reset to crDefault
+    f.moveTo(ide.ed1.tabPoint)
+    check sp.cursor == crDefault

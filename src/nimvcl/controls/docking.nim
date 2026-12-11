@@ -1845,6 +1845,7 @@ method doMouseDown*(s: DockSplit, button: MouseButton, shift: ShiftState, x, y: 
 method doMouseUp*(s: DockSplit, button: MouseButton, shift: ShiftState, x, y: float32) =
   if button == mbLeft and s.fDragGap >= 0:
     s.fDragGap = -1
+    if s.gapAt(x, y) < 0: s.cursor = crDefault
     s.invalidate()
     let st = siteOf(s)
     if st != nil: st.layoutChanged()
@@ -1853,6 +1854,7 @@ method doMouseUp*(s: DockSplit, button: MouseButton, shift: ShiftState, x, y: fl
 method captureLost*(s: DockSplit) =
   if s.fDragGap >= 0:
     s.fDragGap = -1
+    s.cursor = crDefault
     s.invalidate()
   procCall captureLost(Container(s))
 
@@ -1860,6 +1862,8 @@ method doMouseLeave*(s: DockSplit) =
   if s.fHotGap != -1:
     s.fHotGap = -1
     s.invalidate()
+  if s.fDragGap < 0 and s.cursor != crDefault:
+    s.cursor = crDefault
   procCall doMouseLeave(Container(s))
 
 # ---------------------------------------------------------------- DockTabs
