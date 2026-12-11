@@ -19,25 +19,26 @@ func rgb*(r, g, b: int): Color =
   ## Opaque color from 0..255 components.
   rgba(r, g, b, 255)
 
+func hexNib(c: char, s: string): int {.inline.} =
+  case c
+  of '0' .. '9': ord(c) - ord('0')
+  of 'a' .. 'f': ord(c) - ord('a') + 10
+  of 'A' .. 'F': ord(c) - ord('A') + 10
+  else: raise newException(ValueError, "invalid hex color: " & s)
+
 func parseColor*(s: string): Color =
   ## Parses "#rgb", "#rgba", "#rrggbb" or "#rrggbbaa" (the '#' is optional).
   ## Raises ValueError on malformed input.
   var h = s.strip()
   if h.startsWith("#"): h = h[1 .. ^1]
-  proc nib(c: char): int =
-    case c
-    of '0' .. '9': ord(c) - ord('0')
-    of 'a' .. 'f': ord(c) - ord('a') + 10
-    of 'A' .. 'F': ord(c) - ord('A') + 10
-    else: raise newException(ValueError, "invalid hex color: " & s)
   case h.len
   of 3, 4:
-    result = rgba(nib(h[0]) * 17, nib(h[1]) * 17, nib(h[2]) * 17,
-                  if h.len == 4: nib(h[3]) * 17 else: 255)
+    result = rgba(hexNib(h[0], s) * 17, hexNib(h[1], s) * 17, hexNib(h[2], s) * 17,
+                  if h.len == 4: hexNib(h[3], s) * 17 else: 255)
   of 6, 8:
-    result = rgba(nib(h[0]) * 16 + nib(h[1]), nib(h[2]) * 16 + nib(h[3]),
-                  nib(h[4]) * 16 + nib(h[5]),
-                  if h.len == 8: nib(h[6]) * 16 + nib(h[7]) else: 255)
+    result = rgba(hexNib(h[0], s) * 16 + hexNib(h[1], s), hexNib(h[2], s) * 16 + hexNib(h[3], s),
+                  hexNib(h[4], s) * 16 + hexNib(h[5], s),
+                  if h.len == 8: hexNib(h[6], s) * 16 + hexNib(h[7], s) else: 255)
   else:
     raise newException(ValueError, "invalid hex color: " & s)
 

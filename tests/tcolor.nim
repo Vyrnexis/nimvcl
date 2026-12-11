@@ -20,6 +20,14 @@ suite "color":
     check parseColor("#ABCDEF") == rgb(0xab, 0xcd, 0xef)
     check hex"#3366cc" == rgb(0x33, 0x66, 0xcc)
 
+  test "const compile-time hex and parseColor":
+    const c1 = hex"#ff5500"
+    const c2 = hex"#f50"
+    const c3 = parseColor("#11223344")
+    check c1 == rgb(0xff, 0x55, 0x00)
+    check c2 == rgb(0xff, 0x55, 0x00)
+    check c3 == rgba(0x11, 0x22, 0x33, 0x44)
+
   test "hex parse errors":
     expect ValueError: discard parseColor("#12")
     expect ValueError: discard parseColor("#gg0000")
