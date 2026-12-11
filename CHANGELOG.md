@@ -7,6 +7,8 @@ between minor versions.
 
 ## Unreleased
 
+## [0.6.6] - 2026-12-12
+
 ### Added
 
 - **`Application.onClipboardChange`:** fires with the new text when the system clipboard text changes, whether this app or another one copied it (new `ekClipboardUpdate` platform event). It is checked on SDL's clipboard update, when a window gains focus and after `Application.clipboard = ...`; it never fires for empty text or text equal to the last one seen, and nothing is read until a handler is set. Enough to build a clipboard history.
