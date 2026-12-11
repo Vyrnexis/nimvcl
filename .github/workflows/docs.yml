@@ -2,8 +2,9 @@ name: Docs
 
 on:
   push:
+    # main only: the github-pages environment rejects tag refs, and a tag run
+    # would cancel the main run of the same commit (shared concurrency group).
     branches: [main]
-    tags: ['v*']
   workflow_dispatch:
 
 permissions:
