@@ -106,6 +106,7 @@ tests pass, and keeps the per-test logs (`<name>.log`) when one fails.
 
 * [Application and forms](guide/application-and-forms.md)
 * [Layout](guide/layout.md)
-* [Component reference](README.md#components)
+* [Online Component Reference](https://vyrnexis.github.io/nimvcl/) (interactive previews, properties, events, and examples)
+* [Component reference (markdown)](README.md#components)
 
 [Back to the index](README.md)
