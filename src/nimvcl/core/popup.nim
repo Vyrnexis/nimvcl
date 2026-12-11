@@ -169,11 +169,14 @@ proc paintPopup(p: PopupWindow) =
 
 proc showPopup*(owner: Form, content: Container, anchorRectInForm: RectF,
                 placement = plBelow, kind = pkMenu,
-                parent: PopupWindow = nil): PopupWindow =
+                parent: PopupWindow = nil, takesFocus = true): PopupWindow =
   ## Opens `content` (sized by the caller: its `width`/`height`) in a popup
   ## next to `anchorRectInForm` (owner logical px). Menus: with `parent`, the
   ## popups above `parent` are closed and the new one extends the chain;
   ## without, any open chain of `owner` is replaced. The owner must be shown.
+  ## A menu without `takesFocus` leaves the keyboard focus with the owner
+  ## (Wayland's input method keeps feeding it text): use it for lists that
+  ## narrow while the user types in the owner (code completion).
   if owner == nil or not owner.hasWindow or not owner.visible:
     raise newException(ValueError, "showPopup: the owner form is not shown")
   case kind
@@ -201,7 +204,8 @@ proc showPopup*(owner: Form, content: Container, anchorRectInForm: RectF,
   let (offX, offY) =
     if sdlParent == ow: (r.x, r.y) else: (r.x - parent.bounds.x, r.y - parent.bounds.y)
   let w = createPlatformPopup(sdlParent, offX, offY, r.w, r.h,
-                              (if kind == pkMenu: psMenu else: psTooltip))
+                              (if kind == pkMenu: psMenu else: psTooltip),
+                              focusable = takesFocus)
   result = PopupWindow(owner: owner, parent: parent, kind: kind, content: content,
                        bounds: r)
   let ui = newUiRoot(content)        # makes `ui` the host of `content`

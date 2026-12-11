@@ -336,7 +336,8 @@ proc writeBmp*(w: PlatformWindow, path: string): bool =
 type PopupStyle* = enum psMenu, psTooltip
 
 proc createPlatformPopup*(parent: PlatformWindow, offX, offY, logicalW, logicalH: float32,
-                          style: PopupStyle, forcedScale: float32 = 0): PlatformWindow =
+                          style: PopupStyle, forcedScale: float32 = 0,
+                          focusable = true): PlatformWindow =
   ## Creates a hidden popup window (SDL_CreatePopupWindow: `xdg_popup` on
   ## Wayland, an override-redirect window on X11) at (`offX`, `offY`) logical px
   ## from the top-left of `parent`'s client area. When the video driver cannot
@@ -344,10 +345,13 @@ proc createPlatformPopup*(parent: PlatformWindow, offX, offY, logicalW, logicalH
   ## always-on-top, utility top-level window at the same place
   ## (`popupFallback` is set); tooltips are then also not focusable. The popup
   ## inherits the parent's `forcedScale` (unless one is given) and `userZoom`.
+  ## A menu that is not `focusable` leaves the keyboard focus (and the input
+  ## method) with `parent`: keys and text then arrive on the parent window.
   let fs = parent.coordScale
   let w = cint(round(max(logicalW * fs, 1'f32)))
   let h = cint(round(max(logicalH * fs, 1'f32)))
-  let kind = if style == psMenu: WINDOW_POPUP_MENU else: WINDOW_TOOLTIP
+  var kind = if style == psMenu: WINDOW_POPUP_MENU else: WINDOW_TOOLTIP
+  if not focusable: kind = kind or WINDOW_NOT_FOCUSABLE
   var win = createPopupWindow(parent.window, cint(round(offX * fs)), cint(round(offY * fs)), w, h,
                               kind or WINDOW_HIGH_PIXEL_DENSITY or WINDOW_HIDDEN)
   var fallback = false
@@ -355,7 +359,7 @@ proc createPlatformPopup*(parent: PlatformWindow, offX, offY, logicalW, logicalH
     fallback = true
     var flags = WINDOW_HIGH_PIXEL_DENSITY or WINDOW_HIDDEN or WINDOW_BORDERLESS or
                 WINDOW_ALWAYS_ON_TOP or WINDOW_UTILITY
-    if style == psTooltip: flags = flags or WINDOW_NOT_FOCUSABLE
+    if style == psTooltip or not focusable: flags = flags or WINDOW_NOT_FOCUSABLE
     win = createWindow("", w, h, flags)
     if win == nil: raise newException(IOError, "createPopup: " & sdlError())
     var px, py: cint
