@@ -1,0 +1,1652 @@
+## gendocs: generates the static, Delphi-style component reference of nimvcl.
+##
+## Headless (run it with `SDL_VIDEO_DRIVER=offscreen SDL_RENDER_DRIVER=software`,
+## `nimble gendocs` does). It reads the property registry (`dsl/props` and
+## `dsl/props_std`: the same data the object inspector and the form loader work
+## from), renders every visual control in the light and the dark theme, and
+## writes plain HTML, CSS and JS that work from GitHub Pages and from `file://`:
+##
+## ```
+## <out>/index.html
+## <out>/style.css, <out>/site.js
+## <out>/components/<Class>.html
+## <out>/img/<Class>-light.png, <out>/img/<Class>-dark.png
+## ```
+##
+## Usage: `gendocs [--out:<dir>] [--examples:<dir>]`
+##
+## * `--out:<dir>`       output directory (default `build/docs_site`)
+## * `--examples:<dir>`  also write every code example as `<Class>.nim`, so a
+##                       script can compile-check them
+
+import std/[os, strutils, algorithm, tables, parseopt]
+import nimvcl
+import nimvcl/dsl/props_std
+
+const
+  NimbleText = staticRead("../nimvcl.nimble")
+  RepoUrl = "https://github.com/Vyrnexis/nimvcl"
+  SiteUrl = "https://vyrnexis.github.io/nimvcl/"
+  ShotScale = 2'f32           ## screenshots are rendered at this display scale
+
+# ---------------------------------------------------------------- helpers
+
+proc escHtml(s: string): string =
+  for ch in s:
+    case ch
+    of '<': result.add "&lt;"
+    of '>': result.add "&gt;"
+    of '&': result.add "&amp;"
+    of '"': result.add "&quot;"
+    else: result.add ch
+
+proc readVersion(): string =
+  for line in NimbleText.splitLines:
+    let l = line.strip
+    if l.startsWith("version"):
+      let a = l.find('"')
+      let b = l.rfind('"')
+      if a >= 0 and b > a: return l[a + 1 ..< b]
+  "0.0.0"
+
+proc ciLess(a, b: string): int = cmp(a.toLowerAscii, b.toLowerAscii)
+
+# ------------------------------------------------------------- categories
+
+type
+  CatDef = tuple[id, title, blurb: string]
+
+const Cats: array[6, CatDef] = [
+  ("standard", "Standard",
+   "Buttons, text, input and simple containers: the everyday controls."),
+  ("data", "Lists, Trees & Data",
+   "Controls that show many items: lists, trees, grids, documents and code."),
+  ("layout", "Layout & Containers",
+   "Forms, pages, splitters, panels and other controls that arrange or decorate."),
+  ("menus", "Menus & Bars",
+   "Menus, tool bars, status bars and actions."),
+  ("nonvisual", "Non-Visual & Dialogs",
+   "Components without a visible surface of their own."),
+  ("base", "Base & Abstract",
+   "Abstract base classes: they cannot be created, they carry what their descendants share.")]
+
+proc catIndex(id: string): int =
+  for i, c in Cats:
+    if c.id == id: return i
+  0
+
+proc categoryOf(ci: ClassInfo): string =
+  case ci.name
+  of "Label", "Button", "CheckBox", "RadioButton", "ToggleSwitch",
+     "SegmentedControl", "Edit", "Memo", "SpinEdit", "ComboBox", "ListBox",
+     "GroupBox", "Panel", "ScrollBox", "TrackBar", "ProgressBar", "ScrollBar":
+    "standard"
+  of "ListView", "ListColumn", "TreeView", "DrawGrid", "StringGrid",
+     "RichView", "CodeEdit":
+    "data"
+  of "Form", "PageControl", "TabControl", "TabSheet", "Splitter", "Bevel",
+     "Frame", "FlowPanel", "GridPanel", "PaintBox", "ImageControl":
+    "layout"
+  of "MainMenu", "PopupMenu", "MenuItem", "ToolBar", "ToolButton", "StatusBar",
+     "StatusPanel", "ActionList", "Action":
+    "menus"
+  of "Timer", "ImageList":
+    "nonvisual"
+  else:
+    if ci.abstract: "base"
+    elif ci.isA(classByName("Control")): "standard"
+    else: "nonvisual"
+
+# ------------------------------------------------------------ class facts
+
+const Descriptions = {
+  "Component": "Base of everything that can be owned: it has a name and an owner, and frees what it owns.",
+  "Control": "Abstract base of every visual control: position, size, alignment, colours, font, focus and the mouse and keyboard events.",
+  "Container": "Abstract base of controls that hold other controls and lay them out by alignment and anchors.",
+  "ScrollingControl": "Abstract base of containers with scroll bars: lists, trees, grids, memos and editors.",
+  "TabBase": "Abstract base of PageControl and TabControl: the tab strip, its position and the tab events.",
+  "Form": "A top-level window. Owns its controls, handles the event loop, focus, menus and modal dialogs.",
+  "Label": "Static text, optionally wrapped, muted or bound to a control through a mnemonic.",
+  "Button": "A push button with a caption, an optional icon, and a default or cancel role in a form.",
+  "CheckBox": "A box with a caption that is checked, unchecked, or optionally grayed.",
+  "RadioButton": "A round choice of a group: checking one unchecks the others in the same parent.",
+  "ToggleSwitch": "An on/off switch with a sliding knob and an optional caption.",
+  "SegmentedControl": "A row of mutually exclusive segments, like a compact radio group or a tab bar.",
+  "Panel": "A container with an optional caption and border; the general purpose grouping control.",
+  "GroupBox": "A framed container with a caption, used to group related controls.",
+  "Frame": "A reusable panel: declare its controls once with the `frame` macro and drop it into any form.",
+  "Bevel": "A decorative line, box or frame: separators and outlines.",
+  "PaintBox": "An empty surface you draw on yourself in its `onPaint` event.",
+  "ImageControl": "Shows an image, optionally stretched, centred or scaled proportionally (also registered as `Image`).",
+  "ScrollBox": "A scrolling container whose scroll bars follow the size of its content.",
+  "Splitter": "A bar between two controls that the user drags to resize the one it is aligned against.",
+  "FlowPanel": "A panel that flows its children left to right (or top to bottom) and wraps them at its edge.",
+  "GridPanel": "A panel that places its children in the cells of a grid of absolute, percent and auto rows and columns.",
+  "StatusBar": "A bar of text panels along the bottom of a window, optionally with a size grip.",
+  "StatusPanel": "One text panel of a StatusBar: its text, width and alignment.",
+  "ToolBar": "A row of tool buttons that sizes its own height, with an optional overflow menu.",
+  "ToolButton": "A button, check button, separator or divider on a ToolBar.",
+  "TabControl": "A bare tab strip: it draws the tabs, you fill the area below yourself.",
+  "PageControl": "A tabbed container with one TabSheet per page.",
+  "TabSheet": "One page of a PageControl: a container with a caption shown on its tab.",
+  "Edit": "A single-line text field with placeholder, password mode, length limit and case conversion.",
+  "Memo": "A multi-line text editor with undo, word wrap and scroll bars.",
+  "SpinEdit": "A number field with up and down buttons and a value range.",
+  "ComboBox": "A drop-down list, optionally with an editable text field and auto-completion.",
+  "ListBox": "A scrolling list of text items with single, multiple or extended selection.",
+  "TrackBar": "A slider that picks an integer within a range, with optional tick marks.",
+  "ProgressBar": "Shows the progress of a task as a filled bar, or an indeterminate marquee.",
+  "ScrollBar": "A stand-alone horizontal or vertical scroll bar with a range, a page size and a position.",
+  "TreeView": "A scrolling tree of nodes with check boxes, icons, in-place rename and fast handling of 100,000 nodes.",
+  "ListView": "Items shown as a report with columns, as a list or as icons, with check boxes and sorting arrows.",
+  "ListColumn": "One column of a ListView report: caption, width, limits and alignment.",
+  "DrawGrid": "A scrolling grid with frozen header cells that you paint yourself: suits big or computed data.",
+  "StringGrid": "A DrawGrid that stores text per cell, with in-place editing and sortable columns.",
+  "CodeEdit": "A source code editor: syntax highlighting, line numbers, folding, bracket matching, find and replace.",
+  "RichView": "A read-only rich document viewer: headings, paragraphs, lists, code blocks, bold, italic and links.",
+  "Timer": "Fires `onTimer` at an interval on the UI thread.",
+  "ImageList": "A list of equally sized images that other controls refer to by index.",
+  "MainMenu": "The menu bar of a form, with drop-down menus, shortcuts and check or radio items.",
+  "PopupMenu": "A context menu, attached to a control with `attachPopupMenu`.",
+  "MenuItem": "One item of a MainMenu or PopupMenu: a command, a check or radio item, a separator or a sub-menu.",
+  "ActionList": "A collection of Actions that menus, tool buttons and buttons share.",
+  "Action": "A command with a caption, hint, shortcut and enabled state, shared by every control linked to it."
+}.toTable
+
+proc moduleOf(name: string): string =
+  case name
+  of "Component": "nimvcl/core/component"
+  of "Control", "Container": "nimvcl/core/control"
+  of "Form": "nimvcl/core/form"
+  of "Timer": "nimvcl/core/timer"
+  of "ScrollingControl": "nimvcl/controls/scrolling"
+  of "Label": "nimvcl/controls/label"
+  of "Button": "nimvcl/controls/button"
+  of "CheckBox": "nimvcl/controls/checkbox"
+  of "RadioButton": "nimvcl/controls/radiobutton"
+  of "ToggleSwitch": "nimvcl/controls/toggleswitch"
+  of "SegmentedControl": "nimvcl/controls/segmentedcontrol"
+  of "Panel", "GroupBox": "nimvcl/controls/panel"
+  of "Frame": "nimvcl/controls/frame"
+  of "Bevel": "nimvcl/controls/bevel"
+  of "PaintBox": "nimvcl/controls/paintbox"
+  of "ImageControl": "nimvcl/controls/imagectl"
+  of "ScrollBox": "nimvcl/controls/scrollbox"
+  of "Splitter": "nimvcl/controls/splitter"
+  of "FlowPanel", "GridPanel": "nimvcl/controls/flowpanel"
+  of "StatusBar", "StatusPanel": "nimvcl/controls/statusbar"
+  of "ToolBar", "ToolButton": "nimvcl/controls/toolbar"
+  of "TabBase", "TabControl", "PageControl", "TabSheet": "nimvcl/controls/pagecontrol"
+  of "Edit": "nimvcl/controls/edit"
+  of "Memo": "nimvcl/controls/memo"
+  of "SpinEdit": "nimvcl/controls/spinedit"
+  of "ComboBox": "nimvcl/controls/combobox"
+  of "ListBox": "nimvcl/controls/listbox"
+  of "TrackBar": "nimvcl/controls/trackbar"
+  of "ProgressBar": "nimvcl/controls/progressbar"
+  of "ScrollBar": "nimvcl/controls/scrollbar"
+  of "TreeView": "nimvcl/controls/treeview"
+  of "ListView", "ListColumn": "nimvcl/controls/listview"
+  of "DrawGrid", "StringGrid": "nimvcl/controls/grids"
+  of "CodeEdit": "nimvcl/controls/codeedit"
+  of "RichView": "nimvcl/controls/richview"
+  of "ImageList": "nimvcl/controls/imagelist"
+  of "MainMenu", "PopupMenu", "MenuItem": "nimvcl/controls/menus"
+  of "ActionList", "Action": "nimvcl/controls/actions"
+  else: ""
+
+proc hostOf(name: string): string =
+  ## The class whose screenshot shows `name`, for classes that only exist
+  ## inside another control.
+  case name
+  of "TabSheet": "PageControl"
+  of "ToolButton": "ToolBar"
+  of "StatusPanel": "StatusBar"
+  of "ListColumn": "ListView"
+  of "MenuItem": "MainMenu"
+  else: ""
+
+proc isLarge(name: string): bool =
+  name in ["Form", "Memo", "ListBox", "TreeView", "ListView", "DrawGrid",
+           "StringGrid", "CodeEdit", "RichView", "PageControl", "TabControl",
+           "ScrollBox", "FlowPanel", "GridPanel", "GroupBox", "Panel", "Frame"]
+
+# -------------------------------------------------------------- previews
+
+proc sampleImage(): Image =
+  ## A small gradient with a diagonal.
+  result = newImage(64, 64)
+  for y in 0 ..< 64:
+    for x in 0 ..< 64:
+      var c = rgb(40 + x * 3, 110 + y * 2, 230 - x * 2)
+      if abs(x - y) < 3: c = rgb(255, 255, 255)
+      result.setPixel(x, y, c)
+
+const SampleCode = """
+import std/strutils
+
+type Point = object
+  x, y: int
+
+proc dist(a, b: Point): float =
+  # Euclidean distance
+  let dx = float(a.x - b.x)
+  let dy = float(a.y - b.y)
+  result = sqrt(dx * dx + dy * dy)
+
+for i in 1 .. 3:
+  echo "point ", i, ": ", dist(Point(x: 0, y: 0), Point(x: i, y: 4))
+"""
+
+proc buildPreview(name: string, f: Form): bool =
+  ## Fills the preview form `f` with sample content for class `name`; false
+  ## when the class has no preview of its own.
+  result = true
+  case name
+  of "Form":
+    f.caption = "Sample form"
+    newLabel(f, "User name:", 16, 20)
+    let user = newEdit(f, "", 100, 16, 280)
+    user.placeholder = "Your name"
+    newCheckBox(f, "Remember me", checked = true, left = 100, top = 56)
+    let ok = newButton(f, "OK", 220, 170, 80, 30)
+    ok.isDefault = true
+    newButton(f, "Cancel", 310, 170, 80, 30)
+  of "Label":
+    newLabel(f, "A standard label", 16, 14)
+    let m = newLabel(f, "A muted label", 16, 42)
+    m.muted = true
+    let b = newLabel(f, "Bold and larger", 16, 70)
+    b.font = font(size = 18, style = {fsBold})
+  of "Button":
+    newButton(f, "Button", 16, 16, 100, 32)
+    let d = newButton(f, "Default", 126, 16, 100, 32)
+    d.isDefault = true
+    let x = newButton(f, "Disabled", 236, 16, 100, 32)
+    x.enabled = false
+    let fl = newButton(f, "Flat", 16, 66, 100, 32)
+    fl.flat = true
+  of "CheckBox":
+    newCheckBox(f, "Unchecked", left = 16, top = 14)
+    newCheckBox(f, "Checked", checked = true, left = 16, top = 42)
+    let g = newCheckBox(f, "Grayed", left = 180, top = 14)
+    g.allowGrayed = true
+    g.state = cbGrayed
+    let d = newCheckBox(f, "Disabled", checked = true, left = 180, top = 42)
+    d.enabled = false
+  of "RadioButton":
+    newRadioButton(f, "Small", checked = true, left = 16, top = 14)
+    newRadioButton(f, "Medium", left = 16, top = 42)
+    newRadioButton(f, "Large", left = 16, top = 70)
+    let d = newRadioButton(f, "Disabled", left = 180, top = 14)
+    d.enabled = false
+  of "ToggleSwitch":
+    newToggleSwitch(f, "Dark mode", checked = true, left = 16, top = 16)
+    newToggleSwitch(f, "Notifications", checked = false, left = 16, top = 52)
+    let d = newToggleSwitch(f, "Disabled", checked = true, left = 190, top = 16)
+    d.enabled = false
+  of "SegmentedControl":
+    newSegmentedControl(f, @["Day", "Week", "Month"], 1, 16, 16, 240)
+    newSegmentedControl(f, @["List", "Grid"], 0, 16, 64, 160)
+  of "Panel":
+    let a = newPanel(f, "No border", 16, 16, 120, 70)
+    a.borderStyle = pbNone
+    let b = newPanel(f, "Single", 150, 16, 120, 70)
+    b.borderStyle = pbSingle
+    let c = newPanel(f, "Raised", 284, 16, 120, 70)
+    c.borderStyle = pbRaised
+  of "GroupBox":
+    let g = newGroupBox(f, "Options", 16, 16, 180, 130)
+    newCheckBox(g, "Enabled", checked = true, left = 12, top = 28)
+    newCheckBox(g, "Visible", left = 12, top = 56)
+    newCheckBox(g, "Sorted", left = 12, top = 84)
+    let h = newGroupBox(f, "Size", 216, 16, 180, 130)
+    newRadioButton(h, "Small", left = 12, top = 28)
+    newRadioButton(h, "Large", checked = true, left = 12, top = 56)
+  of "Frame":
+    let fr = newFrame(f, 16, 16, 260, 150)
+    newLabel(fr, "Address", 12, 10)
+    let street = newEdit(fr, "", 12, 36, 230)
+    street.placeholder = "Street"
+    let city = newEdit(fr, "", 12, 72, 230)
+    city.placeholder = "City"
+    newButton(fr, "Apply", 12, 108, 90, 28)
+  of "Bevel":
+    newLabel(f, "Settings", 16, 12)
+    newBevel(f, bsTopLine, 16, 40, 320, 1)
+    newBevel(f, bsBox, 16, 56, 150, 48)
+    newBevel(f, bsFrame, 186, 56, 150, 48)
+  of "PaintBox":
+    let pb = newPaintBox(f, 16, 16, 320, 80)
+    pb.onPaint = proc(sender: Control, c: Canvas) =
+      let r = sender.clientRect
+      c.fillRoundRect(r, 8, rgb(30, 41, 59))
+      c.fillRoundRect(rectF(0, 0, r.w * 0.65, r.h), 8, rgb(34, 197, 94))
+      c.textRect("Custom drawing: 65%", font(size = 16), r, clWhite,
+                 taCenter, vaCenter)
+  of "ImageControl":
+    let img = newImageControl(f, sampleImage(), 16, 14, 92, 92)
+    img.stretch = true
+    let p = newImageControl(f, sampleImage(), 130, 14, 200, 92)
+    p.proportional = true
+    p.center = true
+  of "ScrollBox":
+    let sb = newScrollBox(f, 16, 16, 300, 150)
+    for i in 0 ..< 12:
+      newCheckBox(sb, "Option " & $(i + 1), checked = i mod 3 == 0,
+                  left = 8, top = float32(8 + i * 28))
+  of "Splitter":
+    let l = newPanel(f, "Left", 0, 0, 120, 100)
+    l.align = alLeft
+    let s = newSplitter(f, alLeft)
+    s.minSize = 60
+    let r = newPanel(f, "Right", 0, 0, 100, 100)
+    r.align = alClient
+  of "FlowPanel":
+    let fp = newFlowPanel(f, 16, 16, 300, 150)
+    fp.hGap = 8
+    fp.vGap = 8
+    fp.padding = spacing(8)
+    for i in 1 .. 8:
+      newButton(fp, "Item " & $i, 0, 0, 80, 28)
+  of "GridPanel":
+    let gp = newGridPanel(f, 16, 16, 360, 110)
+    gp.columns = @[gsAbsolute(90), gsPercent(100)]
+    gp.rows = @[gsAuto(), gsAuto(), gsAuto()]
+    gp.padding = spacing(8)
+    newLabel(gp, "Name:")
+    newEdit(gp, "Ada Lovelace")
+    newLabel(gp, "City:")
+    newEdit(gp, "London")
+    newLabel(gp, "Country:")
+    newEdit(gp, "United Kingdom")
+  of "StatusBar":
+    newLabel(f, "Main window area", 16, 16)
+    let sb = newStatusBar(f)
+    sb.addPanel("Ready", 140)
+    sb.addPanel("Ln 12, Col 4", 100, taRight)
+    sb.addPanel("UTF-8", 100)
+  of "ToolBar":
+    let tb = newToolBar(f)
+    newToolButton(tb, "New")
+    newToolButton(tb, "Open")
+    newToolButton(tb, "Save")
+    newToolButton(tb, kind = tbsSeparator)
+    let bold = newToolButton(tb, "Bold", tbsCheck)
+    bold.down = true
+    newToolButton(tb, "Italic", tbsCheck)
+    newLabel(f, "Client area", 16, 60)
+  of "MainMenu":
+    let menu = newMainMenu(f)
+    let file = menu.addItem("&File")
+    file.addItem("&New", nil, shortcut("Ctrl+N"))
+    file.addItem("&Open...", nil, shortcut("Ctrl+O"))
+    file.addSeparator()
+    file.addItem("E&xit")
+    let edit = menu.addItem("&Edit")
+    edit.addItem("Copy", nil, shortcut("Ctrl+C"))
+    menu.addItem("&View")
+    menu.addItem("&Help")
+    newLabel(f, "Client area", 16, 50)
+  of "TabControl":
+    let tc = newTabControl(f, @["General", "Network", "Advanced"], 16, 16, 380, 150)
+    tc.tabIndex = 1
+  of "PageControl":
+    let pc = newPageControl(f, 16, 16, 380, 170)
+    let g = newTabSheet(pc, "&General")
+    newCheckBox(g, "Start with the system", checked = true, left = 12, top = 12)
+    newCheckBox(g, "Check for updates", left = 12, top = 40)
+    let n = newTabSheet(pc, "&Network")
+    newLabel(n, "Proxy:", 12, 14)
+    newEdit(n, "localhost:8080", 70, 10, 200)
+    newTabSheet(pc, "&Advanced")
+    pc.activePage = g
+  of "Edit":
+    newEdit(f, "Plain text", 16, 16, 300)
+    let p = newEdit(f, "", 16, 52, 300)
+    p.placeholder = "Placeholder text"
+    let pw = newEdit(f, "secret", 16, 88, 300)
+    pw.password = true
+  of "Memo":
+    let m = newMemo(f, "", 16, 16, 380, 180)
+    m.wordWrap = true
+    m.text = "nimvcl is a Delphi VCL-style UI library for Nim.\n\n" &
+             "A Memo edits several lines of text with undo, word wrap and " &
+             "scroll bars.\nPress Enter for a new line."
+  of "SpinEdit":
+    let s = newSpinEdit(f, 42, 16, 16, 140)
+    s.minValue = 0
+    s.maxValue = 100
+    let d = newSpinEdit(f, 7, 16, 60, 140)
+    d.enabled = false
+  of "ComboBox":
+    let a = newComboBox(f, csDropDown, 16, 16, 220)
+    a.items = ["Red", "Green", "Blue", "Yellow"]
+    a.text = "Green"
+    let b = newComboBox(f, csDropDownList, 16, 60, 220)
+    b.items = ["Small", "Medium", "Large"]
+    b.itemIndex = 1
+  of "ListBox":
+    let lb = newListBox(f, 16, 16, 200, 180)
+    lb.items = ["Apples", "Apricots", "Bananas", "Cherries", "Grapes", "Lemons",
+                "Oranges", "Pears", "Plums"]
+    lb.itemIndex = 2
+  of "TrackBar":
+    let a = newTrackBar(f, 16, 16, 320, 32)
+    a.max = 100
+    a.frequency = 10
+    a.position = 40
+    let b = newTrackBar(f, 16, 64, 320, 32)
+    b.max = 100
+    b.position = 75
+  of "ProgressBar":
+    let a = newProgressBar(f, 16, 24, 320, 18)
+    a.max = 100
+    a.position = 65
+    let b = newProgressBar(f, 16, 64, 320, 18)
+    b.max = 100
+    b.position = 25
+  of "ScrollBar":
+    let h = newScrollBar(f, sbHorizontal, 16, 24, 300, 14)
+    h.setRange(0, 1000, 200)
+    h.position = 250
+    let v = newScrollBar(f, sbVertical, 330, 8, 14, 100)
+    v.setRange(0, 100, 30)
+    v.position = 20
+  of "TreeView":
+    let tree = newTreeView(f, 16, 16, 260, 190)
+    let root = tree.items.addChild(nil, "Project")
+    let src = root.addChild("src")
+    src.addChild("main.nim")
+    src.addChild("util.nim")
+    let docs = root.addChild("docs")
+    docs.addChild("readme.md")
+    root.addChild("nimvcl.nimble")
+    root.expand()
+    src.expand()
+  of "ListView":
+    let lv = newListView(f, 16, 16, 390, 190)
+    lv.viewStyle = vsReport
+    lv.columns.add("Name", 170)
+    lv.columns.add("Size", 90)
+    lv.columns.add("Type", 100)
+    lv.items.add("readme.md", "2 KB", "Markdown")
+    lv.items.add("main.nim", "14 KB", "Nim source")
+    lv.items.add("nimvcl.nimble", "1 KB", "Package")
+    lv.items.add("logo.png", "38 KB", "Image")
+    lv.items.add("build.sh", "1 KB", "Script")
+    lv.itemIndex = 1
+  of "DrawGrid":
+    let g = newDrawGrid(f, 16, 16, 390, 190)
+    g.colCount = 5
+    g.rowCount = 9
+    g.fixedCols = 1
+    g.fixedRows = 1
+    g.onDrawCell = proc(sender: Control, c: Canvas, col, row: int,
+                        rect: RectF, state: GridDrawStates) =
+      let text =
+        if row == 0 and col > 0: "Col " & $col
+        elif col == 0 and row > 0: $row
+        elif col > 0 and row > 0: $(col * row)
+        else: ""
+      g.drawCellText(c, rect, text, state)
+  of "StringGrid":
+    let g = newStringGrid(f, 16, 16, 390, 190)
+    g.colCount = 3
+    g.rowCount = 6
+    g.fixedRows = 1
+    g.colWidths[0] = 160
+    let head = ["Item", "Qty", "Price"]
+    let rows = [["Pen", "12", "1.20"], ["Notebook", "4", "3.50"],
+                ["Stapler", "1", "8.90"], ["Paper (500)", "2", "4.75"],
+                ["Marker", "6", "2.10"]]
+    for c in 0 .. 2: g.cells[c, 0] = head[c]
+    for r in 0 .. 4:
+      for c in 0 .. 2: g.cells[c, r + 1] = rows[r][c]
+  of "CodeEdit":
+    let ed = newCodeEdit(f, "", 16, 16, 390, 190)
+    ed.language = "nim"
+    ed.text = SampleCode
+  of "RichView":
+    let v = newRichView(f, 16, 16, 390, 190)
+    v.document = RichDocument(blocks: @[
+      RichBlock(kind: rbHeading, level: 1, runs: @[RichRun(text: "Release notes")]),
+      RichBlock(kind: rbParagraph, runs: @[
+        RichRun(text: "Use "),
+        RichRun(text: "nimvcl", styles: {rsCode}),
+        RichRun(text: " with "),
+        RichRun(text: "bold", styles: {rsBold}),
+        RichRun(text: ", "),
+        RichRun(text: "italic", styles: {rsItalic}),
+        RichRun(text: " and "),
+        RichRun(text: "links", styles: {rsLink}, href: "https://github.com/Vyrnexis/nimvcl"),
+        RichRun(text: ".")]),
+      RichBlock(kind: rbListItem, runs: @[RichRun(text: "Word-wrapped layout")]),
+      RichBlock(kind: rbListItem, runs: @[RichRun(text: "Automatic scroll bar")]),
+      RichBlock(kind: rbCodeBlock, code: "import nimvcl\nApplication.run(newForm())")])
+  else:
+    result = false
+
+proc takeShots(outDir: string, classes: seq[ClassInfo]): seq[string] =
+  ## Renders the light and dark screenshot of every class that has a preview;
+  ## returns the names that got one.
+  createDir(outDir / "img")
+  for ci in classes:
+    if ci.abstract: continue
+    let large = isLarge(ci.name)
+    let f = newForm(nil, 420, if large: 220 else: 120)
+    f.caption = ci.name
+    var ok = false
+    try: ok = buildPreview(ci.name, f)
+    except CatchableError as e:
+      stderr.writeLine "preview of " & ci.name & " failed: " & e.msg
+    if not ok:
+      f.close()
+      continue
+    var both = true
+    for (suffix, theme) in [("light", themeLight()), ("dark", themeDark())]:
+      Application.theme = theme
+      f.show()
+      f.syncMetrics()
+      discard f.paintIfDirty()
+      if not f.screenshot(outDir / "img" / (ci.name & "-" & suffix & ".png")):
+        stderr.writeLine "screenshot of " & ci.name & " failed: " & sdlError()
+        both = false
+    if both: result.add ci.name
+    f.close()
+  Application.theme = themeLight()
+
+# -------------------------------------------------------------- examples
+
+type Example = tuple[w, h: int, body: string]
+
+proc programOf(name: string, ex: Example): string =
+  "import nimvcl\n\n" &
+  "let form = newForm(nil, " & $ex.w & ", " & $ex.h & ")\n" &
+  "form.caption = \"" & name & "\"\n\n" &
+  ex.body.strip(leading = false, trailing = true).strip(chars = {'\n'}) & "\n\n" &
+  "Application.run(form)\n"
+
+proc exampleTable(): Table[string, Example] =
+  result = initTable[string, Example]()
+  result["Form"] = (420, 220, """
+form.position = poScreenCenter
+form.onCloseQuery = proc(sender: Form, canClose: var bool) =
+  echo "closing?"
+  canClose = true
+form.onClose = proc(sender: Form, action: var CloseAction) =
+  echo "closed"
+
+let bye = newButton(form, "Close", 16, 16, 90, 30)
+bye.onClick = proc(sender: Control) = form.close()""")
+  result["Label"] = (360, 140, """
+let nameLbl = newLabel(form, "&Name:", 16, 20)
+let nameEdit = newEdit(form, "", 80, 16, 200)
+nameLbl.focusControl = nameEdit          # Alt+N focuses the edit
+
+let note = newLabel(form, "Long text that wraps inside the label.", 16, 60, 200, 60)
+note.wordWrap = true
+note.muted = true                        # follows theme switches""")
+  result["Button"] = (360, 120, """
+let ok = newButton(form, "&OK", 16, 16, 90, 30)
+ok.isDefault = true                      # Enter anywhere clicks it
+ok.onClick = proc(sender: Control) =
+  showMessage("Saved")
+
+let closeBtn = newButton(form, "Close", 116, 16, 90, 30)
+closeBtn.modalResult = mrCancel          # closes a modal form
+closeBtn.isCancel = true                 # Esc clicks it""")
+  result["CheckBox"] = (360, 120, """
+let wrap = newCheckBox(form, "&Word wrap", checked = true, left = 16, top = 16)
+wrap.onChange = proc(sender: Control) =
+  echo "wrap is ", CheckBox(sender).checked
+
+let tri = newCheckBox(form, "Three states", left = 16, top = 48)
+tri.allowGrayed = true
+tri.state = cbGrayed""")
+  result["RadioButton"] = (360, 160, """
+let box = newGroupBox(form, "Size", 16, 16, 180, 110)
+let small = newRadioButton(box, "Small", checked = true, left = 12, top = 28)
+let medium = newRadioButton(box, "Medium", left = 12, top = 54)
+let large = newRadioButton(box, "Large", left = 12, top = 80)
+
+proc picked(sender: Control) =
+  if RadioButton(sender).checked: echo RadioButton(sender).caption
+for r in [small, medium, large]:
+  r.onChange = picked""")
+  result["ToggleSwitch"] = (360, 120, """
+let dark = newToggleSwitch(form, "&Dark mode", checked = false, left = 16, top = 16)
+dark.onChange = proc(sender: Control) =
+  echo "dark mode: ", ToggleSwitch(sender).checked
+
+let compact = newToggleSwitch(form, checked = true, left = 16, top = 52)""")
+  result["SegmentedControl"] = (360, 100, """
+let view = newSegmentedControl(form, @["Day", "Week", "Month"], itemIndex = 1,
+                               left = 16, top = 16, width = 240)
+view.onChange = proc(sender: Control) =
+  let s = SegmentedControl(sender)
+  echo "selected: ", s.items[s.itemIndex]""")
+  result["Panel"] = (420, 200, """
+let card = newPanel(form, "", 16, 16, 260, 140)
+card.borderStyle = pbSingle              # rounded card
+card.padding = spacing(8)
+
+let title = newLabel(card, "Account")
+title.align = alTop
+let user = newEdit(card)
+user.align = alTop""")
+  result["GroupBox"] = (420, 200, """
+let group = newGroupBox(form, "Options", 16, 16, 200, 130)
+newCheckBox(group, "Enabled", checked = true, left = 12, top = 28)
+newCheckBox(group, "Visible", left = 12, top = 56)
+newCheckBox(group, "Sorted", left = 12, top = 84)""")
+  result["Frame"] = (360, 180, """
+# A Frame is a Panel; here it is created in code. Use the `frame` macro to
+# declare a reusable one with typed fields.
+let address = newFrame(form, 16, 16, 260, 140)
+let street = newEdit(address, "", 12, 12, 230)
+street.placeholder = "Street"
+let city = newEdit(address, "", 12, 48, 230)
+city.placeholder = "City"
+newButton(address, "Apply", 12, 90, 90, 28)""")
+  result["Bevel"] = (360, 150, """
+newLabel(form, "Settings", 16, 12)
+
+let line = newBevel(form, bsTopLine, 16, 40, 300, 1)   # horizontal rule
+line.anchors = {akLeft, akTop, akRight}
+
+newBevel(form, bsFrame, 16, 56, 300, 60)               # outline only""")
+  result["PaintBox"] = (360, 160, """
+let box = newPaintBox(form, 16, 16, 240, 120)
+var level = 0.6'f32
+
+box.onPaint = proc(sender: Control, c: Canvas) =
+  let r = sender.clientRect
+  c.fillRoundRect(r, 6, rgb(30, 41, 59))
+  c.fillRoundRect(rectF(0, 0, r.w * level, r.h), 6, rgb(34, 197, 94))
+  c.textRect($int(level * 100) & "%", font(size = 16), r, clWhite,
+             taCenter, vaCenter)
+
+box.onClick = proc(sender: Control) =
+  level = if level > 0.9: 0.1 else: level + 0.1
+  sender.invalidate()                    # ask for a repaint""")
+  result["ImageControl"] = (360, 180, """
+# draw your own pixels, or use loadImage("logo.png")
+let gradient = newImage(64, 64)
+for y in 0 ..< 64:
+  for x in 0 ..< 64:
+    gradient.setPixel(x, y, rgb(x * 4, y * 4, 128))
+
+let pic = newImageControl(form, gradient, 16, 16, 160, 120)
+pic.proportional = true                  # keep the aspect ratio
+pic.center = true""")
+  result["ScrollBox"] = (360, 240, """
+let box = newScrollBox(form, 16, 16, 300, 200)
+for i in 0 ..< 20:
+  newCheckBox(box, "Option " & $i, left = 8, top = float32(8 + i * 28))
+box.vScrollMode = sbmAuto                # bars only when needed""")
+  result["Splitter"] = (420, 200, """
+let left = newPanel(form, "Left")
+left.align = alLeft
+left.width = 180
+
+let split = newSplitter(form, alLeft)    # right after the control it resizes
+split.minSize = 80
+
+let right = newPanel(form, "Right")
+right.align = alClient""")
+  result["FlowPanel"] = (360, 220, """
+let flow = newFlowPanel(form, 16, 16, 320, 160)
+flow.hGap = 8
+flow.vGap = 8
+flow.padding = spacing(8)
+for i in 1 .. 10:
+  newButton(flow, "Item " & $i, 0, 0, 80, 28)     # wraps at the panel width""")
+  result["GridPanel"] = (420, 180, """
+let grid = newGridPanel(form, 16, 16, 360, 100)
+grid.columns = @[gsAbsolute(90), gsPercent(100)]   # fixed, then the rest
+grid.rows = @[gsAuto(), gsAuto()]                  # as tall as the content
+grid.padding = spacing(8)
+
+newLabel(grid, "Name:")                  # cell 0,0
+newEdit(grid)                            # cell 0,1
+newLabel(grid, "City:")                  # cell 1,0
+newEdit(grid)                            # cell 1,1""")
+  result["StatusBar"] = (420, 160, """
+let status = newStatusBar(form)          # alBottom by default
+let msg = status.addPanel("Ready", 220)
+let pos = status.addPanel("Ln 1, Col 1", 120, taRight)
+status.sizeGrip = true
+
+msg.text = "Saved"                       # panels repaint themselves
+pos.text = "Ln 4, Col 12"
+""")
+  result["StatusPanel"] = (420, 160, """
+let status = newStatusBar(form)
+let msg = status.addPanel("Ready", 220)  # addPanel returns the StatusPanel
+let pos = status.addPanel("Ln 1, Col 1", 120, taRight)
+
+msg.text = "Saved"
+pos.text = "Ln 4, Col 12"
+pos.alignment = taCenter""")
+  result["ToolBar"] = (420, 160, """
+let bar = newToolBar(form)
+
+let open = newToolButton(bar, "Open")
+open.hint = "Open a file"
+open.onClick = proc(sender: Control) = echo "open"
+
+newToolButton(bar, kind = tbsSeparator)          # a gap
+let bold = newToolButton(bar, "Bold", tbsCheck)  # toggles `down`
+bold.onClick = proc(sender: Control) =
+  echo "bold is ", ToolButton(sender).down""")
+  result["ToolButton"] = (420, 160, """
+let bar = newToolBar(form)
+
+let save = newToolButton(bar, "Save")
+save.hint = "Save the document"
+save.onClick = proc(sender: Control) = echo "saved"
+
+let bold = newToolButton(bar, "Bold", tbsCheck)  # a check button
+bold.down = true
+bold.onClick = proc(sender: Control) =
+  echo "bold is ", ToolButton(sender).down""")
+  result["TabControl"] = (420, 220, """
+let tabs = newTabControl(form, @["One", "Two", "Three"], 16, 16, 380, 150)
+tabs.onChange = proc(sender: Control) =
+  echo "tab ", TabControl(sender).tabIndex
+tabs.tabIndex = 1""")
+  result["PageControl"] = (420, 240, """
+let pages = newPageControl(form, 16, 16, 380, 180)
+let general = newTabSheet(pages, "&General")
+let advanced = newTabSheet(pages, "&Advanced")
+
+newCheckBox(general, "Start with the system", left = 12, top = 12)
+newCheckBox(advanced, "Verbose logging", left = 12, top = 12)
+
+pages.onChange = proc(sender: Control) =
+  echo "page ", PageControl(sender).activePageIndex
+pages.activePage = advanced""")
+  result["TabSheet"] = (420, 240, """
+let pages = newPageControl(form, 16, 16, 380, 180)
+let sheet = newTabSheet(pages, "&Settings")       # the page and its tab
+sheet.tabVisible = true
+
+newLabel(sheet, "Anything a container can hold:", 12, 12)
+newButton(sheet, "Apply", 12, 40, 90, 28)""")
+  result["Edit"] = (360, 130, """
+let name = newEdit(form, "", 16, 16, 240)
+name.placeholder = "Your name"
+name.maxLength = 40
+name.onChange = proc(sender: Control) =
+  echo "now: ", Edit(sender).text
+
+let pass = newEdit(form, "", 16, 56, 240)
+pass.password = true                     # shows dots""")
+  result["Memo"] = (420, 240, """
+let memo = newMemo(form, "", 16, 16, 380, 180)
+memo.wordWrap = true
+memo.text = "First line\nSecond line"
+memo.onChange = proc(sender: Control) =
+  echo Memo(sender).lines.len, " lines"
+
+echo memo.text                           # lines joined with "\n"
+""")
+  result["SpinEdit"] = (360, 100, """
+let qty = newSpinEdit(form, 1, 16, 16, 100)      # initial value 1
+qty.minValue = 1
+qty.maxValue = 99
+qty.increment = 1
+qty.onChange = proc(sender: Control) =
+  echo "quantity: ", SpinEdit(sender).value""")
+  result["ComboBox"] = (360, 150, """
+let combo = newComboBox(form, csDropDownList, 16, 16, 200)
+combo.items = ["Red", "Green", "Blue"]
+combo.itemIndex = 0
+combo.onChange = proc(sender: Control) =
+  let c = ComboBox(sender)
+  echo "picked ", c.text, " (", c.itemIndex, ")"
+
+let free = newComboBox(form, csDropDown, 16, 56, 200)   # editable
+free.add "apple"
+free.add "banana"
+""")
+  result["ListBox"] = (360, 220, """
+let list = newListBox(form, 16, 16, 200, 160)
+list.items = ["Apples", "Pears", "Plums"]
+list.add "Cherries"
+list.itemIndex = 0
+list.onChange = proc(sender: Control) =
+  let lb = ListBox(sender)
+  if lb.itemIndex >= 0: echo "selected: ", lb[lb.itemIndex]""")
+  result["TrackBar"] = (360, 100, """
+let volume = newTrackBar(form, 16, 16, 220, 32)
+volume.min = 0
+volume.max = 100
+volume.frequency = 10                    # tick mark every 10
+volume.position = 40
+volume.onChange = proc(sender: Control) =
+  echo "volume ", TrackBar(sender).position""")
+  result["ProgressBar"] = (360, 120, """
+let bar = newProgressBar(form, 16, 16, 260, 18)
+bar.max = 100
+bar.step = 10
+
+let timer = newTimer(form, 300)
+timer.onTimer = proc(sender: Timer) =
+  bar.stepIt()                           # position += step
+  if bar.position >= bar.max: timer.enabled = false
+timer.enabled = true
+
+let busy = newProgressBar(form, 16, 48, 260, 18)
+busy.style = pbsMarquee                  # indeterminate""")
+  result["ScrollBar"] = (360, 240, """
+let bar = newScrollBar(form, sbVertical, 300, 16, 12, 200)
+bar.setRange(0, 1000, pageSize = 100)    # position goes 0 .. 900
+bar.smallChange = 10
+bar.largeChange = 100
+bar.onChange = proc(sender: Control) =
+  echo "top is ", ScrollBar(sender).position""")
+  result["TreeView"] = (420, 260, """
+let tree = newTreeView(form, 16, 16, 240, 220)
+let root = tree.items.addChild(nil, "Projects")  # nil parent = top level
+let app = root.addChild("app")
+app.addChild("main.nim")
+app.addChild("util.nim")
+root.addChild("docs")
+root.expand()
+
+tree.onChange = proc(sender: Control, node: TreeNode) =
+  echo "selected ", node.text""")
+  result["ListView"] = (480, 260, """
+let lv = newListView(form, 16, 16, 420, 200)
+lv.viewStyle = vsReport
+lv.columns.add("Name", 180)
+lv.columns.add("Size", 80)
+lv.items.add("readme.md", "2 KB")        # caption, then sub-items
+lv.items.add("main.nim", "14 KB")
+
+lv.onSelectItem = proc(sender: Control, item: ListItem, selected: bool) =
+  if selected: echo item.caption, " / ", item.subItems[0]""")
+  result["ListColumn"] = (480, 260, """
+let lv = newListView(form, 16, 16, 420, 200)
+lv.viewStyle = vsReport
+
+let name = lv.columns.add("Name", 180)   # add returns the ListColumn
+name.minWidth = 80
+let size = lv.columns.add("Size", 80)
+size.alignment = taRight
+lv.items.add("readme.md", "2 KB")""")
+  result["DrawGrid"] = (480, 220, """
+let big = newDrawGrid(form, 16, 16, 420, 160)
+big.colCount = 50
+big.rowCount = 1_000_000
+big.fixedRows = 1
+big.onDrawCell = proc(sender: Control, c: Canvas, col, row: int,
+                      rect: RectF, state: GridDrawStates) =
+  big.drawCellText(c, rect, $col & "," & $row, state)""")
+  result["StringGrid"] = (480, 240, """
+let grid = newStringGrid(form, 16, 16, 420, 200)
+grid.colCount = 3
+grid.rowCount = 4
+grid.fixedRows = 1                       # header row
+grid.cells[0, 0] = "Item"
+grid.cells[1, 0] = "Qty"
+grid.cells[2, 0] = "Price"
+grid.cells[0, 1] = "Pen"
+grid.cells[1, 1] = "12"
+grid.options = {goColSizing, goEditing, goTabs}   # resize columns, edit in place
+grid.colWidths[0] = 160
+grid.onSelectionChanged = proc(sender: Control) =
+  echo "cell ", grid.col, ",", grid.row, " = ", grid.cells[grid.col, grid.row]""")
+  result["CodeEdit"] = (560, 360, """
+let ed = newCodeEdit(form, "", 8, 8, 540, 340)
+ed.align = alClient
+ed.language = "nim"                      # or ed.highlighter = newNimHighlighter()
+ed.text = "proc hello() =\n  echo \"hi\"\n"
+ed.tabWidth = 2
+ed.onCaretMove = proc(sender: Control, line, col: int) =
+  echo "Ln ", line + 1, ", Col ", col + 1
+ed.onModifiedChanged = proc(sender: Control) =
+  echo "modified: ", CodeEdit(sender).modified
+
+ed.addMarker(0, mkBreakpoint)            # an icon in the gutter
+discard ed.find("echo")                  # selects the first match""")
+  result["RichView"] = (480, 340, """
+let view = newRichView(form, left = 16, top = 16, width = 440, height = 300)
+view.document = RichDocument(blocks: @[
+  RichBlock(kind: rbHeading, level: 1, runs: @[
+    RichRun(text: "Release notes")]),
+  RichBlock(kind: rbParagraph, runs: @[
+    RichRun(text: "Use "),
+    RichRun(text: "nimvcl", styles: {rsCode}),
+    RichRun(text: " with "),
+    RichRun(text: "bold", styles: {rsBold}),
+    RichRun(text: " and "),
+    RichRun(text: "clickable links", styles: {rsLink},
+            href: "https://github.com/Vyrnexis/nimvcl"),
+    RichRun(text: ".")]),
+  RichBlock(kind: rbListItem, runs: @[
+    RichRun(text: "Word-wrapped layout with automatic vertical scrollbar.")]),
+  RichBlock(kind: rbCodeBlock, code: "import nimvcl\nApplication.run(newForm())")])
+view.onLinkClick = proc(sender: Control, href: string) =
+  echo "clicked link: ", href""")
+  result["Timer"] = (360, 100, """
+let clock = newLabel(form, "", 16, 16, 200)
+let tick = newTimer(form, 1000)                  # owner, interval in ms
+tick.onTimer = proc(sender: Timer) =
+  clock.caption = "tick"
+tick.enabled = true                              # a new timer is off""")
+  result["ImageList"] = (420, 260, """
+let icons = newImageList(16, 16)         # logical size of every icon
+let dot = newImage(16, 16)
+for y in 0 ..< 16:
+  for x in 0 ..< 16:
+    dot.setPixel(x, y, rgb(40 + x * 12, 110, 220 - y * 8))
+let folder = icons.add(dot)              # returns index 0
+let file = icons.add(dot)
+
+let tree = newTreeView(form, 16, 16, 220, 200)
+tree.images = icons
+let root = tree.items.addChild(nil, "Project")
+root.imageIndex = folder
+root.addChild("main.nim").imageIndex = file""")
+  result["MainMenu"] = (420, 200, """
+let menu = newMainMenu(form)                     # becomes form.menu
+let file = menu.addItem("&File")
+file.addItem("&Open...", proc(s: MenuItem) = echo "open", shortcut("Ctrl+O"))
+file.addSeparator()
+file.addItem("E&xit", proc(s: MenuItem) = form.close(), shortcut("Alt+F4"))""")
+  result["PopupMenu"] = (420, 200, """
+let ctx = newPopupMenu(form)                     # right click menu
+ctx.addItem("Copy", proc(s: MenuItem) = echo "copy")
+ctx.addItem("Paste")
+
+let area = newPanel(form, "Right-click me", 16, 16, 240, 120)
+attachPopupMenu(area, ctx)                       # right click, Shift+F10, Menu key""")
+  result["MenuItem"] = (420, 200, """
+let menu = newMainMenu(form)
+let view = menu.addItem("&View")
+let status = view.addItem("&Status bar")         # addItem returns the MenuItem
+status.checked = true
+status.autoCheck = true                          # toggles itself when clicked
+status.onClick = proc(s: MenuItem) = echo "status bar: ", s.checked
+view.addSeparator()
+view.addItem("&Zoom in", proc(s: MenuItem) = echo "zoom", shortcut("Ctrl++"))""")
+  result["ActionList"] = (360, 140, """
+let acts = newActionList(form)           # owned by the form: shortcuts work
+let save = newAction(acts, "&Save", shortcut = shortcut("Ctrl+S"))
+save.onExecute = proc(a: Action) = echo "saving"
+
+let btn = newButton(form, "", 16, 16, 90, 30)
+btn.action = save                        # takes the caption and the hint""")
+  result["Action"] = (360, 160, """
+let acts = newActionList(form)
+let save = newAction(acts, "&Save", shortcut = shortcut("Ctrl+S"))
+save.hint = "Save the document"
+save.onExecute = proc(a: Action) = echo "saving"
+
+let menu = newMainMenu(form)
+let file = menu.addItem("&File")
+file.addItem("Save").action = save       # menu item
+
+let btn = newButton(form, "", 16, 16, 90, 30)
+btn.action = save                        # button: takes caption and hint""")
+  result["Component"] = (360, 120, """
+# Every control and every non-visual component is a Component: it has a name
+# and an owner, and the owner frees it.
+let b = newButton(form, "Hello", 16, 16, 100, 30)
+b.name = "helloButton"
+echo b.name, " is owned by ", b.owner.name""")
+  result["Control"] = (360, 140, """
+# Control is abstract: these properties and events work on every control.
+let b = newButton(form, "Hover me", 16, 16, 120, 32)
+b.hint = "A tooltip"
+b.anchors = {akLeft, akTop}
+b.visible = true
+b.enabled = true
+b.onMouseEnter = proc(sender: Control) = echo "enter"
+b.onMouseLeave = proc(sender: Control) = echo "leave"
+""")
+  result["Container"] = (360, 160, """
+# Container is abstract: panels, group boxes and forms are containers.
+let panel = newPanel(form, "", 16, 16, 280, 100)
+panel.padding = spacing(8)
+let top = newLabel(panel, "Aligned to the top")
+top.align = alTop
+let rest = newButton(panel, "Fills the rest")
+rest.align = alClient""")
+  result["ScrollingControl"] = (360, 200, """
+# ScrollingControl is abstract: list boxes, trees, grids and editors share
+# its scroll bar properties.
+let list = newListBox(form, 16, 16, 200, 120)
+list.items = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"]
+list.vScrollMode = sbmAuto
+list.wheelLines = 3
+list.onScroll = proc(sender: Control) = echo "scrolled"
+""")
+  result["TabBase"] = (420, 220, """
+# TabBase is abstract: PageControl and TabControl share the tab strip options.
+let pages = newPageControl(form, 16, 16, 380, 160)
+newTabSheet(pages, "One")
+newTabSheet(pages, "Two")
+pages.tabPosition = tpBottom
+pages.closeButtons = true
+pages.onChange = proc(sender: Control) = echo "tab changed"
+""")
+
+proc autoExample(ci: ClassInfo): Example =
+  ## A working instantiation plus the first event, for a class without a
+  ## hand-written example.
+  let ctor = "new" & ci.nimType
+  var events: seq[PropInfo]
+  for p in ci.propsOf:
+    if p.kind == pkEvent: events.add p
+  var body: string
+  if ci.isA(classByName("Control")):
+    body = "let c = " & ctor & "(form)\nc.left = 16\nc.top = 16\n"
+  else:
+    body = "let c = " & ctor & "(form)\n"
+  for p in events:
+    if p.params.len == 1 and p.params[0].typeName == "Control" and p.returnType.len == 0:
+      body.add "c." & p.name & " = proc(sender: Control) = echo \"" & p.name & "\"\n"
+      break
+  (420, 200, body)
+
+# ------------------------------------------------------------ formatting
+
+proc fmtFloat(f: float): string =
+  result = formatFloat(f, ffDecimal, 2)
+  result.trimZeros()
+
+proc fmtColor(c: Color): string =
+  if c.a == 0: return "theme default"
+  result = "#" & toHex(int(c.r), 2) & toHex(int(c.g), 2) & toHex(int(c.b), 2)
+  if c.a != 255: result.add toHex(int(c.a), 2)
+
+proc fmtValue(p: PropInfo, v: PropValue): string =
+  case v.kind
+  of pkBool: $v.b
+  of pkInt: $v.i
+  of pkEnum:
+    if v.i >= 0 and v.i < p.enumNames.len: p.enumNames[v.i] else: $v.i
+  of pkFloat: fmtFloat(v.f)
+  of pkString: "\"" & v.s & "\""
+  of pkSet:
+    var names: seq[string]
+    for i, n in p.enumNames:
+      if hasBit(v.bits, i): names.add n
+    "{" & names.join(", ") & "}"
+  of pkColor: fmtColor(v.color)
+  of pkFont:
+    let fam = if v.font.family.len == 0: "default family" else: v.font.family
+    var s = fam & ", " & fmtFloat(v.font.size) & " px"
+    if v.font.style.len > 0:
+      var st: seq[string]
+      for x in v.font.style: st.add $x
+      s.add ", {" & st.join(", ") & "}"
+    s
+  of pkSpacing:
+    fmtFloat(v.spacing.left) & ", " & fmtFloat(v.spacing.top) & ", " &
+      fmtFloat(v.spacing.right) & ", " & fmtFloat(v.spacing.bottom)
+  of pkConstraints:
+    let c = v.cons
+    if c.minWidth == 0 and c.minHeight == 0 and c.maxWidth == 0 and c.maxHeight == 0:
+      "none"
+    else:
+      "min " & fmtFloat(c.minWidth) & "x" & fmtFloat(c.minHeight) &
+        ", max " & fmtFloat(c.maxWidth) & "x" & fmtFloat(c.maxHeight)
+  of pkObject: "nil"
+  of pkImage: "nil"
+  of pkImages: "[]"
+  of pkStrings: (if v.strs.len == 0: "[]" else: $v.strs.len & " lines")
+  of pkCollection: "(collection)"
+  of pkEvent: "nil"
+
+proc defaultText(ci: ClassInfo, p: PropInfo): string =
+  if ci.abstract: return "&mdash;"
+  try:
+    escHtml(fmtValue(p, ci.defaultOf(p)))
+  except CatchableError:
+    "&mdash;"
+
+proc typeText(p: PropInfo): string =
+  if p.kind == pkCollection and p.coll != nil:
+    "collection of " & p.coll.childClass
+  elif p.typeName.len > 0: p.typeName
+  else: $p.kind
+
+proc catName(c: PropCategory): string =
+  case c
+  of pcLayout: "Layout"
+  of pcAppearance: "Appearance"
+  of pcBehaviour: "Behaviour"
+  of pcData: "Data"
+  of pcEvents: "Events"
+
+proc signature(p: PropInfo): string =
+  var parts: seq[string]
+  for a in p.params: parts.add a.name & ": " & a.typeName
+  result = "proc(" & parts.join(", ") & ")"
+  if p.returnType.len > 0: result.add ": " & p.returnType
+
+# ----------------------------------------------------------------- pages
+
+const SiteCss = """
+:root {
+  --bg: #ffffff; --bg-alt: #f4f6fa; --bg-side: #f0f3f8; --fg: #1b2330;
+  --fg-muted: #5d6b82; --border: #d9dfeb; --accent: #1f5fbf; --accent-fg: #ffffff;
+  --accent-soft: #e3edfb; --code-bg: #f4f6fa; --thumb-bg: #eef1f7; --shadow: 0 1px 3px rgba(20,30,50,.10);
+  --abstract: #8a5a00; --abstract-bg: #fdf1d6;
+}
+:root[data-theme="dark"] {
+  --bg: #12161e; --bg-alt: #1a202b; --bg-side: #161b24; --fg: #e3e8f1;
+  --fg-muted: #98a4ba; --border: #2b3445; --accent: #6ea8ff; --accent-fg: #0b1220;
+  --accent-soft: #1d2a42; --code-bg: #1a202b; --thumb-bg: #1a202b; --shadow: 0 1px 3px rgba(0,0,0,.5);
+  --abstract: #f0c36a; --abstract-bg: #3a2f14;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12161e; --bg-alt: #1a202b; --bg-side: #161b24; --fg: #e3e8f1;
+    --fg-muted: #98a4ba; --border: #2b3445; --accent: #6ea8ff; --accent-fg: #0b1220;
+    --accent-soft: #1d2a42; --code-bg: #1a202b; --thumb-bg: #1a202b; --shadow: 0 1px 3px rgba(0,0,0,.5);
+    --abstract: #f0c36a; --abstract-bg: #3a2f14;
+  }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0; background: var(--bg); color: var(--fg);
+  font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+}
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code, pre, kbd { font-family: ui-monospace, "SF Mono", "Cascadia Code", Consolas, "DejaVu Sans Mono", monospace; font-size: .92em; }
+code { background: var(--code-bg); padding: .1em .35em; border-radius: 4px; }
+.on-dark { display: none; }
+:root[data-theme="dark"] .on-light { display: none; }
+:root[data-theme="dark"] .on-dark { display: block; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .on-light { display: none; }
+  :root:not([data-theme="light"]) .on-dark { display: block; }
+}
+
+.topbar {
+  position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 14px;
+  height: 52px; padding: 0 16px; background: var(--accent); color: var(--accent-fg);
+}
+.topbar a { color: var(--accent-fg); }
+.topbar .brand { font-weight: 700; font-size: 1.05rem; letter-spacing: .2px; }
+.topbar .brand small { font-weight: 400; opacity: .8; margin-left: 6px; }
+.topbar .spacer { flex: 1; }
+.topbar button, .topbar .btn {
+  border: 1px solid rgba(255,255,255,.55); background: transparent; color: var(--accent-fg);
+  padding: 4px 12px; border-radius: 6px; font: inherit; cursor: pointer;
+}
+.topbar button:hover { background: rgba(255,255,255,.18); }
+#navToggle { display: none; }
+
+.layout { display: flex; align-items: flex-start; }
+.sidebar {
+  position: sticky; top: 52px; flex: 0 0 270px; height: calc(100vh - 52px); overflow-y: auto;
+  padding: 14px 12px 40px; background: var(--bg-side); border-right: 1px solid var(--border);
+}
+.sidebar input[type="search"] {
+  width: 100%; padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--bg); color: var(--fg); font: inherit;
+}
+.sidebar h3 {
+  margin: 18px 6px 4px; font-size: .74rem; text-transform: uppercase; letter-spacing: .08em;
+  color: var(--fg-muted);
+}
+.sidebar ul { list-style: none; margin: 0; padding: 0; }
+.sidebar li a {
+  display: block; padding: 3px 8px; border-radius: 5px; color: var(--fg); font-size: .93rem;
+}
+.sidebar li a:hover { background: var(--accent-soft); text-decoration: none; }
+.sidebar li a.current { background: var(--accent); color: var(--accent-fg); font-weight: 600; }
+.sidebar li a.abstract { font-style: italic; color: var(--fg-muted); }
+.sidebar li a.current.abstract { color: var(--accent-fg); }
+.sidebar .none { display: none; padding: 8px; color: var(--fg-muted); }
+
+main { flex: 1; min-width: 0; padding: 24px 32px 80px; max-width: 1100px; }
+h1 { margin: 0 0 6px; font-size: 2rem; line-height: 1.2; }
+h2 { margin: 34px 0 10px; font-size: 1.3rem; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+h3 { margin: 20px 0 8px; font-size: 1.05rem; }
+.lead { color: var(--fg-muted); font-size: 1.05rem; margin: 6px 0 14px; }
+
+.badge {
+  display: inline-block; padding: 1px 10px; border-radius: 999px; font-size: .78rem; font-weight: 600;
+  background: var(--accent-soft); color: var(--accent); vertical-align: middle; margin-right: 4px;
+}
+.badge.abstract { background: var(--abstract-bg); color: var(--abstract); }
+.badge.muted { background: var(--bg-alt); color: var(--fg-muted); border: 1px solid var(--border); }
+
+.chain { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0; }
+.chain .sep { color: var(--fg-muted); }
+.chain .node { padding: 2px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-alt); }
+.chain .node.current { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
+.chain .node.root { color: var(--fg-muted); border-style: dashed; }
+
+pre {
+  position: relative; margin: 10px 0; padding: 14px 16px; overflow-x: auto;
+  background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px; line-height: 1.5;
+}
+pre code { background: none; padding: 0; font-size: .9rem; }
+.copy {
+  position: absolute; top: 8px; right: 8px; padding: 2px 9px; font: inherit; font-size: .78rem;
+  border: 1px solid var(--border); background: var(--bg); color: var(--fg-muted);
+  border-radius: 5px; cursor: pointer; opacity: 0; transition: opacity .15s;
+}
+pre:hover .copy, .copy:focus { opacity: 1; }
+
+.preview {
+  display: inline-block; max-width: 100%; padding: 14px; background: var(--thumb-bg);
+  border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow);
+}
+.preview img { max-width: 100%; height: auto; border-radius: 4px; }
+.note { color: var(--fg-muted); font-size: .9rem; margin: 6px 0 0; }
+
+table { width: 100%; border-collapse: collapse; margin: 8px 0 14px; font-size: .93rem; }
+th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { background: var(--bg-alt); font-size: .78rem; text-transform: uppercase; letter-spacing: .05em; color: var(--fg-muted); }
+td.name { font-weight: 600; white-space: nowrap; }
+td.def { color: var(--fg-muted); }
+.tablewrap { overflow-x: auto; }
+details { margin: 10px 0; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+details > summary { cursor: pointer; padding: 8px 14px; font-weight: 600; background: var(--bg-alt); border-radius: 8px; }
+details[open] > summary { border-bottom: 1px solid var(--border); border-radius: 8px 8px 0 0; }
+details > .tablewrap { padding: 4px 10px; }
+.empty { color: var(--fg-muted); font-style: italic; margin: 6px 0; }
+.kids a { margin-right: 10px; }
+
+.hero { padding: 6px 0 10px; }
+.hero h1 { font-size: 2.3rem; }
+.search-big {
+  width: 100%; max-width: 560px; padding: 11px 14px; font: inherit; font-size: 1.05rem;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: var(--fg);
+}
+.catsec { margin-top: 30px; }
+.catsec > p { color: var(--fg-muted); margin: 0 0 10px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
+.card {
+  display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--bg); overflow: hidden; color: var(--fg); box-shadow: var(--shadow);
+  transition: transform .12s, border-color .12s;
+}
+.card:hover { transform: translateY(-2px); border-color: var(--accent); text-decoration: none; }
+.card .thumb {
+  height: 112px; display: flex; align-items: center; justify-content: center;
+  background: var(--thumb-bg); padding: 8px; overflow: hidden;
+}
+.card .thumb img { max-width: 100%; max-height: 96px; width: auto; height: auto; }
+.card .thumb .glyph { font-size: .85rem; color: var(--fg-muted); border: 1px dashed var(--border); padding: 6px 12px; border-radius: 8px; }
+.card .meta { padding: 10px 12px 12px; }
+.card .meta strong { display: block; font-size: 1rem; }
+.card .meta span { display: block; color: var(--fg-muted); font-size: .86rem; line-height: 1.4; margin-top: 2px; }
+footer { margin-top: 50px; padding-top: 14px; border-top: 1px solid var(--border); color: var(--fg-muted); font-size: .86rem; }
+
+@media (max-width: 860px) {
+  #navToggle { display: inline-block; }
+  .sidebar {
+    position: fixed; top: 52px; left: 0; z-index: 15; width: 280px; max-width: 86vw;
+    transform: translateX(-100%); transition: transform .18s;
+  }
+  body.nav-open .sidebar { transform: none; box-shadow: 0 0 30px rgba(0,0,0,.35); }
+  main { padding: 18px 16px 60px; }
+  h1 { font-size: 1.6rem; }
+}
+"""
+
+const SiteJs = """
+(function () {
+  var root = document.documentElement;
+  var KEY = "nimvcl-docs-theme";
+  function stored() { try { return localStorage.getItem(KEY); } catch (e) { return null; } }
+  function remember(v) { try { localStorage.setItem(KEY, v); } catch (e) {} }
+  function systemDark() {
+    return !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  }
+  function effective() {
+    var t = root.getAttribute("data-theme");
+    return t ? t : (systemDark() ? "dark" : "light");
+  }
+  var saved = stored();
+  if (saved === "light" || saved === "dark") root.setAttribute("data-theme", saved);
+
+  function label(btn) {
+    btn.textContent = effective() === "dark" ? "☀ Light" : "☾ Dark";
+  }
+
+  document.addEventListener("DOMContentLoaded", function () {
+    var btn = document.getElementById("themeToggle");
+    if (btn) {
+      label(btn);
+      btn.addEventListener("click", function () {
+        var next = effective() === "dark" ? "light" : "dark";
+        root.setAttribute("data-theme", next);
+        remember(next);
+        label(btn);
+      });
+    }
+
+    var nav = document.getElementById("navToggle");
+    if (nav) nav.addEventListener("click", function () { document.body.classList.toggle("nav-open"); });
+
+    // live filter: sidebar entries and index cards
+    function filter(q) {
+      q = q.trim().toLowerCase();
+      var anyTotal = false;
+      document.querySelectorAll("[data-filter-group]").forEach(function (group) {
+        var any = false;
+        group.querySelectorAll("[data-search]").forEach(function (el) {
+          var hit = q === "" || el.getAttribute("data-search").indexOf(q) !== -1;
+          el.style.display = hit ? "" : "none";
+          if (hit) any = true;
+        });
+        group.style.display = any ? "" : "none";
+        if (any) anyTotal = true;
+      });
+      document.querySelectorAll(".none").forEach(function (el) {
+        el.style.display = anyTotal ? "none" : "block";
+      });
+    }
+    document.querySelectorAll("input[data-filter]").forEach(function (input) {
+      input.addEventListener("input", function () {
+        filter(input.value);
+        document.querySelectorAll("input[data-filter]").forEach(function (o) {
+          if (o !== input) o.value = input.value;
+        });
+      });
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "/" && !/input|textarea/i.test((document.activeElement || {}).tagName || "")) {
+        var f = document.querySelector("input[data-filter]");
+        if (f) { e.preventDefault(); f.focus(); }
+      }
+    });
+
+    // copy buttons on code blocks
+    document.querySelectorAll("pre").forEach(function (pre) {
+      var b = document.createElement("button");
+      b.className = "copy"; b.type = "button"; b.textContent = "Copy";
+      b.addEventListener("click", function () {
+        var code = pre.querySelector("code");
+        var text = code ? code.textContent : pre.textContent;
+        function done() { b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy"; }, 1400); }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done, function () {});
+        } else {
+          var ta = document.createElement("textarea");
+          ta.value = text; document.body.appendChild(ta); ta.select();
+          try { document.execCommand("copy"); done(); } catch (e) {}
+          document.body.removeChild(ta);
+        }
+      });
+      pre.appendChild(b);
+    });
+  });
+})();
+"""
+
+type
+  Site = object
+    version: string
+    classes: seq[ClassInfo]
+    shots: seq[string]            ## classes with a screenshot of their own
+    byCat: array[6, seq[ClassInfo]]
+
+proc hasShot(s: Site, name: string): bool = name in s.shots
+
+proc shotOwner(s: Site, name: string): string =
+  ## Name whose screenshot shows `name`, "" when there is none.
+  if s.hasShot(name): return name
+  let h = hostOf(name)
+  if h.len > 0 and s.hasShot(h): return h
+
+proc descOf(name: string): string = Descriptions.getOrDefault(name, "")
+
+proc classLink(name, prefix: string): string =
+  ## Link to a class page; `prefix` is "components/" from the index page and
+  ## "" from another class page.
+  "<a href=\"" & prefix & name & ".html\"><code>" & escHtml(name) & "</code></a>"
+
+proc navHtml(s: Site, current, prefix: string): string =
+  ## `prefix` is "components/" on the index page and "" on a class page.
+  result = "<aside class=\"sidebar\" id=\"sidebar\">\n" &
+    "<input type=\"search\" data-filter placeholder=\"Filter components  ( / )\" " &
+    "aria-label=\"Filter components\" autocomplete=\"off\">\n"
+  for i, c in Cats:
+    if s.byCat[i].len == 0: continue
+    result.add "<div data-filter-group>\n<h3>" & escHtml(c.title) & "</h3>\n<ul>\n"
+    for ci in s.byCat[i]:
+      var cls = ""
+      if ci.name == current: cls.add "current"
+      if ci.abstract: cls.add (if cls.len > 0: " abstract" else: "abstract")
+      result.add "<li data-search=\"" & escHtml(ci.name.toLowerAscii & " " & c.title.toLowerAscii) &
+        "\"><a href=\"" & prefix & escHtml(ci.name) & ".html\"" &
+        (if cls.len > 0: " class=\"" & cls & "\"" else: "") & ">" &
+        escHtml(ci.name) & "</a></li>\n"
+    result.add "</ul>\n</div>\n"
+  result.add "<p class=\"none\">No component matches.</p>\n</aside>\n"
+
+proc pageHtml(s: Site, title, rootPrefix, current, navPrefix, body: string): string =
+  ## `rootPrefix` is "" on the index and "../" on a class page.
+  result = "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n" &
+    "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n" &
+    "<title>" & escHtml(title) & "</title>\n" &
+    "<link rel=\"stylesheet\" href=\"" & rootPrefix & "style.css\">\n" &
+    "<script src=\"" & rootPrefix & "site.js\"></script>\n</head>\n<body>\n" &
+    "<header class=\"topbar\">\n" &
+    "<button id=\"navToggle\" type=\"button\" aria-label=\"Toggle navigation\">&#9776;</button>\n" &
+    "<a class=\"brand\" href=\"" & rootPrefix & "index.html\">nimvcl<small>Component Reference &middot; v" &
+    escHtml(s.version) & "</small></a>\n<span class=\"spacer\"></span>\n" &
+    "<a class=\"btn\" href=\"" & RepoUrl & "\">GitHub</a>\n" &
+    "<button id=\"themeToggle\" type=\"button\" aria-label=\"Switch between light and dark theme\">Theme</button>\n" &
+    "</header>\n<div class=\"layout\">\n" &
+    navHtml(s, current, navPrefix) &
+    "<main>\n" & body &
+    "<footer>nimvcl " & escHtml(s.version) & " &middot; generated by <code>nimble gendocs</code> from the property registry &middot; " &
+    "<a href=\"" & RepoUrl & "\">Source on GitHub</a></footer>\n</main>\n</div>\n</body>\n</html>\n"
+
+proc shotImgs(name, prefix: string, w = 0, h = 0): string =
+  ## The light and the dark screenshot; the site theme shows one of them.
+  let dims = if w > 0: " width=\"" & $w & "\" height=\"" & $h & "\"" else: ""
+  "<img class=\"on-light\" src=\"" & prefix & "img/" & name & "-light.png\" alt=\"" &
+    escHtml(name) & " (light theme)\"" & dims & " loading=\"lazy\">" &
+  "<img class=\"on-dark\" src=\"" & prefix & "img/" & name & "-dark.png\" alt=\"" &
+    escHtml(name) & " (dark theme)\"" & dims & " loading=\"lazy\">"
+
+proc indexHtml(s: Site): string =
+  var body = "<section class=\"hero\">\n<h1>nimvcl Component Reference</h1>\n" &
+    "<p class=\"lead\">Every registered class of nimvcl " & escHtml(s.version) &
+    ": a Delphi VCL-style UI library for Nim, drawn with SDL3. " & $s.classes.len &
+    " classes, each with live light and dark screenshots, properties, events and a copy-pasteable example.</p>\n" &
+    "<input class=\"search-big\" type=\"search\" data-filter placeholder=\"Search components  ( / )\" " &
+    "aria-label=\"Search components\" autocomplete=\"off\">\n</section>\n"
+  for i, c in Cats:
+    if s.byCat[i].len == 0: continue
+    body.add "<section class=\"catsec\" data-filter-group>\n<h2>" & escHtml(c.title) & "</h2>\n<p>" &
+      escHtml(c.blurb) & "</p>\n<div class=\"grid\">\n"
+    for ci in s.byCat[i]:
+      let owner = s.shotOwner(ci.name)
+      let thumb =
+        if owner.len > 0: shotImgs(owner, "")
+        else: "<span class=\"glyph\">" & (if ci.abstract: "abstract class" else: "non-visual") & "</span>"
+      body.add "<a class=\"card\" href=\"components/" & escHtml(ci.name) & ".html\" data-search=\"" &
+        escHtml(ci.name.toLowerAscii & " " & descOf(ci.name).toLowerAscii) & "\">" &
+        "<div class=\"thumb\">" & thumb & "</div><div class=\"meta\"><strong>" & escHtml(ci.name) &
+        "</strong><span>" & escHtml(descOf(ci.name)) & "</span></div></a>\n"
+    body.add "</div>\n</section>\n"
+  body.add "<p class=\"none\">No component matches.</p>\n"
+  body.add "<section class=\"catsec\"><h2>Getting started</h2>\n<p>Install with <code>nimble install nimvcl</code>, " &
+    "then <code>import nimvcl</code>. See the <a href=\"" & RepoUrl & "#readme\">README</a> and the " &
+    "<a href=\"" & RepoUrl & "/tree/main/docs\">guides</a>. Published at <a href=\"" & SiteUrl & "\">" &
+    SiteUrl & "</a>; build it locally with <code>nimble gendocs</code>.</p></section>\n"
+  pageHtml(s, "nimvcl Component Reference", "", "", "components/", body)
+
+proc propTable(owner: ClassInfo, props: seq[PropInfo], showFrom: bool): string =
+  result = "<div class=\"tablewrap\"><table>\n<thead><tr><th>Name</th><th>Type</th><th>Category</th><th>Default</th>" &
+    (if showFrom: "<th>Declared in</th>" else: "") & "</tr></thead>\n<tbody>\n"
+  for p in props:
+    result.add "<tr><td class=\"name\"><code>" & escHtml(p.name) & "</code></td><td><code>" &
+      escHtml(typeText(p)) & "</code></td><td>" & catName(p.category) & "</td><td class=\"def\">" &
+      (let d = defaultText(owner, p); if d == "&mdash;": d else: "<code>" & d & "</code>") & "</td>"
+    if showFrom:
+      result.add "<td>" & classLink(p.declaredIn.name, "") & "</td>"
+    result.add "</tr>\n"
+  result.add "</tbody></table></div>\n"
+
+proc eventTable(props: seq[PropInfo], showFrom: bool): string =
+  result = "<div class=\"tablewrap\"><table>\n<thead><tr><th>Name</th><th>Type</th><th>Signature</th>" &
+    (if showFrom: "<th>Declared in</th>" else: "") & "</tr></thead>\n<tbody>\n"
+  for p in props:
+    result.add "<tr><td class=\"name\"><code>" & escHtml(p.name) & "</code></td><td><code>" &
+      escHtml(p.typeName) & "</code></td><td><code>" & escHtml(signature(p)) & "</code></td>"
+    if showFrom:
+      result.add "<td>" & classLink(p.declaredIn.name, "") & "</td>"
+    result.add "</tr>\n"
+  result.add "</tbody></table></div>\n"
+
+proc section(title, content: string): string =
+  "<h2>" & title & "</h2>\n" & content
+
+proc classHtml(s: Site, ci: ClassInfo, examples: Table[string, Example]): string =
+  let cat = Cats[catIndex(categoryOf(ci))]
+  var chain: seq[ClassInfo]
+  var c = ci
+  while c != nil:
+    chain.add c
+    c = c.parent
+  chain.reverse()
+
+  var body = "<h1>" & escHtml(ci.name) & "</h1>\n<p>" &
+    "<span class=\"badge\">" & escHtml(cat.title) & "</span>" &
+    (if ci.abstract: "<span class=\"badge abstract\">abstract</span>" else: "") &
+    (if ci.nimType != ci.name: "<span class=\"badge muted\">Nim type " & escHtml(ci.nimType) & "</span>" else: "") &
+    "</p>\n"
+  if descOf(ci.name).len > 0:
+    body.add "<p class=\"lead\">" & escHtml(descOf(ci.name)) & "</p>\n"
+
+  # import and inheritance
+  let m = moduleOf(ci.name)
+  var imp = "import nimvcl"
+  if m.len > 0: imp.add "\n# or just this class:\nimport " & m
+  body.add "<pre><code>" & escHtml(imp) & "</code></pre>\n"
+  body.add "<div class=\"chain\" aria-label=\"Inheritance chain\"><span class=\"node root\" " &
+    "title=\"every registered object is an Obj (RootRef)\">Obj</span>"
+  for k in chain:
+    body.add "<span class=\"sep\">&rarr;</span>"
+    if k == ci: body.add "<span class=\"node current\">" & escHtml(k.name) & "</span>"
+    else: body.add "<a class=\"node\" href=\"" & escHtml(k.name) & ".html\">" & escHtml(k.name) & "</a>"
+  body.add "</div>\n"
+
+  # preview
+  let owner = s.shotOwner(ci.name)
+  var pv = ""
+  if owner.len > 0:
+    let w = 420
+    let h = if isLarge(owner): 220 else: 120
+    pv = "<div class=\"preview\">" & shotImgs(owner, "../", w, h) & "</div>\n"
+    if owner != ci.name:
+      pv.add "<p class=\"note\">Shown inside a " & classLink(owner, "") & ".</p>\n"
+    else:
+      pv.add "<p class=\"note\">Rendered live by nimvcl in the current theme; use the theme button in the top bar to switch.</p>\n"
+  elif ci.abstract:
+    pv = "<p class=\"empty\">Abstract class: it cannot be created, so it has no preview of its own.</p>\n"
+  else:
+    pv = "<p class=\"empty\">A non-visual component: it has no surface of its own to preview.</p>\n"
+  body.add section("Preview", pv)
+
+  # example
+  let ex = if ci.name in examples: examples[ci.name] else: autoExample(ci)
+  body.add section("Example", "<pre><code class=\"language-nim\">" &
+    escHtml(programOf(ci.name, ex)) & "</code></pre>\n")
+
+  # properties
+  var declared, inherited, devents, ievents: seq[PropInfo]
+  for p in ci.propsOf:
+    if p.kind == pkEvent:
+      if p.declaredIn == ci: devents.add p else: ievents.add p
+    else:
+      if p.declaredIn == ci: declared.add p else: inherited.add p
+  var props = ""
+  if declared.len > 0:
+    props.add "<h3>Declared properties</h3>\n" & propTable(ci, declared, false)
+  else:
+    props.add "<h3>Declared properties</h3>\n<p class=\"empty\">None: " &
+      escHtml(ci.name) & " adds no properties of its own.</p>\n"
+  if inherited.len > 0:
+    props.add "<details><summary>Inherited properties (" & $inherited.len & ")</summary>\n" &
+      propTable(ci, inherited, true) & "</details>\n"
+  body.add section("Properties", props)
+
+  var evs = ""
+  if devents.len > 0:
+    evs.add "<h3>Declared events</h3>\n" & eventTable(devents, false)
+  else:
+    evs.add "<h3>Declared events</h3>\n<p class=\"empty\">None: " & escHtml(ci.name) &
+      " adds no events of its own.</p>\n"
+  if ievents.len > 0:
+    evs.add "<details><summary>Inherited events (" & $ievents.len & ")</summary>\n" &
+      eventTable(ievents, true) & "</details>\n"
+  body.add section("Events", evs)
+
+  # descendants
+  var kids: seq[string]
+  for k in s.classes:
+    if k.parent == ci: kids.add k.name
+  if kids.len > 0:
+    kids.sort(ciLess)
+    var links: seq[string]
+    for k in kids: links.add classLink(k, "")
+    body.add section("Descendants", "<p class=\"kids\">" & links.join(" ") & "</p>\n")
+
+  pageHtml(s, ci.name & " - nimvcl Component Reference", "../", ci.name, "", body)
+
+# ------------------------------------------------------------------ main
+
+proc main() =
+  var outDir = "build/docs_site"
+  var examplesDir = ""
+  for kind, key, val in getopt():
+    if kind in {cmdLongOption, cmdShortOption}:
+      case key
+      of "out": outDir = val
+      of "examples": examplesDir = val
+      else: quit "unknown option: --" & key & "\nusage: gendocs [--out:<dir>] [--examples:<dir>]"
+
+  # headless: no real window is needed
+  if getEnv("SDL_VIDEO_DRIVER").len == 0: putEnv("SDL_VIDEO_DRIVER", "offscreen")
+  if getEnv("SDL_RENDER_DRIVER").len == 0: putEnv("SDL_RENDER_DRIVER", "software")
+  Application.init()
+  Application.forceScale = ShotScale
+  # the standard classes register themselves when `dsl/props_std` is imported
+
+  var site = Site(version: readVersion(), classes: allClasses())
+  site.classes.sort(proc(a, b: ClassInfo): int = ciLess(a.name, b.name))
+  for ci in site.classes:
+    site.byCat[catIndex(categoryOf(ci))].add ci
+
+  removeDir(outDir)
+  createDir(outDir / "components")
+  site.shots = takeShots(outDir, site.classes)
+
+  let examples = exampleTable()
+  writeFile(outDir / "style.css", SiteCss)
+  writeFile(outDir / "site.js", SiteJs)
+  writeFile(outDir / "index.html", indexHtml(site))
+  for ci in site.classes:
+    writeFile(outDir / "components" / (ci.name & ".html"), classHtml(site, ci, examples))
+
+  if examplesDir.len > 0:
+    createDir(examplesDir)
+    for ci in site.classes:
+      let ex = if ci.name in examples: examples[ci.name] else: autoExample(ci)
+      writeFile(examplesDir / (ci.name & ".nim"), programOf(ci.name, ex))
+
+  Application.shutdown()
+  echo "nimvcl ", site.version, ": ", site.classes.len, " class pages, ",
+       site.shots.len, " previews (", site.shots.len * 2, " PNGs) -> ", outDir
+
+main()

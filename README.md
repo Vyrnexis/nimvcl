@@ -169,6 +169,11 @@ Then `nimble install nimvcl`, or work from a clone
 
 Start at the [documentation index](docs/README.md).
 
+The online **[Component Reference](https://vyrnexis.github.io/nimvcl/)** lists every
+registered class with live light and dark screenshots, properties, events and an
+example. It is generated from the property registry; build it locally into
+`build/docs_site` with `nimble gendocs`.
+
 - [Getting started](docs/getting-started.md): install, first window, tests.
 - Guide: [application and forms](docs/guide/application-and-forms.md),
   [layout](docs/guide/layout.md),

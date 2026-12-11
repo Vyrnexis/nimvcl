@@ -26,3 +26,6 @@ task examples, "Build every example into build/examples":
   for f in listFiles("examples"):
     if f.endsWith(".nim"):
       exec "nim c --hints:off --outdir:build/examples " & f
+
+task gendocs, "Generate the static component reference site into build/docs_site":
+  exec "SDL_VIDEO_DRIVER=offscreen SDL_RENDER_DRIVER=software nim c --hints:off --outdir:build/tools --nimcache:build/tools/c -r tools/gendocs.nim"
