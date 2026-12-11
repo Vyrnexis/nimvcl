@@ -7,6 +7,17 @@ between minor versions.
 
 ## Unreleased
 
+## [0.6.3] - 2026-12-11
+
+### Fixed
+
+- `Form.show()` now calls `updateTextInput()` so controls focused via `activeControl` before `show()`/`showModal()` start SDL text input automatically.
+- Cross-thread `CallbackBox` heap safety in native file dialogs (`allocShared0`/`deallocShared`), `SniObj` destructor & D-Bus container guard, shorter `dbus.notify` timeout (1s), `SDL_ttf` cleanup on `initPlatform` failure, `closePopup` clearing `content.host`, `paintFrame` catching `Exception`, and Windows font-cache replacement.
+- `loadForm` now fires `notifyCreated()` (`onCreate`), supports inherited forms clearing `Image` properties (`''` -> `nil`), preserves absolute image paths, guards non-`Component` `name` assignments, fixes root event `declHandler` type checks, and prevents nested procs from emitting bogus forward declarations; `nfm.formToNfmNode` frees temporary ancestor forms.
+- Eliminated timer, floating-window, and undo-eviction leaks in `Edit`, `Memo`, `SpinEdit`, `ProgressBar`, `SlowClick`/`DragScroll` (`ListBox`/`ListView`/`TreeView`), `DockSite`, and `DesignSurface`.
+- Fixed `ComboBox.delete(i)` off-by-one selection clearing, `ListView` delete/clear callback order, `TreeView` right-click multi-selection, `MainMenu`/`ToolBar`/`PageControl`/`Hint` edge cases, `DockPanel.setSize` clamp crash, `DesignSurface.removeNonVisual` selection notification, `ObjectInspector` error/viewport/undo grouping, `CollectionDlgForm` re-entrancy, `CodeEdit` plain-text/IME tab expansion & `font.family` style key, `RichView` UTF-8 code-block wrapping, and `minire` parser edge cases.
+- Performance & hygiene: fixed `folding.nim` per-row `seq` copies, `aa.nim` per-draw copies, `RenderContext` cache lookups, `Application.queued` `Deque`, `TrayIcon` dirty-flag menu sync, `ScrollBar.setRange64` invalidation churn, `DockTabs`/`TabBase` paint cache bypasses, and eliminated all remaining compiler warnings.
+
 ## [0.6.2] - 2026-12-10
 
 ### Added
