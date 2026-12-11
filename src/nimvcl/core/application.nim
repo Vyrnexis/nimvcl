@@ -58,6 +58,16 @@ type
     onException*: proc(e: ref Exception)  ## handler errors; default re-raises
                                           ## exceptions, logs Defects (see `reraiseDefects`)
     reraiseDefects*: bool                 ## default handler: re-raise Defects too (ends the loop)
+    onClipboardChange*: proc(text: string)
+      ## the clipboard text changed (set here or by another app). Gets the new
+      ## non-empty text, only when it differs from the last text seen. The
+      ## clipboard is read only on SDL's clipboard-update event, when a window
+      ## gains focus (some platforms, e.g. Wayland, do not report other apps'
+      ## copies while unfocused) and after `Application.clipboard = ...`; never
+      ## per frame, and nothing but the last string is kept. Nothing is read
+      ## while no handler is set, so the first check after installing one
+      ## reports whatever is on the clipboard then (once, if non-empty).
+    lastClipboard: string
     idleHooks: seq[tuple[id: string, hook: proc()]]
 
   EventObserver* = proc(f: Form, pe: PlatformEvent)
@@ -127,7 +137,20 @@ proc `userZoom=`*(a: TApplication, z: float32) =
   setUserZoom(z)
 
 proc clipboard*(a: TApplication): string = getClipboard()
-proc `clipboard=`*(a: TApplication, text: string) = discard setClipboard(text)
+
+proc checkClipboard(a: TApplication) =
+  ## Reads the clipboard and fires `onClipboardChange` if the text is new.
+  let h = a.onClipboardChange
+  if h == nil: return
+  let t = getClipboard()
+  if t.len == 0 or t == a.lastClipboard: return
+  a.lastClipboard = t
+  h(t)
+
+proc `clipboard=`*(a: TApplication, text: string) =
+  ## Sets the clipboard text; `onClipboardChange` fires right away if it is new
+  ## (even where SDL does not echo the app's own copies).
+  if setClipboard(text): a.checkClipboard()
 
 proc appId*(a: TApplication): string = a.fAppId
 proc `appId=`*(a: TApplication, v: string) =
@@ -293,9 +316,11 @@ proc dispatch*(a: TApplication, pe: PlatformEvent) =
           a.stayAliveWhenHidden = prevStay
     else: a.terminate()
   of ekTimer: discard dispatchTimer(pe.timerId)
+  of ekClipboardUpdate: a.checkClipboard()
   of ekRenderReset:
     for f in openForms(): f.ui.resetBackbuffer()   # contents lost: repaint fully
   else:
+    if pe.kind == ekWindowFocusGained: a.checkClipboard()
     let po = popupOwnerOf(pe.windowId)
     if handlePopupEvent(pe):
       notify(if po != nil: po else: findForm(pe.windowId), pe)

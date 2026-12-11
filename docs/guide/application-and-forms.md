@@ -29,6 +29,7 @@ Useful `Application` members:
 | `appId` | Application ID hint (`SDL_APP_ID`) for Wayland/X11 desktop integration and StatusNotifierItem |
 | `stayAliveWhenHidden` | Keep `Application.run` alive when all forms are hidden (and on main form `caHide`) until `terminate()` |
 | `clipboard` | Read or write the clipboard text |
+| `onClipboardChange: proc(text: string)` | The clipboard text changed (this app or another); not fired for empty or repeated text. Checked on clipboard updates, window focus and `clipboard=`; the first check after setting the handler reports the current text once |
 | `processMessages()` | Pump events by hand inside a long loop |
 
 The loop blocks while nothing happens, so an idle app costs no CPU.
