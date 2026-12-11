@@ -7,6 +7,16 @@ between minor versions.
 
 ## Unreleased
 
+## [0.6.5] - 2026-12-11
+
+### Added
+
+- **`showPopup(..., takesFocus = false)`:** a menu popup can leave the keyboard focus (and the input method) with its owner form; keys and text are still routed to the popup's content. Use it for lists that narrow while the user types in the owner, such as code completion.
+
+### Fixed
+
+- **Typing into completion lists on Wayland:** a focused `xdg_popup` received key presses but no text from the input method, so type-to-narrow popups swallowed every character. Non-focusable popups (`takesFocus = false`) avoid this.
+
 ## [0.6.4] - 2026-12-11
 
 ### Added
