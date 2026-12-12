@@ -384,14 +384,14 @@ suite "edit":
     e2.name = "pw"
     e2.password = true                           # the default bullet: `password` is enough
     var text = formToNfm(f)
-    check "password = true" in text and "passwordChar" notin text
+    check "(password (true))" in text and "passwordChar" notin text
     e2.passwordChar = "*"
     text = formToNfm(f)
-    check "passwordChar = '*'" in text and "password = true" notin text
+    check "(passwordChar \"*\")" in text and "(password " notin text
     let g = loadNfm(text)
     check Edit(g.findComponent("pw")).passwordChar == Rune('*')
     check formToNfm(g) == text
-    check Edit(loadNfm("object F: Form\n  object pw: Edit\n    password = true\n  end\nend\n")
+    check Edit(loadNfm("(form :F Form\n  (object :pw Edit\n    (password (true))))")
                 .findComponent("pw")).passwordChar == DefaultPasswordChar
 
   test "scroll offset keeps the caret visible":

@@ -147,7 +147,7 @@ All events receive the designer first.
 | `onCopy(controls)`, `onCut(controls)` | Ctrl+C, Ctrl+X (cut falls back to `onCopy` and then deletes) |
 | `onPaste(target)` | Ctrl+V; `target` is the container the paste goes into |
 
-Serialisation for copy and paste is the application's job (with the `.nfm` form
+Serialisation for copy and paste is the application's job (with the `.nif` form
 files, if you use them): in `onPaste`, build the controls and call `insertNew`.
 
 ## Undo and redo

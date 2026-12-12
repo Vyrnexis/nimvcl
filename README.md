@@ -3,7 +3,7 @@
 A Delphi VCL-style UI library for Nim 2.2, drawn entirely with SDL3 (Linux
 first, Windows and macOS experimental). Forms, `Align` and `Anchors`, `onClick`
 events, actions, menus, and a `form` macro that works like a `.dfm` checked by
-the compiler. Forms can also live in text form files, `.nfm` or NIF (`.nif`),
+the compiler. Forms can also live in text form files, in NIF (`.nif`),
 which is what the visual designer edits.
 
 **Status:** version 0.6.6. The API can still change before 1.0; see the
@@ -67,11 +67,11 @@ Run the gallery yourself: `nim c -r examples/showcase.nim`.
   their keyboard navigation with the grids; a disabled control swallows mouse
   input like in the VCL.
 - A `form` macro that declares a form with typed fields for its controls.
-- Form files: `.nfm` text forms (a `.dfm` for nimvcl). `loadForm` turns one into
-  a typed form at compile time without pulling in the property registry;
-  `loadNfm` builds it at run time. Forms can inherit from other forms, as in
-  Delphi. The same forms can be written as `.nif` files (NIF, the format of the
-  Nimony compiler); `tools/nfm2nif.nim` converts.
+- Form files: `.nif` text forms (NIF, the format of the Nimony compiler; a `.dfm`
+  for nimvcl). `loadForm` turns one into a typed form at compile time without
+  pulling in the property registry; `loadNfm` builds it at run time. Forms can
+  inherit from other forms, as in Delphi. The older `.nfm` format is no longer
+  read; `tools/nfm2nif.nim` converts old files.
 - Design-time coverage: everything a form file stores can be edited in the
   Object Inspector, including `StringGrid.cells`, `colWidths` / `rowHeights`,
   `Edit.passwordChar`, `Button.images` / `imageIndex` / `imageAlignment`,
@@ -147,7 +147,7 @@ Then `nimble install nimvcl`, or work from a clone
     there is no fontconfig. TTC collections count with their first face. The
     bundled Noto fonts always work.
   - On macOS the Command key acts as Ctrl for shortcuts.
-  - Form files (`.nfm`) may have CRLF line endings; the repository itself is
+  - Form files may have CRLF line endings; the repository itself is
     checked out with LF (`.gitattributes`).
   - Headless runs: the tests use SDL's `offscreen` video driver; on macOS that
     driver cannot create windows, so use `SDL_VIDEO_DRIVER=dummy` there (what
@@ -205,9 +205,8 @@ nim c -r examples/memo_demo.nim       # Memo
 nim c -r examples/grid_demo.nim       # DrawGrid and StringGrid
 nim c -r examples/views_demo.nim      # TreeView and ListView
 nim c -r examples/editor_demo.nim     # a text editor: file tree, CodeEdit tabs, find bar
-nim c -r examples/inspector_demo.nim  # the object inspector bound to a small form, .nfm save and reload
-nim c -r examples/nfm_demo.nim        # a form loaded from a .nfm file at compile time
-nim c -r examples/nif_demo.nim        # the same form written as a NIF (.nif) file
+nim c -r examples/inspector_demo.nim  # the object inspector bound to a small form, .nif save and reload
+nim c -r examples/nif_demo.nim        # a form loaded from a .nif file at compile time
 nim c -r examples/designer_demo.nim   # design mode on a form
 nim c -r examples/dock_demo.nim       # docking: split, tab and float panels
 nim c -r examples/tray_demo.nim       # tray icon, notifications, ToggleSwitch, SegmentedControl, RichView

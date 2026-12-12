@@ -1,0 +1,3 @@
+object Old: Form
+  caption = 'legacy'
+end

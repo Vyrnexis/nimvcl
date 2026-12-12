@@ -298,14 +298,14 @@ suite "PageControl tab position":
     f.click(p.x, p.y)
     check pc.firstVisibleTab == 1
 
-  test "tabPosition is a registered property and round-trips through .nfm":
+  test "tabPosition is a registered property and round-trips through a form file":
     let f = newForm(nil, 300, 200)
     f.name = "F"
     let pc = newPageControl(f, 0, 0, 200, 150)
     pc.name = "pages"
     pc.tabPosition = tpBottom
     let text = formToNfm(f)
-    check "tabPosition = tpBottom" in text
+    check "(tabPosition tpBottom)" in text
     let g = loadNfm(text)
     check PageControl(g.findComponent("pages")).tabPosition == tpBottom
     pc.tabPosition = tpTop
@@ -372,7 +372,7 @@ suite "borderStyle":
     check "borderStyle" notin formToNfm(f)
     lv.borderStyle = bsNone
     let text = formToNfm(f)
-    check "borderStyle = bsNone" in text
+    check "(borderStyle bsNone)" in text
     check ListView(loadNfm(text).findComponent("lv")).borderStyle == bsNone
 
 suite "event signatures in the registry":

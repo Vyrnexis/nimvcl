@@ -1,0 +1,35 @@
+(.nif27)
+(form :Designed Form
+  (caption "Designed")
+  (icon "images/red.png")
+  (menu mm)
+  (object :icons ImageList
+    (images (list "images/blue.png" "images/green.png")))
+  (object :mm MainMenu
+    (object :miFile MenuItem
+      (caption "File")))
+  (object :btn Button
+    (caption "Go")
+    (images icons)
+    (imageIndex 1)
+    (imageAlignment iaRight))
+  (object :pw Edit
+    (passwordChar "*"))
+  (object :grid StringGrid
+    (colCount 3)
+    (rowCount 4)
+    (colWidths "40, 80, 60")
+    (cells (list "Name\09Qty\09Price" "Nut\095" "" "Bolt\09\090.5")))
+  (object :lv ListView
+    (checkboxes (true))
+    (smallImages icons)
+    (items (list "a\091" "b\092" "c"))
+    (itemImages (list "0" "" "1"))
+    (checkedItems (list "0" "2")))
+  (object :tv TreeView
+    (checkboxes (true))
+    (images icons)
+    (items (list "Root" "  Child" "  Other" "Second"))
+    (itemImages (list "0" "1"))
+    (itemSelectedImages (list "1"))
+    (checkedItems (list "2" "3"))))

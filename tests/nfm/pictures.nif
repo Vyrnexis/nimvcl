@@ -1,0 +1,15 @@
+(.nif27)
+(form :Pics Form
+  (width 300)
+  (height 200)
+  (object :logo ImageControl
+    (stretch (true))
+    (picture "images/red.png"))
+  (object :icons ImageList
+    (width 24)
+    (height 24)
+    (images (list "images/blue.png" "images/green.png")))
+  (object :bar ToolBar
+    (images icons)
+    (object :b1 ToolButton
+      (imageIndex 1))))

@@ -1,27 +1,27 @@
-## `.nfm`: the text form format (the Delphi `.dfm` analogue). A form file
+## NIF form files (the Delphi `.dfm` analogue). A form file
 ## describes a tree of objects and their non-default properties; the designer
 ## writes it, `loadForm` turns it into a typed form at compile time, and
 ## `loadNfm` builds the same tree at run time from the property registry
 ## (`props.nim`). See docs/guide/form-files.md for the reference.
 ##
 ## ```
-## object MainForm: Form
-##   caption = 'Sign in'
-##   width = 420
-##   object okButton: Button
-##     caption = 'OK'
-##     anchors = [akRight, akBottom]
-##     font.size = 16
-##     onClick = okClick
-##   end
-## end
+## (.nif27)
+## (form :MainForm Form
+##   (caption "Sign in")
+##   (width 420)
+##   (object :okButton Button
+##     (caption "OK")
+##     (anchors (set akRight akBottom))
+##     (font (size 16))
+##     (onClick okClick)))
 ## ```
 ##
-## This is the full module (IDE, tools, run-time loading). It re-exports two
+## This is the full module (IDE, tools, run-time loading). It re-exports
 ## lighter ones:
 ##
-## * `nfmsyntax`: the syntax tree, `parseNfm` and `writeNfm` (no dependencies
-##   beyond `std`, so the parser also runs inside macros);
+## * `nfmsyntax`: the syntax tree and `parseNfm`, the importer for legacy `.nfm`
+##   files (no dependencies beyond `std`, so it also runs inside macros);
+## * `nifform`: the NIF reader and writer (`parseNifForm`, `writeNifForm`);
 ## * `formload`: the `loadForm` macro, which needs no registry. An application
 ##   that only uses `loadForm` should import `nimvcl/dsl/formload` and the
 ##   modules of its controls instead of this one.
@@ -358,6 +358,8 @@ proc buildNfmImpl(root: NfmNode, owner: Component, opt: NfmOptions,
   if key in chain or chain.len > 16:
     raise nfmError(fileName, root.line, root.col,
                    "the ancestor chain of `" & root.name & "` loops back to `" & root.ancestor & "`")
+  if isNfmFile(root.ancestor):
+    raise nfmError(fileName, root.line, root.col, root.ancestor & ": " & nfmRetiredMsg)
   if not fileExists(apath):
     raise nfmError(fileName, root.line, root.col,
                    "the ancestor form file `" & apath & "` does not exist")
@@ -611,7 +613,7 @@ proc objectToNfmNode*(o: Obj, rootName = ""): NfmNode =
 proc objectToNfm*(o: Obj, rootName = ""): string =
   let n = objectToNfmNode(o, rootName)
   if n == nil: raise newException(PropError, "object is not of a registered class")
-  writeNfm(n)
+  writeNifForm(n)
 
 proc formToNfmNode*(f: Form, kids: openArray[Obj], rootName = ""): NfmNode =
   ## The syntax tree `formToNfm` writes, for a form whose children are not
@@ -664,7 +666,7 @@ proc formToNfm*(f: Form, rootName = ""): string =
   for k in kidsOf(f): kids.add k
   for x in f.components:
     if x.isStandalone and Obj(x) notin ctxAll.nested: kids.add Obj(x)
-  writeNfm(formToNfmNode(f, kids, rootName))
+  writeNifForm(formToNfmNode(f, kids, rootName))
 
 # --------------------------------------------------------- form-macro source
 

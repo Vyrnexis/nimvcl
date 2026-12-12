@@ -47,13 +47,12 @@ pic.picture = gradient
 ## In a form file
 
 `picture` is stored as the path of the image file, relative to the folder of
-the form file (`.nfm` below; `(picture "images/logo.png")` in a `.nif`):
+the form file:
 
 ```
-object logo: ImageControl
-  stretch = true
-  picture = 'images/logo.png'
-end
+(object :logo ImageControl
+  (stretch (true))
+  (picture "images/logo.png"))
 ```
 
 * `loadNfm` / `loadNfmFile` read the file from disk (relative to the form file, or

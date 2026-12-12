@@ -1,8 +1,12 @@
-## The `.nfm` text form format: syntax tree, lexer, parser, writer and the
+## The format-neutral form tree (`NfmNode`, `NfmProp`, `NfmValue`), the
 ## compile-time helpers shared by `loadForm` (`formload.nim`) and the converters
-## in `nfm.nim`. No dependency beyond `std`, so it also runs inside macros and
-## costs a program that only uses `loadForm` almost nothing to compile.
-## See docs/guide/form-files.md for the format.
+## in `nfm.nim`, and `parseNfm`, the importer for legacy `.nfm` files. No
+## dependency beyond `std`, so it also runs inside macros and costs a program
+## that only uses `loadForm` almost nothing to compile.
+##
+## `.nfm` is no longer a form file format: forms are read and written as NIF
+## (`nifform.nim`). The `.nfm` lexer and parser stay only to convert old files
+## (`nfmToNif`, tools/nfm2nif.nim). See docs/guide/form-files.md.
 
 when defined(nimPreviewSlimSystem):
   import std/formatfloat    # `$` of floats
@@ -36,7 +40,7 @@ type
     children*: seq[NfmNode]
     line*, col*: int
     inherited*: bool      ## `inherited Name: Class`: the object exists in the ancestor form; `props` holds only what differs from it
-    ancestor*: string     ## root of an inherited form only: the ancestor's `.nfm` file, relative to this one (`ancestor = 'unit1.nfm'`)
+    ancestor*: string     ## root of an inherited form only: the ancestor's form file, relative to this one (`(ancestor "unit1.nif")`)
 
 # ------------------------------------------------------------------ errors
 
@@ -434,8 +438,9 @@ proc parseObject(lx: var Lexer, inheritedTree: bool): NfmNode =
               "expected a property, `object` or `end`, got " & describe(t))
 
 proc parseNfm*(text: string, fileName = ""): NfmNode =
-  ## Parses a form file into its root object. Raises `NfmError` with the
-  ## position of the problem (`file:line:col: message`).
+  ## Importer for legacy `.nfm` files: use only to convert them (`nfmToNif`),
+  ## never to load a form. Parses `.nfm` text into its root object. Raises
+  ## `NfmError` with the position of the problem (`file:line:col: message`).
   var lx = Lexer(src: text, line: 1, col: 1, fileName: fileName)
   if text.len >= 3 and text[0] == '\xEF' and text[1] == '\xBB' and text[2] == '\xBF':
     lx.pos = 3                      # a UTF-8 byte order mark
@@ -480,56 +485,6 @@ proc legacyNames(n: NfmNode) =
       n.props[i].name = "font.color"
     inc i
   for c in n.children: legacyNames(c)
-
-# ------------------------------------------------------------------ writer
-
-proc quoteNfm*(s: string): string =
-  ## `s` as a single-quoted `.nfm` string.
-  result = "'"
-  for c in s:
-    case c
-    of '\\': result.add "\\\\"
-    of '\'': result.add "\\'"
-    of '\n': result.add "\\n"
-    of '\r': result.add "\\r"
-    of '\t': result.add "\\t"
-    of '\0': result.add "\\0"
-    of '\x01'..'\x08', '\x0b', '\x0c', '\x0e'..'\x1f', '\x7f':
-      result.add "\\x" & toHex(ord(c), 2).toLowerAscii
-    else: result.add c
-  result.add '\''
-
-proc writeProp(o: var string, p: NfmProp, indent: string) =
-  o.add indent & p.name & " = "
-  let v = p.value
-  case v.kind
-  of nvInt, nvFloat, nvBool, nvIdent, nvColor: o.add v.text
-  of nvString: o.add quoteNfm(v.text)
-  of nvSet: o.add "[" & v.items.join(", ") & "]"
-  of nvList:
-    if v.items.len == 0: o.add "()"
-    else:
-      o.add "(\n"
-      for s in v.items: o.add indent & "  " & quoteNfm(s) & "\n"
-      o.add indent & ")"
-  o.add '\n'
-
-proc writeNode(o: var string, n: NfmNode, indent: string) =
-  o.add indent & (if n.inherited: "inherited" else: "object") &
-        (if n.name.len > 0: " " & n.name & ": " else: ": ") & n.className & "\n"
-  if n.ancestor.len > 0:
-    writeProp(o, NfmProp(name: "ancestor", value: NfmValue(kind: nvString, text: n.ancestor)), indent & "  ")
-  for p in n.props: writeProp(o, p, indent & "  ")
-  for c in n.children: writeNode(o, c, indent & "  ")
-  o.add indent & "end\n"
-
-proc writeNfm*(n: NfmNode): string =
-  ## Canonical text of a tree: two spaces per level, properties before child
-  ## objects, one property per line. `writeNfm(parseNfm(x)) == x` for a file
-  ## already in that form.
-  writeNode(result, n, "")
-
-proc `$`*(n: NfmNode): string = writeNfm(n)
 
 proc newNfmNode*(name, className: string): NfmNode =
   NfmNode(name: name, className: className)

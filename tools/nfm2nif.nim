@@ -1,4 +1,5 @@
-## Converts `.nfm` form files to `.nif` (NIF) form files.
+## Converts legacy `.nfm` form files to `.nif` (NIF) form files. `.nfm` is no
+## longer read or written by nimvcl; this is the way to migrate old files.
 ##
 ##   nim c -r tools/nfm2nif.nim <file.nfm|dir> [...] [--delete]
 ##
@@ -74,7 +75,7 @@ proc main(): int =
       let back = parseNifForm(nif, outFile)
       let want = parseNfm(text, f)
       if rewrite: want.ancestor = want.ancestor[0 ..< want.ancestor.len - 4] & ".nif"
-      if writeNfm(back) != writeNfm(want):
+      if writeNifForm(back) != writeNifForm(want):
         raise newException(NfmError, "internal error: the converted file does not read back the same")
       let existed = fileExists(outFile)
       writeFile(outFile, nif)

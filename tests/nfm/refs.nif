@@ -1,0 +1,13 @@
+(.nif27)
+(form :Refs Form
+  (object :acts ActionList
+    (object :doIt Action
+      (caption "Do it")))
+  (object :pm PopupMenu
+    (object :miA MenuItem
+      (caption "A")
+      (action doIt)))
+  (object :btn Button
+    (caption "Go")
+    (action doIt)
+    (popupMenu pm)))

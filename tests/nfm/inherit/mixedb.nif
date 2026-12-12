@@ -1,6 +1,0 @@
-(.nif27)
-(form :MixedB MixedB
-  (ancestor "base.nfm")
-  (caption "Mixed B")
-  (inherited :nameEdit Edit
-    (text "from mixed b")))

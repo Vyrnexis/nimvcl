@@ -5,7 +5,7 @@ import nimvcl/core/[control, form, application]
 import nimvcl/controls/[label, edit, button, imagelist, menus, listbox, trackbar, pagecontrol]
 import nimvcl/dsl/formload
 
-loadForm Light, "lightapp.nfm"
+loadForm Light, "lightapp.nif"
 
 var clicks = 0
 proc button1Click(self: Light, sender: Control) = inc clicks

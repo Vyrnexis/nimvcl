@@ -1,0 +1,4 @@
+(.nif27)
+(form :Bad Bad
+  (ancestor "form_inherit_anc.nif")
+  (inherited :ghost Button))

@@ -1,6 +1,7 @@
-## NIF as a second form file format: `.nif` files hold the same `NfmNode` tree
-## as `.nfm` files. The reader works in the Nim VM (it runs inside `loadForm`),
-## the writer is for run time. See docs/guide/form-files.md ("NIF form files")
+## NIF form files (`.nif`), the form file format: reader and writer for the
+## `NfmNode` tree. The reader works in the Nim VM (it runs inside `loadForm`),
+## the writer is for run time. The legacy `.nfm` format is only imported
+## (`nfmToNif`). See docs/guide/form-files.md ("NIF form files")
 ## for the format; in short:
 ##
 ## ```
@@ -42,7 +43,7 @@ type
     isGroup: bool       ## (writer) a group of sub-properties, not a value
 
   PosMap = object
-    ## Byte offsets to 1-based line/col (columns count bytes, like `.nfm`).
+    ## Byte offsets to 1-based line/col (columns count bytes).
     text: string
     off, line, col: int
 
@@ -178,7 +179,7 @@ proc colorDigits(c: string): string =
     result = c[1 .. ^1]
 
 proc isFloatText(s: string): bool =
-  ## The text of an `.nfm` float: `-`? digits (`.` digits)? ((`e`|`E`) (`+`|`-`)? digits)?
+  ## The text of a float: `-`? digits (`.` digits)? ((`e`|`E`) (`+`|`-`)? digits)?
   var i = 0
   if i < s.len and s[i] == '-': inc i
   var n = 0
@@ -550,25 +551,37 @@ proc writeNifForm*(root: NfmNode): string =
 
 # ---------------------------------------------------------------- dispatch
 
-proc isNifFile*(fileName: string): bool =
-  ## Form file formats are told apart by extension: `.nif` is NIF, anything
-  ## else `.nfm`.
-  fileName.len > 4 and fileName.toLowerAscii.endsWith(".nif")
+proc isNfmFile*(fileName: string): bool =
+  ## Whether `fileName` names a legacy `.nfm` form file (by extension).
+  fileName.len > 4 and fileName.toLowerAscii.endsWith(".nfm")
+
+const nfmRetiredMsg* = ".nfm form files are no longer supported; convert it to NIF " &
+  "with tools/nfm2nif.nim (or NimRAD's Project > Convert Forms to NIF...)"
+
+proc nfmRetired(fileName: string) {.noreturn.} =
+  let e = newException(NfmError, fileName & ": " & nfmRetiredMsg)
+  e.fileName = fileName
+  raise e
 
 proc parseFormText*(text: string, fileName = ""): NfmNode =
-  ## Parses form text in the format `fileName`'s extension names (`.nif` NIF,
-  ## else `.nfm`). Raises `NfmError`.
-  if isNifFile(fileName): parseNifForm(text, fileName)
-  else: parseNfm(text, fileName)
+  ## Parses NIF form text. `fileName` only names the text in error messages;
+  ## text with no file name is NIF too. A `.nfm` file name raises `NfmError`
+  ## (`<file>: .nfm form files are no longer supported; ...`): convert such
+  ## files with `nfmToNif`.
+  if isNfmFile(fileName):
+    nfmRetired(fileName)
+  parseNifForm(text, fileName)
 
 proc parseFormFile*(path: string): NfmNode =
-  ## Reads and parses a form file; the format follows the extension.
+  ## Reads and parses a NIF form file (a `.nfm` one raises `NfmError`).
+  if isNfmFile(path): nfmRetired(path)
   parseFormText(readFile(path), path)
 
 # --------------------------------------------------------------- converting
 
 proc nfmToNif*(text: string, fileName = "", rewriteAncestor = false): string =
-  ## Converts `.nfm` text to `.nif` text. With `rewriteAncestor`, an ancestor
+  ## Converts legacy `.nfm` text to `.nif` text (the importer: `parseNfm`, then
+  ## `writeNifForm`). With `rewriteAncestor`, an ancestor
   ## path ending in `.nfm` is changed to `.nif` (for when its file is converted
   ## too). Raises `NfmError` for text that is not a valid form.
   let root = parseNfm(text, fileName)

@@ -1,17 +1,21 @@
 # Form files, the property registry and `loadForm`
 
-A form can be described in a text file, a Delphi `.dfm` for nimvcl, called
-`.nfm` (it can also be written as a `.nif` file, see "NIF form files" below). The file is the designer's source of truth. At compile time
-`loadForm` turns it into a typed form, just like the `form` macro (see
-[Forms and frames](../forms.md)); at run time `loadNfm` builds the same tree
-from the file's text. Both are built on the **property registry**, nimvcl's
-answer to Delphi's RTTI.
+A form can be described in a text file, a Delphi `.dfm` for nimvcl. Form files
+are written in [NIF](https://github.com/nim-lang/nifspec/blob/master/doc/nif-spec.md),
+the s-expression format of the Nimony compiler, and have the extension `.nif`.
+The file is the designer's source of truth. At compile time `loadForm` turns it
+into a typed form, just like the `form` macro (see [Forms and frames](../forms.md));
+at run time `loadNfm` builds the same tree from the file's text. Both are built
+on the **property registry**, nimvcl's answer to Delphi's RTTI.
+
+(The older `.nfm` text format is no longer read or written; see "Converting old
+`.nfm` files" at the end.)
 
 ```nim
 import nimvcl                    # or only the modules the form uses, see below
 import nimvcl/dsl/formload       # `loadForm`; light (no registry)
 
-loadForm LoginForm, "LoginForm.nfm"          # path relative to this module
+loadForm LoginForm, "LoginForm.nif"          # path relative to this module
 
 proc okClick(self: LoginForm, sender: Control) =
   echo self.user.text
@@ -19,88 +23,104 @@ proc okClick(self: LoginForm, sender: Control) =
 Application.run(newLoginForm())
 ```
 
-`LoginForm.nfm`:
+`LoginForm.nif`:
 
 ```
-object LoginForm: Form
-  width = 400
-  height = 200
-  caption = 'Sign in'
-  object user: Edit
-    left = 16
-    top = 20
-    width = 360
-    anchors = [akLeft, akTop, akRight]
-  end
-  object ok: Button
-    left = 16
-    top = 70
-    caption = 'OK'
-    onClick = okClick
-  end
-end
+(.nif27)
+(form :LoginForm Form
+  (width 400)
+  (height 200)
+  (caption "Sign in")
+  (object :user Edit
+    (left 16)
+    (top 20)
+    (width 360)
+    (anchors (set akLeft akTop akRight)))
+  (object :ok Button
+    (left 16)
+    (top 70)
+    (caption "OK")
+    (onClick okClick)))
 ```
 
-## The `.nfm` format
+## The NIF format
 
-A file is one `object`. Objects nest; each has properties, then child objects:
+A file is one `(form ...)`. Objects nest; each has properties, then child
+objects:
 
 ```
-object name: Class
-  property = value
-  object child: Class
-    ...
-  end
-end
+(form :name Class
+  (property value)
+  (object :child Class
+    ...))
 ```
 
-* `name` is the object's `name` (and, with `loadForm`, the field of the typed
-  form). An object without a name is written `object: Class`; use that for
-  things that do not need a field (menu items, columns, panels).
+* A node is `(tag ...)`. After the tag of an object come `:name` (or `.` for an
+  unnamed object), the class name, the properties, then the child objects. The
+  reader also accepts child objects between properties.
+* `:name` is the object's `name` (and, with `loadForm`, the field of the typed
+  form). An object without a name is written `(object . Class ...)`; use that
+  for things that do not need a field (menu items, columns, panels).
 * `Class` is a class registered with the registry: `Form`, `Button`, `Edit`,
   `MenuItem`, `ListColumn`, ... With `loadForm` it is also the Nim type name, so
   it must be a type with a constructor (`newButton`) in scope. The image control
   is `ImageControl` (the runtime loader also accepts `Image`).
-* The whole file is free-form: only the order of tokens matters, not the
-  indentation or line breaks. `//` starts a comment up to the end of the line.
-  `writeNfm` and `formToNfm` write the canonical layout: two spaces per level,
-  one property per line, properties before children, no comments.
+* The root is `(form :name Class ...)`, an inherited form has an `(ancestor
+  "file.nif")` property (see "Form inheritance").
+* The layout is free: only the order of tokens matters, not the indentation or
+  line breaks. `formToNfm` and `writeNifForm` write the canonical layout: one
+  object or property per line, two spaces per level, properties before child
+  objects, closing parentheses at the end of the last line, no comments.
 
 ### Values
 
 | Kind | Written as | Examples |
 |---|---|---|
-| bool | `true` / `false` | `visible = false` |
-| int, float | decimal number | `width = 120`, `left = -4`, `top = 0.5`, `x = 1e-3` |
-| string | single quotes | `caption = 'OK'` |
-| enum | the value name | `align = alClient`, `modalResult = mrOk` |
-| set | brackets, comma separated | `anchors = [akLeft, akTop]`, `anchors = []` |
-| colour | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` | `color = #336699` |
-| string list | parentheses, one string per entry | see below |
-| object reference | the other object's name, or `nil` | `focusControl = user`, `images = icons`, `popupMenu = menu1`, `action = saveAct` |
-| image | the file path as a string, relative to the `.nfm` | `picture = 'images/logo.png'` |
-| image list | parentheses, one path per entry | `images = ( 'a.png' 'b.png' )` |
-| event | the handler's name | `onClick = okClick` |
+| bool | `(true)` / `(false)` | `(visible (false))` |
+| int, float | NIF number | `(width 120)`, `(left -4)`, `(top 0.5)`, `(x (float "1e-3"))` |
+| string | double quotes | `(caption "OK")` |
+| enum | the value name | `(align alClient)`, `(modalResult mrOk)` |
+| set | `(set ...)` | `(anchors (set akLeft akTop))`, `(anchors (set))` |
+| colour | `(rgb 0xRRGGBB)`, `(rgba 0xRRGGBBAA)` | `(color (rgb 0x336699))` |
+| string list | `(list ...)`, one string per entry | `(items (list "Viewer" "Editor"))`, empty: `(list)` |
+| object reference | the other object's name, or `nil` | `(focusControl user)`, `(images icons)`, `(popupMenu menu1)`, `(action saveAct)` |
+| image | the file path as a string, relative to the form file | `(picture "images/logo.png")` |
+| image list | `(list ...)`, one path per entry | `(images (list "a.png" "b.png"))` |
+| event | the handler's name | `(onClick okClick)` |
 
-String escapes: `\\` `\'` `\n` `\r` `\t` `\0` and `\xHH`. A string ends on its
-line, so write `\n` for a line break; non-ASCII text stays as it is (UTF-8).
-
-String lists (`ComboBox.items`, `ListBox.items`, `Memo.lines`, `TabControl.tabs`,
-and the rows of `ListView.items` / `StringGrid.cells` / the outline of
-`TreeView.items`, see below):
-
-```
-items = (
-  'Viewer'
-  'Editor'
-)
-```
+* The content of a property is a *value* when it is one atom (number, string,
+  identifier) or one compound whose tag is `set`, `list`, `rgb`, `rgba`, `true`,
+  `false` or `float` and whose content has that shape. Any other content is a
+  group of sub-properties (see below).
+* **Numbers** are NIF numbers and keep their text (`007`, `-0.25`, `1E5`).
+  NIF only knows an upper-case `E` as exponent mark; a float whose text has a
+  lower-case `e` (such as `1.5e-05`, which is how Nim prints small floats) is
+  written `(float "1.5e-05")` so that the text stays exactly the same. Integers
+  are not limited to 64 bits (the text is kept).
+* **Colours** are hex literals; `rgb` has six digits, `rgba` eight.
+* **Strings** are NIF string literals: `\xx` (upper-case hex) escapes for
+  control bytes and for the NIF control characters `( ) [ ] { } ~ ' " \ @`
+  (`"It\27s"` is `It's`); `#` and `:` stay as they are. A string may contain a
+  literal line break, and bytes >= 128 (UTF-8) are written as they are.
+* **Identifiers** (handler names, enum values, references to other objects) are
+  NIF identifiers. Characters that NIF does not allow in one, such as a `.`
+  (which would make a *symbol*), are written as `\xx` and read back; an
+  unescaped dotted word like `x.y` is an error.
+* **Header:** the writer starts the file with `(.nif27)`, the NIF version
+  directive (the spec calls it the "magic cookie" and says it should start the
+  file, with nothing before it). The reader does not need it: a file with or
+  without `(.nif27)` is read the same, so hand-written files can leave it out.
+  Other directives (`(.vendor ...)`) before the form are skipped.
+* **Comments:** the NIF comment suffix `#...#` (directly after a tag name or an
+  atom, no space) is ignored by the reader and never written:
+  `(caption#the title# "Sign in")`. There is no `//` comment.
+* A UTF-8 byte order mark is skipped, CRLF line ends are fine.
 
 ### Pictures
 
 `ImageControl.picture`, `ToolButton.image`, `Form.icon` and `ImageList.images` are written
-as paths relative to the folder of the `.nfm` (forward slashes). `loadNfm` reads
-them from disk (relative to the `.nfm`, or to `NfmOptions.baseDir`); `loadForm`
+as paths relative to the folder of the form file (forward slashes). `loadNfm` reads
+them from disk (relative to the form file, or to `NfmOptions.baseDir`); `loadForm`
 embeds the file bytes in the program (`staticRead`) so a shipped binary needs no
 image files, and fails to compile when a file is missing. A file that is missing
 at run time gives a warning in `NfmOptions.warnings` and a blank image that keeps
@@ -110,7 +130,7 @@ written. `loadImage(path)` records its path.
 ### Item data
 
 `ListView.items` is one string per row, the cells separated by a tab
-character; `TreeView.items` is an outline, one node per entry, indented by two
+character (`\09`); `TreeView.items` is an outline, one node per entry, indented by two
 spaces per level; `StringGrid.cells` is one string per row, the cells separated
 by tabs. Per-item data are parallel string lists, written after `items`:
 
@@ -121,18 +141,13 @@ by tabs. Per-item data are parallel string lists, written after `items`:
 | `checkedItems` | `ListView`, `TreeView` | the indexes of the checked items (a grayed tree node is derived from its children) |
 
 ```
-items = (
-  'Root'
-  '  Child'
-)
-itemImages = (
-  '0'
-  '1'
-)
-checkedItems = (
-  '1'
-)
+(items (list "Root" "  Child"))
+(itemImages (list "0" "1"))
+(checkedItems (list "1"))
 ```
+
+The string lists of `ComboBox.items`, `ListBox.items`, `Memo.lines` and
+`TabControl.tabs` are written the same way.
 
 `DrawGrid.colWidths` / `rowHeights` are one string, "64, 120, 64", listing every
 column or row (not written while all have the default size). Expansion of tree
@@ -140,20 +155,19 @@ nodes is not stored.
 
 `Form.menu` (a `MainMenu`), `Button.images` (an `ImageList`) are object
 references by name, `Button.imageIndex` / `imageAlignment` plain values and
-`Edit.passwordChar` a one-character string (`password = true` stands for the
+`Edit.passwordChar` a one-character string (`(password (true))` stands for the
 default bullet).
 
 ### Sub-properties
 
 `font`, `margins`, `padding` and `constraints` are written one part at a time,
-and only the parts that differ from the default:
+and only the parts that differ from the default. The parts are nested in a group
+named after the property:
 
 ```
-font.size = 18
-font.style = [fsBold]
-font.color = #dc2626
-margins.left = 8
-constraints.minWidth = 100
+(font (size 18) (style (set fsBold)) (color (rgb 0xdc2626)))
+(margins (left 8))
+(constraints (minWidth 100))
 ```
 
 The parts: `font.family`, `font.size`, `font.style`, `font.color` (written only
@@ -161,6 +175,15 @@ when set; an old `textColor` of a label or panel still loads as `font.color`); `
 (also `padding`); `constraints.minWidth|minHeight|maxWidth|maxHeight`. Giving a
 `font` part makes the control use its own font (`parentFont` is cleared, as in
 Delphi); the same goes for `color`.
+
+In the object tree a property keeps a dotted name (`font.size`, `a.b.c`): the
+reader flattens a group back to the dotted names in file order, and the writer
+nests a dotted name by its prefix, at any depth (`a.b.c` is `(a (b (c 1)))`).
+Neighbouring properties with the same prefix share one group, others get their
+own (`font.size`, `width`, `font.style` stays in that order). The writer never
+produces anything ambiguous: where a sub-property would read back as a value (for
+example `a.list`, which would be `(a (list "x"))`), it writes the property flat
+with the dot escaped, `(a\2Elist "x")`; the reader decodes that to `a.list`.
 
 ### Collections
 
@@ -170,20 +193,17 @@ Things a control owns are nested objects: the items of a `MainMenu`, a
 sheets of a `PageControl`.
 
 ```
-object mainMenu: MainMenu
-  object fileMenu: MenuItem
-    caption = '&File'
-    object: MenuItem
-      caption = 'E&xit'
-      shortcut = 'Ctrl+Q'
-      onClick = exitClick
-    end
-  end
-end
+(object :mainMenu MainMenu
+  (object :fileMenu MenuItem
+    (caption "&File")
+    (object . MenuItem
+      (caption "E&xit")
+      (shortcut "Ctrl+Q")
+      (onClick exitClick))))
 ```
 
 A `shortcut` is written as the string `shortcut("...")` takes. The grid sizes of a
-`GridPanel` (`columns`, `rows`) are strings such as `'100, 50%, auto'`.
+`GridPanel` (`columns`, `rows`) are strings such as `"100, 50%, auto"`.
 
 ### Non-visual components
 
@@ -192,23 +212,17 @@ Components that are not controls (`Timer`, `ImageList`, `PopupMenu`,
 writes them inside the form, after the owner's controls:
 
 ```
-object Form1: Form
-  object box: Panel
-    object tick: Timer
-      designLeft = 12
-      designTop = 4
-      interval = 250
-    end
-  end
-  object pop: PopupMenu
-    images = imgs
-    object cut: MenuItem
-      caption = 'Cut'
-    end
-  end
-  object imgs: ImageList
-  end
-end
+(form :Form1 Form
+  (object :box Panel
+    (object :tick Timer
+      (designLeft 12)
+      (designTop 4)
+      (interval 250)))
+  (object :pop PopupMenu
+    (images imgs)
+    (object :cut MenuItem
+      (caption "Cut")))
+  (object :imgs ImageList))
 ```
 
 `loadNfm` and `loadForm` create them with the enclosing object as owner, and
@@ -240,159 +254,35 @@ on a property the class does not have is ignored. The table has no imports, so
 The writer emits only properties that differ from a fresh instance of the same
 class, in registry order: ancestors' properties first (`left`, `top`, `width`,
 `height`, `align`, ...), then the class's own, and events last. `name` is not a
-property line (it is in the `object` line). Properties that are implied by
+property (it is in the `(object :name ...` node). Properties that are implied by
 others (`parentFont`, `parentColor`, `CheckBox.checked`) are not written, and a
 `ComboBox.text` is left out while an item is selected. The cells of a grid have
 text form in the `cells` list (see "Item data"); `DockSite` layouts are saved with `saveLayout` instead. A
-`popupMenu` is an ordinary object reference (`popupMenu = menu1`); context menus
+`popupMenu` is an ordinary object reference (`(popupMenu menu1)`); context menus
 are served by the library's own event path, so the control's event fields stay free.
 
-## NIF form files (`.nif`)
-
-A form file can also be written in [NIF](https://github.com/nim-lang/nifspec/blob/master/doc/nif-spec.md),
-the s-expression format of the Nimony compiler. The format is chosen by the
-extension: `.nif` is NIF, anything else is `.nfm`. Both describe the same tree
-(`NfmNode`), so everything above (properties, values, inheritance, `loadForm`,
-`loadNfm`, handlers, errors) works the same; an `.nfm` form may have a `.nif`
-ancestor and the other way round. `loadForm Login, "Login.nif"` and
-`loadNfmFile("Login.nif")` need nothing else.
-
-```
-(.nif27)
-(form :LoginForm Form
-  (caption "Sign in")
-  (width 400)
-  (font (size 22) (style (set fsBold)))
-  (color (rgb 0x336699))
-  (visible (false))
-  (items (list "one" "two"))
-  (onClick okClick)
-  (object :okButton Button
-    (anchors (set akRight akBottom))
-    (isDefault (true)))
-  (object . MenuItem
-    (caption "-")))
-```
-
-The same form in `.nfm`:
-
-```
-object LoginForm: Form
-  caption = 'Sign in'
-  width = 400
-  font.size = 22
-  font.style = [fsBold]
-  color = #336699
-  visible = false
-  items = ('one' 'two')
-  onClick = okClick
-  object okButton: Button
-    anchors = [akRight, akBottom]
-    isDefault = true
-  end
-  object: MenuItem
-    caption = '-'
-  end
-end
-```
-
-### The mapping
-
-| `.nfm` | NIF |
-| --- | --- |
-| `object name: Class ... end` (root) | `(form :name Class ...)` |
-| `object name: Class ... end` | `(object :name Class ...)` |
-| `object: Class` (no name) | `(object . Class ...)` |
-| `inherited name: Class` | `(inherited :name Class ...)` |
-| `ancestor = 'unit1.nfm'` (root of an inherited form) | `(ancestor "unit1.nif")`, a property of the root; its presence makes the root inherited |
-| `caption = 'text'` | `(caption "text")` |
-| `width = 400` | `(width 400)` |
-| `ratio = 1.5` | `(ratio 1.5)` (see below for exponents) |
-| `visible = true` | `(visible (true))` |
-| `align = alClient`, `onClick = okClick` | `(align alClient)`, `(onClick okClick)` |
-| `color = #336699`, `#3369` | `(color (rgb 0x336699))`, with alpha `(color (rgba 0x33336699))` (short forms are expanded) |
-| `anchors = [akLeft, akTop]` | `(anchors (set akLeft akTop))`, empty: `(set)` |
-| `items = ('a' 'b')` | `(items (list "a" "b"))`, empty: `(list)` |
-| `font.size = 22`, `font.style = [fsBold]` | `(font (size 22) (style (set fsBold)))` |
-
-* A node is `(tag ...)`. After the tag of an object come `:name` (or `.` for an
-  unnamed object), the class name, the properties, then the child objects. The
-  reader also accepts child objects between properties.
-* **Sub-properties:** a dotted `.nfm` property is nested by its prefix, at any
-  depth (`a.b.c = 1` is `(a (b (c 1)))`). The reader flattens it back to the
-  dotted names in file order; neighbouring properties with the same prefix share
-  one group when written, others get their own (`font.size`, `width`,
-  `font.style` stays in that order).
-* **Group or value:** the content of a property is a *value* when it is one atom
-  (number, string, identifier) or one compound whose tag is `set`, `list`,
-  `rgb`, `rgba`, `true`, `false` or `float` and whose content has that shape. Any
-  other content is a group of sub-properties. The writer never produces
-  anything ambiguous: where a sub-property would read back as a value (for
-  example `a.list = 'x'`, which would be `(a (list "x"))`), it writes the
-  property flat with the dot escaped, `(a\2Elist "x")`; the reader decodes that
-  to `a.list`.
-* **Numbers** are NIF numbers and keep their text (`007`, `-0.25`, `1E5`).
-  NIF only knows an upper-case `E` as exponent mark; a float whose `.nfm` text
-  has a lower-case `e` (such as `1.5e-05`, which is how Nim prints small
-  floats) is written `(float "1.5e-05")` so that the text stays exactly the
-  same. Integers are not limited to 64 bits (the text is kept).
-* **Strings** are NIF string literals: `\xx` (upper-case hex) escapes for
-  control bytes and for the NIF control characters `( ) [ ] { } ~ ' " \ @`;
-  `#` and `:` stay as they are. A string may
-  contain a literal line break, and bytes >= 128 (UTF-8) are written as they are.
-* **Identifiers** (handler names, enum values, references to other objects) are
-  NIF identifiers. Characters that NIF does not allow in one, such as a `.`
-  (which would make a *symbol*), are written as `\xx` and read back; an
-  unescaped dotted word like `x.y` is an error.
-* **Header:** the writer starts the file with `(.nif27)`, the NIF version
-  directive (the spec calls it the "magic cookie" and says it should start the
-  file, with nothing before it). The reader does not need it: a file with or
-  without `(.nif27)` is read the same, so hand-written files can leave it out.
-  Other directives (`(.vendor ...)`) before the form are skipped.
-* **Comments:** the NIF comment suffix `#...#` (directly after a tag name or an
-  atom, no space) is ignored by the reader and never written:
-  `(caption#the title# "Sign in")`. There is no `//` comment.
-* A UTF-8 byte order mark is skipped, CRLF line ends are fine.
-* **Layout of written files:** one object or property per line, two spaces per
-  level, properties before child objects, closing parentheses at the end of the
-  last line. `writeNifForm(parseNifForm(x))` is `x` for a file already in that
-  form (and with the header).
-* **Errors** carry `file:line:col` like `.nfm` ones (columns count bytes, 1-based);
-  `loadForm` shows them as compile errors. The position of a property is the
-  `(` of its tag.
+### Reading and writing the tree
 
 `parseNifForm(text, fileName)` and `writeNifForm(root)` (module
 `nimvcl/dsl/nifform`, which `nimvcl/dsl/nfm` and `nimvcl/dsl/formload` export)
-read and write the tree; `parseFormText(text, fileName)` and
-`parseFormFile(path)` pick the parser by extension. The round trip is exact:
-for every tree `n` that `parseNfm` returns, `parseNifForm(writeNifForm(n))`
-has the same objects, properties and values (only the line/col differ). The one
-tree that has no NIF form is a root object that is not inherited and has a
-property called `ancestor` (NIF uses that property to mark an inherited root);
-`writeNifForm` raises `NfmError` for it.
+read and write the syntax tree (`NfmNode`: `name`, `className`, `props`,
+`children`, positions). `parseFormText(text, fileName)` and `parseFormFile(path)`
+read NIF; the file name only names the text in error messages, and text with no
+file name is NIF too. A `.nfm` file name is refused (see the end of this guide).
+`writeNifForm(parseNifForm(x))` is `x` for a file already in canonical form (and
+with the header). The one tree that has no NIF form is a root object that is not
+inherited and has a property called `ancestor` (NIF uses that property to mark
+an inherited root); `writeNifForm` raises `NfmError` for it.
 
 The reader is Nimony's `nifreader` (vendored in `src/nimvcl/private/nif`, see its
-README) and runs in the compiler's VM, so `loadForm` reads `.nif` files at
-compile time like `.nfm` ones.
-
-### Converting `.nfm` files
-
-```
-nim c -r tools/nfm2nif.nim path/to/Form1.nfm path/to/forms/ [--delete]
-```
-
-writes `Form1.nif` next to each `.nfm` (directories are searched recursively),
-keeps the `.nfm` unless `--delete` is given, and turns `ancestor = 'x.nfm'` into
-`(ancestor "x.nif")` when `x.nfm` is converted in the same run (otherwise the
-ancestor stays as it is). It prints each file it wrote and exits non-zero when a
-file fails to convert. A tool that wants the same conversion calls
-`nfmToNif(text, fileName, rewriteAncestor)`.
+README) and runs in the compiler's VM, so `loadForm` reads form files at
+compile time.
 
 ## `loadForm` (compile time)
 
 ```nim
 import nimvcl/dsl/formload
-loadForm MainForm, "MainForm.nfm"
+loadForm MainForm, "MainForm.nif"
 ```
 
 reads the file with the compiler (so the file is a build dependency) and
@@ -415,8 +305,8 @@ macro does for `form Name of Base`.
 
 ### What `loadForm` imports
 
-`loadForm` lives in `nimvcl/dsl/formload`, which needs only the `.nfm` syntax
-(`nimvcl/dsl/nfmsyntax`, plain `std`) and the small `graphics/color`,
+`loadForm` lives in `nimvcl/dsl/formload`, which needs only the form syntax
+(`nimvcl/dsl/nfmsyntax` and `nimvcl/dsl/nifform`, plain `std` and the vendored NIF reader) and the small `graphics/color`,
 `graphics/font`, `graphics/image` and `core/component` modules. It does **not**
 import the property registry (`props`, `props_std`), the object inspector and
 its editors, or the run-time loader: the macro reads the class names and
@@ -437,7 +327,7 @@ The calling module imports what the generated code uses:
 
 `formload` itself re-exports `graphics/color` (colour literals) and
 `graphics/font` (`font.size = 12`). `GridPanel.columns` needs
-`controls/flowpanel` (the class's module) and `shortcut = '...'` needs
+`controls/flowpanel` (the class's module) and `(shortcut "...")` needs
 `controls/menus` (`MenuItem` and `Action` modules bring it in).
 Objects that are not `newT(parent: Container)` controls (menu items, list
 columns, status panels, actions) are created by an `nfmMake(T, parent)` that
@@ -454,7 +344,7 @@ classes on the form (see the IDE's user guide).
 
 ### Handlers
 
-Every `onXxx = name` needs a proc `name`, defined **after** the `loadForm` line
+Every `(onXxx name)` needs a proc `name`, defined **after** the `loadForm` line
 in the same module, with the form as its first parameter and the event's own
 parameters after it:
 
@@ -468,25 +358,29 @@ parameters after it:
 The macro forward-declares each handler, so a missing one is the compile
 error `implementation of 'proc name(...)' expected`, and a wrong signature is a
 type error. The handler name is also recorded on the object, so
-`formToNfm(form)` writes `onClick = okClick` again.
+`formToNfm(form)` writes `(onClick okClick)` again.
 
 ### Errors
 
 Problems are reported at the `loadForm` line, with the position in the file in
 the message:
 
-* `MainForm.nfm:2:13: unterminated string ...` (syntax errors, see below);
-* `MainForm.nfm:3:5: `Button` has no property `captoin``;
-* `MainForm.nfm:3:5: the value of `width` does not fit its type in `Button``;
-* `MainForm.nfm:3:5: `Button` has no event `onTap``;
-* `MainForm.nfm:2:3: unknown class `Buttn` ...`;
-* `MainForm.nfm:4:3: duplicate object name `ok``;
+* `MainForm.nif:4:5: `Button` has no property `captoin``;
+* `MainForm.nif:4:5: the value of `width` does not fit its type in `Button``;
+* `MainForm.nif:4:5: `Button` has no event `onTap``;
+* `MainForm.nif:2:3: unknown class `Buttn` ...`;
+* `MainForm.nif:4:3: duplicate object name `ok``;
 * an object named like a field of `Form` (`caption`, `width`, ...) is refused, as
-  in the `form` macro.
+  in the `form` macro;
+* a `.nfm` file (or a `.nfm` ancestor): `MainForm.nfm: .nfm form files are no
+  longer supported; convert it to NIF with tools/nfm2nif.nim (or NimRAD's
+  Project > Convert Forms to NIF...)`.
 
-The syntax errors name what was expected: `expected `=` after the property name
-`caption``, ``missing `end` for the object `A` opened at 1:1``, `bad colour `#12``,
-``unknown escape \q``, `unexpected character `@``.
+Positions are 1-based line and column (columns count bytes); the position of a
+property or object is the `(` of its node. The syntax errors name what was
+expected: ``the property `width` has no value``, ``missing `)` for the `(object`
+opened here``, ``bad colour `0x12`: expected `(rgb 0xRRGGBB)` ``, ``unexpected `)` ``,
+``a form file starts with `(form :Name Class` ...``.
 
 ## Loading at run time
 
@@ -497,11 +391,13 @@ import nimvcl/dsl/nfm
 
 var handlers: Table[string, NotifyEvent]
 handlers["okClick"] = proc(s: Control) = echo "ok"
-let form = loadNfm(readFile("LoginForm.nfm"), handlers)     # or loadNfmFile(path)
+let form = loadNfm(readFile("LoginForm.nif"), handlers)     # or loadNfmFile(path)
 Application.run(form)
 ```
 
-`loadNfm(text, owner = nil, options = nil, fileName = "")` returns a `Form`;
+`loadNfm(text, owner = nil, options = nil, fileName = "")` returns a `Form`
+(`fileName` names the text in errors and gives the folder of images and
+ancestors; a `.nfm` name raises `NfmError`);
 `buildNfm(root: NfmNode, ...)` builds any registered root (a `Panel`, a
 `Frame`). The tree is created through the registry, so no code is needed for the
 classes, and the result is the same tree `loadForm` builds.
@@ -528,13 +424,13 @@ let resolver: HandlerResolver = proc(name, eventType: string): RootRef =
 ## Saving
 
 ```nim
-writeFile("LoginForm.nfm", formToNfm(form))
+writeFile("LoginForm.nif", formToNfm(form))
 ```
 
 `formToNfm(form, rootName = "")` (and `objectToNfm(obj)`) serialise a live form
-through the registry. For a file in canonical form, `formToNfm(loadNfm(text)) ==
-text`. `parseNfm(text)` gives the syntax tree (`NfmNode`: `name`, `className`,
-`props`, `children`, positions) and `writeNfm(node)` writes it back.
+through the registry, as NIF text. For a file in canonical form,
+`formToNfm(loadNfm(text)) == text`. `parseNifForm(text)` gives the syntax tree
+(`NfmNode`) and `writeNifForm(node)` writes it back.
 
 ## Form inheritance
 
@@ -544,33 +440,31 @@ objects of its own. Changing the ancestor changes every descendant the next time
 it is built; there are no copies.
 
 ```
-inherited Form2: Form2
-  ancestor = 'unit1.nfm'
-  caption = 'Details'
-  inherited okButton: Button
-    caption = 'Save'
-    onClick = okClick
-  end
-  object cancelButton: Button
-    caption = 'Cancel'
-    onClick = cancelClick
-  end
-end
+(form :Form2 Form2
+  (ancestor "unit1.nif")
+  (caption "Details")
+  (inherited :okButton Button
+    (caption "Save")
+    (onClick okClick))
+  (object :cancelButton Button
+    (caption "Cancel")
+    (onClick cancelClick)))
 ```
 
-* The file starts with `inherited Name: Name` instead of `object`. The class is
-  the form's own name, like `TForm2` in Delphi.
-* `ancestor = '...'` is the first property: the ancestor's `.nfm`, relative to
-  this file. The file is the single place that names the ancestor, so `loadForm`,
+* The root is `(form :Name Name`, with the form's own name as its class, like
+  `TForm2` in Delphi, and an `(ancestor "...")` property: the ancestor's `.nif`,
+  relative to this file. The property makes the root inherited; write it first.
+  The file is the single place that names the ancestor, so `loadForm`,
   `loadNfm`, the IDE and `formToNfm` all find it the same way (Delphi reads it
   from the Pascal class declaration; here the form file is the declaration).
-  `loadForm Form2, "unit2.nfm"` needs no extra argument.
-* `inherited Button1: Button` selects an object of the ancestor (found by name,
+  `loadForm Form2, "unit2.nif"` needs no extra argument. An ancestor that is a
+  `.nfm` file is an error: convert it first.
+* `(inherited :Button1 Button` selects an object of the ancestor (found by name,
   at any depth; nest the blocks the way the ancestor does). It lists only the
-  properties that differ from the ancestor. `object` blocks are new objects
+  properties that differ from the ancestor. `(object` blocks are new objects
   (inside an inherited block they are children of that inherited object).
-  Objects nothing changed in are not written. `inherited` is only allowed in a
-  file whose root is `inherited`.
+  Objects nothing changed in are not written. `(inherited` is only allowed in a
+  file that has an `(ancestor ...)`.
 
 **`loadForm`.** `Form2` becomes `ref object of Form1`, where `Form1` is the root
 name of the ancestor file; the unit declaring it must be imported. The
@@ -578,11 +472,11 @@ ancestor's fields and handlers are inherited, so `self.okButton` works in
 `Form2` handlers. `initForm2` calls `initForm1`, then applies the differences
 and creates the new objects, so the ancestor's file is applied first. Handlers
 are looked up like in any form, as `proc name(self: Form2, ...)`. A handler the
-ancestor chain binds (`onClick = okClick` in `Form1`) is overridden by writing a
+ancestor chain binds (`(onClick okClick)` in `Form1`) is overridden by writing a
 `proc okClick(self: Form2, ...)` in the descendant's module: `initForm2` runs
 `initForm1` and then re-binds every such event to the descendant's proc (the
 overload with the more specific `self` wins), like a Delphi override. The
-descendant's file need not mention the event; naming it (`onClick = okClick` in
+descendant's file need not mention the event; naming it (`(onClick okClick)` in
 an `inherited` block) works too and also binds a handler of another name. Call
 the ancestor's version with `okClick(Form1(self), sender)`; export it with
 `proc okClick*(self: Form1, ...)` so another module sees it. The calling
@@ -620,7 +514,7 @@ or renamed. New components can be added anywhere.
 `nfmToFormMacro(text)` returns the `form` macro source for a file:
 
 ```nim
-echo nfmToFormMacro("object Login: Form\n  caption = 'Hi'\n  object ok: Button\n    onClick = okClick\n  end\nend\n")
+echo nfmToFormMacro("(form :Login Form\n  (caption \"Hi\")\n  (object :ok Button\n    (onClick okClick)))")
 ```
 
 ```nim
@@ -632,7 +526,7 @@ form Login:
   proc okClick(self: Login, sender: Control) = discard
 ```
 
-Sub-properties stay `font.size = 12` (the `form` macro accepts that for `font`,
+Sub-properties become `font.size = 12` (the `form` macro accepts that for `font`,
 `margins`, `padding` and `constraints`). Events other than `NotifyEvent` are
 written as comments, since the `form` shorthand only exists for `NotifyEvent`.
 Menu items, columns and panels need `loadForm` or `loadNfm`: the `form` macro
@@ -724,7 +618,7 @@ registerClass(Badge, parent = Panel):
     level: int
 ```
 
-After that `object b: Badge` works in `.nfm` files (with `loadForm` the type and
+After that `(object :b Badge)` works in form files (with `loadForm` the type and
 constructor just have to be in scope). The statements:
 
 | Statement | Meaning |
@@ -764,3 +658,85 @@ instance that measures defaults).
   `ListView.items`/`TreeView.items`, `StringGrid.cells`,
   `DrawGrid.colWidths`/`rowHeights`, and string values for `Image` /
   `seq[Image]` properties, which are embedded).
+
+## Converting old `.nfm` files
+
+Earlier versions of nimvcl wrote form files as `.nfm` text. That format is no
+longer read or written: `loadForm`, `loadNfm` / `loadNfmFile`, `parseFormText` /
+`parseFormFile` and the ancestors of inherited forms accept NIF only, and a
+`.nfm` file or ancestor is an error that says so:
+
+```
+LoginForm.nfm: .nfm form files are no longer supported; convert it to NIF with tools/nfm2nif.nim (or NimRAD's Project > Convert Forms to NIF...)
+```
+
+(For `loadForm` it is a compile error at the `loadForm` line.) Convert old files
+once, with the command line tool:
+
+```
+nim c -r tools/nfm2nif.nim path/to/Form1.nfm path/to/forms/ [--delete]
+```
+
+It writes `Form1.nif` next to each `.nfm` (directories are searched recursively),
+keeps the `.nfm` unless `--delete` is given, and turns `ancestor = 'x.nfm'` into
+`(ancestor "x.nif")` when `x.nfm` is converted in the same run (otherwise the
+ancestor stays as it is and is refused when loaded). It prints each file it
+wrote, checks that the result reads back to the same tree, and exits non-zero
+when a file fails to convert. NimRAD does the same with Project > Convert Forms
+to NIF.... Then change the file names in the `loadForm` and `loadNfmFile` calls
+to `.nif`. Comments (`//`) of the `.nfm` are not kept, as the tree has none.
+
+A tool that wants the same conversion calls `nfmToNif(text, fileName,
+rewriteAncestor)`, or `parseNfm(text, fileName)` followed by `writeNifForm`.
+`parseNfm` (module `nimvcl/dsl/nfmsyntax`) is the importer for legacy `.nfm`
+files: use it only to convert, never to load a form. Before, in `.nfm`:
+
+```
+object LoginForm: Form
+  caption = 'Sign in'
+  width = 400
+  font.size = 22
+  font.style = [fsBold]
+  color = #336699
+  items = ('one' 'two')
+  object okButton: Button
+    anchors = [akRight, akBottom]
+    isDefault = true
+    onClick = okClick
+  end
+  object: MenuItem
+    caption = '-'
+  end
+end
+```
+
+After, in NIF:
+
+```
+(.nif27)
+(form :LoginForm Form
+  (caption "Sign in")
+  (width 400)
+  (font (size 22) (style (set fsBold)))
+  (color (rgb 0x336699))
+  (items (list "one" "two"))
+  (object :okButton Button
+    (anchors (set akRight akBottom))
+    (isDefault (true))
+    (onClick okClick))
+  (object . MenuItem
+    (caption "-")))
+```
+
+| `.nfm` | NIF |
+| --- | --- |
+| `object name: Class ... end` (root) | `(form :name Class ...)` |
+| `object name: Class ... end` | `(object :name Class ...)` |
+| `object: Class` (no name) | `(object . Class ...)` |
+| `inherited name: Class` | `(inherited :name Class ...)` |
+| `ancestor = 'unit1.nfm'` (root of an inherited form) | `(ancestor "unit1.nif")` |
+| `caption = 'text'`, `width = 400`, `visible = true` | `(caption "text")`, `(width 400)`, `(visible (true))` |
+| `color = #336699`, `#3369` | `(color (rgb 0x336699))`, `(color (rgba 0x33336699))` |
+| `anchors = [akLeft, akTop]` | `(anchors (set akLeft akTop))` |
+| `items = ('a' 'b')` | `(items (list "a" "b"))` |
+| `font.size = 22`, `font.style = [fsBold]` | `(font (size 22) (style (set fsBold)))` |

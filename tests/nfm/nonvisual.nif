@@ -1,0 +1,25 @@
+(.nif27)
+(form :NonVis Form
+  (width 300)
+  (height 200)
+  (object :box Panel
+    (left 8)
+    (top 8)
+    (object :go Button
+      (caption "Go"))
+    (object :tick Timer
+      (designLeft 12)
+      (designTop 4)
+      (interval 250)))
+  (object :pop PopupMenu
+    (designLeft 40)
+    (designTop 150)
+    (images imgs)
+    (object :cut MenuItem
+      (caption "Cut")))
+  (object :acts ActionList
+    (object :doIt Action
+      (caption "Do it")))
+  (object :imgs ImageList
+    (width 24)
+    (height 24)))

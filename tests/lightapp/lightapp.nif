@@ -1,0 +1,38 @@
+(.nif27)
+(form :Light Form
+  (width 320)
+  (height 200)
+  (caption "Light")
+  (object :label1 Label
+    (left 8)
+    (top 8)
+    (caption "Name:")
+    (font (color (rgb 0x336699))))
+  (object :edit1 Edit
+    (left 8)
+    (top 32)
+    (width 200)
+    (text "hello"))
+  (object :button1 Button
+    (left 8)
+    (top 64)
+    (caption "OK")
+    (onClick button1Click))
+  (object :list1 ListBox
+    (itemIndex 1)
+    (items (list "a" "b")))
+  (object :tabs1 TabControl
+    (tabIndex 2)
+    (tabs (list "x" "y" "z")))
+  (object :track1 TrackBar
+    (position 70)
+    (max 100)
+    (min 50))
+  (object :icons ImageList
+    (width 24)
+    (height 24)
+    (images (list "../nfm/images/red.png")))
+  (object :mainMenu1 MainMenu
+    (object :fileMenu MenuItem
+      (caption "File")
+      (shortcut "Ctrl+Q"))))

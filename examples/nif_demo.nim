@@ -1,8 +1,8 @@
-# NIF form file demo: the login form of nfm_demo, written in NIF (nif_demo.nif)
-# and turned into a typed `LoginForm` at compile time by `loadForm`. The
+# Form file demo: the login form is described in nif_demo.nif and turned into a
+# typed `LoginForm` at compile time by `loadForm`. The
 # handlers named in the file (`(onClick okClick)`, ...) are ordinary procs
 # below, taking the form as the first parameter; a missing one is a compile
-# error. `loadForm` picks the format by the file extension.
+# error.
 #
 #   Edit the .nif (a caption, a position, a new Edit) and rebuild: the compiler
 #   rebuilds the form from the file, and checks every property and handler.

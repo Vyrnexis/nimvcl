@@ -32,17 +32,12 @@ The `images` property of the list holds the image files, stored as paths
 relative to the form file (like `ImageControl.picture`):
 
 ```
-object icons: ImageList
-  width = 24
-  height = 24
-  images = (
-    'images/open.png'
-    'images/save.png'
-  )
-end
-object bar: ToolBar
-  images = icons
-end
+(object :icons ImageList
+  (width 24)
+  (height 24)
+  (images (list "images/open.png" "images/save.png")))
+(object :bar ToolBar
+  (images icons))
 ```
 
 `loadNfm` reads the files, `loadForm` embeds them. `il.images` / `il.images = v`

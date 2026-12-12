@@ -39,7 +39,7 @@
 ## ## Where pictures live
 ##
 ## A form file stores `picture = 'images/logo.png'`: a path relative to
-## `host.baseDir` (the folder of the `.nfm`). `importFile` turns a picked file
+## `host.baseDir` (the folder of the form file). `importFile` turns a picked file
 ## into such a path: a file inside `baseDir` is just made relative; any other
 ## file is copied into `host.imagesDir` (default `baseDir/images`, a number is
 ## appended when the name is taken) first. An application can replace
@@ -69,7 +69,7 @@ type
   PropEditorHost* = ref object
     ## What the editors need from the application.
     baseDir*: string
-      ## Image paths of the form are relative to this folder (the `.nfm`'s).
+      ## Image paths of the form are relative to this folder (the form file's).
     imagesDir*: string
       ## Where a picked file from outside `baseDir` is copied (default
       ## `baseDir/images`).

@@ -3,7 +3,7 @@
 `form` declares a window as a typed tree, like a Delphi `.dfm` that the Nim
 compiler checks. (To keep the tree in a separate text file instead, a real
 `.dfm`, see [Form files](guide/form-files.md): `loadForm MainForm, "MainForm.nif"`
-(or a `.nfm`) produces the same kind of typed form.) `frame` does the same for a reusable composite control
+produces the same kind of typed form.) `frame` does the same for a reusable composite control
 (VCL `TFrame`). Both are exported by `import nimvcl`.
 
 ```nim

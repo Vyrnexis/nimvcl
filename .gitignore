@@ -7,18 +7,17 @@ outputGotten.txt
 # compiled examples and tests sit next to their sources if built without --outdir
 /examples/*
 !/examples/*.nim
-!/examples/*.nfm
 !/examples/*.nif
 /tests/*
 !/tests/*.nim
 !/tests/golden/
 !/tests/macro_fail/
 !/tests/nfm/
+!/tests/nfm_legacy/
 !/tests/nimcompat/
 !/tests/lightapp/
 /tests/lightapp/*
 !/tests/lightapp/*.nim
-!/tests/lightapp/*.nfm
 !/tests/lightapp/*.nif
 
 # planning notes (kept local)

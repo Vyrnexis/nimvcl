@@ -1,5 +1,6 @@
-## NIF form files (`.nif`): the reader (also at compile time), the writer, the
-## round trip with `.nfm`, `loadForm` and run-time loading of `.nif` files.
+## NIF form files (`.nif`): the reader (also at compile time), the writer,
+## `loadForm` and run-time loading, and the importer for legacy `.nfm` files
+## (`parseNfm`, `nfmToNif`): `.nfm` is never read as a form file.
 
 import std/[unittest, strutils, os]
 import nimvcl
@@ -13,8 +14,6 @@ const
 
 loadForm Base, "nfm/inherit/base.nif"
 loadForm Derived, "nfm/inherit/derived.nif"
-loadForm MixedA, "nfm/inherit/mixeda.nfm"        # .nfm form, .nif ancestor
-loadForm MixedB, "nfm/inherit/mixedb.nif"        # .nif form, .nfm ancestor
 loadForm Sample, "nfm/sample.nif"
 loadForm Lists, "nfm/listdata.nif"
 
@@ -28,9 +27,9 @@ proc exitClick(self: Sample, sender: MenuItem) = log.add "sample.exit"
 # -------------------------------------------------------------- compile time
 
 const nifSource = staticRead("nfm/sample.nif")
-const nfmSource = staticRead("nfm/sample.nfm")
-const viaVm = writeNfm(parseNifForm(nifSource, "sample.nif"))
-const viaVmNfm = writeNfm(parseNfm(nfmSource, "sample.nfm"))
+const nfmSource = staticRead("nfm_legacy/sample.nfm")
+const viaVm = writeNifForm(parseNifForm(nifSource, "sample.nif"))
+const viaVmNfm = writeNifForm(parseNfm(nfmSource, "sample.nfm"))
 const vmError = block:
   var msg = ""
   try: discard parseNifForm("(form :A Form\n  (width 1\n", "bad.nif")
@@ -54,12 +53,12 @@ proc sameNode(a, b: NfmNode): bool =
   true
 
 proc roundTrips(nfmText: string, fileName = ""): bool =
-  ## The guarantee of the format: NFM -> tree -> NIF -> tree gives the same tree.
+  ## The guarantee of the format: a tree (here read from legacy `.nfm` text) ->
+  ## NIF -> tree gives the same tree, and writing it again gives the same text.
   let n = parseNfm(nfmText, fileName)
   let nif = writeNifForm(n)
   let back = parseNifForm(nif, "x.nif")
-  result = sameNode(n, back) and writeNfm(back) == writeNfm(n) and
-           writeNifForm(back) == nif
+  result = sameNode(n, back) and writeNifForm(back) == nif
 
 proc errorOf(text: string): string =
   try:
@@ -126,7 +125,7 @@ suite "NIF reader":
     check n.children.len == 2
 
   test "compile time (inside loadForm)":
-    check viaVm == viaVmNfm
+    check viaVm == viaVmNfm            # the importer runs in the VM too
     check "unexpected" notin viaVm
     check "t.nif" notin vmError
     check "bad.nif:3:1" in vmError or "bad.nif:2:" in vmError
@@ -254,7 +253,7 @@ end
     check roundTrips("object: Form\nend\n")
 
   test "an inherited form":
-    let n = parseNfm(readFile(here / "nfm" / "inherit" / "derived.nfm"))
+    let n = parseNfm(readFile(here / "nfm_legacy" / "inherit" / "derived.nfm"))
     let s = writeNifForm(n)
     check "(ancestor \"base.nfm\")" in s
     let back = parseNifForm(s)
@@ -267,45 +266,73 @@ end
     expect NfmError: discard writeNifForm(n)
 
 suite "round trip of every form file in the repository":
-  test "fixtures, examples and lightapp":
+  test "legacy fixtures go through the importer":
+    var files: seq[string]
+    for f in walkDirRec(here / "nfm_legacy"):
+      if f.endsWith(".nfm"): files.add f
+    check files.len >= 5
+    for f in files:
+      checkpoint f
+      check roundTrips(readFile(f), f)
+
+  test "fixtures, examples and lightapp read back to the same tree":
     var files: seq[string]
     for dir in [here / "nfm", here / "nfm" / "inherit", here / "lightapp",
                 root / "examples", here / "macro_fail"]:
-      for f in walkFiles(dir / "*.nfm"): files.add f
+      for f in walkFiles(dir / "*.nif"): files.add f
     check files.len >= 15
     var n = 0
     for f in files:
       let text = readFile(f)
-      try: discard parseNfm(text, f)
+      var tree: NfmNode
+      try: tree = parseNifForm(text, f)
       except NfmError: continue                # an error fixture
       inc n
       checkpoint f
-      check roundTrips(text, f)
+      let again = writeNifForm(tree)
+      check sameNode(tree, parseNifForm(again, f))
+      check writeNifForm(parseNifForm(again, f)) == again
     check n >= 15
 
 suite "converter":
   test "nfmToNif matches the written fixtures":
-    for name in ["sample", "listdata", "inherit" / "base", "inherit" / "derived"]:
-      let f = here / "nfm" / (name & ".nfm")
+    for name in ["sample", "listdata", "compat", "inherit" / "base", "inherit" / "derived"]:
+      let f = here / "nfm_legacy" / (name & ".nfm")
       check nfmToNif(readFile(f), f, true) == readFile(here / "nfm" / (name & ".nif"))
   test "ancestor rewriting is optional":
-    let f = here / "nfm" / "inherit" / "derived.nfm"
+    let f = here / "nfm_legacy" / "inherit" / "derived.nfm"
     check "(ancestor \"base.nfm\")" in nfmToNif(readFile(f), f)
     check "(ancestor \"base.nif\")" in nfmToNif(readFile(f), f, true)
+  test "an invalid .nfm is an NfmError":
+    expect NfmError: discard nfmToNif("object A: Form\n", "bad.nfm")
 
-suite "format dispatch":
-  test "by extension":
+suite "form text is NIF":
+  const retired = ".nfm form files are no longer supported; convert it to NIF " &
+    "with tools/nfm2nif.nim (or NimRAD's Project > Convert Forms to NIF...)"
+
+  test "by file name":
     check parseFormText("(form :A Form)", "a.nif").name == "A"
-    check parseFormText("object B: Form\nend\n", "b.nfm").name == "B"
-    check parseFormText("object B: Form\nend\n").name == "B"
+    check parseFormText("(form :B Form)").name == "B"        # no file name: NIF
+    check parseFormText("(form :C Form)", "c.txt").name == "C"
     expect NfmError: discard parseFormText("object B: Form\nend\n", "b.nif")
-    expect NfmError: discard parseFormText("(form :A Form)", "a.nfm")
+    expect NfmError: discard parseFormText("object B: Form\nend\n")
     check parseFormFile(here / "nfm" / "sample.nif").name == "Sample"
 
+  test "a .nfm file name is refused, whatever the text":
+    for (text, name) in [("object B: Form\nend\n", "b.nfm"), ("(form :A Form)", "dir/A.NFM")]:
+      try:
+        discard parseFormText(text, name)
+        check false
+      except NfmError as e:
+        check e.msg == name & ": " & retired
+        check e.fileName == name
+    check isNfmFile("x.nfm") and isNfmFile("X.Nfm") and not isNfmFile("x.nif") and not isNfmFile("nfm")
+    expect NfmError: discard parseFormFile(here / "nfm_legacy" / "sample.nfm")
+
 suite "loadForm of .nif files":
-  test "the typed form equals the one of the .nfm twin":
+  test "the typed form equals the one the run-time loader builds":
     check formToNfm(newLists()) ==
-          formToNfm(loadNfmFile(here / "nfm" / "listdata.nfm"))
+          formToNfm(loadNfmFile(here / "nfm" / "listdata.nif"))
     let f = newSample()
     check f.caption == "Sign in"
     check f.userLabel.caption == "It's a name"
@@ -329,16 +356,6 @@ suite "loadForm of .nif files":
     check log == @["derived.ok", "extra"]
     check newBase().nameEdit.text == "base"
 
-  test "an .nfm form with a .nif ancestor, and the other way round":
-    let a = newMixedA()
-    check a of Base
-    check a.caption == "Mixed A"
-    check a.okButton.caption == "OK"
-    let b = newMixedB()
-    check b of Base
-    check b.caption == "Mixed B"
-    check b.nameEdit.text == "from mixed b"
-
 suite "run-time loading of .nif files":
   test "loadNfm by file name, loadNfmFile":
     let f = loadNfmFile(here / "nfm" / "listdata.nif")
@@ -346,23 +363,18 @@ suite "run-time loading of .nif files":
     let g = loadNfm(readFile(here / "nfm" / "listdata.nif"), nil, nil, "listdata.nif")
     check formToNfm(g) == formToNfm(f)
 
-  test "ancestors of either format":
+  test "ancestors, saving and errors":
     let dir = getTempDir() / ("nifform_" & $getCurrentProcessId())
     createDir dir
     defer: removeDir dir
-    let inh = here / "nfm" / "inherit"
-    copyFile inh / "base.nif", dir / "base.nif"
-    copyFile inh / "base.nfm", dir / "base.nfm"
-    copyFile inh / "mixeda.nfm", dir / "mixeda.nfm"
-    copyFile inh / "mixedb.nif", dir / "mixedb.nif"
+    copyFile here / "nfm" / "inherit" / "base.nif", dir / "base.nif"
+    writeFile(dir / "desc.nif", "(form :Desc Desc\n  (ancestor \"base.nif\")\n  (caption \"Desc\"))")
     let opt = newNfmOptions(false)
-    let a = loadNfmFile(dir / "mixeda.nfm", nil, opt)
-    check a.caption == "Mixed A"
+    let a = loadNfmFile(dir / "desc.nif", nil, opt)
+    check a.caption == "Desc"
     check a.inherited
-    let b = loadNfmFile(dir / "mixedb.nif", nil, opt)
-    check b.caption == "Mixed B"
-    # saving an inherited form writes the differences (in .nfm text)
-    check "ancestor = 'base.nif'" in formToNfm(a)
+    # saving an inherited form writes the differences
+    check "(ancestor \"base.nif\")" in formToNfm(a)
     # errors name the file
     writeFile(dir / "broken.nif", "(form :A Form\n  (width ))")
     try:
@@ -376,3 +388,27 @@ suite "run-time loading of .nif files":
       check false
     except NfmError as e:
       check "broken.nif:2:3" in e.msg
+
+  test "a .nfm file is refused by the run-time loader":
+    let legacy = here / "nfm_legacy" / "sample.nfm"
+    for call in [0, 1]:
+      try:
+        if call == 0: discard loadNfmFile(legacy)
+        else: discard loadNfm("object A: Form\nend\n", nil, nil, "a.nfm")
+        check false
+      except NfmError as e:
+        check ".nfm form files are no longer supported; convert it to NIF with tools/nfm2nif.nim" in e.msg
+        check "(or NimRAD's Project > Convert Forms to NIF...)" in e.msg
+
+  test "a .nfm ancestor of a .nif form is refused, with the ancestor named":
+    let dir = getTempDir() / ("nifform_anc_" & $getCurrentProcessId())
+    createDir dir
+    defer: removeDir dir
+    writeFile(dir / "desc.nif", "(form :Desc Desc\n  (ancestor \"old.nfm\"))")
+    for withFile in [false, true]:                     # the ancestor need not exist
+      if withFile: copyFile here / "nfm_legacy" / "sample.nfm", dir / "old.nfm"
+      try:
+        discard loadNfmFile(dir / "desc.nif", nil, newNfmOptions(false))
+        check false
+      except NfmError as e:
+        check "old.nfm: .nfm form files are no longer supported" in e.msg

@@ -1,0 +1,9 @@
+(.nif27)
+(form :EnumName Form
+  (width 300)
+  (height 200)
+  (object :alClient Panel
+    (align alClient))
+  (object :lbl Label
+    (caption "x")
+    (focusControl alClient)))

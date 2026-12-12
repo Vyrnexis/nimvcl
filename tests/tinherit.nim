@@ -1,4 +1,4 @@
-## Visual form inheritance: `inherited` blocks in `.nfm` files, `loadForm` of a
+## Visual form inheritance: `inherited` blocks in form files, `loadForm` of a
 ## descendant form, run-time `loadNfm` of one, and `formToNfm` writing only the
 ## differences from the ancestor.
 
@@ -11,16 +11,16 @@ const dir = currentSourcePath().parentDir / "nfm" / "inherit"
 
 # ------------------------------------------------------------ loadForm
 
-loadForm Base, "nfm/inherit/base.nfm"
-loadForm Derived, "nfm/inherit/derived.nfm"
-loadForm Grand, "nfm/inherit/grand.nfm"
-loadForm Over, "nfm/inherit/over.nfm"
+loadForm Base, "nfm/inherit/base.nif"
+loadForm Derived, "nfm/inherit/derived.nif"
+loadForm Grand, "nfm/inherit/grand.nif"
+loadForm Over, "nfm/inherit/over.nif"
 
 var log: seq[string]
 proc okClick(self: Base, sender: Control) = log.add "base.ok"
 proc okClick(self: Derived, sender: Control) = log.add "derived.ok"
 proc extraClick(self: Derived, sender: Control) = log.add "extra"
-# the descendant's own okClick; over.nfm does not mention it
+# the descendant's own okClick; over.nif does not mention it
 proc okClick(self: Over, sender: Control) =
   log.add "over.ok"
   okClick(Base(self), sender)             # the ancestor's version
@@ -38,32 +38,30 @@ proc named(c: Component, name: string): Component =
 
 # ---------------------------------------------------------------- syntax
 
-const sample = """inherited F2: F2
-  ancestor = 'f1.nfm'
-  caption = 'x'
-  inherited b: Button
-    left = 3
-  end
-  object c: Label
-  end
-end
+const sample = """(.nif27)
+(form :F2 F2
+  (ancestor "f1.nif")
+  (caption "x")
+  (inherited :b Button
+    (left 3))
+  (object :c Label))
 """
 
 suite "inherited syntax":
   test "parse and write round trip":
-    let n = parseNfm(sample)
+    let n = parseNifForm(sample, "f2.nif")
     check n.inherited
-    check n.ancestor == "f1.nfm"
+    check n.ancestor == "f1.nif"
     check n.props.len == 1
     check n.children[0].inherited
     check not n.children[1].inherited
-    check writeNfm(n) == sample
+    check writeNifForm(n) == sample
 
   test "errors":
-    expect NfmError: discard parseNfm("inherited F: F\nend\n")             # no ancestor
-    expect NfmError: discard parseNfm("object F: Form\n  inherited b: Button\n  end\nend\n")
-    expect NfmError: discard parseNfm("inherited F: F\n  ancestor = 'a.nfm'\n  inherited : Button\n  end\nend\n")
-    expect NfmError: discard parseNfm("inherited F: F\n  ancestor = 3\nend\n")
+    expect NfmError: discard parseNifForm("(form :F Form (inherited :b Button))")   # no ancestor
+    expect NfmError: discard parseNifForm("(form :F Form (object :p Panel (inherited :b Button)))")
+    expect NfmError: discard parseNifForm("(form :F F (ancestor \"a.nif\") (inherited . Button))")
+    expect NfmError: discard parseNifForm("(form :F F (ancestor 3))")
 
 suite "loadForm with an inherited form":
   test "type and fields come from the ancestor":
@@ -119,7 +117,7 @@ suite "run-time loadNfm of an inherited form":
   proc rtExtra(s: Control) = log.add "rt.extra"
   let handlers = {"okClick": NotifyEvent(rtOk), "extraClick": NotifyEvent(rtExtra)}.toTable
   test "ancestor first, then the differences":
-    let f = loadNfmFile(dir / "derived.nfm", nil,
+    let f = loadNfmFile(dir / "derived.nif", nil,
                         newNfmOptions(true, notifyHandlers(handlers)))
     check f.name == "Derived"
     check f.caption == "Derived form"
@@ -128,7 +126,7 @@ suite "run-time loadNfm of an inherited form":
     check ok.caption == "Fine"
     check ok.inherited
     check f.inherited                                  # the form comes from the ancestor
-    check f.ancestorFile == "base.nfm"
+    check f.ancestorFile == "base.nif"
     let extra = Button(f.named("extraButton"))
     check extra != nil and not extra.inherited
     check Label(f.named("extraLabel")) != nil
@@ -140,7 +138,7 @@ suite "run-time loadNfm of an inherited form":
   test "overrideHandlers: the descendant's version of a handler of the same name":
     let o = newNfmOptions(true, notifyHandlers(handlers))
     o.overrideHandlers = notifyHandlers({"okClick": NotifyEvent(rtExtra)}.toTable)
-    let f = loadNfmFile(dir / "over.nfm", nil, o)
+    let f = loadNfmFile(dir / "over.nif", nil, o)
     let ok = Button(f.named("okButton"))
     log.setLen 0
     ok.onClick(ok)
@@ -148,70 +146,70 @@ suite "run-time loadNfm of an inherited form":
     check ok.handlerNames == @[("onClick", "okClick")]
 
   test "a descendant of a descendant":
-    let f = loadNfmFile(dir / "grand.nfm")
+    let f = loadNfmFile(dir / "grand.nif")
     check Edit(f.named("nameEdit")).text == "grand"
     check f.height == 350
-    check f.ancestorFile == "derived.nfm"
+    check f.ancestorFile == "derived.nif"
 
   test "errors name the file and position":
     expect NfmError:
-      discard loadNfm("inherited F: F\n  ancestor = 'nothere.nfm'\nend\n", nil, nil, dir / "x.nfm")
+      discard loadNfm("(form :F F (ancestor \"nothere.nif\"))", nil, nil, dir / "x.nif")
     expect NfmError:
-      discard loadNfm("inherited F: F\n  ancestor = 'base.nfm'\n  inherited ghost: Button\n  end\nend\n",
-                      nil, nil, dir / "x.nfm")
+      discard loadNfm("(form :F F\n  (ancestor \"base.nif\")\n  (inherited :ghost Button))",
+                      nil, nil, dir / "x.nif")
 
 suite "formToNfm of an inherited form":
   test "writes only the differences, byte-identical":
-    for name in ["derived.nfm", "grand.nfm"]:
+    for name in ["derived.nif", "grand.nif"]:
       let text = readFile(dir / name)
       let f = loadNfmFile(dir / name)
       check formToNfm(f) == text
 
   test "edits show up as inherited blocks":
-    let f = loadNfmFile(dir / "derived.nfm")
+    let f = loadNfmFile(dir / "derived.nif")
     Edit(f.named("nameEdit")).text = "changed"
     Button(f.named("okButton")).caption = "OK"      # back to the ancestor's value
     f.height = 123
     let out1 = formToNfm(f)
-    check "  inherited nameEdit: Edit\n    text = 'changed'\n  end\n" in out1
-    check "height = 123" in out1
-    check "caption = 'OK'" notin out1       # back to the ancestor's value: nothing to write
-    check "inherited okButton: Button\n      onClick = okClick\n" in out1   # the re-bound handler stays
+    check "  (inherited :nameEdit Edit\n    (text \"changed\"))" in out1
+    check "(height 123)" in out1
+    check "(caption \"OK\")" notin out1       # back to the ancestor's value: nothing to write
+    check "(inherited :okButton Button\n      (onClick okClick))" in out1   # the re-bound handler stays
     # unchanged inherited objects are not written
-    let f2 = loadNfmFile(dir / "base.nfm")
-    check formToNfm(f2).startsWith("object Base: Form")
-    let g = loadNfm(out1, nil, nil, dir / "derived.nfm")
+    let f2 = loadNfmFile(dir / "base.nif")
+    check formToNfm(f2).startsWith("(.nif27)\n(form :Base Form")
+    let g = loadNfm(out1, nil, nil, dir / "derived.nif")
     check g.height == 123
     check Edit(g.named("nameEdit")).text == "changed"
     check Button(g.named("okButton")).caption == "OK"
     check formToNfm(g) == out1
     # a value the ancestor sets and the descendant clears is written explicitly
     Edit(f.named("nameEdit")).text = ""
-    check "    text = ''\n" in formToNfm(f)
+    check "(text \"\")" in formToNfm(f)
 
   test "an unchanged descendant lists only its new objects":
-    let f = loadNfm("inherited D: D\n  ancestor = 'base.nfm'\nend\n", nil, nil, dir / "d.nfm")
-    check formToNfm(f) == "inherited D: D\n  ancestor = 'base.nfm'\nend\n"
+    let f = loadNfm("(form :D D (ancestor \"base.nif\"))", nil, nil, dir / "d.nif")
+    check formToNfm(f) == "(.nif27)\n(form :D D\n  (ancestor \"base.nif\"))\n"
 
 suite "the parsed ancestor is cached (Q9)":
   test "a change of the ancestor file is seen by the next save":
     let tmp = getTempDir() / ("nimvcl_q9_" & $getCurrentProcessId())
     createDir tmp
     defer: removeDir tmp
-    writeFile(tmp / "base.nfm", "object Base: Form\n  width = 300\n  height = 200\nend\n")
-    let desc = "inherited D: D\n  ancestor = 'base.nfm'\nend\n"
-    let f = loadNfm(desc, nil, nil, tmp / "d.nfm")
+    writeFile(tmp / "base.nif", "(.nif27)\n(form :Base Form\n  (width 300)\n  (height 200))\n")
+    let desc = "(.nif27)\n(form :D D\n  (ancestor \"base.nif\"))\n"
+    let f = loadNfm(desc, nil, nil, tmp / "d.nif")
     check f.width == 300
     check formToNfm(f) == desc                     # parsed once, cached
     check formToNfm(f) == desc
-    writeFile(tmp / "base.nfm", "object Base: Form\n  width = 640\n  height = 200\nend\n")
-    check "width = 300" in formToNfm(f)            # the form is 300 now, the ancestor says 640
-    check loadNfm(desc, nil, nil, tmp / "d.nfm").width == 640
+    writeFile(tmp / "base.nif", "(.nif27)\n(form :Base Form\n  (width 640)\n  (height 200))\n")
+    check "(width 300)" in formToNfm(f)            # the form is 300 now, the ancestor says 640
+    check loadNfm(desc, nil, nil, tmp / "d.nif").width == 640
 
 suite "designer and inspector with inherited components":
   test "inherited components cannot be deleted or renamed; new ones can":
     Application.init()
-    let f = loadNfmFile(dir / "derived.nfm")
+    let f = loadNfmFile(dir / "derived.nif")
     f.show()
     discard f.paintIfDirty()
     let d = newFormDesigner(f)
@@ -241,17 +239,17 @@ suite "designer and inspector with inherited components":
 suite "inherited objects keep their place":
   test "an inherited block under a new container is an error; the class must match":
     expect NfmError:
-      discard loadNfm("inherited F: F\n  ancestor = 'base.nfm'\n  object box: Panel\n" &
-                      "    inherited okButton: Button\n    end\n  end\nend\n", nil, nil, dir / "x.nfm")
+      discard loadNfm("(form :F F\n  (ancestor \"base.nif\")\n  (object :box Panel\n" &
+                      "    (inherited :okButton Button)))", nil, nil, dir / "x.nif")
     expect NfmError:
-      discard loadNfm("inherited F: F\n  ancestor = 'base.nfm'\n  inherited panel1: Control\n" &
-                      "  end\nend\n", nil, nil, dir / "x.nfm")
-    check loadNfm("inherited F: F\n  ancestor = 'base.nfm'\n  inherited panel1: Panel\n" &
-                  "  end\nend\n", nil, nil, dir / "x.nfm") != nil
+      discard loadNfm("(form :F F\n  (ancestor \"base.nif\")\n  (inherited :panel1 Control))",
+                      nil, nil, dir / "x.nif")
+    check loadNfm("(form :F F\n  (ancestor \"base.nif\")\n  (inherited :panel1 Panel))",
+                  nil, nil, dir / "x.nif") != nil
 
   test "the designer does not move an inherited control into another container":
     Application.init()
-    let f = loadNfmFile(dir / "derived.nfm")
+    let f = loadNfmFile(dir / "derived.nif")
     f.show()
     discard f.paintIfDirty()
     let d = newFormDesigner(f)

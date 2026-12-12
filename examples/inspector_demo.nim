@@ -1,6 +1,6 @@
 # Object inspector demo: a small form on the left, the ObjectInspector on the
-# right. Click a control to inspect it; edits apply to it live. "Save .nfm"
-# writes the form to build/inspector_demo.nfm, "Reload from .nfm" rebuilds the
+# right. Click a control to inspect it; edits apply to it live. "Save .nif"
+# writes the form to build/inspector_demo.nif, "Reload from .nif" rebuilds the
 # form from that file.
 #
 #   * Properties tab: grouped by category (or A-Z), bold = not the default;
@@ -21,82 +21,65 @@ import nimvcl/dsl/nfm
 import nimvcl/controls/inspector
 
 const
-  SaveFile = "build/inspector_demo.nfm"
-  SampleNfm = """object sample: Panel
-  align = alClient
-  padding.left = 12
-  padding.top = 12
-  padding.right = 12
-  padding.bottom = 12
-  object title: Label
-    left = 16
-    top = 14
-    width = 260
-    caption = 'Sign in'
-    font.size = 22
-    font.style = [fsBold]
-  end
-  object userLabel: Label
-    left = 16
-    top = 64
-    caption = 'User name'
-    focusControl = userEdit
-  end
-  object userEdit: Edit
-    left = 16
-    top = 86
-    width = 260
-    anchors = [akLeft, akTop, akRight]
-    placeholder = 'you@example.com'
-  end
-  object roleLabel: Label
-    left = 16
-    top = 124
-    caption = 'Role'
-  end
-  object roleCombo: ComboBox
-    left = 16
-    top = 146
-    width = 260
-    items = (
-      'Viewer'
-      'Editor'
-      'Admin'
-    )
-    itemIndex = 1
-  end
-  object remember: CheckBox
-    left = 16
-    top = 188
-    width = 200
-    caption = 'Remember me'
-    state = cbChecked
-    onChange = rememberChange
-  end
-  object volume: TrackBar
-    left = 16
-    top = 224
-    width = 260
-    max = 100
-    position = 40
-  end
-  object okButton: Button
-    left = 16
-    top = 268
-    width = 120
-    caption = 'OK'
-    isDefault = true
-    color = #2563eb
-    onClick = okClick
-  end
-  object cancelButton: Button
-    left = 150
-    top = 268
-    width = 120
-    caption = 'Cancel'
-    isCancel = true
-  end
-end
+  SaveFile = "build/inspector_demo.nif"
+  SampleForm = """(.nif27)
+(form :sample Panel
+  (align alClient)
+  (padding (left 12) (top 12) (right 12) (bottom 12))
+  (object :title Label
+    (left 16)
+    (top 14)
+    (width 260)
+    (caption "Sign in")
+    (font (size 22) (style (set fsBold))))
+  (object :userLabel Label
+    (left 16)
+    (top 64)
+    (caption "User name")
+    (focusControl userEdit))
+  (object :userEdit Edit
+    (left 16)
+    (top 86)
+    (width 260)
+    (anchors (set akLeft akTop akRight))
+    (placeholder "you\40example.com"))
+  (object :roleLabel Label
+    (left 16)
+    (top 124)
+    (caption "Role"))
+  (object :roleCombo ComboBox
+    (left 16)
+    (top 146)
+    (width 260)
+    (items (list "Viewer" "Editor" "Admin"))
+    (itemIndex 1))
+  (object :remember CheckBox
+    (left 16)
+    (top 188)
+    (width 200)
+    (caption "Remember me")
+    (state cbChecked)
+    (onChange rememberChange))
+  (object :volume TrackBar
+    (left 16)
+    (top 224)
+    (width 260)
+    (max 100)
+    (position 40))
+  (object :okButton Button
+    (left 16)
+    (top 268)
+    (width 120)
+    (caption "OK")
+    (isDefault (true))
+    (color (rgb 0x2563eb))
+    (onClick okClick))
+  (object :cancelButton Button
+    (left 150)
+    (top 268)
+    (width 120)
+    (caption "Cancel")
+    (isCancel (true))))
 """
 
 type
@@ -136,7 +119,7 @@ proc hook(d: Demo) =
 proc buildSample(d: Demo, text: string) =
   if d.sample != nil:
     d.stage.removeControl d.sample
-  let o = buildNfm(parseNfm(text, "sample.nfm"), d.stage, newNfmOptions(strict = false))
+  let o = buildNfm(parseNifForm(text, "sample.nif"), d.stage, newNfmOptions(strict = false))
   d.sample = Panel(o)
   d.stage.insertControl d.sample
   d.selection = @[]
@@ -155,8 +138,8 @@ proc newDemo(): Demo =
   bar.align = alTop
   bar.height = 44
   bar.padding = spacing(8, 8)
-  let saveBtn = newButton(bar, "Save .nfm", 8, 8, 110, 28)
-  let loadBtn = newButton(bar, "Reload from .nfm", 126, 8, 150, 28)
+  let saveBtn = newButton(bar, "Save .nif", 8, 8, 110, 28)
+  let loadBtn = newButton(bar, "Reload from .nif", 126, 8, 150, 28)
   d.status = newLabel(d, "Click a control to inspect it.")
   d.status.align = alBottom
   d.status.margins = spacing(10, 6)
@@ -173,7 +156,7 @@ proc newDemo(): Demo =
   d.stage = newPanel(d)
   d.stage.align = alClient
   d.stage.margins = spacing(8, 6, 0, 6)
-  d.buildSample(SampleNfm)
+  d.buildSample(SampleForm)
   d.ins.onPropertyChanged = proc(s: Control, t: Obj, prop: string) =
     d.say objectName(t) & "." & prop & " changed"
   d.ins.onCreateHandler = proc(s: Control, t: Obj, event: string): string =
@@ -189,7 +172,7 @@ proc newDemo(): Demo =
     d.say "saved " & SaveFile
   loadBtn.onClick = proc(s: Control) =
     if not fileExists(SaveFile):
-      d.say "nothing saved yet: press Save .nfm first"
+      d.say "nothing saved yet: press Save .nif first"
       return
     d.buildSample(readFile(SaveFile))
     d.ins.inspect(newSeq[Obj]())

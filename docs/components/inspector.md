@@ -31,8 +31,8 @@ ins.onCreateHandler = proc(sender: Control, target: Obj, event: string): string 
 ```
 
 `examples/inspector_demo.nim` is a complete program: a form on the left, the
-inspector on the right bound to the control you click, "Save .nfm" and "Reload
-from .nfm".
+inspector on the right bound to the control you click, "Save .nif" and "Reload
+from .nif".
 
 ## What it shows
 

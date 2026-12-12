@@ -1,6 +1,6 @@
 ## `loadForm` must stay light: an application that imports `dsl/formload` and
 ## the modules of its controls compiles without the property registry, the
-## object inspector and the run-time `.nfm` loader, and still runs.
+## object inspector and the run-time form loader, and still runs.
 ## The module graph is read from the compiler's `Processing` hints.
 
 import std/[unittest, osproc, strutils, os]

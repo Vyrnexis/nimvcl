@@ -47,47 +47,51 @@ suite "form macro errors":
   test "wrong value type is reported on the property's line":
     expectError("wrong_type.nim", "width", 6)
 
-suite "loadForm errors (.nfm files)":
+suite "loadForm errors (NIF form files)":
   test "syntax error is reported with file:line:col":
-    expectError("nfm_parse_error.nim", "nfm_parse_error.nfm:2:13: unterminated string", 4)
-
-  test "NIF: syntax error is reported with file:line:col":
     expectError("nif_parse_error.nim", "nif_parse_error.nif:3:15: bad colour `0x12`", 4)
 
-  test "NIF: unknown class":
+  test "unknown class":
     expectError("nif_unknown_class.nim", "nif_unknown_class.nif:2:3: unknown class `Buttn`", 4)
 
-  test "unknown class":
-    expectError("nfm_unknown_class.nim", "nfm_unknown_class.nfm:2:3: unknown class `Buttn`", 4)
-
   test "unknown property":
-    expectError("nfm_unknown_property.nim",
-                "nfm_unknown_property.nfm:3:5: `Button` has no property `captoin`", 4)
+    expectError("form_unknown_property.nim",
+                "form_unknown_property.nif:4:5: `Button` has no property `captoin`", 4)
 
   test "value of the wrong type":
-    expectError("nfm_bad_value.nim",
-                "nfm_bad_value.nfm:3:5: the value of `width` does not fit its type in `Button`", 4)
+    expectError("form_bad_value.nim",
+                "form_bad_value.nif:4:5: the value of `width` does not fit its type in `Button`", 4)
 
   test "duplicate object name":
-    expectError("nfm_duplicate_name.nim", "nfm_duplicate_name.nfm:4:3: duplicate object name `ok`", 4)
+    expectError("form_duplicate_name.nim", "form_duplicate_name.nif:4:3: duplicate object name `ok`", 4)
 
   test "unknown event":
-    expectError("nfm_unknown_event.nim", "nfm_unknown_event.nfm:3:5: `Button` has no event `onTap`", 4)
+    expectError("form_unknown_event.nim", "form_unknown_event.nif:4:5: `Button` has no event `onTap`", 4)
 
   test "a handler that is never defined":
-    expectError("nfm_missing_handler.nim", "implementation of", 4)
-    check "okClick" in firstError(compileFail("nfm_missing_handler.nim"))
+    expectError("form_missing_handler.nim", "implementation of", 4)
+    check "okClick" in firstError(compileFail("form_missing_handler.nim"))
 
   test "missing file":
-    expectError("nfm_missing_file.nim", "cannot read", 4)
+    expectError("form_missing_file.nim", "cannot read", 4)
 
   test "inherited object the ancestor does not have":
-    expectError("nfm_inherit_ghost.nim",
-                "nfm_inherit_ghost.nfm:3:3: `inherited ghost`: the ancestor form has no object of that name", 5)
+    expectError("form_inherit_ghost.nim",
+                "form_inherit_ghost.nif:4:3: `inherited ghost`: the ancestor form has no object of that name", 5)
 
   test "inherited object inside a new container":
-    expectError("nfm_inherit_nested.nim",
-                "nfm_inherit_nested.nfm:4:5: `inherited ok` can only stand directly in an `inherited` object", 5)
+    expectError("form_inherit_nested.nim",
+                "form_inherit_nested.nif:5:5: `inherited ok` can only stand directly in an `inherited` object", 5)
 
   test "new object named like an ancestor's":
-    expectError("nfm_inherit_dup.nim", "nfm_inherit_dup.nfm:3:3: duplicate object name `ok`", 5)
+    expectError("form_inherit_dup.nim", "form_inherit_dup.nif:4:3: duplicate object name `ok`", 5)
+
+suite "loadForm refuses .nfm files":
+  const retired = ".nfm form files are no longer supported; convert it to NIF " &
+    "with tools/nfm2nif.nim (or NimRAD's Project > Convert Forms to NIF...)"
+
+  test "a .nfm form":
+    expectError("nfm_retired.nim", "nfm_retired.nfm: " & retired, 4)
+
+  test "a .nfm ancestor of a .nif form":
+    expectError("nfm_retired_ancestor.nim", "nfm_retired.nfm: " & retired, 4)

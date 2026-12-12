@@ -11,7 +11,7 @@ import ./nimcompat/minimal
 
 # ---------------------------------------------------------------- loadForm
 
-loadForm CompatForm, "nfm/compat.nfm"
+loadForm CompatForm, "nfm/compat.nif"
 
 # the parameter is not called `sender`
 proc renamedClick(self: CompatForm, snd: Control) = snd.tag.inc

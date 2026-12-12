@@ -1,0 +1,19 @@
+(.nif27)
+(form :CompatForm Form
+  (width 300)
+  (height 200)
+  (object :renamed Button
+    (caption "renamed")
+    (onClick renamedClick))
+  (object :viaFunc Button
+    (caption "func")
+    (onClick funcClick))
+  (object :pragma Button
+    (caption "pragma")
+    (onClick pragmaClick))
+  (object :forward Button
+    (caption "forward")
+    (onClick forwardClick))
+  (object :shared Button
+    (caption "shared")
+    (onClick renamedClick)))

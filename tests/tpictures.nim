@@ -1,4 +1,4 @@
-## Pictures and image lists in form files: `picture = 'images/x.png'` read from
+## Pictures and image lists in form files: `(picture "images/x.png")` read from
 ## disk by `loadNfm`, embedded by `loadForm`, written back by `formToNfm`, and
 ## the property editor dialogs (headless, driven through their procs).
 
@@ -14,9 +14,9 @@ const
   nfmDir = here / "nfm"
 
 # the whole file is embedded at compile time: no image is read at run time
-loadForm Pics, "nfm/pictures.nfm"
-loadForm Lists, "nfm/listdata.nfm"
-loadForm Refs, "nfm/refs.nfm"
+loadForm Pics, "nfm/pictures.nif"
+loadForm Lists, "nfm/listdata.nif"
+loadForm Refs, "nfm/refs.nif"
 
 proc ctx(): string = getTempDir() / ("nvpic-" & $getCurrentProcessId())
 
@@ -36,13 +36,13 @@ suite "picture property (registry)":
     im.picture = newImage(4, 4)          # made in memory: no source
     check "picture" notin formToNfm(f, "F")
     im.picture.source = "images/x.png"
-    check "picture = 'images/x.png'" in formToNfm(f, "F")
+    check "(picture \"images/x.png\")" in formToNfm(f, "F")
 
 suite "loadNfm: pictures from disk":
   Application.init()
 
   test "paths are relative to the form file":
-    let f = loadNfmFile(nfmDir / "pictures.nfm")
+    let f = loadNfmFile(nfmDir / "pictures.nif")
     let logo = ImageControl(f.findComponent("logo"))
     check logo.picture != nil
     check logo.picture.width == 4 and logo.picture.height == 3
@@ -56,7 +56,7 @@ suite "loadNfm: pictures from disk":
     check bar.images == il                    # the link resolved by name
 
   test "text without a file name uses baseDir or the current folder":
-    let src = readFile(nfmDir / "pictures.nfm")
+    let src = readFile(nfmDir / "pictures.nif")
     let f = loadNfm(src, nil, NfmOptions(strict: true, baseDir: nfmDir))
     check ImageControl(f.findComponent("logo")).picture.width == 4
     let saved = getCurrentDir()
@@ -65,23 +65,23 @@ suite "loadNfm: pictures from disk":
     check ImageControl(loadNfm(src).findComponent("logo")).picture.width == 4
 
   test "a missing image does not raise: a stand-in keeps the path, a warning is listed":
-    let src = "object F: Form\n  object p: ImageControl\n    picture = 'nope/gone.png'\n  end\nend\n"
+    let src = "(form :F Form\n  (object :p ImageControl\n    (picture \"nope/gone.png\")))"
     let opt = newNfmOptions(strict = true)
     let f = loadNfm(src, nil, opt)
     let p = ImageControl(f.findComponent("p"))
     check p.picture != nil and p.picture.source == "nope/gone.png"
     check opt.warnings.len == 1 and "gone.png" in opt.warnings[0]
-    check "picture = 'nope/gone.png'" in formToNfm(f)     # nothing is lost on save
+    check "(picture \"nope/gone.png\")" in formToNfm(f)     # nothing is lost on save
 
   test "a non-string picture value is an error":
     expect NfmError:
-      discard loadNfm("object F: Form\n  object p: ImageControl\n    picture = 3\n  end\nend\n")
+      discard loadNfm("(form :F Form\n  (object :p ImageControl\n    (picture 3)))")
 
   test "round trip through formToNfm":
-    let f = loadNfmFile(nfmDir / "pictures.nfm")
+    let f = loadNfmFile(nfmDir / "pictures.nif")
     let text = formToNfm(f)
-    check "picture = 'images/red.png'" in text
-    check "'images/blue.png'" in text and "'images/green.png'" in text
+    check "(picture \"images/red.png\")" in text
+    check "\"images/blue.png\"" in text and "\"images/green.png\"" in text
     let g = loadNfm(text, nil, NfmOptions(strict: true, baseDir: nfmDir))
     check ImageControl(g.findComponent("logo")).picture.width == 4
     check ImageList(g.findComponent("icons")).count == 2
@@ -100,7 +100,7 @@ suite "loadForm embeds the files":
 
   test "formToNfm of the typed form writes the paths back":
     let text = formToNfm(newPics())
-    check "picture = 'images/red.png'" in text
+    check "(picture \"images/red.png\")" in text
 
   test "a compiled program runs after its image files are deleted":
     let dir = ctx() / "embed"
@@ -108,11 +108,11 @@ suite "loadForm embeds the files":
     createDir dir / "images"
     for n in ["red.png", "blue.png", "green.png"]:
       copyFile(nfmDir / "images" / n, dir / "images" / n)
-    copyFile(nfmDir / "pictures.nfm", dir / "pictures.nfm")
+    copyFile(nfmDir / "pictures.nif", dir / "pictures.nif")
     writeFile(dir / "prog.nim", """
 import nimvcl
 import nimvcl/dsl/nfm
-loadForm Pics, "pictures.nfm"
+loadForm Pics, "pictures.nif"
 Application.init()
 let f = newPics()
 doAssert f.logo.picture.width == 4
@@ -132,7 +132,7 @@ echo "embedded ok"
     if c1 != 0: echo o1
     check c1 == 0
     removeDir dir / "images"
-    removeFile dir / "pictures.nfm"
+    removeFile dir / "pictures.nif"
     if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
     if not existsEnv("SDL_RENDER_DRIVER"): putEnv("SDL_RENDER_DRIVER", "software")
     let (o2, c2) = execCmdEx(quoteShell(nimOut.addFileExt(ExeExt)))
@@ -318,7 +318,7 @@ suite "editors through the inspector":
     check not fileExists(ctx() / "proj" / "images" / "red.png")   # dropped before OK: never copied
     check fileExists(ctx() / "proj" / "images" / "blue.png")
     check ins.valueTextOf("images") == "(2 images)"
-    check "images = (" in objectToNfm(Obj(il))
+    check "(images (list " in objectToNfm(Obj(il))
 
   test "ImageList dialog: Add... uses the file dialog with several files":
     let host = newPropEditorHost(ctx() / "proj")
@@ -351,7 +351,7 @@ suite "editors through the inspector":
     cb.itemIndex = 1
     check ins.commitEdit()
     check tb.images == il
-    check "images = images1" in formToNfm(f, "F")
+    check "(images images1)" in formToNfm(f, "F")
     let g = loadNfm(formToNfm(f, "F"))
     check ToolBar(g.findComponent("tb")).images == ImageList(g.findComponent("images1"))
     for cls in ["TreeView", "ListView", "MainMenu", "PopupMenu", "ActionList"]:
@@ -468,7 +468,7 @@ suite "collection editor":
     check lv.columns.len == 1
     check ins.valueTextOf("columns") == "(1 item)"
     let text = formToNfm(f)
-    check "object: ListColumn" in text and "caption = 'Size'" in text
+    check "(object . ListColumn" in text and "(caption \"Size\")" in text
     let g = loadNfm(text)
     check ListView(g.findComponent("lv")).columns[0].width == 77
 
@@ -489,7 +489,7 @@ suite "list and tree data as text":
     lv.itemLines = @["a.txt\t10", "b.txt\t20", "c"]
     check lv.items.count == 3 and lv.items[1].subItems == @["20"]
     let text = formToNfm(f)
-    check "items = (" in text
+    check "(items (list " in text
     let g = loadNfm(text)
     check TreeView(g.findComponent("tv")).nodeLines == tv.nodeLines
     check ListView(g.findComponent("lv")).itemLines == lv.itemLines
@@ -500,7 +500,7 @@ suite "list and tree data as text":
     let f = newLists()
     check f.tv.nodeLines == @["Root", "  Child", "Second"]
     check f.lv.itemLines == @["a\t1", "b\t2"]
-    let r = loadNfmFile(here / "nfm" / "listdata.nfm")
+    let r = loadNfmFile(here / "nfm" / "listdata.nif")
     check TreeView(r.findComponent("tv")).nodeLines == f.tv.nodeLines
 
   test "Label/Panel font.color is stored (and the old textColor name still loads)":
@@ -509,10 +509,10 @@ suite "list and tree data as text":
     let l = newLabel(f, "x")
     l.name = "l"
     l.fontColor = Color(r: 255, g: 0, b: 0, a: 255)
-    check "font.color = #ff0000" in formToNfm(f).replace("#FF0000", "#ff0000")
+    check "(font (color (rgb 0xff0000)))" in formToNfm(f).replace("0xFF0000", "0xff0000")
     check "textColor" notin formToNfm(f)
     check Label(loadNfm(formToNfm(f)).findComponent("l")).fontColor == l.fontColor
-    let old = loadNfm("object F: Form\n  object l: Label\n    textColor = #00ff00\n  end\nend\n")
+    let old = loadNfm("(form :F Form\n  (object :l Label\n    (textColor (rgb 0x00ff00))))")
     check Label(old.findComponent("l")).fontColor == hex"#00ff00"
 
 suite "component references: action and popupMenu":
@@ -524,9 +524,9 @@ suite "component references: action and popupMenu":
     check f.btn.action == f.doIt
     check f.miA.action == f.doIt
     let text = formToNfm(f)
-    check "popupMenu = pm" in text and "action = doIt" in text
+    check "(popupMenu pm)" in text and "(action doIt)" in text
     check text.find("onClick") < 0
-    let g = loadNfmFile(here / "nfm" / "refs.nfm")
+    let g = loadNfmFile(here / "nfm" / "refs.nif")
     let b = Button(g.findComponent("btn"))
     check b.popupMenu == PopupMenu(g.findComponent("pm"))
     check b.action != nil and b.action == Action(g.findComponent("acts").findComponent("doIt"))
@@ -544,7 +544,7 @@ suite "component references: action and popupMenu":
     p.onMouseUp = proc(s: Control, b: MouseButton, sh: ShiftState, x, y: float32) = discard
     setHandlerName(Obj(p), "onMouseUp", "pUp")
     let text = formToNfm(f)
-    check "popupMenu = pm" in text and "onMouseUp = pUp" in text
+    check "(popupMenu pm)" in text and "(onMouseUp pUp)" in text
     for ev in ["onMouseDown", "onKeyDown", "onEnter"]:
       check ev notin text
     let g = loadNfm(text)
@@ -555,7 +555,7 @@ suite "component references: action and popupMenu":
     let f = newRefs()
     f.btn.popupMenu = nil
     check f.btn.popupMenu == nil
-    check "popupMenu" notin formToNfm(f)
+    check "(popupMenu" notin formToNfm(f)
     check popupMenuOf(f.btn) == nil
 
 suite "inspector: where object references come from":
@@ -580,10 +580,10 @@ suite "inspector: where object references come from":
 # design-time data: button images, password char, form icon and menu, grid
 # cells, list and tree items (properties, form files and editor dialogs)
 
-loadForm Designed, "nfm/designdata.nfm"
+loadForm Designed, "nfm/designdata.nif"
 
 proc checkDesigned(f: Form) =
-  ## What designdata.nfm says, whoever built the form.
+  ## What designdata.nif says, whoever built the form.
   let btn = Button(f.findComponent("btn"))
   check btn.images == ImageList(f.findComponent("icons"))
   check btn.imageIndex == 1 and btn.imageAlignment == iaRight
@@ -612,15 +612,15 @@ suite "design-time data in form files":
   test "loadForm and loadNfm build the same, and saving reproduces the file":
     let a = newDesigned()
     checkDesigned(a)
-    let b = loadNfmFile(nfmDir / "designdata.nfm")
+    let b = loadNfmFile(nfmDir / "designdata.nif")
     checkDesigned(b)
     let text = formToNfm(b)
-    check "menu =" notin text                 # the MainMenu child implies it
+    check "(menu " notin text                 # the MainMenu child implies it
     check formToNfm(a) == text
     check formToNfm(loadNfm(text, nil, NfmOptions(strict: true, baseDir: nfmDir))) == text
-    for needle in ["passwordChar = '*'", "colWidths = '40, 80, 60'", "cells = (",
-                   "itemImages = (", "checkedItems = (", "icon = 'images/red.png'",
-                   "imageAlignment = iaRight", "images = icons"]:
+    for needle in ["(passwordChar \"*\")", "(colWidths \"40, 80, 60\")", "(cells (list ",
+                   "(itemImages (list ", "(checkedItems (list ", "(icon \"images/red.png\")",
+                   "(imageAlignment iaRight)", "(images icons)"]:
       check needle in text
 
   test "properties are written after the ones they depend on":
@@ -650,7 +650,7 @@ suite "design-time data in form files":
     let text = formToNfm(f)
     for p in ["imageIndex", "imageAlignment", "passwordChar", "password", "cells",
               "colWidths", "rowHeights", "itemImages", "checkedItems", "icon", "menu"]:
-      check (p & " =") notin text
+      check ("(" & p & " ") notin text
 
   test "the inspector hides the stored per-item lists":
     let f = newForm(nil, 300, 300)

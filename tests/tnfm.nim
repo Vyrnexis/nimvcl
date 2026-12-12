@@ -1,4 +1,5 @@
-## `.nfm` form files: parser, writer, run-time loader, `loadForm`, converters.
+## Form files (NIF): run-time loader, `loadForm`, `formToNfm`, converters, and
+## the importer for legacy `.nfm` files.
 
 import std/[unittest, strutils, tables, os, osproc]
 import nimvcl
@@ -10,10 +11,10 @@ const
 
 # --------------------------------------------------------------- loadForm
 
-loadForm Sample, "nfm/sample.nfm"
-loadForm NonVis, "nfm/nonvisual.nfm"
-loadForm EnumName, "nfm/enumname.nfm"
-loadForm TextRole, "nfm/textrole.nfm"
+loadForm Sample, "nfm/sample.nif"
+loadForm NonVis, "nfm/nonvisual.nif"
+loadForm EnumName, "nfm/enumname.nif"
+loadForm TextRole, "nfm/textrole.nif"
 
 var clicks, exits: int
 proc okClick(self: Sample, sender: Control) = inc clicks
@@ -38,28 +39,25 @@ form Equiv:
     isDefault = true
     onClick: inc clicks
 
-const equivNfm = """object Equiv: Form
-  width = 300
-  height = 200
-  caption = 'Eq'
-  object hello: Label
-    left = 10
-    top = 5
-    caption = 'It\'s'
-    focusControl = name1
-  end
-  object name1: Edit
-    left = 10
-    top = 30
-    anchors = [akLeft, akTop, akRight]
-  end
-  object go: Button
-    left = 10
-    top = 60
-    caption = 'Go'
-    isDefault = true
-  end
-end
+const equivNif = """(.nif27)
+(form :Equiv Form
+  (width 300)
+  (height 200)
+  (caption "Eq")
+  (object :hello Label
+    (left 10)
+    (top 5)
+    (caption "It\27s")
+    (focusControl name1))
+  (object :name1 Edit
+    (left 10)
+    (top 30)
+    (anchors (set akLeft akTop akRight)))
+  (object :go Button
+    (left 10)
+    (top 60)
+    (caption "Go")
+    (isDefault (true))))
 """
 
 proc fails(src: string, line, col: int, msg: string, fileName = "t.nfm") =
@@ -73,21 +71,9 @@ proc fails(src: string, line, col: int, msg: string, fileName = "t.nfm") =
     check msg in e.msg
     check e.msg.startsWith(fileName & ":" & $line & ":" & $col & ": ")
 
-suite "parser and writer":
-  test "round trip of canonical files":
-    const files = [
-      "object A: Form\nend\n",
-      "object A: Form\n  caption = 'x'\n  width = 12\n  left = -3\n  top = 0.5\n  visible = false\nend\n",
-      "object A: Form\n  anchors = [akLeft, akTop]\n  font.size = 14\n  font.style = []\n  color = #336699\n  hint = ()\nend\n",
-      "object A: Panel\n  object b: Button\n    caption = 'It\\'s \\\\ \\n \\t \\x01 \\0 end'\n  end\n  object: Label\n  end\nend\n",
-      "object A: Form\n  items = (\n    'a'\n    'it\\'s'\n  )\n  onClick = go\nend\n"]
-    for f in files:
-      check writeNfm(parseNfm(f)) == f
-    check writeNfm(parseNfm(readFile(here / "nfm" / "sample.nfm"))) ==
-          readFile(here / "nfm" / "sample.nfm")
-
+suite "importer for legacy .nfm files (parseNfm)":
   test "structure":
-    let n = parseNfm(readFile(here / "nfm" / "sample.nfm"), "sample.nfm")
+    let n = parseNfm(readFile(here / "nfm_legacy" / "sample.nfm"), "sample.nfm")
     check n.name == "Sample"
     check n.className == "Form"
     check n.props.len == 3
@@ -110,7 +96,8 @@ suite "parser and writer":
   test "comments and layout freedom":
     let n = parseNfm("// header\nobject A: Form   // root\n  caption='x'  width=3\n  object b:Button end\nend")
     check n.props.len == 2 and n.children.len == 1
-    check writeNfm(n) == "object A: Form\n  caption = 'x'\n  width = 3\n  object b: Button\n  end\nend\n"
+    check writeNifForm(n) ==
+          "(.nif27)\n(form :A Form\n  (caption \"x\")\n  (width 3)\n  (object :b Button))\n"
 
   test "syntax errors carry line:col":
     fails("", 1, 1, "starts with `object Name: Class`")
@@ -133,10 +120,10 @@ suite "parser and writer":
 
 suite "run-time loading":
   test "builds the tree of the form macro equivalent":
-    let a = loadNfm(equivNfm)
+    let a = loadNfm(equivNif)
     let b = newEquiv()
     check formToNfm(a) == formToNfm(b)
-    check formToNfm(b) == equivNfm
+    check formToNfm(b) == equivNif
     check a.findComponent("go") != nil
     check Button(a.findComponent("go")).isDefault
     check Label(a.findComponent("hello")).focusControl == Control(a.findComponent("name1"))
@@ -145,14 +132,14 @@ suite "run-time loading":
   test "textRole of a Label and a Panel streams (loadForm, loadNfm and the writer)":
     let c = newTextRole()
     check c.accent.textRole == tcAccent and c.quiet.muted and c.card.textRole == tcDanger
-    let x = readFile(here / "nfm" / "textrole.nfm")
+    let x = readFile(here / "nfm" / "textrole.nif")
     let f = loadNfm(x)
     check Label(f.findComponent("accent")).textRole == tcAccent
     check Panel(f.findComponent("card")).textRole == tcDanger
     check formToNfm(f) == x          # muted is written as `muted`, not twice
 
   test "formToNfm(loadNfm(x)) == x":
-    let x = readFile(here / "nfm" / "sample.nfm")
+    let x = readFile(here / "nfm" / "sample.nif")
     let f = loadNfm(x)
     check formToNfm(f) == x
     check f.caption == "Sign in"
@@ -176,7 +163,7 @@ suite "run-time loading":
     var got: seq[string]
     var table: Table[string, NotifyEvent]
     table["made"] = proc(s: Control) = got.add "made " & $Container(s).children.len
-    let f = loadNfm("object A: Form\n  onCreate = made\n  object b: Button\n  end\nend\n", table)
+    let f = loadNfm("(form :A Form\n  (onCreate made)\n  (object :b Button))", table)
     check got == @["made 1"]
     f.notifyCreated()
     check got.len == 1
@@ -185,7 +172,7 @@ suite "run-time loading":
     var got: seq[string]
     var table: Table[string, NotifyEvent]
     table["okClick"] = proc(s: Control) = got.add "ok"
-    let src = "object A: Form\n  object b: Button\n    onClick = okClick\n  end\nend\n"
+    let src = "(.nif27)\n(form :A Form\n  (object :b Button\n    (onClick okClick)))\n"
     let f = loadNfm(src, table)
     let b = Button(f.findComponent("b"))
     b.onClick(b)
@@ -196,7 +183,7 @@ suite "run-time loading":
       fail()
     except NfmError as e:
       check "no handler `nope`" in e.msg
-      check e.line == 3 and e.col == 15
+      check e.line == 4 and e.col == 14
     # without a resolver the names are only recorded
     let g = loadNfm(src)
     check Button(g.findComponent("b")).onClick == nil
@@ -205,31 +192,31 @@ suite "run-time loading":
   test "problems are reported with positions, or collected when not strict":
     template loadFails(src: string, ln, cl: int, expected: string) =
       try:
-        discard loadNfm(src, fileName = "t.nfm")
+        discard loadNfm(src, fileName = "t.nif")
         fail()
       except NfmError as e:
         check e.line == ln
         check e.col == cl
         check expected in e.msg
-    loadFails("object A: Form\n  object b: Buttn\n  end\nend", 2, 3, "unknown class `Buttn`")
-    loadFails("object A: Form\n  object b: Button\n    captoin = 'x'\n  end\nend", 3, 5,
+    loadFails("(form :A Form\n  (object :b Buttn))", 2, 3, "unknown class `Buttn`")
+    loadFails("(form :A Form\n  (object :b Button\n    (captoin \"x\")))", 3, 5,
               "class `Button` has no property `captoin`")
-    loadFails("object A: Form\n  object b: Button\n    align = alMiddle\n  end\nend", 3, 13,
+    loadFails("(form :A Form\n  (object :b Button\n    (align alMiddle)))", 3, 12,
               "`alMiddle` is not a value of Align")
-    loadFails("object A: Form\n  object b: Button\n    align = alMiddle\n  end\nend", 3, 13, "alClient")
-    loadFails("object A: Form\n  object b: Button\n    width = 'wide'\n  end\nend", 3, 13,
+    loadFails("(form :A Form\n  (object :b Button\n    (align alMiddle)))", 3, 12, "alClient")
+    loadFails("(form :A Form\n  (object :b Button\n    (width \"wide\")))", 3, 12,
               "`width` expects a number")
-    loadFails("object A: Form\n  object b: Button\n    anchors = [akSide]\n  end\nend", 3, 15,
+    loadFails("(form :A Form\n  (object :b Button\n    (anchors (set akSide))))", 3, 14,
               "`akSide` is not an element of Anchors")
-    loadFails("object A: Form\n  object b: Label\n    focusControl = ghost\n  end\nend", 3, 20,
+    loadFails("(form :A Form\n  (object :b Label\n    (focusControl ghost)))", 3, 19,
               "`ghost` (value of `focusControl`) is not an object")
-    loadFails("object A: Form\n  object b: Button\n  end\n  object b: Button\n  end\nend", 4, 3,
+    loadFails("(form :A Form\n  (object :b Button)\n  (object :b Button))", 3, 3,
               "duplicate object name `b`")
-    loadFails("object A: Button\nend", 1, 1, "not a Form")
-    loadFails("object A: Form\n  object b: Button\n    font = 3\n  end\nend", 3, 12,
+    loadFails("(form :A Button)", 1, 1, "not a Form")
+    loadFails("(form :A Form\n  (object :b Button\n    (font 3)))", 3, 11,
               "is set through its parts")
     let opts = newNfmOptions(strict = false)
-    let f = loadNfm("object A: Form\n  bogus = 1\n  object b: Buttn\n    caption = 'x'\n  end\n  object c: Button\n    caption = 'y'\n  end\nend", options = opts)
+    let f = loadNfm("(form :A Form\n  (bogus 1)\n  (object :b Buttn\n    (caption \"x\"))\n  (object :c Button\n    (caption \"y\")))", options = opts)
     check opts.warnings.len == 2
     check "unknown class `Buttn`" in opts.warnings[0]
     check "has no property `bogus`" in opts.warnings[1]
@@ -237,9 +224,16 @@ suite "run-time loading":
     check Button(f.findComponent("c")).caption == "y"
 
   test "sub-properties, escapes and all value kinds survive a round trip":
-    let src = "object A: Form\n  object p: Panel\n    margins.left = 4\n    margins.bottom = 2.5\n" &
-              "    constraints.minWidth = 50\n    font.family = 'mono'\n    caption = 'a\\n\\tb \\'q\\' \\\\'\n" &
-              "    color = #11223344\n    align = alTop\n    anchors = []\n  end\nend\n"
+    let src = """(form :A Form
+  (object :p Panel
+    (margins (left 4) (bottom 2.5))
+    (constraints (minWidth 50))
+    (font (family "mono"))
+    (caption "a\0A\09b 'q' \5C")
+    (color (rgba 0x11223344))
+    (align alTop)
+    (anchors (set))))
+"""
     let f = loadNfm(src)
     let p = Panel(f.findComponent("p"))
     check p.margins == spacing(4, 0, 0, 2.5)
@@ -248,7 +242,7 @@ suite "run-time loading":
     check p.anchors == {}
     check p.font.family == "mono"
     let again = formToNfm(f)
-    check again.contains("anchors = []")
+    check again.contains("(anchors (set))")
     check formToNfm(loadNfm(again)) == again
 
 suite "font.color in form files":
@@ -259,14 +253,14 @@ suite "font.color in form files":
     l.name = "l"
     let e = newEdit(f)
     e.name = "e"
-    check "font.color" notin formToNfm(f)
+    check "(font" notin formToNfm(f)
     l.fontColor = hex"#336699"
     e.fontColor = hex"#aa000080"
     let text = formToNfm(f)
-    check "font.color = #336699" in text
-    check "font.color = #aa000080" in text
-    check text.count("font.color") == 2
-    check "font.family" notin text and "font.size" notin text   # only the colour differs
+    check "(font (color (rgb 0x336699)))" in text
+    check "(font (color (rgba 0xaa000080)))" in text
+    check text.count("(font") == 2
+    check "(family" notin text and "(size" notin text   # only the colour differs
     let g = loadNfm(text)
     check Label(g.findComponent("l")).fontColor == hex"#336699"
     check Edit(g.findComponent("e")).fontColor == hex"#aa000080"
@@ -282,7 +276,7 @@ suite "font.color in form files":
     l.name = "l"
     check l.fontColor == hex"#336699"               # follows the panel (parentFont)
     let text = formToNfm(f)
-    check text.count("font.color") == 1
+    check text.count("(font") == 1
 
   test "an own font or colour equal to the class default under another parent value is saved (N24)":
     let f = newForm(nil, 100, 100)
@@ -304,9 +298,9 @@ suite "font.color in form files":
     check formToNfm(g) == text
 
   test "the old textColor name still loads, and is written as font.color":
-    let f = loadNfm("object F: Form\n  object p: Panel\n    textColor = #00ff00\n  end\nend\n")
+    let f = loadNfm("(form :F Form\n  (object :p Panel\n    (textColor (rgb 0x00ff00))))")
     check Panel(f.findComponent("p")).fontColor == hex"#00ff00"
-    check "font.color = #00ff00" in formToNfm(f)
+    check "(font (color (rgb 0x00ff00)))" in formToNfm(f)
     check "textColor" notin formToNfm(f)
 
 suite "loadForm (compile time)":
@@ -341,12 +335,12 @@ suite "loadForm (compile time)":
     check exits == 1
 
   test "the same tree as the run-time loader":
-    let x = readFile(here / "nfm" / "sample.nfm")
+    let x = readFile(here / "nfm" / "sample.nif")
     check formToNfm(newSample()) == x
     check formToNfm(newSample()) == formToNfm(loadNfm(x))
 
 suite "non-visual components":
-  const nv = readFile(here / "nfm" / "nonvisual.nfm")
+  const nv = readFile(here / "nfm" / "nonvisual.nif")
 
   test "the run-time loader creates them, owned by their parent in the file":
     let f = loadNfm(nv)
@@ -391,13 +385,23 @@ suite "non-visual components":
     al.name = "Acts"
     let a = newAction(al, "Run")
     a.name = "RunAct"
-    check formToNfm(f) == "object F: Form\n  width = 300\n  height = 200\n" &
-      "  object Timer1: Timer\n    designLeft = 16\n    designTop = 24\n    interval = 500\n  end\n" &
-      "  object Images: ImageList\n  end\n" &
-      "  object Pop: PopupMenu\n    images = Images\n    object OpenItem: MenuItem\n" &
-      "      caption = 'Open'\n    end\n  end\n" &
-      "  object Acts: ActionList\n    object RunAct: Action\n      caption = 'Run'\n    end\n  end\n" &
-      "end\n"
+    check formToNfm(f) == """(.nif27)
+(form :F Form
+  (width 300)
+  (height 200)
+  (object :Timer1 Timer
+    (designLeft 16)
+    (designTop 24)
+    (interval 500))
+  (object :Images ImageList)
+  (object :Pop PopupMenu
+    (images Images)
+    (object :OpenItem MenuItem
+      (caption "Open")))
+  (object :Acts ActionList
+    (object :RunAct Action
+      (caption "Run"))))
+"""
     # and loads back
     let g = loadNfm(formToNfm(f))
     check formToNfm(g) == formToNfm(f)
@@ -408,7 +412,7 @@ suite "non-visual components":
     newTimer(f).designLeft = 0
     check "designLeft" notin formToNfm(f)
     expect NfmError:
-      discard loadNfm("object F: Form\n  object t: Timer\n    designLeft = 'x'\n  end\nend\n")
+      discard loadNfm("(form :F Form\n  (object :t Timer\n    (designLeft \"x\")))")
 
   test "loadForm creates them too (owner = the form or the panel)":
     let f = newNonVis()
@@ -426,16 +430,16 @@ suite "non-visual components":
 
   test "non-strict load skips a value of the wrong type; a BOM is skipped; a non-Form root is detached (N27)":
     let opt = newNfmOptions(strict = false)
-    let f = loadNfm("object A: Form\n  object b: Button\n    width = 'wide'\n    caption = 'ok'\n  end\nend",
-                    nil, opt, "t.nfm")
+    let f = loadNfm("(form :A Form\n  (object :b Button\n    (width \"wide\")\n    (caption \"ok\")))",
+                    nil, opt, "t.nif")
     check Button(f.findComponent("b")).caption == "ok"
     check opt.warnings.len == 1 and "`width` expects a number" in opt.warnings[0]
-    let g = loadNfm("\xEF\xBB\xBFobject A: Form\nend")
+    let g = loadNfm("\xEF\xBB\xBF(form :A Form)")
     check g.name == "A"
     let owner = newForm(nil, 10, 10)
     let before = owner.components.len
     expect NfmError:
-      discard loadNfm("object P: Panel\nend", owner)
+      discard loadNfm("(form :P Panel)", owner)
     check owner.components.len == before
 
   test "a control's own helper timers are not written":
@@ -447,10 +451,19 @@ suite "non-visual components":
 
 suite "converters":
   test "nfmToFormMacro":
-    let src = "object Login: Form\n  caption = 'Sign in'\n  width = 420\n  object user: Edit\n" &
-              "    anchors = [akLeft, akRight]\n    color = #336699\n    font.size = 16\n    font.style = [fsBold]\n  end\n" &
-              "  object ok: Button\n    caption = 'It\\'s'\n    onClick = okClick\n  end\n" &
-              "  object lbl: Label\n    focusControl = user\n  end\nend\n"
+    let src = """(form :Login Form
+  (caption "Sign in")
+  (width 420)
+  (object :user Edit
+    (anchors (set akLeft akRight))
+    (color (rgb 0x336699))
+    (font (size 16) (style (set fsBold))))
+  (object :ok Button
+    (caption "It\27s")
+    (onClick okClick))
+  (object :lbl Label
+    (focusControl user)))
+"""
     let m = nfmToFormMacro(src)
     check m == "form Login:\n  name = \"Login\"\n  caption = \"Sign in\"\n  width = 420\n" &
                "  Edit user:\n    anchors = {akLeft, akRight}\n    color = hex(\"#336699\")\n" &
@@ -460,15 +473,24 @@ suite "converters":
                "  proc okClick(self: Login, sender: Control) = discard\n"
 
   test "the generated source compiles and builds the same form":
-    let src = "object Conv: Form\n  width = 300\n  caption = 'Hi'\n  object user: Edit\n" &
-              "    left = 8\n    anchors = [akLeft, akRight]\n    font.size = 16\n  end\n" &
-              "  object ok: Button\n    caption = 'OK'\n    onClick = okClick\n  end\nend\n"
+    let src = """(.nif27)
+(form :Conv Form
+  (width 300)
+  (caption "Hi")
+  (object :user Edit
+    (left 8)
+    (anchors (set akLeft akRight))
+    (font (size 16)))
+  (object :ok Button
+    (caption "OK")
+    (onClick okClick)))
+"""
     let prog = "import std/strutils\nimport nimvcl\nimport nimvcl/dsl/nfm\n\n" & nfmToFormMacro(src) &
                "\nconst src = " & escape(src) & "\n" &
                "let f = newConv()\n" &
                "doAssert f.user.font.size == 16\n" &
                "doAssert f.ok.onClick != nil\n" &
-               "doAssert formToNfm(f).replace(\"    onClick = okClick\\n\", \"\") == src.replace(\"    onClick = okClick\\n\", \"\")\n"
+               "doAssert formToNfm(f).replace(\"\\n    (onClick okClick)\", \"\") == src.replace(\"\\n    (onClick okClick)\", \"\")\n"
     let dir = root / "build" / ("nfmconv_" & $getCurrentProcessId())
     createDir dir
     writeFile(dir / "conv.nim", prog)
@@ -492,7 +514,7 @@ suite "property order and robustness":
     for p in ci.propsOf: names.add p.name
     check names.find("tabs") in 0 ..< names.find("tabIndex")
     let text = formToNfm(f)
-    check text.find("tabs = ") in 0 ..< text.find("tabIndex = ")
+    check text.find("(tabs ") in 0 ..< text.find("(tabIndex ")
     let g = loadNfm(text)
     check TabControl(g.findComponent("tc")).tabIndex == 2
     check TabControl(g.findComponent("tc")).tabCount == 3
@@ -513,31 +535,19 @@ suite "property order and robustness":
 
   test "a file with the properties in the old order loads the same at run time":
     Application.init()
-    let g = loadNfm("""object F: Form
-  width = 300
-  height = 200
-  object tc: TabControl
-    tabIndex = 2
-    tabs = (
-      'a'
-      'b'
-      'c'
-    )
-  end
-  object lb: ListBox
-    itemIndex = 1
-    items = (
-      'x'
-      'y'
-      'z'
-    )
-  end
-  object tr: TrackBar
-    position = -15
-    max = -10
-    min = -20
-  end
-end
+    let g = loadNfm("""(form :F Form
+  (width 300)
+  (height 200)
+  (object :tc TabControl
+    (tabIndex 2)
+    (tabs (list "a" "b" "c")))
+  (object :lb ListBox
+    (itemIndex 1)
+    (items (list "x" "y" "z")))
+  (object :tr TrackBar
+    (position -15)
+    (max -10)
+    (min -20)))
 """)
     check TabControl(g.findComponent("tc")).tabIndex == 2
     check ListBox(g.findComponent("lb")).itemIndex == 1
@@ -559,35 +569,40 @@ end
 
   test "a whole number beyond int raises NfmError":
     expect NfmError:
-      discard loadNfm("object F: Form\n  object e: Edit\n    maxLength = 99999999999999999999\n  end\nend\n")
+      discard loadNfm("(form :F Form\n  (object :e Edit\n    (maxLength 99999999999999999999)))")
     expect NfmError:
-      discard loadNfm("object F: Form\n  object t: Timer\n    designLeft = 99999999999999999999\n  end\nend\n")
+      discard loadNfm("(form :F Form\n  (object :t Timer\n    (designLeft 99999999999999999999)))")
 
   test "an explicit font.color wins over the legacy textColor":
     Application.init()
-    let f = loadNfm("object F: Form\n  object l: Label\n    textColor = #ff0000\n" &
-                    "    font.color = #00ff00\n  end\nend\n")
+    let f = loadNfm("(form :F Form\n  (object :l Label\n    (textColor (rgb 0xff0000))\n" &
+                    "    (font (color (rgb 0x00ff00)))))")
     check Label(f.findComponent("l")).font.color == hex"#00ff00"
 
   test "a failed load leaves nothing in the owner":
     Application.init()
     let owner = newComponent()
     expect NfmError:
-      discard loadNfm("object F: Form\n  object a: Button\n  end\n  object a: Button\n  end\nend\n",
+      discard loadNfm("(form :F Form\n  (object :a Button)\n  (object :a Button))",
                       owner)
     check owner.components.len == 0
-    let ok = loadNfm("object F: Form\nend\n", owner)
+    let ok = loadNfm("(form :F Form)", owner)
     check owner.components.len == 1 and owner.components[0] == Component(ok)
 
 suite "item data properties":
   test "cells, colWidths and per-item lists load, round-trip and report bad values":
     Application.init()
-    let src = "object F: Form\n" &
-      "  object g: StringGrid\n    colCount = 3\n    rowCount = 3\n" &
-      "    colWidths = '10, 20, 30'\n    cells = (\n      'a\\tb'\n      ''\n      'c'\n    )\n  end\n" &
-      "  object lv: ListView\n    items = (\n      'x'\n      'y'\n    )\n" &
-      "    itemImages = (\n      ''\n      '2'\n    )\n    checkedItems = (\n      '1'\n    )\n  end\n" &
-      "end\n"
+    let src = """(form :F Form
+  (object :g StringGrid
+    (colCount 3)
+    (rowCount 3)
+    (colWidths "10, 20, 30")
+    (cells (list "a\09b" "" "c")))
+  (object :lv ListView
+    (items (list "x" "y"))
+    (itemImages (list "" "2"))
+    (checkedItems (list "1"))))
+"""
     let f = loadNfm(src)
     let g = StringGrid(f.findComponent("g"))
     check g.cells[1, 0] == "b" and g.cells[0, 2] == "c" and g.colWidths[2] == 30
@@ -596,13 +611,13 @@ suite "item data properties":
     let text = formToNfm(f)
     check formToNfm(loadNfm(text)) == text
     # a width list is text, a cell list is a list
-    expect NfmError: discard loadNfm("object F: Form\n  object g: StringGrid\n    cells = 'a'\n  end\nend\n")
-    expect NfmError: discard loadNfm("object F: Form\n  object g: StringGrid\n    colWidths = (\n      '1'\n    )\n  end\nend\n")
+    expect NfmError: discard loadNfm("(form :F Form\n  (object :g StringGrid\n    (cells \"a\")))")
+    expect NfmError: discard loadNfm("(form :F Form\n  (object :g StringGrid\n    (colWidths (list \"1\"))))")
 
 suite "references to objects outside the saved tree (N2)":
   test "a reference to a component that was deleted is not written":
-    let f = loadNfm("object F: Form\n  object lbl: Label\n    focusControl = ed\n  end\n" &
-                    "  object ed: Edit\n  end\nend\n")
+    let f = loadNfm("(form :F Form\n  (object :lbl Label\n    (focusControl ed))\n" &
+                    "  (object :ed Edit))")
     let lbl = Label(f.findComponent("lbl"))
     check lbl.focusControl != nil
     let ed = Edit(f.findComponent("ed"))
@@ -611,5 +626,5 @@ suite "references to objects outside the saved tree (N2)":
     let text = formToNfm(f)
     check "focusControl" notin text
     discard loadNfm(text)                        # loads
-    check "focusControl" in formToNfm(loadNfm("object F: Form\n  object lbl: Label\n" &
-                                              "    focusControl = ed\n  end\n  object ed: Edit\n  end\nend\n"))
+    check "focusControl" in formToNfm(loadNfm("(form :F Form\n  (object :lbl Label\n" &
+                                              "    (focusControl ed))\n  (object :ed Edit))"))
