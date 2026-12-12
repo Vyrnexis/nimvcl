@@ -1,6 +1,6 @@
 # nimvcl
 
-A Delphi VCL-style UI library for Nim 2.2, drawn entirely with SDL3 (Linux
+A Delphi VCL-style UI library for Nim 2.4, drawn entirely with SDL3 (Linux
 first, Windows and macOS experimental). Forms, `Align` and `Anchors`, `onClick`
 events, actions, menus, and a `form` macro that works like a `.dfm` checked by
 the compiler. Forms can also live in text form files, in NIF (`.nif`),
@@ -118,7 +118,7 @@ see [Imports and the prelude](docs/guide/imports.md).
 
 ## Install
 
-Requirements: Nim 2.2+, SDL3, SDL3_ttf and SDL3_image, and the
+Requirements: Nim 2.4+, SDL3, SDL3_ttf and SDL3_image, and the
 [nim-lang/sdl3](https://github.com/nim-lang/sdl3) binding (installed by nimble).
 
 - **Linux**: `pacman -S sdl3 sdl3_ttf sdl3_image` on Arch; other distros are in

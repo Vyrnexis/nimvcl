@@ -1,6 +1,6 @@
 # nimvcl documentation
 
-nimvcl is a Delphi VCL-style UI library for Nim 2.2, drawn with SDL3. If you
+nimvcl is a Delphi VCL-style UI library for Nim 2.4, drawn with SDL3. If you
 know `TForm`, `TButton`, `Align`, `Anchors` and `OnClick`, you already know most
 of it. These pages are for Nim programmers who are new to the library. The visual
 form designer built on it is [NimRAD](https://github.com/Vyrnexis/NimRAD). Browse

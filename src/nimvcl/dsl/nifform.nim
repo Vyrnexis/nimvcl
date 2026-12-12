@@ -19,6 +19,11 @@
 ## `private/nif`), and the writer escapes strings and identifiers with
 ## `nifbuilder`.
 
+when (NimMajor, NimMinor) < (2, 4):
+  # `loadForm` runs the NIF reader in the compile-time VM, which needs Nim 2.4's
+  # pointer support (Nim 2.2's VM cannot compare or dereference pointers)
+  {.error: "nimvcl needs Nim 2.4 or newer (NIF form files are read at compile time)".}
+
 import std/[strutils, os, tables]
 import ./nfmsyntax
 import ../private/nif/[nifreader, nifbuilder, stringviews]

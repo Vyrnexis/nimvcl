@@ -10,7 +10,7 @@ srcDir        = "src"
 
 # Dependencies
 
-requires "nim >= 2.2.0"
+requires "nim >= 2.4.0"
 # Official binding, by URL: the nimble package list maps "sdl3" to a different
 # (transmutrix) package. A version range, not a #commit: nimble 0.22 leaves a
 # #commit dependency off the compiler path when it is already installed.

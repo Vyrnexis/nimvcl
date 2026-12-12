@@ -4,7 +4,7 @@ This page takes you from zero to a running window.
 
 ## Install
 
-nimvcl needs Nim 2.2 or newer and three SDL3 system libraries: SDL3 itself,
+nimvcl needs Nim 2.4 or newer and three SDL3 system libraries: SDL3 itself,
 SDL3_ttf (text) and SDL3_image (image loading).
 
 | Distro | Command |
@@ -21,7 +21,7 @@ file. The official SDL3 binding is referenced by URL (the nimble package list
 maps bare `"sdl3"` to a different package), so list it too:
 
 ```nim
-requires "nim >= 2.2.0"
+requires "nim >= 2.4.0"
 requires "https://github.com/nim-lang/sdl3 >= 1.1"
 requires "nimvcl >= 0.6.2"
 ```
