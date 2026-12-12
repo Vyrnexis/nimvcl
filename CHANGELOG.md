@@ -14,6 +14,7 @@ between minor versions.
 ### Changed
 
 - **Breaking: `.nfm` form files are no longer read or written.** Convert them with `tools/nfm2nif.nim` (see "Converting old `.nfm` files" in the form files guide). `loadForm` fails to compile on a `.nfm` file or ancestor, and `loadNfm`/`loadNfmFile`, `parseFormText`/`parseFormFile` and inherited-form ancestors raise `NfmError`, with the message ".nfm form files are no longer supported; convert it to NIF with tools/nfm2nif.nim (or NimRAD's Project > Convert Forms to NIF...)". `formToNfm`, `objectToNfm` and `formToNfmNode` produce NIF text. The type and proc names (`NfmNode`, `loadNfm`, `formToNfm`, `NfmOptions`, ...) are unchanged.
+- Form text is written readably: only `"`, `\`, control bytes and 0x7F are escaped in a string, so `"Don't (beta)"` stays as it is instead of `"Don\27t \28beta\29"`. Older files with the escapes still load.
 
 ### Removed
 

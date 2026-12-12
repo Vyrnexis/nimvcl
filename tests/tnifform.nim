@@ -213,12 +213,21 @@ end
   (object . Label))
 """
 
-  test "strings are escaped as the spec says":
+  test "strings escape only what a string needs":
     let n = newNfmNode("F", "Form")
     n.add "caption", nfmString("a\"b\\c\n\t(x)[y]{z}~@'#:;é\x01\x7f")
+    n.add "other", nfmString("Don't (beta) [x] {y} ~ @ # : é")
     let s = writeNifForm(n)
-    check "(caption \"a\\22b\\5Cc\\0A\\09\\28x\\29\\5By\\5D\\7Bz\\7D\\7E\\40\\27#:;é\\01\x7f\")" in s
+    check "(caption \"a\\22b\\5Cc\\0A\\09(x)[y]{z}~@'#:;é\\01\\7F\")" in s
+    check "(other \"Don't (beta) [x] {y} ~ @ # : é\")" in s
     check sameNode(parseNifForm(s), n)
+    # every byte but NUL round-trips, in a string and in a list
+    var all = ""
+    for i in 1 .. 255: all.add char(i)
+    let m = newNfmNode("F", "Form")
+    m.add "s", nfmString(all)
+    m.add "l", NfmValue(kind: nvList, items: @[all, "(", "a\"b"])
+    check sameNode(parseNifForm(writeNifForm(m)), m)
 
   test "numbers keep their text":
     for lit in ["0", "-5", "007", "12345678901234567890", "1.5", "-0.25", "2.5E+3", "1E5",

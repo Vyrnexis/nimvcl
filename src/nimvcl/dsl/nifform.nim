@@ -443,13 +443,13 @@ proc parseNifForm*(text: string, fileName = ""): NfmNode =
 # ------------------------------------------------------------------ writing
 
 proc strLit(s: string): string =
-  ## `s` as a NIF string literal. Escapes as nifbuilder does (`\xx`, upper-case
-  ## hex) for control bytes and the control characters, except `#` and `:`,
-  ## which the spec allows inside a string (colours stay readable).
+  ## `s` as a NIF string literal. Only what a string needs is escaped (`\xx`,
+  ## upper-case hex): `"`, `\`, the control bytes below 0x20 and 0x7F. Parentheses,
+  ## quotes, `#`, `:` and UTF-8 are no problem inside a string and stay readable.
   const hex = "0123456789ABCDEF"
   result = "\""
   for c in s:
-    if c < ' ' or (c in ControlChars and c notin {'#', ':'}):
+    if c < ' ' or c in {'"', '\\', '\x7F'}:
       result.add '\\'
       result.add hex[ord(c) shr 4 and 0xF]
       result.add hex[ord(c) and 0xF]

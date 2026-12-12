@@ -42,7 +42,7 @@ const
     (top 86)
     (width 260)
     (anchors (set akLeft akTop akRight))
-    (placeholder "you\40example.com"))
+    (placeholder "you@example.com"))
   (object :roleLabel Label
     (left 16)
     (top 124)

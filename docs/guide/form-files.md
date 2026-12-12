@@ -100,13 +100,15 @@ objects:
   a float with neither a `.` nor an `E` (`(float "1")`: a bare `1` is an integer). Integers
   are not limited to 64 bits (the text is kept).
 * **Colours** are hex literals; `rgb` has six digits, `rgba` eight.
-* **Strings** are NIF string literals: `\xx` (upper-case hex) escapes for
-  control bytes and for the NIF control characters `( ) [ ] { } ~ ' " \ @`
-  (`"It\27s"` is `It's`); `#` and `:` stay as they are. A string may contain a
-  literal line break, and bytes >= 128 (UTF-8) are written as they are. The hex
-  digits of an escape must be upper case (`\2E`, not `\2e`; the reader reports
-  `\2e` as a bad escape), and so must the ones in identifiers and tag names.
-  A name that ends in a `.` (`foo.`) is an error too.
+* **Strings** are NIF string literals. The writer escapes only what a string
+  needs, as `\xx` (upper-case hex): `"` and `\` (`\22`, `\5C`), control bytes
+  below 0x20 (a line break is `\0A`) and 0x7F. Parentheses, `'`, `#`, `:`, `@`
+  and UTF-8 stay as they are (`"Don't (beta)"`), and the reader accepts them
+  raw too. A string may contain a literal line break, and escapes also work
+  with the shortcuts `\n \t \r \| \^`. The hex digits of an escape must be
+  upper case (`\2E`, not `\2e`; the reader reports `\2e` as a bad escape), and
+  so must the ones in identifiers and tag names. A name that ends in a `.`
+  (`foo.`) is an error too.
 * **Identifiers** (handler names, enum values, references to other objects) are
   NIF identifiers. Characters that NIF does not allow in one, such as a `.`
   (which would make a *symbol*), are written as `\xx` and read back; an

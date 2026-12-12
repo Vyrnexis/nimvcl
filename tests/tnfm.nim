@@ -47,7 +47,7 @@ const equivNif = """(.nif27)
   (object :hello Label
     (left 10)
     (top 5)
-    (caption "It\27s")
+    (caption "It's")
     (focusControl name1))
   (object :name1 Edit
     (left 10)
@@ -459,7 +459,7 @@ suite "converters":
     (color (rgb 0x336699))
     (font (size 16) (style (set fsBold))))
   (object :ok Button
-    (caption "It\27s")
+    (caption "It's")
     (onClick okClick))
   (object :lbl Label
     (focusControl user)))

@@ -13,14 +13,14 @@
   (object :userLabel Label
     (left 16)
     (top 12)
-    (caption "It\27s a name")
+    (caption "It's a name")
     (focusControl userEdit))
   (object :userEdit Edit
     (left 16)
     (top 34)
     (width 200)
     (anchors (set akLeft akTop akRight))
-    (placeholder "you\40example.com"))
+    (placeholder "you@example.com"))
   (object :okButton Button
     (left 16)
     (top 80)
