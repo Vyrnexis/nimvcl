@@ -7,6 +7,8 @@ between minor versions.
 
 ## Unreleased
 
+## [0.7.1] - 2026-12-13
+
 ### Changed
 
 - **Requires Nim 2.4 or newer** (was 2.2). `loadForm` reads NIF form files with Nimony's reader in the compiler's VM, and Nim 2.2's VM cannot run it (no pointer comparisons or dereferences at compile time), so 0.7.0 failed to compile `loadForm` on Nim 2.2 with `pointer comparisons are not available at compile-time`. Importing `nimvcl/dsl/nifform` on an older Nim now stops with a clear message instead.
