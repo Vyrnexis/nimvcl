@@ -66,7 +66,8 @@ objects:
   it must be a type with a constructor (`newButton`) in scope. The image control
   is `ImageControl` (the runtime loader also accepts `Image`).
 * The root is `(form :name Class ...)`, an inherited form has an `(ancestor
-  "file.nif")` property (see "Form inheritance").
+  "file.nif")` property (see "Form inheritance"): one string, given once; a
+  group or a second `ancestor` is an error.
 * The layout is free: only the order of tokens matters, not the indentation or
   line breaks. `formToNfm` and `writeNifForm` write the canonical layout: one
   object or property per line, two spaces per level, properties before child

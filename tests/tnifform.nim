@@ -182,6 +182,15 @@ suite "NIF reader":
           "`(caption#note# \"x\")`; a comment on its own is not allowed"
     check errorOf("#c#\n(form :F Form)").startsWith("t.nif:1:1: a `#...#` comment must directly follow")
 
+  test "ancestor must be one non-empty path":
+    check errorOf("(form :F Form\n  (ancestor (x 1)))") ==
+          "t.nif:2:13: `ancestor` expects the path of the ancestor form file, like \"unit1.nif\""
+    check errorOf("(form :F Form (ancestor))").startsWith("t.nif:1:15: `ancestor` expects")
+    check errorOf("(form :F Form (ancestor \"\"))").startsWith("t.nif:1:25: `ancestor` expects")
+    check errorOf("(form :F Form\n  (ancestor \"a.nif\")\n  (ancestor \"b.nif\"))") ==
+          "t.nif:3:3: duplicate `ancestor`: a form has one ancestor"
+    check parseNifForm("(form :F Form (ancestor \"a.nif\"))").ancestor == "a.nif"
+
 suite "NIF writer":
   test "canonical layout":
     let n = parseNfm("""object F: Form

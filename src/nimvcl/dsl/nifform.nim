@@ -415,7 +415,13 @@ proc parseNifForm*(text: string, fileName = ""): NfmNode =
   # an inherited form names its ancestor: `(ancestor "unit1.nif")`
   var hasAncestor = false
   for e in rootSx.kids:
-    if e.kind == sxTag and e.text == "ancestor": hasAncestor = true
+    if e.kind == sxTag and e.text == "ancestor":
+      if hasAncestor:
+        c.fail(e.pos, "duplicate `ancestor`: a form has one ancestor")
+      hasAncestor = true
+      if e.kids.len != 1 or e.kids[0].kind != sxStr or e.kids[0].text.len == 0:
+        c.fail(if e.kids.len > 0: e.kids[0].pos else: e.pos,
+               "`ancestor` expects the path of the ancestor form file, like \"unit1.nif\"")
   result = c.readObject(rootSx, true, hasAncestor)
   if hasAncestor:
     for i, p in result.props:
