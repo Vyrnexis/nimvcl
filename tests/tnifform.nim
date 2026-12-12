@@ -159,6 +159,11 @@ suite "NIF reader":
       check e != "no error"
       check e.startsWith("t.nif:")
 
+  test "a name that ends in a dot is an error, not a crash":
+    check errorOf("(form :F Form\n  (caption foo.))") ==
+          "t.nif:2:12: a name cannot end in `.` (got `foo.`)"
+    check errorOf("(form :F. Form)").startsWith("t.nif:1:7: a name cannot end in `.`")
+
 suite "NIF writer":
   test "canonical layout":
     let n = parseNfm("""object F: Form

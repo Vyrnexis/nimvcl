@@ -119,6 +119,14 @@ proc unescape(s: string): string =
           result.add s[i]
           inc i
 
+proc checkName(c: var NifCtx, tok: ExpandedToken, start: int) =
+  ## Validates an identifier, symbol or name token. A symbol that ends in `.`
+  ## would get the module name appended by the reader (there is none), so it is
+  ## refused.
+  let raw = $tok.data
+  if tok.tk in {Symbol, SymbolDef} and raw.len > 0 and raw[^1] == '.':
+    c.fail(start, "a name cannot end in `.` (got `" & raw & "`)")
+
 proc readTree(c: var NifCtx, r: var Reader): Sx =
   ## Reads the whole file into one tree under a nameless top node.
   result = Sx(kind: sxTag)
@@ -147,10 +155,17 @@ proc readTree(c: var NifCtx, r: var Reader): Sx =
       if stack.len <= 1: c.fail(start, "unexpected `)`")
       discard stack.pop()
     of DotToken: add Sx(kind: sxEmpty, text: ".", pos: start)
-    of Ident: add Sx(kind: sxIdent, text: r.decodeStr(tok), pos: start)
-    of Symbol: add Sx(kind: sxSym, text: r.decodeStr(tok), pos: start)
-    of SymbolDef: add Sx(kind: sxSymDef, text: r.decodeStr(tok), pos: start)
-    of StringLit: add Sx(kind: sxStr, text: r.decodeStr(tok), pos: start)
+    of Ident:
+      c.checkName(tok, start)
+      add Sx(kind: sxIdent, text: r.decodeStr(tok), pos: start)
+    of Symbol:
+      c.checkName(tok, start)
+      add Sx(kind: sxSym, text: r.decodeStr(tok), pos: start)
+    of SymbolDef:
+      c.checkName(tok, start)
+      add Sx(kind: sxSymDef, text: r.decodeStr(tok), pos: start)
+    of StringLit:
+      add Sx(kind: sxStr, text: r.decodeStr(tok), pos: start)
     of IntLit: add Sx(kind: sxInt, text: $tok.data, pos: start)
     of FloatLit: add Sx(kind: sxFloat, text: $tok.data, pos: start)
     of UIntLit:

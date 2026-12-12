@@ -102,6 +102,7 @@ objects:
   control bytes and for the NIF control characters `( ) [ ] { } ~ ' " \ @`
   (`"It\27s"` is `It's`); `#` and `:` stay as they are. A string may contain a
   literal line break, and bytes >= 128 (UTF-8) are written as they are.
+  A name that ends in a `.` (`foo.`) is an error.
 * **Identifiers** (handler names, enum values, references to other objects) are
   NIF identifiers. Characters that NIF does not allow in one, such as a `.`
   (which would make a *symbol*), are written as `\xx` and read back; an

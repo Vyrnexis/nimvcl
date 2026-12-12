@@ -19,6 +19,10 @@ between minor versions.
 
 - `writeNfm`, `quoteNfm` and `$` of `NfmNode` (the `.nfm` writer); use `writeNifForm`. `parseNfm` stays as the importer of legacy `.nfm` files, for converting them (`nfmToNif`). `examples/nfm_demo` (`nif_demo` is the same form in NIF).
 
+### Fixed
+
+- The NIF reader reports a name ending in `.` (`(caption foo.)`) as `NfmError` with a position, instead of crashing.
+
 ## [0.6.6] - 2026-12-12
 
 ### Added
