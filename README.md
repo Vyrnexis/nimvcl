@@ -3,8 +3,8 @@
 A Delphi VCL-style UI library for Nim 2.2, drawn entirely with SDL3 (Linux
 first, Windows and macOS experimental). Forms, `Align` and `Anchors`, `onClick`
 events, actions, menus, and a `form` macro that works like a `.dfm` checked by
-the compiler. Forms can also live in `.nfm` text files, which is what the
-visual designer edits.
+the compiler. Forms can also live in text form files, `.nfm` or NIF (`.nif`),
+which is what the visual designer edits.
 
 **Status:** version 0.6.6. The API can still change before 1.0; see the
 [Component Reference](https://vyrnexis.github.io/nimvcl/) and
@@ -207,6 +207,7 @@ nim c -r examples/views_demo.nim      # TreeView and ListView
 nim c -r examples/editor_demo.nim     # a text editor: file tree, CodeEdit tabs, find bar
 nim c -r examples/inspector_demo.nim  # the object inspector bound to a small form, .nfm save and reload
 nim c -r examples/nfm_demo.nim        # a form loaded from a .nfm file at compile time
+nim c -r examples/nif_demo.nim        # the same form written as a NIF (.nif) file
 nim c -r examples/designer_demo.nim   # design mode on a form
 nim c -r examples/dock_demo.nim       # docking: split, tab and float panels
 nim c -r examples/tray_demo.nim       # tray icon, notifications, ToggleSwitch, SegmentedControl, RichView

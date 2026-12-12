@@ -32,7 +32,7 @@ quick example, then tables for properties, events and methods.
 | [Application and forms](guide/application-and-forms.md) | `Application.run`, forms, modal forms, host mode |
 | [Imports and the prelude](guide/imports.md) | `import nimvcl` vs single modules, what `nimvcl/prelude` holds, its cost |
 | [Forms and frames](forms.md) | The `form` and `frame` macros (a typed `.dfm`) |
-| [Form files](guide/form-files.md) | `.nfm` text forms, `loadForm`, `loadNfm`, inheritance, the property registry and the property order |
+| [Form files](guide/form-files.md) | `.nfm` and NIF (`.nif`) text forms, `loadForm`, `loadNfm`, inheritance, the property registry and the property order |
 | [Layout](guide/layout.md) | `align`, `anchors`, margins, padding, constraints, autoSize |
 | [Events and input](guide/events-and-input.md) | Event types, keyboard, focus, disabled controls, mnemonics, shortcuts |
 | [Docking](guide/docking.md) | Dock panels, floating windows, saving the layout |

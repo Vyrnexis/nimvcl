@@ -29,7 +29,7 @@ root.addChild("main.nim").imageIndex = file
 ## In a form file and in the designer
 
 The `images` property of the list holds the image files, stored as paths
-relative to the `.nfm` (like `ImageControl.picture`):
+relative to the form file (like `ImageControl.picture`):
 
 ```
 object icons: ImageList

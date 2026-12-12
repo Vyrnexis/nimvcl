@@ -47,7 +47,7 @@ pic.picture = gradient
 ## In a form file
 
 `picture` is stored as the path of the image file, relative to the folder of
-the `.nfm`:
+the form file (`.nfm` below; `(picture "images/logo.png")` in a `.nif`):
 
 ```
 object logo: ImageControl
@@ -56,7 +56,7 @@ object logo: ImageControl
 end
 ```
 
-* `loadNfm` / `loadNfmFile` read the file from disk (relative to the `.nfm`, or
+* `loadNfm` / `loadNfmFile` read the file from disk (relative to the form file, or
   to `NfmOptions.baseDir`). A file that is missing does not stop loading: a
   blank 1x1 image that keeps the path stands in, and a line is added to
   `NfmOptions.warnings`, so saving the form again does not lose the path.
