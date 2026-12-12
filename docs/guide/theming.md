@@ -121,8 +121,8 @@ role replace each other; `resetTextColor()` goes back to the plain theme text.
 In your own controls use `theme.resolve(tcMuted)`.
 
 `Label.textColor` and `Panel.textColor` are deprecated aliases of `font.color`.
-In form files the color is written as `font.color = #rrggbb` (only when set);
-an old `textColor = #rrggbb` still loads.
+In form files the color is written as `(font (color (rgb 0xRRGGBB)))` (only
+when set); an old `(textColor (rgb 0xRRGGBB))` property still loads.
 
 ## HiDPI
 

@@ -254,8 +254,8 @@ needs the `tabs`, `itemIndex` the `items`, `value` the `minValue` / `maxValue`,
 (`propsOf` lists the properties in that order), `loadNfm` and the compile-time
 `loadForm` all use it, so a file loads the same whatever order its properties
 are written in, and a hand-written file need not know the rules. A dependency
-on a property the class does not have is ignored. The table has no imports, so
-`loadForm` still does not pull in the registry.
+on a property the class does not have is ignored. The table imports only
+`std/strutils`, so `loadForm` still does not pull in the registry.
 
 ### What is stored
 
@@ -278,9 +278,10 @@ read and write the syntax tree (`NfmNode`: `name`, `className`, `props`,
 read NIF; the file name only names the text in error messages, and text with no
 file name is NIF too. A `.nfm` file name is refused (see the end of this guide).
 `writeNifForm(parseNifForm(x))` is `x` for a file already in canonical form (and
-with the header). The one tree that has no NIF form is a root object that is not
-inherited and has a property called `ancestor` (NIF uses that property to mark
-an inherited root); `writeNifForm` raises `NfmError` for it.
+with the header). A tree has no NIF form when its root has a property called
+`ancestor` (NIF uses that property to name the ancestor of an inherited root; an
+inherited root's ancestor is `NfmNode.ancestor`), or an `ancestor` but is not
+`inherited`; `writeNifForm` raises `NfmError` for those.
 
 The reader is Nimony's `nifreader` (vendored in `src/nimvcl/private/nif`, see its
 README) and runs in the compiler's VM, so `loadForm` reads form files at
@@ -314,8 +315,11 @@ macro does for `form Name of Base`.
 ### What `loadForm` imports
 
 `loadForm` lives in `nimvcl/dsl/formload`, which needs only the form syntax
-(`nimvcl/dsl/nfmsyntax` and `nimvcl/dsl/nifform`, plain `std` and the vendored NIF reader) and the small `graphics/color`,
-`graphics/font`, `graphics/image` and `core/component` modules. It does **not**
+(`nimvcl/dsl/nfmsyntax` and `nimvcl/dsl/nifform`, plain `std` and the vendored
+NIF reader), the property order table (`nimvcl/dsl/propdeps`), the macro helpers
+(`nimvcl/dsl/formmacro`, which imports `core/component`, `core/control`,
+`core/form` and `controls/common`) and the small `graphics/color`,
+`graphics/font` and `graphics/image` modules. It does **not**
 import the property registry (`props`, `props_std`), the object inspector and
 its editors, or the run-time loader: the macro reads the class names and
 values from the file and emits plain assignments, and the compiler resolves
