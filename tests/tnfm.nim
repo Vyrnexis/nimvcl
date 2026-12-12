@@ -628,3 +628,46 @@ suite "references to objects outside the saved tree (N2)":
     discard loadNfm(text)                        # loads
     check "focusControl" in formToNfm(loadNfm("(form :F Form\n  (object :lbl Label\n" &
                                               "    (focusControl ed))\n  (object :ed Edit))"))
+
+suite "tools/nfm2nif":
+  test "converts a folder, keeps an existing .nif unless --force, deletes only without errors":
+    let dir = root / "build" / ("nfm2nif_" & $getCurrentProcessId())
+    removeDir dir
+    createDir dir
+    defer: removeDir dir
+    let tool = dir / "nfm2nif"
+    let (cout, ccode) = execCmdEx("nim c --hints:off --warnings:off --path:" & quoteShell(root / "src") &
+      " --nimcache:" & quoteShell(dir / "cache") & " -o:" & quoteShell(tool) &
+      " " & quoteShell(root / "tools" / "nfm2nif.nim"))
+    if ccode != 0: echo cout
+    require ccode == 0
+    let forms = dir / "forms"
+    createDir forms
+    copyFile here / "nfm_legacy" / "inherit" / "base.nfm", forms / "base.nfm"
+    copyFile here / "nfm_legacy" / "inherit" / "derived.nfm", forms / "derived.nfm"
+    # a first run converts both, with the ancestor note
+    var (o, code) = execCmdEx(quoteShell(tool) & " " & quoteShell(forms))
+    check code == 0
+    check "(ancestor base.nfm -> base.nif)" in o
+    check "2 file(s) converted" in o
+    check readFile(forms / "derived.nif") == readFile(here / "nfm" / "inherit" / "derived.nif")
+    # a second run refuses to overwrite, and --delete then deletes nothing
+    writeFile(forms / "base.nif", "mine")
+    (o, code) = execCmdEx(quoteShell(tool) & " " & quoteShell(forms) & " --delete 2>&1")
+    check code == 1
+    check "exists (use --force" in o
+    check "nothing deleted" in o
+    check fileExists(forms / "base.nfm") and fileExists(forms / "derived.nfm")
+    check readFile(forms / "base.nif") == "mine"
+    # --force overwrites; --delete removes the .nfm files
+    (o, code) = execCmdEx(quoteShell(tool) & " " & quoteShell(forms) & " --force --delete")
+    check code == 0
+    check readFile(forms / "base.nif") == readFile(here / "nfm" / "inherit" / "base.nif")
+    check not fileExists(forms / "base.nfm") and not fileExists(forms / "derived.nfm")
+    # a broken file is an error, and nothing is deleted
+    writeFile(forms / "bad.nfm", "object A: Form\n")
+    copyFile here / "nfm_legacy" / "sample.nfm", forms / "sample.nfm"
+    (o, code) = execCmdEx(quoteShell(tool) & " " & quoteShell(forms) & " --force --delete 2>&1")
+    check code == 1
+    check "nothing deleted" in o
+    check fileExists(forms / "bad.nfm") and fileExists(forms / "sample.nfm")

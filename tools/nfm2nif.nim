@@ -1,28 +1,37 @@
 ## Converts legacy `.nfm` form files to `.nif` (NIF) form files. `.nfm` is no
 ## longer read or written by nimvcl; this is the way to migrate old files.
 ##
-##   nim c -r tools/nfm2nif.nim <file.nfm|dir> [...] [--delete]
+##   nim c -r tools/nfm2nif.nim <file.nfm|dir> [...] [--force] [--delete]
 ##
 ## Writes `<name>.nif` next to each `<name>.nfm` (a directory is searched for
 ## `.nfm` files, recursively). `ancestor = 'x.nfm'` of an inherited form becomes
-## `(ancestor "x.nif")` when `x.nfm` is converted in the same run. The `.nfm`
-## files are kept unless `--delete` is given. Exits non-zero on any error.
+## `(ancestor "x.nif")` when `x.nfm` is converted in the same run; a form whose
+## ancestor in the run fails to convert fails as well. Every result is checked
+## to read back as the same form.
 ##
-## The conversion itself is `nfmToNif` in `nimvcl/dsl/nifform`.
+## An existing `.nif` is never overwritten (that file is an error) unless
+## `--force` is given. The `.nfm` files are kept; `--delete` removes them, but
+## only when the whole run had no error (otherwise nothing is deleted). Notes
+## about ancestors are printed. Exits non-zero on any error.
+##
+## The conversion itself is `convertNfmFiles` in `nimvcl/dsl/nifform`.
 
-import std/[os, strutils, sets, algorithm]
-import nimvcl/dsl/[nfmsyntax, nifform]
+import std/[os, strutils, algorithm]
+import nimvcl/dsl/nifform
 
 proc usage() =
-  echo "usage: nfm2nif <file.nfm|dir> [...] [--delete]"
-  echo "  writes <name>.nif next to each <name>.nfm; --delete removes the .nfm afterwards"
+  echo "usage: nfm2nif <file.nfm|dir> [...] [--force] [--delete]"
+  echo "  writes <name>.nif next to each <name>.nfm; an existing .nif is an error unless --force;"
+  echo "  --delete removes the .nfm files afterwards, only if there was no error at all"
 
 proc main(): int =
   var inputs: seq[string]
   var deleteOld = false
+  var force = false
   for a in commandLineParams():
     case a
     of "--delete": deleteOld = true
+    of "--force": force = true
     of "-h", "--help":
       usage()
       return 0
@@ -51,44 +60,31 @@ proc main(): int =
     else:
       stderr.writeLine "nfm2nif: " & a & ": no such file or directory"
       inc errors
-  var converted = initHashSet[string]()
-  for f in files: converted.incl absolutePath(f).normalizedPath
-  var done: seq[string]
-  for f in files:
-    let outFile = f[0 ..< f.len - 4] & ".nif"
-    try:
-      let text = readFile(f)
-      let root = parseNfm(text, f)
-      var rewrite = false
-      var note = ""
-      if root.ancestor.len > 0:
-        let apath = normalizedPath(if root.ancestor.isAbsolute: root.ancestor
-                                   else: absolutePath(f).parentDir / root.ancestor)
-        if root.ancestor.toLowerAscii.endsWith(".nfm") and apath in converted:
-          rewrite = true
-          note = " (ancestor " & root.ancestor & " -> " &
-                 root.ancestor[0 ..< root.ancestor.len - 4] & ".nif)"
-        elif root.ancestor.toLowerAscii.endsWith(".nfm"):
-          note = " (ancestor " & root.ancestor & " is not converted in this run; unchanged)"
-      let nif = nfmToNif(text, f, rewrite)
-      # the result must read back to the same form
-      let back = parseNifForm(nif, outFile)
-      let want = parseNfm(text, f)
-      if rewrite: want.ancestor = want.ancestor[0 ..< want.ancestor.len - 4] & ".nif"
-      if writeNifForm(back) != writeNifForm(want):
-        raise newException(NfmError, "internal error: the converted file does not read back the same")
-      let existed = fileExists(outFile)
-      writeFile(outFile, nif)
-      echo f & " -> " & outFile & (if existed: " (overwritten)" else: "") & note
-      done.add f
-    except CatchableError as e:
-      stderr.writeLine "nfm2nif: " & f & ": " & e.msg
+  let results = convertNfmFiles(files)
+  var written: seq[string]
+  for r in results:
+    let note = if r.note.len > 0: " (" & r.note & ")" else: ""
+    var err = r.error
+    if err.len == 0 and fileExists(r.outPath) and not force:
+      err = r.outPath & " exists (use --force to overwrite it)"
+    if err.len == 0:
+      try:
+        writeFile(r.outPath, r.nif)
+        echo r.path & " -> " & r.outPath & note
+        written.add r.path
+      except CatchableError as e:
+        err = e.msg
+    if err.len > 0:
+      stderr.writeLine "nfm2nif: " & r.path & ": " & err & note
       inc errors
   if deleteOld:
-    for f in done:
-      removeFile f
-      echo "deleted " & f
-  echo $done.len & " file(s) converted" & (if errors > 0: ", " & $errors & " error(s)" else: "")
+    if errors > 0:
+      echo "nothing deleted: there were errors"
+    else:
+      for f in written:
+        removeFile f
+        echo "deleted " & f
+  echo $written.len & " file(s) converted" & (if errors > 0: ", " & $errors & " error(s)" else: "")
   if errors > 0: 1 else: 0
 
 quit main()

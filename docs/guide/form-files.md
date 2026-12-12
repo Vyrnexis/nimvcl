@@ -682,15 +682,18 @@ LoginForm.nfm: .nfm form files are no longer supported; convert it to NIF with t
 once, with the command line tool:
 
 ```
-nim c -r tools/nfm2nif.nim path/to/Form1.nfm path/to/forms/ [--delete]
+nim c -r tools/nfm2nif.nim path/to/Form1.nfm path/to/forms/ [--force] [--delete]
 ```
 
-It writes `Form1.nif` next to each `.nfm` (directories are searched recursively),
-keeps the `.nfm` unless `--delete` is given, and turns `ancestor = 'x.nfm'` into
-`(ancestor "x.nif")` when `x.nfm` is converted in the same run (otherwise the
-ancestor stays as it is and is refused when loaded). It prints each file it
-wrote, checks that the result reads back to the same tree, and exits non-zero
-when a file fails to convert. NimRAD does the same with Project > Convert Forms
+It writes `Form1.nif` next to each `.nfm` (directories are searched recursively)
+and turns `ancestor = 'x.nfm'` into `(ancestor "x.nif")` when `x.nfm` is
+converted in the same run (otherwise the ancestor stays as it is, a note says so,
+and it is refused when loaded; a form whose ancestor in the run fails to convert
+fails too). It checks that each result reads back to the same tree and exits
+non-zero when a file fails to convert. An existing `.nif` is never overwritten
+(that file is an error) unless `--force` is given. The `.nfm` files are kept;
+`--delete` removes them, but only when the run had no error at all, otherwise
+nothing is deleted. NimRAD does the same with Project > Convert Forms
 to NIF.... Then change the file names in the `loadForm` and `loadNfmFile` calls
 to `.nif`. Comments (`//`) of the `.nfm` are not kept, as the tree has none.
 
