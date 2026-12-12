@@ -19,7 +19,7 @@
 ## `private/nif`), and the writer escapes strings and identifiers with
 ## `nifbuilder`.
 
-import std/strutils
+import std/[strutils, os, tables]
 import ./nfmsyntax
 import ../private/nif/[nifreader, nifbuilder, stringviews]
 
@@ -640,3 +640,84 @@ proc nfmToNif*(text: string, fileName = "", rewriteAncestor = false): string =
   if rewriteAncestor and root.ancestor.toLowerAscii.endsWith(".nfm"):
     root.ancestor = root.ancestor[0 ..< root.ancestor.len - 4] & ".nif"
   writeNifForm(root)
+
+type
+  NfmConversion* = object
+    ## The result of converting one `.nfm` file with `convertNfmFiles`.
+    path*: string      ## the `.nfm` file
+    outPath*: string   ## the `.nif` file to write, next to it
+    nif*: string       ## the converted text ("" on error)
+    error*: string     ## "" when the file converted
+    note*: string      ## about the ancestor, e.g. `ancestor x.nfm -> x.nif`
+
+proc nfmKey(path: string): string =
+  result = absolutePath(path).normalizedPath
+  when defined(windows): result = result.toLowerAscii
+
+proc convertNfmFiles*(paths: openArray[string]): seq[NfmConversion] =
+  ## Converts a set of legacy `.nfm` files to `.nif` text, one result per path
+  ## and in the same order; it writes nothing. Each file is read and parsed
+  ## once. An inherited form whose `.nfm` ancestor (resolved against the
+  ## descendant's folder) is in `paths` gets `(ancestor "x.nif")`, and fails
+  ## with "its ancestor x.nfm did not convert" when that ancestor fails; an
+  ## ancestor that is not in `paths` stays as it is (a note says so) and is
+  ## refused when the form is loaded. Every result is checked to read back as
+  ## the same tree. The caller decides what to write: all results without an
+  ## error, or nothing when there is one.
+  var trees = newSeq[NfmNode](paths.len)
+  var keyIndex = initTable[string, int]()
+  var ancestorOf = newSeq[int](paths.len)     # index in `paths` of the ancestor, or -1
+  var ancestorName = newSeq[string](paths.len)  # the ancestor as the .nfm names it
+  for i, path in paths:
+    var r = NfmConversion(path: path)
+    ancestorOf[i] = -1
+    if not isNfmFile(path):
+      r.error = "not a .nfm file"
+    else:
+      r.outPath = path[0 ..< path.len - 4] & ".nif"
+      let k = nfmKey(path)
+      if k in keyIndex:
+        r.error = "listed more than once"
+      else:
+        keyIndex[k] = i
+        try:
+          trees[i] = parseNfm(readFile(path), path)
+        except CatchableError as e:
+          r.error = e.msg
+    result.add r
+  # link each inherited form to its ancestor in the set
+  for i, path in paths:
+    let t = trees[i]
+    if result[i].error.len > 0 or t.ancestor.len == 0 or not isNfmFile(t.ancestor):
+      continue
+    let anc = t.ancestor.replace('\\', '/')
+    let k = nfmKey(if anc.isAbsolute: anc else: absolutePath(path).parentDir / anc)
+    if k in keyIndex:
+      ancestorOf[i] = keyIndex[k]
+      ancestorName[i] = t.ancestor
+    else:
+      result[i].note = "ancestor " & t.ancestor & " is not converted in this run; unchanged"
+  for i in 0 ..< paths.len:
+    if result[i].error.len > 0: continue
+    let t = trees[i]
+    try:
+      if ancestorOf[i] >= 0:
+        let was = t.ancestor
+        t.ancestor = was[0 ..< was.len - 4] & ".nif"
+        result[i].note = "ancestor " & was & " -> " & t.ancestor
+      let nif = writeNifForm(t)
+      if writeNifForm(parseNifForm(nif, result[i].outPath)) != writeNifForm(t):
+        raise newException(NfmError, "internal error: the converted file does not read back the same")
+      result[i].nif = nif
+    except CatchableError as e:
+      result[i].error = e.msg
+  # a failed ancestor fails its descendants (to a fixed point)
+  var changed = true
+  while changed:
+    changed = false
+    for i in 0 ..< paths.len:
+      let j = ancestorOf[i]
+      if result[i].error.len == 0 and j >= 0 and result[j].error.len > 0:
+        result[i].error = "its ancestor " & ancestorName[i] & " did not convert"
+        result[i].nif = ""
+        changed = true

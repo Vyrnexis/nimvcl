@@ -366,6 +366,74 @@ suite "converter":
   test "an invalid .nfm is an NfmError":
     expect NfmError: discard nfmToNif("object A: Form\n", "bad.nfm")
 
+suite "convertNfmFiles":
+  let legacy = here / "nfm_legacy" / "inherit"
+
+  proc tempDir(tag: string): string =
+    result = getTempDir() / ("nifform_" & tag & "_" & $getCurrentProcessId())
+    removeDir result
+    createDir result
+
+  test "an ancestor in the set is rewritten to .nif":
+    let dir = tempDir("conv1")
+    defer: removeDir dir
+    copyFile legacy / "base.nfm", dir / "base.nfm"
+    copyFile legacy / "derived.nfm", dir / "derived.nfm"
+    # the order does not matter, and `./` and `..` in the paths are normalized
+    let r = convertNfmFiles([dir / "derived.nfm", dir / "x" / ".." / "base.nfm"])
+    check r.len == 2
+    check r[0].path == dir / "derived.nfm"
+    check r[0].outPath == dir / "derived.nif"
+    check r[0].error == ""
+    check r[0].note == "ancestor base.nfm -> base.nif"
+    check r[0].nif == readFile(here / "nfm" / "inherit" / "derived.nif")
+    check r[1].error == "" and r[1].note == ""
+    check r[1].nif == readFile(here / "nfm" / "inherit" / "base.nif")
+    check parseNifForm(r[0].nif).ancestor == "base.nif"
+    # nothing is written
+    check not fileExists(dir / "derived.nif") and not fileExists(dir / "base.nif")
+
+  test "an ancestor outside the set stays .nfm":
+    let dir = tempDir("conv2")
+    defer: removeDir dir
+    copyFile legacy / "base.nfm", dir / "base.nfm"
+    copyFile legacy / "derived.nfm", dir / "derived.nfm"
+    let r = convertNfmFiles([dir / "derived.nfm"])
+    check r[0].error == ""
+    check r[0].note == "ancestor base.nfm is not converted in this run; unchanged"
+    check parseNifForm(r[0].nif).ancestor == "base.nfm"
+
+  test "a descendant of an ancestor that fails fails too":
+    let dir = tempDir("conv3")
+    defer: removeDir dir
+    writeFile(dir / "base.nfm", "object Base: Form\n  caption = \n")
+    copyFile legacy / "derived.nfm", dir / "derived.nfm"
+    writeFile(dir / "third.nfm", "inherited Third: Third\n  ancestor = 'derived.nfm'\nend\n")
+    let r = convertNfmFiles([dir / "third.nfm", dir / "derived.nfm", dir / "base.nfm"])
+    check r[2].error != "" and r[2].nif == ""
+    check r[1].error == "its ancestor base.nfm did not convert" and r[1].nif == ""
+    check r[0].error == "its ancestor derived.nfm did not convert" and r[0].nif == ""
+
+  test "bad paths and a file listed twice":
+    let dir = tempDir("conv4")
+    defer: removeDir dir
+    writeFile(dir / "a.nfm", "object A: Form\nend\n")
+    writeFile(dir / "b.txt", "x")
+    let r = convertNfmFiles([dir / "a.nfm", dir / "b.txt", dir / "a.nfm", dir / "missing.nfm"])
+    check r[0].error == "" and r[0].nif.len > 0
+    check r[1].error == "not a .nfm file"
+    check r[2].error == "listed more than once"
+    check r[3].error != ""
+    check convertNfmFiles([]).len == 0
+
+  test "every result reads back as the converted tree":
+    for name in ["sample", "listdata", "compat"]:
+      let f = here / "nfm_legacy" / (name & ".nfm")
+      let r = convertNfmFiles([f])
+      check r[0].error == ""
+      check writeNifForm(parseNifForm(r[0].nif)) == r[0].nif
+      check r[0].nif == nfmToNif(readFile(f), f)
+
 suite "form text is NIF":
   const retired = ".nfm form files are no longer supported; convert it to NIF " &
     "with tools/nfm2nif.nim (or NimRAD's Project > Convert Forms to NIF...)"

@@ -11,6 +11,8 @@ between minor versions.
 
 - **NIF form files (`.nif`):** form files are written in [NIF](https://github.com/nim-lang/nifspec/blob/master/doc/nif-spec.md), the format of the Nimony compiler. `loadForm`, `loadNfm`/`loadNfmFile` and inherited forms read `.nif` files. New module `nimvcl/dsl/nifform` with `parseNifForm`, `writeNifForm`, `parseFormText`/`parseFormFile` and `nfmToNif`; the NIF reader runs inside the compiler's VM. `formToNfm` and `objectToNfm` write NIF. `tools/nfm2nif.nim` converts old `.nfm` files. Nimony's NIF libraries are vendored in `src/nimvcl/private/nif` (MIT, `tools/vendor_nif.sh` re-vendors them). Colours are NIF hex literals, `(rgb 0x336699)` and `(rgba 0x336699CC)`. See the form files guide, and `examples/nif_demo.nim` for the login demo with its form in NIF.
 
+- `convertNfmFiles(paths)` and `NfmConversion` (in `nimvcl/dsl/nifform`): converts a set of `.nfm` files, rewriting ancestors that are in the set, checking each result reads back, and writing nothing. `tools/nfm2nif.nim` and NimRAD use it.
+
 ### Changed
 
 - **Breaking: `.nfm` form files are no longer read or written.** Convert them with `tools/nfm2nif.nim` (see "Converting old `.nfm` files" in the form files guide). `loadForm` fails to compile on a `.nfm` file or ancestor, and `loadNfm`/`loadNfmFile`, `parseFormText`/`parseFormFile` and inherited-form ancestors raise `NfmError`, with the message ".nfm form files are no longer supported; convert it to NIF with tools/nfm2nif.nim (or NimRAD's Project > Convert Forms to NIF...)". `formToNfm`, `objectToNfm` and `formToNfmNode` produce NIF text. The type and proc names (`NfmNode`, `loadNfm`, `formToNfm`, `NfmOptions`, ...) are unchanged.

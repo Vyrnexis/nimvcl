@@ -694,7 +694,13 @@ when a file fails to convert. NimRAD does the same with Project > Convert Forms
 to NIF.... Then change the file names in the `loadForm` and `loadNfmFile` calls
 to `.nif`. Comments (`//`) of the `.nfm` are not kept, as the tree has none.
 
-A tool that wants the same conversion calls `nfmToNif(text, fileName,
+A tool that wants the same conversion for a set of files calls
+`convertNfmFiles(paths)` (module `nimvcl/dsl/nifform`). It returns one
+`NfmConversion` per path (`path`, `outPath`, `nif`, `error`, `note`) and writes
+nothing: an inherited form's `.nfm` ancestor becomes `.nif` when the ancestor is
+in the set, and a form whose ancestor in the set fails to convert fails as well
+(`error` is "its ancestor x.nfm did not convert"), so the caller can write
+everything or nothing. For a single text there is `nfmToNif(text, fileName,
 rewriteAncestor)`, or `parseNfm(text, fileName)` followed by `writeNifForm`.
 `parseNfm` (module `nimvcl/dsl/nfmsyntax`) is the importer for legacy `.nfm`
 files: use it only to convert, never to load a form. Before, in `.nfm`:
