@@ -164,6 +164,18 @@ suite "NIF reader":
           "t.nif:2:12: a name cannot end in `.` (got `foo.`)"
     check errorOf("(form :F. Form)").startsWith("t.nif:1:7: a name cannot end in `.`")
 
+  test "escapes must be upper-case hex or a shortcut":
+    check errorOf("(form :F Form\n  (caption \"a\\2eb\"))") ==
+          "t.nif:2:12: bad escape `\\2e`: NIF escapes are `\\` and two upper-case " &
+          "hex digits (`\\2E`), or one of `\\n \\t \\r \\| \\^`"
+    check errorOf("(form :F Form\n  (cap\\2etion \"x\"))").startsWith("t.nif:2:3: bad escape `\\2e`")
+    check errorOf("(form :F Form (a \\2e))").startsWith("t.nif:1:18: bad escape `\\2e`")
+    check errorOf("(form :F Form (caption \"x\\\"))") != "no error"
+    # valid escapes still read
+    let n = parseNifForm("(form :F Form (caption \"a\\2Eb\\n\\^\\|\") (cap\\2Etion 1))")
+    check n.props[0].value.text == "a.b\n\"\\"
+    check n.props[1].name == "cap.tion"
+
 suite "NIF writer":
   test "canonical layout":
     let n = parseNfm("""object F: Form

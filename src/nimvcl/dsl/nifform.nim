@@ -119,13 +119,31 @@ proc unescape(s: string): string =
           result.add s[i]
           inc i
 
+proc checkEscapes(c: var NifCtx, raw: string, start: int) =
+  ## NIF escapes are `\n \t \r \| \^` and `\` plus two upper-case hex digits.
+  ## The reader would turn anything else into some other byte without a word.
+  var i = 0
+  while i < raw.len:
+    if raw[i] != '\\':
+      inc i
+      continue
+    let body = raw.substr(i + 1, min(i + 2, raw.len - 1))
+    if body.len >= 1 and body[0] in {'n', 't', 'r', '|', '^'}:
+      i += 2
+    elif body.len == 2 and body[0] in {'0'..'9', 'A'..'F'} and body[1] in {'0'..'9', 'A'..'F'}:
+      i += 3
+    else:
+      c.fail(start, "bad escape `\\" & body & "`: NIF escapes are `\\` and two upper-case " &
+             "hex digits (`\\2E`), or one of `\\n \\t \\r \\| \\^`")
+
 proc checkName(c: var NifCtx, tok: ExpandedToken, start: int) =
-  ## Validates an identifier, symbol or name token. A symbol that ends in `.`
-  ## would get the module name appended by the reader (there is none), so it is
-  ## refused.
+  ## Validates an identifier, symbol or name token: its escapes
+  ## must be valid. A symbol that ends in `.` would get the module name
+  ## appended by the reader (there is none), so it is refused.
   let raw = $tok.data
   if tok.tk in {Symbol, SymbolDef} and raw.len > 0 and raw[^1] == '.':
     c.fail(start, "a name cannot end in `.` (got `" & raw & "`)")
+  c.checkEscapes(raw, start)
 
 proc readTree(c: var NifCtx, r: var Reader): Sx =
   ## Reads the whole file into one tree under a nameless top node.
@@ -148,6 +166,7 @@ proc readTree(c: var NifCtx, r: var Reader): Sx =
         c.fail(stack[^1].pos, "missing `)` for the `(" & stack[^1].text & "` opened here")
       break
     of ParLe:
+      c.checkEscapes($tok.data, start)
       let n = Sx(kind: sxTag, text: unescape($tok.data), pos: start)
       add n
       stack.add n
@@ -165,6 +184,7 @@ proc readTree(c: var NifCtx, r: var Reader): Sx =
       c.checkName(tok, start)
       add Sx(kind: sxSymDef, text: r.decodeStr(tok), pos: start)
     of StringLit:
+      c.checkEscapes($tok.data, start)
       add Sx(kind: sxStr, text: r.decodeStr(tok), pos: start)
     of IntLit: add Sx(kind: sxInt, text: $tok.data, pos: start)
     of FloatLit: add Sx(kind: sxFloat, text: $tok.data, pos: start)

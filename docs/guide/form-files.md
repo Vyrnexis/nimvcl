@@ -101,8 +101,10 @@ objects:
 * **Strings** are NIF string literals: `\xx` (upper-case hex) escapes for
   control bytes and for the NIF control characters `( ) [ ] { } ~ ' " \ @`
   (`"It\27s"` is `It's`); `#` and `:` stay as they are. A string may contain a
-  literal line break, and bytes >= 128 (UTF-8) are written as they are.
-  A name that ends in a `.` (`foo.`) is an error.
+  literal line break, and bytes >= 128 (UTF-8) are written as they are. The hex
+  digits of an escape must be upper case (`\2E`, not `\2e`; the reader reports
+  `\2e` as a bad escape), and so must the ones in identifiers and tag names.
+  A name that ends in a `.` (`foo.`) is an error too.
 * **Identifiers** (handler names, enum values, references to other objects) are
   NIF identifiers. Characters that NIF does not allow in one, such as a `.`
   (which would make a *symbol*), are written as `\xx` and read back; an
