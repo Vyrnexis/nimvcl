@@ -21,7 +21,8 @@
 ##
 ## * `nfmsyntax`: the syntax tree and `parseNfm`, the importer for legacy `.nfm`
 ##   files (no dependencies beyond `std`, so it also runs inside macros);
-## * `nifform`: the NIF reader and writer (`parseNifForm`, `writeNifForm`);
+## * `nifform`: the NIF reader and writer (`parseNifForm`, `writeNifForm`), which
+##   this module re-exports;
 ## * `formload`: the `loadForm` macro, which needs no registry. An application
 ##   that only uses `loadForm` should import `nimvcl/dsl/formload` and the
 ##   modules of its controls instead of this one.
@@ -36,9 +37,9 @@ import ../core/[component, control, form]
 import ../controls/[menus, listview, actions, flowpanel]
 import ./props_std
 import ./nfmsyntax {.all.}
-import ./formload
+import ./[formload, nifform]
 import ./propdeps
-export nfmsyntax, formload
+export nfmsyntax, formload, nifform
 export flowpanel.parseGridSizes, flowpanel.gridSizesToText
 
 # ===================================================================== runtime

@@ -272,7 +272,7 @@ are served by the library's own event path, so the control's event fields stay f
 ### Reading and writing the tree
 
 `parseNifForm(text, fileName)` and `writeNifForm(root)` (module
-`nimvcl/dsl/nifform`, which `nimvcl/dsl/nfm` and `nimvcl/dsl/formload` export)
+`nimvcl/dsl/nifform`, which `nimvcl/dsl/nfm` exports; `formload` does not)
 read and write the syntax tree (`NfmNode`: `name`, `className`, `props`,
 `children`, positions). `parseFormText(text, fileName)` and `parseFormFile(path)`
 read NIF; the file name only names the text in error messages, and text with no
@@ -344,8 +344,9 @@ their own module defines, so importing the class's module is enough.
 `import nimvcl` plus `import nimvcl/dsl/formload` also works, with the
 compile-time cost of the umbrella module. `import nimvcl/dsl/nfm` is the full
 module for tools and run-time loading (`loadNfm`, `formToNfm`,
-`nfmToFormMacro`); it re-exports `formload`, so existing code that imports it
-keeps working.
+`nfmToFormMacro`); it re-exports `formload` and `nifform`. `formload` alone no
+longer exports `nifform`: code that calls `parseNifForm` and friends imports
+`nimvcl/dsl/nifform` (or `nimvcl/dsl/nfm`).
 
 The IDE generates form units that import exactly the control modules of the
 classes on the form (see the IDE's user guide).

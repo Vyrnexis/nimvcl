@@ -30,7 +30,6 @@ import ./formmacro {.all.}
 ## Re-exported: the generated code writes colours (`hex"#rrggbb"`) and font parts
 ## (`font.size = 12`), which need these modules in the caller's scope.
 export color, font, formmacro.nfmSetSub
-export nifform
 
 
 macro eventClosure*(evType: typedesc, selfExpr: typed, handler: untyped): untyped =

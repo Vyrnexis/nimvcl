@@ -24,7 +24,7 @@ import ./nfmsyntax
 import ../private/nif/[nifreader, nifbuilder, stringviews]
 
 const
-  reservedValueTags* = ["set", "list", "rgb", "rgba", "true", "false", "float"]
+  reservedValueTags = ["set", "list", "rgb", "rgba", "true", "false", "float"]
     ## Tags that make a property's content a value; any other tag starts a group
     ## of sub-properties (`(font (size 22))`).
 
