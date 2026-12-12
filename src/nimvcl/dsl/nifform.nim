@@ -608,7 +608,8 @@ proc isNfmFile*(fileName: string): bool =
   fileName.len > 4 and fileName.toLowerAscii.endsWith(".nfm")
 
 const nfmRetiredMsg* = ".nfm form files are no longer supported; convert it to NIF " &
-  "with tools/nfm2nif.nim (or NimRAD's Project > Convert Forms to NIF...)"
+  "with tools/nfm2nif.nim from the nimvcl repository " &
+  "(or NimRAD's Project > Convert Forms to NIF...)"
 
 proc nfmRetired(fileName: string) {.noreturn.} =
   let e = newException(NfmError, fileName & ": " & nfmRetiredMsg)

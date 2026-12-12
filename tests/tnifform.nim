@@ -436,7 +436,8 @@ suite "convertNfmFiles":
 
 suite "form text is NIF":
   const retired = ".nfm form files are no longer supported; convert it to NIF " &
-    "with tools/nfm2nif.nim (or NimRAD's Project > Convert Forms to NIF...)"
+    "with tools/nfm2nif.nim from the nimvcl repository " &
+    "(or NimRAD's Project > Convert Forms to NIF...)"
 
   test "by file name":
     check parseFormText("(form :A Form)", "a.nif").name == "A"
@@ -525,7 +526,7 @@ suite "run-time loading of .nif files":
         else: discard loadNfm("object A: Form\nend\n", nil, nil, "a.nfm")
         check false
       except NfmError as e:
-        check ".nfm form files are no longer supported; convert it to NIF with tools/nfm2nif.nim" in e.msg
+        check ".nfm form files are no longer supported; convert it to NIF with tools/nfm2nif.nim from the nimvcl repository" in e.msg
         check "(or NimRAD's Project > Convert Forms to NIF...)" in e.msg
 
   test "a .nfm ancestor of a .nif form is refused, with the ancestor named":

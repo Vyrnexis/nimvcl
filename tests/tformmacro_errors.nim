@@ -88,7 +88,8 @@ suite "loadForm errors (NIF form files)":
 
 suite "loadForm refuses .nfm files":
   const retired = ".nfm form files are no longer supported; convert it to NIF " &
-    "with tools/nfm2nif.nim (or NimRAD's Project > Convert Forms to NIF...)"
+    "with tools/nfm2nif.nim from the nimvcl repository " &
+    "(or NimRAD's Project > Convert Forms to NIF...)"
 
   test "a .nfm form":
     expectError("nfm_retired.nim", "nfm_retired.nfm: " & retired, 4)

@@ -381,8 +381,8 @@ the message:
 * an object named like a field of `Form` (`caption`, `width`, ...) is refused, as
   in the `form` macro;
 * a `.nfm` file (or a `.nfm` ancestor): `MainForm.nfm: .nfm form files are no
-  longer supported; convert it to NIF with tools/nfm2nif.nim (or NimRAD's
-  Project > Convert Forms to NIF...)`.
+  longer supported; convert it to NIF with tools/nfm2nif.nim from the nimvcl
+  repository (or NimRAD's Project > Convert Forms to NIF...)`.
 
 Positions are 1-based line and column (columns count bytes); the position of a
 property or object is the `(` of its node. The syntax errors name what was
@@ -675,10 +675,11 @@ longer read or written: `loadForm`, `loadNfm` / `loadNfmFile`, `parseFormText` /
 `.nfm` file or ancestor is an error that says so:
 
 ```
-LoginForm.nfm: .nfm form files are no longer supported; convert it to NIF with tools/nfm2nif.nim (or NimRAD's Project > Convert Forms to NIF...)
+LoginForm.nfm: .nfm form files are no longer supported; convert it to NIF with tools/nfm2nif.nim from the nimvcl repository (or NimRAD's Project > Convert Forms to NIF...)
 ```
 
-(For `loadForm` it is a compile error at the `loadForm` line.) Convert old files
+(For `loadForm` it is a compile error at the `loadForm` line.) The tool is in the
+nimvcl repository (`tools/`); the nimble package does not install it. Convert old files
 once, with the command line tool:
 
 ```
