@@ -21,7 +21,7 @@ between minor versions.
 
 ### Fixed
 
-- The NIF reader reports a name ending in `.` (`(caption foo.)`), a lower-case hex escape (`\2e`) and a free-standing `#...#` comment as `NfmError` with a position, instead of crashing or reading a wrong byte. A group (`(ancestor (x 1))`) or a second `ancestor` in a form is an error when read, not a form that fails later when written.
+- The NIF reader reports a name ending in `.` (`(caption foo.)`), a lower-case hex escape (`\2e`) and a free-standing `#...#` comment as `NfmError` with a position, instead of crashing or reading a wrong byte. A group (`(ancestor (x 1))`) or a second `ancestor` in a form is an error when read, not a form that fails later when written. A float whose text has no `.` (`1`) is written `(float "1")`, so it no longer reads back as an integer.
 
 ## [0.6.6] - 2026-12-12
 

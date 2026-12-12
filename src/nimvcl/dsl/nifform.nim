@@ -236,6 +236,12 @@ proc isFloatText(s: string): bool =
     if n == 0: return false
   i == s.len
 
+proc isBareFloat(s: string): bool =
+  ## Whether a float's text can be written as a bare NIF number that reads back
+  ## as a float: it needs a `.` or an upper-case exponent mark (`1` would be an
+  ## integer, `1e5` is not a NIF number).
+  s.isFloatText and 'e' notin s and ('.' in s or 'E' in s)
+
 proc shapeIsValue(s: Sx): bool =
   ## Whether the compound `s` has the shape of a reserved value tag.
   if s.kind != sxTag: return false
@@ -466,9 +472,9 @@ proc valueText(v: NfmValue): string =
   case v.kind
   of nvInt: result = v.text
   of nvFloat:
-    # NIF floats have an upper-case `E`: the text of anything else stays exact
-    # as `(float "1.5e-05")`
-    if isFloatText(v.text) and 'e' notin v.text: result = v.text
+    # NIF floats have a `.` or an upper-case `E`: the text of anything else (a
+    # lower-case `e`, no `.` as in `1`) stays exact as `(float "1.5e-05")`
+    if isBareFloat(v.text): result = v.text
     else: result = "(float " & strLit(v.text) & ")"
   of nvBool: result = "(" & v.text & ")"
   of nvString: result = strLit(v.text)
@@ -504,7 +510,7 @@ proc leafSx(tag: string, v: NfmValue): Sx =
       for _ in v.items: k.kids.add Sx(kind: sxStr)
       k
     of nvFloat:
-      if v.text.isFloatText and 'e' notin v.text: Sx(kind: sxFloat)
+      if v.text.isBareFloat: Sx(kind: sxFloat)
       else: Sx(kind: sxTag, text: "float", kids: @[Sx(kind: sxStr)])
     of nvInt: Sx(kind: sxInt)
     of nvString: Sx(kind: sxStr)

@@ -227,6 +227,25 @@ end
     check "(x 1.5)" in writeNifForm(parseNfm("object F: Form\n  x = 1.5\nend\n"))
     check "(x (float \"1.5e-05\"))" in writeNifForm(parseNfm("object F: Form\n  x = 1.5e-05\nend\n"))
 
+  test "a float keeps its kind and text":
+    for t in ["1", "-3", "0", "1.5", "-0.25", "1E5", "2.5E+3", "1.5e-05", "1e5"]:
+      let n = newNfmNode("F", "Form")
+      n.add "x", NfmValue(kind: nvFloat, text: t)
+      let s = writeNifForm(n)
+      checkpoint t & " -> " & s
+      let back = parseNifForm(s)
+      check back.props[0].value.kind == nvFloat
+      check back.props[0].value.text == t
+      check writeNifForm(back) == s
+    let n = newNfmNode("F", "Form")
+    n.add "a", NfmValue(kind: nvFloat, text: "1")
+    n.add "b", NfmValue(kind: nvFloat, text: "1.5")
+    n.add "c", NfmValue(kind: nvInt, text: "1")
+    let s = writeNifForm(n)
+    check "(a (float \"1\"))" in s
+    check "(b 1.5)" in s
+    check "(c 1)" in s
+
   test "idents that are not NIF identifiers":
     let n = newNfmNode("F", "Form")
     n.add "x", nfmIdent("a.b")

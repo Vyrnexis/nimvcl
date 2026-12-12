@@ -96,7 +96,8 @@ objects:
 * **Numbers** are NIF numbers and keep their text (`007`, `-0.25`, `1E5`).
   NIF only knows an upper-case `E` as exponent mark; a float whose text has a
   lower-case `e` (such as `1.5e-05`, which is how Nim prints small floats) is
-  written `(float "1.5e-05")` so that the text stays exactly the same. Integers
+  written `(float "1.5e-05")` so that the text stays exactly the same, and so is
+  a float with neither a `.` nor an `E` (`(float "1")`: a bare `1` is an integer). Integers
   are not limited to 64 bits (the text is kept).
 * **Colours** are hex literals; `rgb` has six digits, `rgba` eight.
 * **Strings** are NIF string literals: `\xx` (upper-case hex) escapes for
