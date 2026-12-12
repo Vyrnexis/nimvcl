@@ -7,6 +7,10 @@ between minor versions.
 
 ## Unreleased
 
+### Added
+
+- **NIF form files (`.nif`):** a form file can be written in [NIF](https://github.com/nim-lang/nifspec/blob/master/doc/nif-spec.md), the format of the Nimony compiler, as an alternative to `.nfm` (the extension picks the format; `.nfm` is unchanged). `loadForm`, `loadNfm`/`loadNfmFile` and inherited forms accept `.nif` files, also mixed with `.nfm` ancestors. New module `nimvcl/dsl/nifform` with `parseNifForm`, `writeNifForm`, `parseFormText`/`parseFormFile` (dispatch by extension) and `nfmToNif`; the NIF reader runs inside the compiler's VM. The conversion `.nfm` -> `.nif` -> tree is exact. `tools/nfm2nif.nim` converts files. Nimony's NIF libraries are vendored in `src/nimvcl/private/nif` (MIT, `tools/vendor_nif.sh` re-vendors them). See "NIF form files" in the form files guide.
+
 ## [0.6.6] - 2026-12-12
 
 ### Added

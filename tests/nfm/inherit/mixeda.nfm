@@ -1,0 +1,4 @@
+inherited MixedA: MixedA
+  ancestor = 'base.nif'
+  caption = 'Mixed A'
+end

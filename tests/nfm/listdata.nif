@@ -1,0 +1,6 @@
+(.nif27)
+(form :Lists Form
+  (object :tv TreeView
+    (items (list "Root" "  Child" "Second")))
+  (object :lv ListView
+    (items (list "a\091" "b\092"))))

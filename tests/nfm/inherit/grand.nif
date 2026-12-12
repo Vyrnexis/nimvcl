@@ -1,0 +1,6 @@
+(.nif27)
+(form :Grand Grand
+  (ancestor "derived.nif")
+  (height 350)
+  (inherited :nameEdit Edit
+    (text "grand")))

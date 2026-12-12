@@ -1,0 +1,4 @@
+(.nif27)
+(form :Over Over
+  (ancestor "base.nif")
+  (caption "Overrides without saying so"))

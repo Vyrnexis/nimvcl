@@ -1,0 +1,48 @@
+(.nif27)
+(form :Sample Form
+  (width 420)
+  (height 300)
+  (caption "Sign in")
+  (object :mainMenu MainMenu
+    (object :fileMenu MenuItem
+      (caption "&File")
+      (object . MenuItem
+        (caption "E&xit")
+        (shortcut "Ctrl+Q")
+        (onClick exitClick))))
+  (object :userLabel Label
+    (left 16)
+    (top 12)
+    (caption "It\27s a name")
+    (focusControl userEdit))
+  (object :userEdit Edit
+    (left 16)
+    (top 34)
+    (width 200)
+    (anchors (set akLeft akTop akRight))
+    (placeholder "you\40example.com"))
+  (object :okButton Button
+    (left 16)
+    (top 80)
+    (font (size 18) (style (set fsBold)) (color (rgb 0xaa0000)))
+    (color (rgb 0x336699))
+    (caption "OK")
+    (isDefault (true))
+    (onClick okClick))
+  (object :roleCombo ComboBox
+    (left 16)
+    (top 120)
+    (items (list "Viewer" "Editor"))
+    (itemIndex 1))
+  (object :table ListView
+    (left 16)
+    (top 160)
+    (object . ListColumn
+      (caption "Name")
+      (width 120))
+    (object . ListColumn
+      (caption "Size")
+      (alignment taRight)))
+  (object :status StatusBar
+    (object . StatusPanel
+      (text "Ready"))))

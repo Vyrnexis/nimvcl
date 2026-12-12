@@ -1,0 +1,3 @@
+(form :Bad Form
+  (caption "x")
+  (width (rgb 0x12)))

@@ -1,0 +1,577 @@
+## NIF as a second form file format: `.nif` files hold the same `NfmNode` tree
+## as `.nfm` files. The reader works in the Nim VM (it runs inside `loadForm`),
+## the writer is for run time. See docs/guide/form-files.md ("NIF form files")
+## for the format; in short:
+##
+## ```
+## (.nif27)
+## (form :LoginForm Form
+##   (caption "Sign in")
+##   (font (size 22) (style (set fsBold)))
+##   (color (rgb 0x336699))
+##   (visible (false))
+##   (object :okButton Button
+##     (anchors (set akRight akBottom))))
+## ```
+##
+## The NIF syntax itself is read by Nimony's `nifreader` (vendored in
+## `private/nif`), and the writer escapes strings and identifiers with
+## `nifbuilder`.
+
+import std/strutils
+import ./nfmsyntax
+import ../private/nif/[nifreader, nifbuilder, stringviews]
+
+const
+  reservedValueTags* = ["set", "list", "rgb", "rgba", "true", "false", "float"]
+    ## Tags that make a property's content a value; any other tag starts a group
+    ## of sub-properties (`(font (size 22))`).
+
+# ------------------------------------------------------------------ reading
+
+type
+  SxKind = enum
+    sxTag, sxIdent, sxSymDef, sxSym, sxInt, sxFloat, sxStr, sxEmpty, sxOther
+
+  Sx = ref object
+    ## One NIF node: a tag with children, or an atom.
+    kind: SxKind
+    text: string        ## tag name / identifier / decoded string / number text
+    kids: seq[Sx]
+    pos: int            ## byte offset of the node's first character
+    isGroup: bool       ## (writer) a group of sub-properties, not a value
+
+  PosMap = object
+    ## Byte offsets to 1-based line/col (columns count bytes, like `.nfm`).
+    text: string
+    off, line, col: int
+
+proc nifFail(fileName: string, line, col: int, msg: string) {.noreturn.} =
+  let e = newException(NfmError,
+    (if fileName.len > 0: fileName & ":" else: "") &
+    (if line > 0: $line & ":" & $col & ": " else: "") & msg)
+  e.fileName = fileName
+  e.line = line
+  e.col = col
+  raise e
+
+proc lineCol(m: var PosMap, off: int): tuple[line, col: int] =
+  ## Offsets are asked for in (mostly) increasing order; a smaller one restarts.
+  if off < m.off:
+    m.off = 0
+    m.line = 1
+    m.col = 1
+  while m.off < off and m.off < m.text.len:
+    if m.text[m.off] == '\n':
+      inc m.line
+      m.col = 1
+    else:
+      inc m.col
+    inc m.off
+  (m.line, m.col)
+
+type
+  NifCtx = object
+    fileName: string
+    pm: PosMap
+
+proc fail(c: var NifCtx, off: int, msg: string) {.noreturn.} =
+  let (l, k) = c.pm.lineCol(off)
+  nifFail(c.fileName, l, k, msg)
+
+proc describe(s: Sx): string =
+  case s.kind
+  of sxTag: "`(" & s.text & "`"
+  of sxIdent: "the identifier `" & s.text & "`"
+  of sxSymDef: "the name `:" & s.text & "`"
+  of sxSym: "the symbol `" & s.text & "`"
+  of sxInt, sxFloat: "the number `" & s.text & "`"
+  of sxStr: "a string"
+  of sxEmpty: "`.`"
+  of sxOther: "an unsupported token"
+
+proc unescape(s: string): string =
+  ## The `\xx` / `\n`... escapes of a tag name (the reader leaves those raw).
+  if '\\' notin s: return s
+  proc hexv(c: char): int =
+    case c
+    of '0'..'9': ord(c) - ord('0')
+    of 'A'..'F': ord(c) - ord('A') + 10
+    else: -1
+  var i = 0
+  while i < s.len:
+    if s[i] != '\\' or i + 1 >= s.len:
+      result.add s[i]
+      inc i
+    else:
+      case s[i + 1]
+      of 'n': result.add '\n'; i += 2
+      of 't': result.add '\t'; i += 2
+      of 'r': result.add '\r'; i += 2
+      of '|': result.add '\\'; i += 2
+      of '^': result.add '"'; i += 2
+      else:
+        if i + 2 < s.len and hexv(s[i + 1]) >= 0 and hexv(s[i + 2]) >= 0:
+          result.add char(hexv(s[i + 1]) * 16 + hexv(s[i + 2]))
+          i += 3
+        else:
+          result.add s[i]
+          inc i
+
+proc readTree(c: var NifCtx, r: var Reader): Sx =
+  ## Reads the whole file into one tree under a nameless top node.
+  result = Sx(kind: sxTag)
+  var stack = @[result]
+  var prevEnd = r.offset
+  var tok: ExpandedToken
+  let text = c.pm.text
+  while true:
+    r.next(tok)
+    # the token starts at the first non-blank byte after the previous token
+    var start = prevEnd
+    while start < text.len and text[start] in {' ', '\t', '\r', '\n'}: inc start
+    prevEnd = r.offset
+    template add(n: Sx) =
+      stack[^1].kids.add n
+    case tok.tk
+    of EofToken:
+      if stack.len > 1:
+        c.fail(stack[^1].pos, "missing `)` for the `(" & stack[^1].text & "` opened here")
+      break
+    of ParLe:
+      let n = Sx(kind: sxTag, text: unescape($tok.data), pos: start)
+      add n
+      stack.add n
+    of ParRi:
+      if stack.len <= 1: c.fail(start, "unexpected `)`")
+      discard stack.pop()
+    of DotToken: add Sx(kind: sxEmpty, text: ".", pos: start)
+    of Ident: add Sx(kind: sxIdent, text: r.decodeStr(tok), pos: start)
+    of Symbol: add Sx(kind: sxSym, text: r.decodeStr(tok), pos: start)
+    of SymbolDef: add Sx(kind: sxSymDef, text: r.decodeStr(tok), pos: start)
+    of StringLit: add Sx(kind: sxStr, text: r.decodeStr(tok), pos: start)
+    of IntLit: add Sx(kind: sxInt, text: $tok.data, pos: start)
+    of FloatLit: add Sx(kind: sxFloat, text: $tok.data, pos: start)
+    of UIntLit:
+      c.fail(start, "unsigned number `" & $tok.data & "` is not supported (use a plain integer)")
+    of CharLit:
+      c.fail(start, "a character literal is not supported here (use a string)")
+    else:
+      c.fail(start, "unexpected input here (malformed NIF)")
+
+proc hexColorDigits(lit: string, n: int): string =
+  ## The `n` hex digits of a `0x...` literal (`_` separators dropped), or "".
+  if lit.len < 3 or lit[0] != '0' or lit[1] notin {'x', 'X'}: return ""
+  for i in 2 ..< lit.len:
+    if lit[i] in {'0'..'9', 'a'..'f', 'A'..'F'}: result.add lit[i]
+    elif lit[i] != '_': return ""
+  if result.len != n: result = ""
+
+proc colorDigits(c: string): string =
+  ## `#rgb`/`#rgba` expanded to `rrggbb`/`rrggbbaa`; "" if `c` is no colour.
+  if c.len notin [4, 5, 7, 9] or c[0] != '#': return ""
+  for i in 1 ..< c.len:
+    if c[i] notin {'0'..'9', 'a'..'f', 'A'..'F'}: return ""
+  if c.len <= 5:
+    for i in 1 ..< c.len: result.add c[i] & c[i]
+  else:
+    result = c[1 .. ^1]
+
+proc isFloatText(s: string): bool =
+  ## The text of an `.nfm` float: `-`? digits (`.` digits)? ((`e`|`E`) (`+`|`-`)? digits)?
+  var i = 0
+  if i < s.len and s[i] == '-': inc i
+  var n = 0
+  while i < s.len and s[i] in {'0'..'9'}: inc i; inc n
+  if n == 0: return false
+  if i < s.len and s[i] == '.':
+    inc i
+    n = 0
+    while i < s.len and s[i] in {'0'..'9'}: inc i; inc n
+    if n == 0: return false
+  if i < s.len and s[i] in {'e', 'E'}:
+    inc i
+    if i < s.len and s[i] in {'+', '-'}: inc i
+    n = 0
+    while i < s.len and s[i] in {'0'..'9'}: inc i; inc n
+    if n == 0: return false
+  i == s.len
+
+proc shapeIsValue(s: Sx): bool =
+  ## Whether the compound `s` has the shape of a reserved value tag.
+  if s.kind != sxTag: return false
+  case s.text
+  of "true", "false": s.kids.len == 0
+  of "float": s.kids.len == 1 and s.kids[0].kind == sxStr
+  of "rgb", "rgba": s.kids.len == 1 and s.kids[0].kind == sxInt
+  of "set":
+    for k in s.kids:
+      if k.kind != sxIdent: return false
+    true
+  of "list":
+    for k in s.kids:
+      if k.kind != sxStr: return false
+    true
+  else: false
+
+proc looksLikeValue(s: Sx): bool =
+  ## A compound with a reserved value tag whose children are all atoms: a value,
+  ## or a malformed one (never a group of sub-properties, which nest compounds).
+  if s.kind != sxTag or s.text notin reservedValueTags: return false
+  for k in s.kids:
+    if k.kind == sxTag: return false
+  true
+
+proc toValue(c: var NifCtx, s: Sx): NfmValue =
+  ## `s` is an atom, or a compound for which `shapeIsValue` holds.
+  let (l, k) = c.pm.lineCol(s.pos)
+  result.line = l
+  result.col = k
+  case s.kind
+  of sxInt:
+    result.kind = nvInt
+    result.text = s.text
+  of sxFloat:
+    result.kind = nvFloat
+    result.text = s.text
+  of sxStr:
+    result.kind = nvString
+    result.text = s.text
+  of sxIdent:
+    if s.text in ["end", "object", "inherited"]:
+      c.fail(s.pos, "expected a value, got `" & s.text & "`")
+    # a `.` in an identifier is only possible escaped (`a\2Eb`); a bare one
+    # makes a symbol (below)
+    result.kind = nvIdent
+    result.text = s.text
+  of sxSym:
+    c.fail(s.pos, "a value cannot contain `.` (got `" & s.text & "`)")
+  of sxSymDef:
+    c.fail(s.pos, "expected a value, got the name `:" & s.text & "`")
+  of sxEmpty:
+    c.fail(s.pos, "expected a value, got `.`")
+  of sxOther:
+    c.fail(s.pos, "expected a value")
+  of sxTag:
+    case s.text
+    of "true", "false":
+      result.kind = nvBool
+      result.text = s.text
+    of "rgb", "rgba":
+      let t = s.kids[0].text
+      let n = if s.text == "rgb": 6 else: 8
+      let d = hexColorDigits(t, n)
+      if d.len == 0:
+        c.fail(s.kids[0].pos, "bad colour `" & t & "`: expected `(" & s.text & " 0x" &
+               (if n == 6: "RRGGBB" else: "RRGGBBAA") & ")`")
+      result.kind = nvColor
+      result.text = "#" & d
+    of "float":
+      let t = s.kids[0].text
+      if not isFloatText(t):
+        c.fail(s.kids[0].pos, "bad float `" & t & "`")
+      result.kind = nvFloat
+      result.text = t
+    of "set":
+      result.kind = nvSet
+      for e in s.kids:
+        result.items.add e.text
+    of "list":
+      result.kind = nvList
+      for e in s.kids: result.items.add e.text
+    else:
+      c.fail(s.pos, "expected a value")
+
+proc readProp(c: var NifCtx, s: Sx, prefix: string, props: var seq[NfmProp]) =
+  ## `s` is `(name value)` or a group `(name (sub value) ...)`.
+  let name = prefix & s.text
+  if s.kids.len == 0:
+    c.fail(s.pos, "the property `" & name & "` has no value")
+  if s.kids.len == 1:
+    let v = s.kids[0]
+    if v.kind == sxTag and v.looksLikeValue and not shapeIsValue(v):
+      c.fail(v.pos, "invalid `(" & v.text & "` value for the property `" & name & "`" &
+             (case v.text
+              of "true", "false": " (it takes no arguments)"
+              of "float": " (expected one string)"
+              of "rgb": " (expected one hex number like 0x336699)"
+              of "rgba": " (expected one hex number like 0x336699CC)"
+              of "set": " (expected identifiers)"
+              else: " (expected strings)"))
+    if v.kind != sxTag or shapeIsValue(v):
+      let (l, k) = c.pm.lineCol(s.pos)
+      props.add NfmProp(name: name, value: c.toValue(v), line: l, col: k)
+      return
+  # a group of sub-properties
+  for sub in s.kids:
+    if sub.kind != sxTag:
+      c.fail(sub.pos, "the property `" & name & "` takes one value, got " & describe(sub))
+    c.readProp(sub, name & ".", props)
+
+proc readObject(c: var NifCtx, s: Sx, isRoot, inheritedTree: bool): NfmNode =
+  ## `s` is `(form|object|inherited name Class props... children...)`.
+  let (l, k) = c.pm.lineCol(s.pos)
+  result = NfmNode(line: l, col: k, inherited: s.text == "inherited")
+  if s.kids.len < 2:
+    c.fail(s.pos, "`(" & s.text & "` needs a name (`:name`, or `.`) and a class name")
+  let nm = s.kids[0]
+  case nm.kind
+  of sxSymDef:
+    if '.' in nm.text: c.fail(nm.pos, "an object name cannot contain `.`")
+    result.name = nm.text
+  of sxEmpty: discard
+  else:
+    c.fail(nm.pos, "expected `:name` (or `.` for an unnamed object) after `(" & s.text &
+           "`, got " & describe(nm))
+  if result.inherited and result.name.len == 0:
+    c.fail(s.pos, "an `inherited` object needs a name (`(inherited :name Class`)")
+  let cl = s.kids[1]
+  if cl.kind != sxIdent:
+    c.fail(cl.pos, "expected a class name, got " & describe(cl))
+  if cl.text in ["end", "object", "inherited"]:
+    c.fail(cl.pos, "expected a class name, got `" & cl.text & "`")
+  if '.' in cl.text: c.fail(cl.pos, "a class name cannot contain `.`")
+  result.className = cl.text
+  for i in 2 ..< s.kids.len:
+    let e = s.kids[i]
+    if e.kind != sxTag:
+      c.fail(e.pos, "expected a property `(name value)` or an `(object ...)`, got " & describe(e))
+    case e.text
+    of "object":
+      result.children.add c.readObject(e, false, inheritedTree)
+    of "inherited":
+      if not inheritedTree:
+        c.fail(e.pos, "`(inherited` is only allowed in a form that has an `(ancestor \"file.nif\")` " &
+               "(an inherited form)")
+      result.children.add c.readObject(e, false, inheritedTree)
+    of "form":
+      c.fail(e.pos, "`(form` is only allowed as the root object")
+    else:
+      c.readProp(e, "", result.props)
+
+proc stripBom(text: string): string =
+  if text.len >= 3 and text[0] == '\xEF' and text[1] == '\xBB' and text[2] == '\xBF':
+    text.substr(3)
+  else: text
+
+proc parseNifForm*(text: string, fileName = ""): NfmNode =
+  ## Parses a `.nif` form file into its root object. Raises `NfmError` with the
+  ## position of the problem (`file:line:col: message`, 1-based). A leading
+  ## `(.nif27)` directive is optional; `#...#` comments are ignored.
+  var c = NifCtx(fileName: fileName,
+                 pm: PosMap(text: stripBom(text), line: 1, col: 1))
+  var r = openFromBuffer(c.pm.text, "")
+  let top = c.readTree(r)
+  if top.kids.len == 0:
+    nifFail(fileName, 1, 1, "a form file starts with `(form :Name Class`, got end of file")
+  let rootSx = top.kids[0]
+  if rootSx.kind != sxTag or rootSx.text != "form":
+    c.fail(rootSx.pos, "a form file starts with `(form :Name Class` (the root object), got " &
+           describe(rootSx))
+  if top.kids.len > 1:
+    c.fail(top.kids[1].pos, "unexpected " & describe(top.kids[1]) &
+           " after the end of the root object")
+  # an inherited form names its ancestor: `(ancestor "unit1.nif")`
+  var hasAncestor = false
+  for e in rootSx.kids:
+    if e.kind == sxTag and e.text == "ancestor": hasAncestor = true
+  result = c.readObject(rootSx, true, hasAncestor)
+  if hasAncestor:
+    for i, p in result.props:
+      if p.name == "ancestor":
+        if p.value.kind != nvString or p.value.text.len == 0:
+          nifFail(fileName, p.value.line, p.value.col,
+                  "`ancestor` expects the path of the ancestor form file, like \"unit1.nif\"")
+        result.ancestor = p.value.text.replace('\\', '/')
+        result.props.delete(i)
+        break
+    result.inherited = true
+
+# ------------------------------------------------------------------ writing
+
+proc strLit(s: string): string =
+  ## `s` as a NIF string literal. Escapes as nifbuilder does (`\xx`, upper-case
+  ## hex) for control bytes and the control characters, except `#` and `:`,
+  ## which the spec allows inside a string (colours stay readable).
+  const hex = "0123456789ABCDEF"
+  result = "\""
+  for c in s:
+    if c < ' ' or (c in ControlChars and c notin {'#', ':'}):
+      result.add '\\'
+      result.add hex[ord(c) shr 4 and 0xF]
+      result.add hex[ord(c) and 0xF]
+    else:
+      result.add c
+  result.add '"'
+
+proc identText(s: string): string =
+  if s.len == 0:
+    raise newException(NfmError, "cannot write an empty identifier")
+  var b = open(s.len + 8)
+  b.addIdent s
+  b.extract
+
+proc nameText(s: string): string =
+  ## `:name`; a name is an identifier (escaped if it has odd characters).
+  ":" & identText(s)
+
+proc valueText(v: NfmValue): string =
+  case v.kind
+  of nvInt: result = v.text
+  of nvFloat:
+    # NIF floats have an upper-case `E`: the text of anything else stays exact
+    # as `(float "1.5e-05")`
+    if isFloatText(v.text) and 'e' notin v.text: result = v.text
+    else: result = "(float " & strLit(v.text) & ")"
+  of nvBool: result = "(" & v.text & ")"
+  of nvString: result = strLit(v.text)
+  of nvIdent: result = identText(v.text)
+  of nvColor:
+    let d = colorDigits(v.text)
+    if d.len == 6: result = "(rgb 0x" & d & ")"
+    elif d.len == 8: result = "(rgba 0x" & d & ")"
+    else: raise newException(ValueError, "not a colour: " & v.text)
+  of nvSet:
+    result = "(set"
+    for e in v.items: result.add " " & identText(e)
+    result.add ")"
+  of nvList:
+    result = "(list"
+    for e in v.items: result.add " " & strLit(e)
+    result.add ")"
+
+proc leafSx(tag: string, v: NfmValue): Sx =
+  ## Only the shape matters for the ambiguity check, `text` carries the source.
+  let kid =
+    case v.kind
+    of nvBool: Sx(kind: sxTag, text: v.text)
+    of nvColor:
+      Sx(kind: sxTag, text: (if colorDigits(v.text).len == 8: "rgba" else: "rgb"),
+         kids: @[Sx(kind: sxInt)])
+    of nvSet:
+      var k = Sx(kind: sxTag, text: "set")
+      for _ in v.items: k.kids.add Sx(kind: sxIdent)
+      k
+    of nvList:
+      var k = Sx(kind: sxTag, text: "list")
+      for _ in v.items: k.kids.add Sx(kind: sxStr)
+      k
+    of nvFloat:
+      if v.text.isFloatText and 'e' notin v.text: Sx(kind: sxFloat)
+      else: Sx(kind: sxTag, text: "float", kids: @[Sx(kind: sxStr)])
+    of nvInt: Sx(kind: sxInt)
+    of nvString: Sx(kind: sxStr)
+    of nvIdent: Sx(kind: sxIdent)
+  Sx(kind: sxTag, text: tag, kids: @[kid])
+
+type Segs = tuple[segs: seq[string], value: NfmValue]
+
+proc buildLevel(ps: seq[Segs], lo, hi, depth: int): seq[Sx] =
+  ## The children at nesting `depth` of the props `lo ..< hi`, which all share
+  ## their first `depth` path segments. Order is kept: only neighbours merge.
+  var i = lo
+  while i < hi:
+    let seg = ps[i].segs[depth]
+    if ps[i].segs.len == depth + 1:
+      var l = leafSx(seg, ps[i].value)
+      l.pos = i                       # index of the prop (text is rebuilt from it)
+      result.add l
+      inc i
+    else:
+      var j = i
+      while j < hi and ps[j].segs.len > depth + 1 and ps[j].segs[depth] == seg: inc j
+      result.add Sx(kind: sxTag, text: seg, isGroup: true,
+                    kids: buildLevel(ps, i, j, depth + 1))
+      i = j
+
+proc ambiguous(s: Sx): bool =
+  ## A group the reader would take for a value: `(a (list "x"))`.
+  if not s.isGroup: return false
+  if s.kids.len == 1 and s.kids[0].looksLikeValue: return true
+  for k in s.kids:
+    if ambiguous(k): return true
+
+proc propText(ps: seq[Segs], s: Sx): string =
+  ## Source text of a built node. Leaves look their value up by prop index.
+  if not s.isGroup:
+    return "(" & identText(s.text) & " " & valueText(ps[s.pos].value) & ")"
+  result = "(" & identText(s.text)
+  for k in s.kids: result.add " " & propText(ps, k)
+  result.add ")"
+
+proc writeProps(o: var string, props: seq[NfmProp], ancestor: string, indent: string) =
+  var ps: seq[Segs]
+  if ancestor.len > 0:
+    ps.add (@["ancestor"], nfmString(ancestor))
+  for p in props:
+    ps.add (p.name.split('.'), p.value)
+  var i = 0
+  while i < ps.len:
+    var j = i + 1
+    if ps[i].segs.len > 1:
+      while j < ps.len and ps[j].segs.len > 1 and ps[j].segs[0] == ps[i].segs[0]: inc j
+    let tops = buildLevel(ps, i, j, 0)
+    var bad = false
+    for t in tops:
+      if ambiguous(t): bad = true
+    if bad:
+      # nesting would read back as a value: write each prop flat, with the
+      # dots of its name escaped (`(font\2Ecolor "x")`)
+      for k in i ..< j:
+        o.add "\n" & indent & "(" & identText(ps[k].segs.join(".")) & " " &
+              valueText(ps[k].value) & ")"
+    else:
+      for t in tops: o.add "\n" & indent & propText(ps, t)
+    i = j
+
+proc writeObject(o: var string, n: NfmNode, tag: string, indent: string) =
+  o.add indent & "(" & tag & " " & (if n.name.len > 0: nameText(n.name) else: ".") &
+        " " & identText(n.className)
+  writeProps(o, n.props, n.ancestor, indent & "  ")
+  for ch in n.children:
+    o.add "\n"
+    writeObject(o, ch, (if ch.inherited: "inherited" else: "object"), indent & "  ")
+  o.add ")"
+
+proc writeNifForm*(root: NfmNode): string =
+  ## Canonical NIF text of a form tree: a `(.nif27)` header, then one node per
+  ## line with two spaces per level, properties before child objects. Raises
+  ## `NfmError` for a tree that has no NIF form (see the format notes in
+  ## docs/guide/form-files.md).
+  for p in root.props:
+    if p.name == "ancestor":
+      raise newException(NfmError, "a property called `ancestor` on the root object " &
+                         "cannot be written as NIF (it names the ancestor form there)")
+  if root.ancestor.len > 0 and not root.inherited:
+    raise newException(NfmError, "a root object with an `ancestor` must be `inherited`")
+  result = "(.nif27)\n"
+  writeObject(result, root, "form", "")
+  result.add "\n"
+
+# ---------------------------------------------------------------- dispatch
+
+proc isNifFile*(fileName: string): bool =
+  ## Form file formats are told apart by extension: `.nif` is NIF, anything
+  ## else `.nfm`.
+  fileName.len > 4 and fileName.toLowerAscii.endsWith(".nif")
+
+proc parseFormText*(text: string, fileName = ""): NfmNode =
+  ## Parses form text in the format `fileName`'s extension names (`.nif` NIF,
+  ## else `.nfm`). Raises `NfmError`.
+  if isNifFile(fileName): parseNifForm(text, fileName)
+  else: parseNfm(text, fileName)
+
+proc parseFormFile*(path: string): NfmNode =
+  ## Reads and parses a form file; the format follows the extension.
+  parseFormText(readFile(path), path)
+
+# --------------------------------------------------------------- converting
+
+proc nfmToNif*(text: string, fileName = "", rewriteAncestor = false): string =
+  ## Converts `.nfm` text to `.nif` text. With `rewriteAncestor`, an ancestor
+  ## path ending in `.nfm` is changed to `.nif` (for when its file is converted
+  ## too). Raises `NfmError` for text that is not a valid form.
+  let root = parseNfm(text, fileName)
+  if rewriteAncestor and root.ancestor.toLowerAscii.endsWith(".nfm"):
+    root.ancestor = root.ancestor[0 ..< root.ancestor.len - 4] & ".nif"
+  writeNifForm(root)

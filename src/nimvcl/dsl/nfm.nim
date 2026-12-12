@@ -132,7 +132,7 @@ proc parseCached(path: string): NfmNode =
   if ancestorCache.hasKey(key):
     let e = ancestorCache[key]
     if e.mtime == info.lastWriteTime and e.size == info.size: return e.root
-  result = parseNfm(readFile(path), path)
+  result = parseFormText(readFile(path), path)
   legacyNames(result)
   ancestorCache[key] = AncestorEntry(mtime: info.lastWriteTime, size: info.size, root: result)
 
@@ -441,7 +441,7 @@ proc loadNfm*(text: string, owner: Component = nil, options: NfmOptions = nil,
               fileName = ""): Form =
   ## Parses `text` and builds the form it describes. The root object must be a
   ## `Form` (or a registered subclass). Raises `NfmError` with `file:line:col`.
-  let root = parseNfm(text, fileName)
+  let root = parseFormText(text, fileName)
   legacyNames(root)
   loadRoot(root, owner, options, fileName)
 
@@ -675,7 +675,7 @@ proc nfmToFormMacro*(text: string, fileName = ""): string =
   ## written as comments (the shorthand only exists for `NotifyEvent`).
   ## Parts of composite properties stay `font.size = 12` (the `form` macro
   ## supports that form).
-  let root = parseNfm(text, fileName)
+  let root = parseFormText(text, fileName)
   legacyNames(root)
   if root.inherited:
     raise nfmError(fileName, root.line, root.col,

@@ -70,7 +70,8 @@ Run the gallery yourself: `nim c -r examples/showcase.nim`.
 - Form files: `.nfm` text forms (a `.dfm` for nimvcl). `loadForm` turns one into
   a typed form at compile time without pulling in the property registry;
   `loadNfm` builds it at run time. Forms can inherit from other forms, as in
-  Delphi.
+  Delphi. The same forms can be written as `.nif` files (NIF, the format of the
+  Nimony compiler); `tools/nfm2nif.nim` converts.
 - Design-time coverage: everything a form file stores can be edited in the
   Object Inspector, including `StringGrid.cells`, `colWidths` / `rowHeights`,
   `Edit.passwordChar`, `Button.images` / `imageIndex` / `imageAlignment`,

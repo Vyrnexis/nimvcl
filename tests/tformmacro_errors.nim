@@ -51,6 +51,12 @@ suite "loadForm errors (.nfm files)":
   test "syntax error is reported with file:line:col":
     expectError("nfm_parse_error.nim", "nfm_parse_error.nfm:2:13: unterminated string", 4)
 
+  test "NIF: syntax error is reported with file:line:col":
+    expectError("nif_parse_error.nim", "nif_parse_error.nif:3:15: bad colour `0x12`", 4)
+
+  test "NIF: unknown class":
+    expectError("nif_unknown_class.nim", "nif_unknown_class.nif:2:3: unknown class `Buttn`", 4)
+
   test "unknown class":
     expectError("nfm_unknown_class.nim", "nfm_unknown_class.nfm:2:3: unknown class `Buttn`", 4)
 
