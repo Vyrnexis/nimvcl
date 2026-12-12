@@ -1,0 +1,75 @@
+(.nif27)
+(form#the login dialog, hand-written in NIF# :LoginForm Form
+  (width 400)
+  (height 330)
+  (caption "Sign in (nif_demo.nif)")
+  (position poScreenCenter)
+  (object :mainMenu MainMenu
+    (object :fileMenu MenuItem
+      (caption "&File")
+      (object . MenuItem
+        (caption "&Clear")
+        (shortcut "Ctrl+L")
+        (onClick clearClick))
+      (object . MenuItem
+        (caption "-"))
+      (object . MenuItem
+        (caption "E&xit")
+        (shortcut "Ctrl+Q")
+        (onClick exitClick))))
+  (object :title Label
+    (left 24)
+    (top 20)
+    (caption "Welcome back")
+    (font
+      (size 22)
+      (style (set fsBold))
+      (color#a NIF hex literal# (rgb 0x336699))))
+  (object :userLabel Label
+    (left 24)
+    (top 70)
+    (caption "&User name")
+    (focusControl userEdit))
+  (object :userEdit Edit
+    (left 24)
+    (top 92)
+    (width 340)
+    (anchors (set akLeft akTop akRight))
+    (placeholder "you@example.com"))
+  (object :passLabel Label
+    (left 24)
+    (top 130)
+    (caption "&Password")
+    (focusControl passEdit))
+  (object :passEdit Edit
+    (left 24)
+    (top 152)
+    (width 340)
+    (anchors (set akLeft akTop akRight))
+    (password (true)))
+  (object :remember CheckBox
+    (left 24)
+    (top 194)
+    (width 200)
+    (caption "Remember me")
+    (onChange rememberChange))
+  (object :okButton Button
+    (left 188)
+    (top 236)
+    (width 84)
+    (anchors (set akRight akBottom))
+    (caption "Sign in")
+    (color (rgb 0x2E7D32))
+    (isDefault (true))
+    (onClick okClick))
+  (object :cancelButton Button
+    (left 280)
+    (top 236)
+    (width 84)
+    (anchors (set akRight akBottom))
+    (caption "Cancel")
+    (isCancel (true))
+    (onClick cancelClick))
+  (object :status StatusBar
+    (simplePanel (true))
+    (simpleText "Enter your credentials.")))
