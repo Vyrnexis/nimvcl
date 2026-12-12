@@ -8,6 +8,7 @@ outputGotten.txt
 /examples/*
 !/examples/*.nim
 !/examples/*.nfm
+!/examples/*.nif
 /tests/*
 !/tests/*.nim
 !/tests/golden/
@@ -18,6 +19,7 @@ outputGotten.txt
 /tests/lightapp/*
 !/tests/lightapp/*.nim
 !/tests/lightapp/*.nfm
+!/tests/lightapp/*.nif
 
 # planning notes (kept local)
 /PLAN.md
