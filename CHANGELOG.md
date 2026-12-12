@@ -21,7 +21,7 @@ between minor versions.
 
 ### Fixed
 
-- The NIF reader reports a name ending in `.` (`(caption foo.)`) and a lower-case hex escape (`\2e`) as `NfmError` with a position, instead of crashing or reading a wrong byte.
+- The NIF reader reports a name ending in `.` (`(caption foo.)`), a lower-case hex escape (`\2e`) and a free-standing `#...#` comment as `NfmError` with a position, instead of crashing or reading a wrong byte.
 
 ## [0.6.6] - 2026-12-12
 

@@ -176,6 +176,12 @@ suite "NIF reader":
     check n.props[0].value.text == "a.b\n\"\\"
     check n.props[1].name == "cap.tion"
 
+  test "a comment on its own is explained":
+    check errorOf("(form :F Form\n  # note #\n  (caption \"a\"))") ==
+          "t.nif:2:3: a `#...#` comment must directly follow a tag or value, as in " &
+          "`(caption#note# \"x\")`; a comment on its own is not allowed"
+    check errorOf("#c#\n(form :F Form)").startsWith("t.nif:1:1: a `#...#` comment must directly follow")
+
 suite "NIF writer":
   test "canonical layout":
     let n = parseNfm("""object F: Form

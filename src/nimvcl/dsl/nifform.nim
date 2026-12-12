@@ -193,6 +193,9 @@ proc readTree(c: var NifCtx, r: var Reader): Sx =
     of CharLit:
       c.fail(start, "a character literal is not supported here (use a string)")
     else:
+      if start < text.len and text[start] == '#':
+        c.fail(start, "a `#...#` comment must directly follow a tag or value, as in " &
+               "`(caption#note# \"x\")`; a comment on its own is not allowed")
       c.fail(start, "unexpected input here (malformed NIF)")
 
 proc hexColorDigits(lit: string, n: int): string =
@@ -393,7 +396,9 @@ proc stripBom(text: string): string =
 proc parseNifForm*(text: string, fileName = ""): NfmNode =
   ## Parses a `.nif` form file into its root object. Raises `NfmError` with the
   ## position of the problem (`file:line:col: message`, 1-based). A leading
-  ## `(.nif27)` directive is optional; `#...#` comments are ignored.
+  ## `(.nif27)` directive is optional. A `#...#` comment is allowed only
+  ## directly after a tag or value (`(caption#note# "x")`) and is ignored; one
+  ## on its own is an error.
   var c = NifCtx(fileName: fileName,
                  pm: PosMap(text: stripBom(text), line: 1, col: 1))
   var r = openFromBuffer(c.pm.text, "")

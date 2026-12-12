@@ -116,7 +116,8 @@ objects:
   Other directives (`(.vendor ...)`) before the form are skipped.
 * **Comments:** the NIF comment suffix `#...#` (directly after a tag name or an
   atom, no space) is ignored by the reader and never written:
-  `(caption#the title# "Sign in")`. There is no `//` comment.
+  `(caption#the title# "Sign in")`. A comment on its own (on a line by itself,
+  or before `(form`) is an error. There is no `//` comment.
 * A UTF-8 byte order mark is skipped, CRLF line ends are fine.
 
 ### Pictures
