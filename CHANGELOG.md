@@ -9,12 +9,6 @@ between minor versions.
 
 ## [0.7.1] - 2026-12-13
 
-### Changed
-
-- **Requires Nim 2.4 or newer** (was 2.2). `loadForm` reads NIF form files with Nimony's reader in the compiler's VM, and Nim 2.2's VM cannot run it (no pointer comparisons or dereferences at compile time), so 0.7.0 failed to compile `loadForm` on Nim 2.2 with `pointer comparisons are not available at compile-time`. Importing `nimvcl/dsl/nifform` on an older Nim now stops with a clear message instead.
-
-## [0.7.0] - 2026-12-13
-
 ### Added
 
 - **NIF form files (`.nif`):** form files are written in [NIF](https://github.com/nim-lang/nifspec/blob/master/doc/nif-spec.md), the format of the Nimony compiler. `loadForm`, `loadNfm`/`loadNfmFile` and inherited forms read `.nif` files. New module `nimvcl/dsl/nifform` with `parseNifForm`, `writeNifForm`, `parseFormText`/`parseFormFile` and `nfmToNif`; the NIF reader runs inside the compiler's VM. `formToNfm` and `objectToNfm` write NIF. `tools/nfm2nif.nim` converts old `.nfm` files. Nimony's NIF libraries are vendored in `src/nimvcl/private/nif` (MIT, `tools/vendor_nif.sh` re-vendors them). Colours are NIF hex literals, `(rgb 0x336699)` and `(rgba 0x336699CC)`. See the form files guide, and `examples/nif_demo.nim` for the login demo with its form in NIF.
@@ -23,6 +17,7 @@ between minor versions.
 
 ### Changed
 
+- **Requires Nim 2.4 or newer** (was 2.2). `loadForm` reads NIF form files with Nimony's reader in the compiler's VM, which Nim 2.2 cannot run (no pointer comparisons or dereferences at compile time). On an older Nim, importing `nimvcl/dsl/nifform` stops with a clear message.
 - **Breaking: `.nfm` form files are no longer read or written.** Convert them with `tools/nfm2nif.nim` (see "Converting old `.nfm` files" in the form files guide). `loadForm` fails to compile on a `.nfm` file or ancestor, and `loadNfm`/`loadNfmFile`, `parseFormText`/`parseFormFile` and inherited-form ancestors raise `NfmError`, with the message ".nfm form files are no longer supported; convert it to NIF with tools/nfm2nif.nim from the nimvcl repository (or NimRAD's Project > Convert Forms to NIF...)". `formToNfm`, `objectToNfm` and `formToNfmNode` produce NIF text. The type and proc names (`NfmNode`, `loadNfm`, `formToNfm`, `NfmOptions`, ...) are unchanged.
 - Form text is written readably: only `"`, `\`, control bytes and 0x7F are escaped in a string, so `"Don't (beta)"` stays as it is instead of `"Don\27t \28beta\29"`. Older files with the escapes still load.
 
