@@ -7,6 +7,20 @@ between minor versions.
 
 ## Unreleased
 
+## [0.8.0] - 2026-12-14
+
+### Added
+
+- **Perceptual color helpers (`nimvcl/graphics/color`):** `Oklab`, `Oklch`, `toOklab`, `toOklch`, `toColor`, `oklch`, `mixOklch` (shortest-arc hue interpolation with graceful achromatic handling), `adjustLightness`, `scaleChroma`, and WCAG contrast helpers (`relativeLuminance`, `contrastRatio`, `bestContrast`).
+- **Sparse variable-height virtualization (`nimvcl/controls/virtualization`):** `VirtualExtentIndex`, `planVirtualRange`, `captureAnchor`, and `resolveAnchorOffset` for O(log M) scroll/offset planning across millions of logical items with sparse measured extent overrides.
+- **Dirty-rect `RasterSurface` (`nimvcl/graphics/rastersurface`):** CPU-side RGBA8 pixel surface with coalesced dirty rectangles (`MaxDirtyRects = 32`), monotonic revision tracking, partial `SDL_UpdateTexture` sub-rect uploads (`syncTexture`), and `Canvas.draw` overloads.
+- **Accessibility snapshot & opt-in Linux AT-SPI bridge (`nimvcl/core/accessibility`, `nimvcl/platform/atspi`):** toolkit-neutral `A11ySnapshot` / `buildA11ySnapshot` with roles, states, bounds, `activateNode`, strict AT-SPI interface advertising, and virtual `positionInSet`/`setSize`, plus an opt-in Linux `AtspiBridge` over dynamically loaded `libdbus-1` (graceful no-op off Linux or when no accessibility bus is running).
+- **Headless performance benchmark script (`scripts/bench.nim`):** measures layout, headless paint, 10M-item virtualization, `RasterSurface` dirty-rect uploads, and OKLCH mixing with optional `--check` budget verification.
+
+### Fixed
+
+- **SDL3 stale text & IME event guard (`nimvcl/platform/events`, `nimvcl/core/input`):** preserves SDL3 nanosecond event timestamps on `PlatformEvent`, records `focusChangedAt` on focus transitions, and drops queued key/text/IME events (`timestamp <= focusChangedAt`) so they cannot leak into a newly focused control.
+
 ## [0.7.1] - 2026-12-13
 
 ### Added
