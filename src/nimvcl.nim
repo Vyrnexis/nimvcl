@@ -27,6 +27,8 @@ import nimvcl/controls/docking
 import nimvcl/controls/designsurface
 import nimvcl/controls/[codemodel, highlight, nimlexer, folding, brackets, search,
                         codecommands, findbar, codeedit]
+import nimvcl/core/accessibility
+import nimvcl/platform/atspi
 import nimvcl/dsl/formmacro
 
 export color, geometry, font, image, context, canvas, rastersurface, sdlutil, events, window, dbus
@@ -42,6 +44,7 @@ export docking
 export designsurface
 export codemodel, highlight, nimlexer, folding, brackets, search, codecommands,
        findbar, codeedit
+export accessibility, atspi
 export formmacro
 
 proc primaryScreenArea*(): tuple[ok: bool, w, h: int] =
