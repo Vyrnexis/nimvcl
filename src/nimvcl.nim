@@ -10,7 +10,7 @@
 when not defined(gcDestructors):
   {.error: "nimvcl requires --mm:orc or --mm:arc".}
 
-import nimvcl/graphics/[color, geometry, font, image, context, canvas]
+import nimvcl/graphics/[color, geometry, font, image, context, canvas, rastersurface]
 import nimvcl/platform/[sdlutil, events, window, dbus]
 import nimvcl/core/[types, component, theme, control, layout, input, form,
                     timer, application, host]
@@ -29,7 +29,7 @@ import nimvcl/controls/[codemodel, highlight, nimlexer, folding, brackets, searc
                         codecommands, findbar, codeedit]
 import nimvcl/dsl/formmacro
 
-export color, geometry, font, image, context, canvas, sdlutil, events, window, dbus
+export color, geometry, font, image, context, canvas, rastersurface, sdlutil, events, window, dbus
 export types, component, theme, control, layout, input, form, timer,
        application, host
 export common, label, button, checkbox, radiobutton, panel, paintbox, bevel,
