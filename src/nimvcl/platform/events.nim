@@ -28,6 +28,7 @@ type
 
   PlatformEvent* = object
     kind*: EventKind
+    timestamp*: uint64      ## SDL event timestamp in nanoseconds (0 when unset)
     windowId*: uint32       ## 0 for events that belong to no window
     x*, y*: float32         ## mouse position (window points)
     dx*, dy*: float32       ## wheel delta
@@ -134,9 +135,7 @@ proc mapButton(b: uint8): MouseButton =
   of 4: mbX1
   else: mbX2
 
-proc translate*(ev: Event): PlatformEvent =
-  ## Translates one SDL event. The kind is read as `common.type` (uint32) so
-  ## registered user events do not become invalid enum values.
+proc translateRaw(ev: Event): PlatformEvent =
   let t = ev.common.`type`
   if evWake != 0 and t == evWake:
     wakePending.store(false)   # before the loop drains its queue: no wake is lost
@@ -198,6 +197,40 @@ proc translate*(ev: Event): PlatformEvent =
   elif t == uint32(EVENT_DROP_COMPLETE):
     return PlatformEvent(kind: ekDropComplete, windowId: ev.drop.windowID)
   PlatformEvent(kind: ekNone)
+
+proc translate*(ev: Event): PlatformEvent =
+  ## Translates one SDL event. The kind is read as `common.type` (uint32) so
+  ## registered user events do not become invalid enum values.
+  result = translateRaw(ev)
+  result.timestamp = ev.common.timestamp
+
+proc eventTicksNs*(): uint64 =
+  ## Current SDL nanosecond tick counter (for focus-change timestamping).
+  getTicksNS()
+
+func isTextControlEvent*(e: PlatformEvent): bool =
+  ## True for keyboard and IME text/composition events routed to the focused control.
+  e.kind in {ekKeyDown, ekKeyUp, ekTextInput, ekTextEditing}
+
+func isTextControlEvent*(e: Event): bool =
+  ## True for raw SDL keyboard and IME text/composition events.
+  let t = e.common.`type`
+  t == uint32(EVENT_KEY_DOWN) or t == uint32(EVENT_KEY_UP) or
+    t == uint32(EVENT_TEXT_INPUT) or t == uint32(EVENT_TEXT_EDITING)
+
+func isStaleTextControlEvent*(e: PlatformEvent, focusChangedAt: uint64): bool =
+  ## True when `e` is a timestamped key/text/IME event created at or before
+  ## `focusChangedAt`. Events with `timestamp == 0` (e.g. synthetic events) are
+  ## never treated as stale.
+  focusChangedAt != 0'u64 and e.timestamp != 0'u64 and
+    e.isTextControlEvent() and e.timestamp <= focusChangedAt
+
+func isStaleTextControlEvent*(e: Event, focusChangedAt: uint64): bool =
+  ## True when raw SDL event `e` is a timestamped key/text/IME event created at
+  ## or before `focusChangedAt`.
+  let ts = e.common.timestamp
+  focusChangedAt != 0'u64 and ts != 0'u64 and
+    e.isTextControlEvent() and ts <= focusChangedAt
 
 # --------------------------------------------------------------------- pump
 

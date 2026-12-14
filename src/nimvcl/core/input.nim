@@ -69,6 +69,8 @@ type
     fHovered, fCaptured, fFocused, fPressed: Control
     fDesignCap, fKeyDesigner: DesignHook
     fDesignCursor: bool
+    focusChangedAt*: uint64      ## timestamp (ns) of the last focus change
+    activeEventTimestamp: uint64 ## timestamp of the event currently in `handle`
     buttons: set[MouseButton]
     lastPos: PointF
     mouseInside: bool
@@ -213,6 +215,11 @@ proc setHover(ui: UiRoot, c: Control) =
   if c != nil and ui.fHovered == c: c.doMouseEnter()
   ui.updateCursor()
 
+proc currentFocusTimestamp(ui: UiRoot, changedAt = 0'u64): uint64 =
+  if changedAt != 0'u64: changedAt
+  elif ui.activeEventTimestamp != 0'u64: ui.activeEventTimestamp
+  else: eventTicksNs()
+
 method controlLost*(ui: UiRoot, c: Control) =
   if inside(c, ui.fHovered):
     ui.hoverStale = true      # callers invalidate the area `c` covered
@@ -235,6 +242,7 @@ method controlLost*(ui: UiRoot, c: Control) =
   if inside(c, ui.fFocused):
     let old = ui.fFocused
     ui.fFocused = nil
+    ui.focusChangedAt = ui.currentFocusTimestamp()
     old.doExit()
     ui.updateTextInput()
   if lostCapture != nil: lostCapture.captureLost()
@@ -244,7 +252,8 @@ method controlLost*(ui: UiRoot, c: Control) =
 proc canTakeFocus*(c: Control): bool =
   c != nil and c.isVisible and c.isEnabled and c.canFocus()
 
-proc focusControl*(ui: UiRoot, target: Control, reveal = true) =
+proc focusControl*(ui: UiRoot, target: Control, reveal = true,
+                   changedAt = 0'u64) =
   ## Moves keyboard focus to `target` (nil clears it), or to what it forwards
   ## the focus to (`focusTarget`). Controls that are hidden, disabled or not
   ## `canFocus` are refused. With `reveal`, scrolling ancestors bring the
@@ -255,6 +264,7 @@ proc focusControl*(ui: UiRoot, target: Control, reveal = true) =
   if c != nil and not canTakeFocus(c): return
   let old = ui.fFocused
   ui.fFocused = c
+  ui.focusChangedAt = ui.currentFocusTimestamp(changedAt)
   if old != nil:
     old.invalidate()
     old.doExit()
@@ -697,6 +707,11 @@ proc handle*(ui: UiRoot, pe: PlatformEvent): bool =
   ## Routes one event. Returns true when the UI consumed it: mouse events over
   ## a control (or during capture), keyboard and text events while a control
   ## has focus. Window geometry events update scale and size and return false.
+  if isStaleTextControlEvent(pe, ui.focusChangedAt):
+    return false
+  let prevEventTs = ui.activeEventTimestamp
+  ui.activeEventTimestamp = pe.timestamp
+  defer: ui.activeEventTimestamp = prevEventTs
   case pe.kind
   of ekMouseMove, ekMouseDown, ekMouseUp, ekMouseWheel:
     if ui.win == nil: return false
