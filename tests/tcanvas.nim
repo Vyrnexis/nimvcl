@@ -536,3 +536,14 @@ suite "text measuring":
         let w = t.ctx.measureWidthDevice(s, spec)
         check t.ctx.textCount == before
         check abs(w - t.ctx.measureDevice(s, spec).w) <= 1'f32
+
+  test "measureText keeps wrapping for tiny positive maxWidth and resolveFont ignores blank family":
+    withTarget(t, 200, 100, 1.0'f32):
+      let c = beginFrame(t.ctx)
+      let spec = font(size = 14)
+      let unwrapped = c.measureText("hello world", spec, maxWidth = 0)
+      let wrapped = c.measureText("hello world", spec, maxWidth = 0.5)
+      check wrapped.h > unwrapped.h
+      c.endFrame()
+    check resolveFont(font(family = "   ")).path == resolveFont(font()).path
+    check not resolveFont(font(family = "   ")).isSystem

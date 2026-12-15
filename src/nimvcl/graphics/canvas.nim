@@ -289,7 +289,7 @@ proc drawImage*(c: Canvas, img: Image, dst: RectF, src: RectF = RectF(),
 proc measureText*(c: Canvas, text: string, font: FontSpec,
                   maxWidth: float32 = 0): SizeF =
   ## Size in logical px. `maxWidth` > 0 wraps at that width.
-  let wrap = if maxWidth > 0: int(floor(maxWidth * c.ctx.scale)) else: 0
+  let wrap = if maxWidth > 0: max(int(floor(maxWidth * c.ctx.scale)), 1) else: 0
   let (w, h) = c.ctx.measureDevice(text, font, wrap)
   sizeF(w / c.ctx.scale, h / c.ctx.scale)
 

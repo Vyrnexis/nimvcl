@@ -1714,3 +1714,16 @@ suite "codeedit":
     check changes == 1
     check caretMoves == 1
     check modChanges == 1
+
+  test "line commands guard negative first and inverted line ranges":
+    let m = newCodeModel("a\nb")
+    check not m.indentLines(-5, -1, "  ")
+    check not m.outdentLines(-5, -1, 2)
+    check not m.commentLines(-5, -1, "#")
+    check not m.duplicateLines(-5, -1)
+    check not m.duplicateLines(2, 0)
+    check not m.deleteLines(-5, -1)
+    check not m.moveLines(-5, -1, true)
+    check m.text == "a\nb"
+    check m.indentLines(-2, 0, "  ")
+    check m.text == "  a\nb"

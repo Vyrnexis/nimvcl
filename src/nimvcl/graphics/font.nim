@@ -633,11 +633,12 @@ proc resolveFont*(spec: FontSpec): ResolvedFont =
   ## Chooses a file for `spec`, synthesising bold/italic when the family has
   ## no such variant. Falls back to "sans" for unknown families.
   ensureFontRegistry()
-  let fam = if spec.family.len == 0: DefaultFamily else: spec.family.toLowerAscii
+  let rawFam = spec.family.strip()
+  let fam = if rawFam.len == 0: DefaultFamily else: rawFam.toLowerAscii
   let wantB = fsBold in spec.style
   let wantI = fsItalic in spec.style
   if fam notin families:
-    let v = systemVariant(spec.family, wantB, wantI)
+    let v = systemVariant(rawFam, wantB, wantI)
     if v.path.len > 0:
       result.path = v.path
       result.isSystem = true

@@ -52,9 +52,12 @@ func shifted(p: CodePos, line, atCol, delta: int): CodePos =
 proc indentLines*(m: CodeModel, first, last: int, unit: string): bool =
   ## Adds `unit` at the start of every non-empty line in `first .. last`.
   if m.readOnly or unit.len == 0: return false
+  let lo = max(first, 0)
+  let hi = min(last, m.lineCount - 1)
+  if lo > hi: return false
   var s = m.selection
   m.withGroup:
-    for l in first .. min(last, m.lineCount - 1):
+    for l in lo .. hi:
       if m.lineLen(l) == 0: continue
       if m.replaceInGroup((l, 0), (l, 0), unit):
         result = true
@@ -66,9 +69,12 @@ proc outdentLines*(m: CodeModel, first, last: int, tabWidth: int): bool =
   ## Removes one indent level (a TAB, or up to `tabWidth` spaces) from every
   ## line in `first .. last`.
   if m.readOnly: return false
+  let lo = max(first, 0)
+  let hi = min(last, m.lineCount - 1)
+  if lo > hi: return false
   var s = m.selection
   m.withGroup:
-    for l in first .. min(last, m.lineCount - 1):
+    for l in lo .. hi:
       let ln = m.line(l)
       var n = 0
       if ln.len > 0 and ln[0] == '\t': n = 1
@@ -94,11 +100,13 @@ proc commentLines*(m: CodeModel, first, last: int, token: string,
   ## non-blank lines) or removes the token and one following space, as `mode`
   ## says; "every line commented" ignores blank lines.
   if m.readOnly or token.len == 0: return false
+  let lo = max(first, 0)
   let hi = min(last, m.lineCount - 1)
+  if lo > hi: return false
   var allCommented = true
   var anyText = false
   var minIndent = high(int)
-  for l in first .. hi:
+  for l in lo .. hi:
     let ln = m.line(l)
     let f = firstNonBlank(ln)
     if f >= ln.len: continue
@@ -109,7 +117,7 @@ proc commentLines*(m: CodeModel, first, last: int, token: string,
      (mode == cmRemove and not allCommented): return false
   var s = m.selection
   m.withGroup:
-    for l in first .. hi:
+    for l in lo .. hi:
       let ln = m.line(l)
       let f = firstNonBlank(ln)
       if f >= ln.len: continue
@@ -142,38 +150,41 @@ proc linesText(m: CodeModel, first, last: int): string =
 proc duplicateLines*(m: CodeModel, first, last: int): bool =
   ## Inserts a copy of the lines below them; the selection moves to the copy.
   if m.readOnly: return false
+  let lo = max(first, 0)
   let hi = min(last, m.lineCount - 1)
-  let n = hi - first + 1
+  if lo > hi: return false
+  let n = hi - lo + 1
   let s = m.selection
   let sa: CodePos = (s.anchor.line + n, s.anchor.col)
   let sc: CodePos = (s.caret.line + n, s.caret.col)
-  m.edit((hi, m.lineLen(hi)), (hi, m.lineLen(hi)), "\n" & m.linesText(first, hi),
+  m.edit((hi, m.lineLen(hi)), (hi, m.lineLen(hi)), "\n" & m.linesText(lo, hi),
          ekOther, sel(sa, sc))
 
 proc deleteLines*(m: CodeModel, first, last: int): bool =
   ## Removes the lines including their line breaks; the caret keeps its column
   ## on the line that takes their place.
   if m.readOnly: return false
+  let lo = max(first, 0)
   var hi = min(last, m.lineCount - 1)
   if hi == m.lineCount - 1 and m.trailingNewline: dec hi    # the empty line after the last break is no line
-  if hi < first: return false
+  if hi < lo: return false
   let col = m.caret.col
   var a, b: CodePos
   var target: int
   if hi + 1 < m.lineCount:
-    a = (first, 0)
+    a = (lo, 0)
     b = (hi + 1, 0)
-    target = first
-  elif first > 0:
-    a = (first - 1, m.lineLen(first - 1))
+    target = lo
+  elif lo > 0:
+    a = (lo - 1, m.lineLen(lo - 1))
     b = (hi, m.lineLen(hi))
-    target = first - 1
+    target = lo - 1
   else:
     a = (0, 0)
     b = (hi, m.lineLen(hi))
     target = 0
   let remaining = if hi + 1 < m.lineCount: m.line(hi + 1)
-                  elif first > 0: m.line(first - 1) else: ""
+                  elif lo > 0: m.line(lo - 1) else: ""
   m.edit(a, b, "", ekOther, sel((target, snapIndex(remaining, min(col, remaining.len)))))
 
 proc moveLines*(m: CodeModel, first, last: int, up: bool,
@@ -182,18 +193,19 @@ proc moveLines*(m: CodeModel, first, last: int, up: bool,
   ## block `nbFirst .. nbLast` (default: the single line next to them). The
   ## selection moves with the text.
   if m.readOnly: return false
+  let lo = max(first, 0)
   var hi = min(last, m.lineCount - 1)
   let lastReal = if m.trailingNewline: m.lineCount - 2 else: m.lineCount - 1   # not the empty line after the last break
   hi = min(hi, lastReal)
-  if hi < first: return false
+  if hi < lo: return false
   var nf = nbFirst
   var nl = nbLast
   if nf < 0:
-    if up: (nf, nl) = (first - 1, first - 1)
+    if up: (nf, nl) = (lo - 1, lo - 1)
     else: (nf, nl) = (hi + 1, hi + 1)
   if up and nf < 0: return false
   if not up and nl > lastReal: return false
-  let blk = m.linesText(first, hi)
+  let blk = m.linesText(lo, hi)
   let nb = m.linesText(nf, nl)
   let s = m.selection
   var a, b: CodePos
@@ -205,7 +217,7 @@ proc moveLines*(m: CodeModel, first, last: int, up: bool,
     repl = blk & "\n" & nb
     dLines = -(nl - nf + 1)
   else:
-    a = (first, 0)
+    a = (lo, 0)
     b = (nl, m.lineLen(nl))
     repl = nb & "\n" & blk
     dLines = nl - nf + 1
