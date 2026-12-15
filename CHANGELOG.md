@@ -7,6 +7,12 @@ between minor versions.
 
 ## Unreleased
 
+## [0.8.1] - 2026-12-15
+
+### Fixed
+
+- **Build with older sdl3 1.1 copies (`nimvcl/private/sdlimage`):** nim-lang/sdl3 added its `sdl3_image` module after setting its version to 1.1, so an sdl3 1.1 installed before that failed with "cannot open file: sdl3_image". nimvcl now declares the four SDL3_image functions it calls (`IMG_Load`, `IMG_Load_IO`, `IMG_SavePNG`, `IMG_SavePNG_IO`) itself. The native SDL3_image library is still required.
+
 ## [0.8.0] - 2026-12-14
 
 ### Added
