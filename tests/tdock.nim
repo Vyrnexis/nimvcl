@@ -3,7 +3,7 @@
 ## screen origin of a floating window is its own left/top (the offscreen driver
 ## has no meaningful window positions), set up with `dockScreenOrigin`.
 
-import std/[unittest, json, strutils]
+import std/[unittest, json, strutils, math]
 import nimvcl
 
 var mainForm: Form
@@ -897,3 +897,43 @@ suite "docking":
     # now move onto a child tab inside ed1.group; parent DockSplit must reset to crDefault
     f.moveTo(ide.ed1.tabPoint)
     check sp.cursor == crDefault
+
+  test "DockTabs context menu is removed from form.popupMenus when group disappears or layout reloads":
+    let ide = buildIde()
+    let f = ide.f
+    proc rightClick(pt: PointF) =
+      Application.dispatch(PlatformEvent(kind: ekMouseDown, windowId: f.win.id,
+                                         x: pt.x, y: pt.y, button: mbRight, clicks: 1))
+      Application.dispatch(PlatformEvent(kind: ekMouseUp, windowId: f.win.id,
+                                         x: pt.x, y: pt.y, button: mbRight, clicks: 1))
+    # Right-click the messages tab to lazily create & show its DockTabs PopupMenu
+    rightClick(ide.messages.tabPoint)
+    f.tap(keyEscape)
+    check f.popupMenus.len == 1
+    let saved = ide.site.saveLayout()
+    # Closing the only panel in messages.group detaches the DockTabs and frees its menu
+    ide.messages.close()
+    check f.popupMenus.len == 0
+    # Re-opening via loadLayout + context menu + another loadLayout must not accumulate menus
+    check ide.site.loadLayout(saved)
+    settle()
+    rightClick(ide.messages.tabPoint)
+    f.tap(keyEscape)
+    check f.popupMenus.len == 1
+    check ide.site.loadLayout(saved)
+    check f.popupMenus.len == 0
+
+  test "loadLayout clamps out-of-range hidden DockPlace frac before dockBack":
+    let ide = buildIde()
+    ide.messages.close()
+    let raw = ide.site.saveLayout()
+    # Replace saved frac with 1.0 (previously caused division by zero in insertAtEdge)
+    var node = parseJson(raw)
+    node["hidden"][0]["place"]["frac"] = %1.0
+    check ide.site.loadLayout($node)
+    ide.messages.dockBack()
+    settle()
+    check ide.messages.state == dpDocked
+    let r = ide.messages.group.boundsRect
+    check r.w.classify notin {fcNan, fcInf, fcNegInf} and r.w > 0'f32
+    check r.h.classify notin {fcNan, fcInf, fcNegInf} and r.h > 0'f32

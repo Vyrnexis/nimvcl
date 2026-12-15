@@ -516,6 +516,16 @@ proc flatten(s: DockSplit) =
     else:
       inc i
 
+proc disposeTreeMenus(n: Control) =
+  if n == nil: return
+  if n of DockTabs:
+    let g = DockTabs(n)
+    if g.fMenu != nil:
+      g.fMenu.free()
+      g.fMenu = nil
+  elif n of DockSplit:
+    for c in DockSplit(n).children: disposeTreeMenus(c)
+
 proc normalize(n: Control) =
   ## Restores the tidy-tree invariants from `n` upwards.
   var node = n
@@ -523,6 +533,7 @@ proc normalize(n: Control) =
     let p = Control(node.parent)
     if node of DockTabs:
       if DockTabs(node).panelCount > 0: break
+      disposeTreeMenus(node)
       detachNode(node)
       node = if p != nil and p of DockSplit: p else: nil
     elif node of DockSplit:
@@ -1057,7 +1068,12 @@ proc placeFromJson(j: JsonNode): DockPlace =
   for e in j{"anchors"}.getElems(): result.anchors.add e.getStr
   let sd = j{"side"}.getInt(0)
   result.side = if sd in 0 .. ord(high(DockSide)): DockSide(sd) else: dsCenter
-  result.frac = float32(j{"frac"}.getFloat(0.3))
+  let rawFrac = j{"frac"}.getFloat(0.3)
+  result.frac =
+    if rawFrac.classify in {fcNormal, fcSubnormal, fcZero}:
+      clamp(float32(rawFrac), 0.05'f32, 0.95'f32)
+    else:
+      0.3'f32
 
 proc nodeToJson(n: Control): JsonNode =
   if n of DockTabs:
@@ -1212,7 +1228,10 @@ proc layoutProblem(ps: DockSite, j: JsonNode): string =
 proc applyLayout(ps: DockSite, j: JsonNode) =
   ## Replaces the arrangement by `j` (already checked by `layoutOk`).
   let oldFloats = ps.fFloats
-  for f in oldFloats: f.fRoot = nil          # keep the dispose below simple
+  for f in oldFloats:
+    disposeTreeMenus(f.fRoot)
+    f.fRoot = nil          # keep the dispose below simple
+  disposeTreeMenus(ps.fRoot)
   for p in ps.fPanels:
     let g = p.group
     if g != nil:
@@ -1930,7 +1949,7 @@ proc toggleFloat(p: DockPanel) =
 proc showMenu(g: DockTabs, p: DockPanel, x, y: float32) =
   let f = Control(g.root)
   if f == nil or not (f of Form): return
-  if g.fMenu == nil: g.fMenu = newPopupMenu()
+  if g.fMenu == nil: g.fMenu = newPopupMenu(g)
   let m = g.fMenu
   m.items.clear()
   m.items.addItem(if p.state == dpFloating: "Dock" else: "Float",
@@ -2045,6 +2064,12 @@ proc `imageIndex=`*(p: DockPanel, v: int) =
   p.fImageIndex = v
   p.tabsDirty()
   if p.parent != nil: p.parent.invalidate()
+
+method releaseResources*(g: DockTabs) =
+  if g.fMenu != nil:
+    g.fMenu.free()
+    g.fMenu = nil
+  procCall releaseResources(Container(g))
 
 method releaseResources*(p: DockPanel) =
   p.fImages.detach()
