@@ -514,9 +514,11 @@ proc focusNode*(snap: A11ySnapshot, id: uint64): bool =
   let i = snap.findNode(id)
   if i < 0: return false
   let c = snap.nodes[i].control
-  if c == nil or not c.focusTarget.canFocus: return false
-  setFocus(c)
-  true
+  if c == nil: return false
+  let t = c.focusTarget
+  if t == nil or t.host == nil or not canTakeFocus(t): return false
+  setFocus(t)
+  t.focused
 
 proc indexInParent*(snap: A11ySnapshot, id: uint64): int =
   let i = snap.findNode(id)

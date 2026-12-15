@@ -276,6 +276,21 @@ suite "virtual collections":
     check items.len == 10
     check items.allIt(it.setSize == 50)
 
+  test "focusNode checks canTakeFocus and host, returning false for disabled, hidden, or detached":
+    let fx = makeFixture()
+    let s = buildA11ySnapshot(fx.f)
+    let okId = s.nodeOf(fx.ok).id
+    check s.focusNode(okId)
+    check fx.ok.focused
+    fx.ok.enabled = false
+    check not s.focusNode(okId)
+    fx.ok.enabled = true
+    fx.ok.visible = false
+    check not s.focusNode(okId)
+    fx.ok.visible = true
+    fx.ok.parent = nil
+    check not s.focusNode(okId)
+
 suite "AT-SPI mapping":
   test "object paths come from numeric ids only":
     check atspiObjectPath(A11yRootId) == "/org/a11y/atspi/accessible/root"
