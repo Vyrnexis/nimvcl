@@ -898,3 +898,17 @@ suite "form close stops timers":
     f.close()
     check not f.hasWindow
     check not t1.enabled and not t2.enabled
+
+  test "stopTimers visits deeply nested containers in linear time":
+    startTimerImpl = proc(ms: uint32, tag: int): uint32 = 7
+    defer: startTimerImpl = startPlatformTimer
+    let f = newForm(nil, 300, 200)
+    var cur: Container = f
+    for _ in 0 ..< 28:
+      cur = newPanel(cur, "", 0, 0, 100, 100)
+    let leafTimer = newTimer(cur, 10)
+    leafTimer.enabled = true
+    f.show()
+    f.freeWindow()
+    check not f.hasWindow
+    check not leafTimer.enabled

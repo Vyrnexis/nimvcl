@@ -33,7 +33,7 @@
 ##
 ## Freeing order (UI thread): RenderContext.close, renderer, window.
 
-import std/[os, math]
+import std/[os, math, sets]
 import ../graphics/[context, image]
 import ../platform/[window, events]
 import ./component, ./control, ./input, ./timer
@@ -310,12 +310,20 @@ proc ensureWindow(f: Form) =
   gForms.add f
   f.fUi.dirty = true
 
-proc stopTimers(c: Component) =
-  ## Stops the timers owned by `c` and everything below it.
+proc stopTimers(c: Component, seen: var HashSet[Component]) =
+  ## Stops the timers owned by `c` and everything below it, visiting each
+  ## component once (children are normally also in their parent's `components`).
+  if c == nil or seen.containsOrIncl(c): return
   if c of Timer: Timer(c).free()
-  for x in c.components: stopTimers(x)
+  let owned = c.components
+  for x in owned: stopTimers(x, seen)
   if c of Container:
-    for k in Container(c).children: stopTimers(k)
+    let kids = Container(c).children
+    for k in kids: stopTimers(k, seen)
+
+proc stopTimers(c: Component) =
+  var seen = initHashSet[Component]()
+  stopTimers(c, seen)
 
 proc releaseWindow(f: Form) =
   ## Frees renderer-bound resources, then the renderer and window. The timers
