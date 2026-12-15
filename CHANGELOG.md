@@ -7,6 +7,8 @@ between minor versions.
 
 ## Unreleased
 
+## [0.8.2] - 2026-12-16
+
 ### Fixed
 
 - **Form timer cleanup on nested containers (`nimvcl/core/form`):** `stopTimers` now tracks visited components instead of traversing shared ownership and child edges exponentially (`O(2^D)`).
