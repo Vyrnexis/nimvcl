@@ -984,6 +984,27 @@ suite "interaction and lifetime fixes":
     check n == 1
     while pollPlatformEvent(pe): discard
 
+  test "stopping a fast timer and starting a slow one does not reuse its slot into a spurious tick":
+    var handles: seq[uint32]
+    for i in 0 ..< 15:
+      let fast = startPlatformTimer(1, 7000 + i)
+      check fast != 0
+      sleep(2)
+      stopPlatformTimer(fast)
+      let slow = startPlatformTimer(5000, 8000 + i)
+      check slow != 0
+      handles.add slow
+    sleep(20)
+    var pe: PlatformEvent
+    var spurious = 0
+    while pollPlatformEvent(pe):
+      if pe.kind == ekTimer:
+        if pe.timerId == 0 or pe.timerId >= 8000:
+          inc spurious
+    for h in handles: stopPlatformTimer(h)
+    while pollPlatformEvent(pe): discard
+    check spurious == 0
+
   test "many queued jobs wake the loop once":
     pushWake()
     pushWake()
