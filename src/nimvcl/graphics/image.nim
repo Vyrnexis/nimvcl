@@ -71,6 +71,8 @@ proc imageFromMemory*(data: string, source = ""): Image =
 
 proc newImage*(width, height: int, fill = Color()): Image =
   ## Blank image (transparent by default).
+  if width <= 0 or height <= 0:
+    raise newException(ImageError, "newImage: width and height must be positive")
   let surf = createSurface(width.cint, height.cint, PIXELFORMAT_RGBA32)
   result = wrap(surf, "newImage")
   if fill != Color():
@@ -87,7 +89,9 @@ proc newImage*(width, height: int, fill = Color()): Image =
 
 proc imageFromRgba*(width, height: int, pixels: openArray[uint8]): Image =
   ## Copies tightly packed RGBA bytes (R, G, B, A order, `width*height*4`).
-  if pixels.len < width * height * 4:
+  if width <= 0 or height <= 0:
+    raise newException(ImageError, "imageFromRgba: width and height must be positive")
+  if pixels.len div 4 < width or (pixels.len div 4) div width < height:
     raise newException(ImageError, "imageFromRgba: not enough pixel data")
   result = newImage(width, height)
   let surf = result.surface

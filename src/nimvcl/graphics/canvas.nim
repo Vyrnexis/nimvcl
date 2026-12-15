@@ -276,7 +276,7 @@ proc drawImage*(c: Canvas, img: Image, dst: RectF, src: RectF = RectF(),
                 alpha: uint8 = 255) =
   ## Draws `img` stretched into `dst` (logical). `src` is in IMAGE pixels; an
   ## empty `src` (the default) means the whole image. `alpha` modulates opacity.
-  if alpha == 0 or dst.isEmpty: return
+  if img == nil or alpha == 0 or dst.isEmpty: return
   let tex = c.ctx.textureFor(img)
   discard setTextureAlphaMod(tex, alpha)
   var d = c.snapRect(dst)

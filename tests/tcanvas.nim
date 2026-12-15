@@ -368,6 +368,14 @@ suite "canvas state":
           check (r, g) == (0'u8, 255'u8)
       check t.ctx.textureCount == 1
 
+  test "drawImage ignores nil image without crashing":
+    withTarget(t, 20, 20, 1.0):
+      let c = beginFrame(t.ctx)
+      c.clear rgb(10, 20, 30)
+      c.drawImage(nil, rectF(0, 0, 10, 10))
+      c.endFrame()
+      check t.ctx.textureCount == 0
+
   test "setScale clears font and text caches, keeps textures":
     withTarget(t, 100, 40, 1.0):
       let img = makeImage()
@@ -498,6 +506,11 @@ suite "images and platform helpers":
     check imageFromRgba(1, 1, [0'u8, 0, 0, 0]).id != img.id
     expect ImageError: discard imageFromRgba(4, 4, [0'u8])
     expect ImageError: discard loadImage("/no/such/file.png")
+    expect ImageError: discard newImage(0, 5)
+    expect ImageError: discard newImage(5, 0)
+    expect ImageError: discard newImage(-1, 4)
+    expect ImageError: discard imageFromRgba(0, 5, @[])
+    expect ImageError: discard imageFromRgba(-1, -1, [0'u8, 0, 0, 0])
 
   test "user event type accessor":
     let base = registerEvents(2)
