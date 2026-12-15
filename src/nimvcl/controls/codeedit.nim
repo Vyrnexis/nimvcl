@@ -643,7 +643,7 @@ proc ensureWarm(e: CodeEdit) =
   ## no exact lexer state yet (it stops by itself when everything is lexed or
   ## the editor is not showing; edits and `visibilityChanged` start it again).
   if e.fHl == nil or e.fModel.lineCount > WarmLimit or
-     e.fHl.cleanCount >= e.fModel.lineCount:
+     e.fHl.cleanCount >= e.fModel.lineCount or not e.isShowing:
     if e.warmTimer != nil: e.warmTimer.enabled = false
     return
   if e.warmTimer == nil:
@@ -656,10 +656,19 @@ proc ensureWarm(e: CodeEdit) =
       discard e.fHl.tokens(min(e.fHl.cleanCount + WarmStep, n - 1))
       if e.fHl.cleanCount >= n: t.enabled = false
       if e.fApprox: e.invalidate()
-  if e.isShowing and not e.warmTimer.enabled: e.warmTimer.enabled = true
+  if not e.warmTimer.enabled: e.warmTimer.enabled = true
+
+proc stopDrag(e: CodeEdit)
 
 method visibilityChanged*(e: CodeEdit) =
   procCall visibilityChanged(ScrollingControl(e))
+  if e.blink != nil and e.focused:
+    e.blink.enabled = e.isShowing
+    if e.isShowing: e.caretOn = true
+  if not e.isShowing:
+    if e.hoverTimer != nil: e.hoverTimer.enabled = false
+    if e.findTimer != nil: e.findTimer.enabled = false
+    e.stopDrag()
   e.ensureWarm()
 
 # ----------------------------------------------------------------- touched
@@ -2200,13 +2209,16 @@ method doEnter*(e: CodeEdit) =
   if e.blink == nil:
     e.blink = newTimer(nil, BlinkMs)
     e.blink.onTimer = proc(t: Timer) =
+      if not e.isShowing:
+        t.enabled = false
+        return
       let h = e.host
       if not e.focused or (h of UiRoot and UiRoot(h).windowInactive): return
       e.caretOn = not e.caretOn
       if e.fExtraCarets.len > 0: e.invalidate()
       else: e.invalidate(e.caretRect.inflate(1, 1))   # only the caret area
   e.caretOn = true
-  e.blink.enabled = true
+  e.blink.enabled = e.isShowing
   e.touched(follow = false)
 
 method doExit*(e: CodeEdit) =
@@ -2381,10 +2393,11 @@ method contentScrolled*(e: CodeEdit) =
 
 method releaseResources*(e: CodeEdit) =
   ## `free` stops the editor's timers (none of them stays registered).
+  e.stopDrag()
   e.fHover.armed = false
   e.fHover.shown = false
   for t in [e.hoverTimer, e.blink, e.dragTimer, e.warmTimer, e.findTimer]:
-    if t != nil: t.enabled = false
+    if t != nil: t.free()
   procCall releaseResources(ScrollingControl(e))
 
 proc ctrlTarget(e: CodeEdit, shift: ShiftState, x, y: float32,

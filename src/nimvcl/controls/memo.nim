@@ -514,10 +514,13 @@ proc sweepStep(e: Memo, budgetMs: float): bool =
 proc kickSweep(e: Memo) =
   ## Starts the background sweep when a big text has unmeasured lines.
   if e.model.lineCount <= FullMeasureLines or e.fSweep >= e.model.lineCount: return
+  if not e.isShowing:
+    if e.sweeper != nil: e.sweeper.enabled = false
+    return
   if e.sweeper == nil:
     e.sweeper = newTimer(nil, SweepMs)
     e.sweeper.onTimer = proc(t: Timer) =
-      if e.sweepStep(SweepBudgetMs): t.enabled = false
+      if not e.isShowing or e.sweepStep(SweepBudgetMs): t.enabled = false
   if not e.sweeper.enabled: e.sweeper.enabled = true
 
 proc extentsExact*(e: Memo): bool =
@@ -925,13 +928,27 @@ method doEnter*(e: Memo) =
   if e.blink == nil:
     e.blink = newTimer(nil, BlinkMs)
     e.blink.onTimer = proc(t: Timer) =
+      if not e.isShowing:
+        t.enabled = false
+        return
       let h = e.host
       if not e.focused or (h of UiRoot and UiRoot(h).windowInactive): return
       e.caretOn = not e.caretOn
       e.invalidate(e.caretRect.inflate(1, 1))   # only the caret area
   e.caretOn = true
-  e.blink.enabled = true
+  e.blink.enabled = e.isShowing
   e.touched(follow = false)
+
+method visibilityChanged*(e: Memo) =
+  if e.blink != nil and e.focused:
+    e.blink.enabled = e.isShowing
+    if e.isShowing: e.caretOn = true
+  if not e.isShowing:
+    if e.sweeper != nil: e.sweeper.enabled = false
+    e.stopDrag()
+  else:
+    e.kickSweep()
+  procCall visibilityChanged(ScrollingControl(e))
 
 method doExit*(e: Memo) =
   if e.composition.len > 0:

@@ -995,3 +995,25 @@ suite "form close stops timers":
     f.freeWindow()
     check not f.hasWindow
     check not leafTimer.enabled
+
+  test "Memo and CodeEdit pause blink and background timers when hidden":
+    let f = newForm(nil, 400, 300)
+    let mo = newMemo(f, "hello", 10, 10, 150, 80)
+    let ce = newCodeEdit(f, "let x = 1\nlet y = 2", 10, 100, 180, 100)
+    ce.language = "nim"
+    f.show()
+    f.settle()
+    mo.setFocus()
+    check mo.blink != nil and mo.blink.enabled
+    f.hide()
+    check not mo.blink.enabled
+    f.show()
+    check mo.blink.enabled
+    ce.setFocus()
+    check ce.blink != nil and ce.blink.enabled
+    f.hide()
+    check not ce.blink.enabled
+    if ce.warmTimer != nil: check not ce.warmTimer.enabled
+    f.show()
+    check ce.blink.enabled
+    f.freeWindow()
