@@ -1023,6 +1023,10 @@ method doMouseUp*(e: Memo, button: MouseButton, shift: ShiftState, x, y: float32
   procCall doMouseUp(Control(e), button, shift, x, y)
   if button == mbLeft: e.stopDrag()
 
+method captureLost*(e: Memo) =
+  e.stopDrag()
+  procCall captureLost(ScrollingControl(e))
+
 proc moveVisual(e: Memo, delta: int, extend: bool) =
   ## Up/Down/PgUp/PgDn: by visual rows, keeping the pixel column.
   e.prepare()

@@ -530,6 +530,11 @@ method doMouseUp*(e: Edit, button: MouseButton, shift: ShiftState, x, y: float32
     e.keepSelPress = false
     e.stopDrag()
 
+method captureLost*(e: Edit) =
+  e.keepSelPress = false
+  e.stopDrag()
+  procCall captureLost(Control(e))
+
 method doKeyDown*(e: Edit, key: var Key, shift: ShiftState) =
   procCall doKeyDown(Control(e), key, shift)
   if key == Key(0): return

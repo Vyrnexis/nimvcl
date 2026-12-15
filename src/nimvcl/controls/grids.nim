@@ -803,8 +803,17 @@ method doEnter*(g: DrawGrid) =
 
 method doExit*(g: DrawGrid) =
   g.fDrag = dmNone
+  g.fMoveStarted = false
   g.invalidate()
   procCall doExit(Control(g))
+
+method captureLost*(g: DrawGrid) =
+  if g.fDrag != dmNone or g.fMoveStarted:
+    g.fDrag = dmNone
+    g.fMoveStarted = false
+    if g.cursor != crDefault: g.cursor = crDefault
+    g.invalidate()
+  procCall captureLost(ScrollingControl(g))
 
 method doMouseLeave*(g: DrawGrid) =
   g.fMouse = pointF(-1, -1)

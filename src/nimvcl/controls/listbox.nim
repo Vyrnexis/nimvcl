@@ -562,6 +562,10 @@ method doMouseUp*(lb: ListBox, button: MouseButton, shift: ShiftState,
   if button == mbLeft: lb.stopDrag()
   procCall doMouseUp(Control(lb), button, shift, x, y)
 
+method captureLost*(lb: ListBox) =
+  lb.stopDrag()
+  procCall captureLost(ScrollingControl(lb))
+
 proc moveFocus(lb: ListBox, target: int, shift: ShiftState) =
   ## Keyboard navigation to row `target` (already clamped).
   let v = lb.fVer

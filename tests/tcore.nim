@@ -6,12 +6,19 @@ import sdl3 except Color, Cursor
 import nimvcl
 import nimvcl/core/popup
 import nimvcl/platform/[dialogs, timers]
-import nimvcl/controls/[spinedit, flowpanel]
+import nimvcl/controls/[spinedit, flowpanel, rowview]
 privateAccess(SpinEdit)
 privateAccess(ScrollBar)
 privateAccess(GridPanel)
 privateAccess(Timer)
 privateAccess(SpinButtons)
+privateAccess(Edit)
+privateAccess(Memo)
+privateAccess(CodeEdit)
+privateAccess(ListBox)
+privateAccess(ListView)
+privateAccess(DrawGrid)
+privateAccess(DragScroll)
 import std/[tables, os, math]
 
 type
@@ -710,6 +717,82 @@ suite "capture lost (finding 17)":
     f.feed(ekWindowFocusLost)
     check not sp.isDragging
     f.feed(ekMouseUp, sp.left + 3, 100)
+
+  test "Edit, Memo, CodeEdit, ListBox, ListView and DrawGrid stop drag timers on captureLost":
+    let f = newForm(nil, 400, 300)
+    f.show()
+
+    # Edit: drag past right edge starts dragTimer; focus loss stops it
+    let ed = newEdit(f, "abcdefghijklmnopqrstuvwxyz0123456789", 10, 10, 80, 26)
+    f.settle()
+    f.feed(ekMouseDown, 20, 20)
+    f.feed(ekMouseMove, 200, 20, shift = {ssLeft})
+    check ed.dragging and ed.dragTimer != nil and ed.dragTimer.enabled
+    f.feed(ekWindowFocusLost)
+    check not ed.dragging and not ed.dragTimer.enabled
+    ed.visible = false
+
+    # Memo: drag below bottom starts dragTimer; focus loss stops it
+    let mo = newMemo(f, "a\nb\nc\nd\ne\nf\ng\nh\ni\nj", 10, 10, 120, 60)
+    f.settle()
+    f.feed(ekMouseDown, 30, 25)
+    f.feed(ekMouseMove, 30, 150, shift = {ssLeft})
+    check mo.dragging and mo.dragTimer != nil and mo.dragTimer.enabled
+    f.feed(ekWindowFocusLost)
+    check not mo.dragging and not mo.dragTimer.enabled
+    mo.visible = false
+
+    # CodeEdit: drag below bottom starts dragTimer; focus loss stops it
+    let ce = newCodeEdit(f, "a\nb\nc\nd\ne\nf\ng\nh\ni\nj", 10, 10, 180, 60)
+    f.settle()
+    f.feed(ekMouseDown, 80, 25)
+    f.feed(ekMouseMove, 80, 150, shift = {ssLeft})
+    check ce.dragging and ce.dragTimer != nil and ce.dragTimer.enabled
+    f.feed(ekWindowFocusLost)
+    check not ce.dragging and not ce.dragTimer.enabled
+    ce.visible = false
+
+    # ListBox: drag below bottom starts fDragScroll; focus loss stops it
+    let lb = newListBox(f, 10, 10, 120, 60)
+    lb.multiSelect = true
+    for i in 0 ..< 10: lb.add "Row " & $i
+    f.settle()
+    f.feed(ekMouseDown, 30, 25)
+    f.feed(ekMouseMove, 30, 150, shift = {ssLeft})
+    check lb.fDragging and lb.fDragScroll.timer != nil and lb.fDragScroll.timer.enabled
+    f.feed(ekWindowFocusLost)
+    check not lb.fDragging and not lb.fDragScroll.timer.enabled
+    lb.visible = false
+
+    # ListView: drag below bottom starts fDragScroll; focus loss stops it and header resize
+    let lv = newListView(f, 10, 10, 200, 80)
+    lv.viewStyle = vsReport
+    lv.multiSelect = true
+    discard lv.columns.add("Name", 80)
+    discard lv.columns.add("Val", 80)
+    for i in 0 ..< 10: discard lv.items.add("Item " & $i)
+    f.settle()
+    f.feed(ekMouseDown, 30, 45)
+    f.feed(ekMouseMove, 30, 160, shift = {ssLeft})
+    check lv.fDragging and lv.fDragScroll.timer != nil and lv.fDragScroll.timer.enabled
+    f.feed(ekWindowFocusLost)
+    check not lv.fDragging and not lv.fDragScroll.timer.enabled
+    # Column resize drag cancelled by focus loss
+    f.feed(ekMouseDown, 10 + 80, 20)
+    check lv.fResizeCol == 0
+    f.feed(ekWindowFocusLost)
+    check lv.fResizeCol == -1
+    lv.visible = false
+
+    # DrawGrid: column move drag cancelled by focus loss
+    let dg = newDrawGrid(f, 10, 10, 250, 100)
+    dg.options = dg.options + {goColMoving}
+    f.settle()
+    f.feed(ekMouseDown, 10 + 64 + 20, 20)
+    f.feed(ekMouseMove, 10 + 64 + 60, 20, shift = {ssLeft})
+    check ord(dg.fDrag) != 0 and dg.fMoveStarted
+    f.feed(ekWindowFocusLost)
+    check ord(dg.fDrag) == 0 and not dg.fMoveStarted
 
 suite "misc (findings 13, 14, 15, 19, 20)":
   setup:

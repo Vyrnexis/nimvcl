@@ -2592,6 +2592,10 @@ method doMouseUp*(e: CodeEdit, button: MouseButton, shift: ShiftState,
   procCall doMouseUp(Control(e), button, shift, x, y)
   if button == mbLeft: e.stopDrag()
 
+method captureLost*(e: CodeEdit) =
+  e.stopDrag()
+  procCall captureLost(ScrollingControl(e))
+
 proc chordKey(e: CodeEdit, key: var Key, shift: ShiftState): bool =
   ## The key after Ctrl+K. Returns true when it was part of a chord.
   if key in [keyLCtrl, keyRCtrl, keyLShift, keyRShift, keyLAlt, keyRAlt]: return true

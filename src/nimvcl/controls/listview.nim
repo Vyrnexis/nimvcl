@@ -1316,6 +1316,15 @@ method doMouseUp*(lv: ListView, button: MouseButton, shift: ShiftState,
         lv.onColumnClick(lv, lv.fColumns[down])
   procCall doMouseUp(Control(lv), button, shift, x, y)
 
+method captureLost*(lv: ListView) =
+  lv.stopDrag()
+  if lv.fResizeCol >= 0 or lv.fHdrDown >= 0:
+    lv.fResizeCol = -1
+    lv.fHdrDown = -1
+    lv.cursor = crDefault
+    lv.invalidate()
+  procCall captureLost(ScrollingControl(lv))
+
 proc reportColumnAtX(lv: ListView, px: float32): int =
   if lv.fStyle != vsReport: return -1
   var x = lv.viewport.x - lv.scrollPos.x
