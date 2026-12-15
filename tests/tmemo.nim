@@ -465,6 +465,17 @@ suite "memo":
     check not m.isComposing and not m.caretVisible
     settle(f)
 
+  test "text= clears IME composition even when line count shrinks":
+    let f = newShown()
+    let m = f.mkMemo("a\nb\nc")
+    m.setFocus()
+    m.caretPos = (2, 1)
+    f.compose("にほ")
+    check m.isComposing
+    m.text = "one"
+    check not m.isComposing and m.text == "one"
+    settle(f)
+
   test "cut and paste fire onChange, repaint and follow the caret (review 5)":
     let f = newShown()
     let m = f.mkMemo(h = 60)

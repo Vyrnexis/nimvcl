@@ -602,3 +602,17 @@ suite "edit":
     check not e.blink.enabled
     f.show()
     check e.isShowing and e.blink.enabled
+
+  test "text= clears IME composition and clear restores readOnly if onChange raises":
+    let f = newShown()
+    let e = f.mkEdit("hello")
+    e.setFocus()
+    f.compose("にほ")
+    check e.isComposing
+    e.text = "world"
+    check not e.isComposing and e.text == "world"
+    f.settle()
+    e.readOnly = true
+    e.onChange = proc(s: Control) = raise newException(ValueError, "boom")
+    expect ValueError: e.clear()
+    check e.readOnly

@@ -714,6 +714,10 @@ proc text*(e: Memo): string = e.model.text
 proc `text=`*(e: Memo, v: string) =
   ## Replaces the text (caret to the start, undo history cleared, scrolled to
   ## the top). Fires `onChange` when the text differs.
+  if e.composition.len > 0:
+    e.composition = ""
+    if e.layouts.len > 0: e.dropLayout(min(e.compLine, e.layouts.high))
+  e.stopDrag()
   e.fMaxDirty = true
   let same = not e.model.setText(v)     # compared after sanitising / maxLength
   if same: e.fChanged = false

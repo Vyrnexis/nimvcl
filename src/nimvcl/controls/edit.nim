@@ -239,6 +239,8 @@ proc text*(e: Edit): string = e.model.text
 proc `text=`*(e: Edit, v: string) =
   ## Replaces the text (caret to the end, undo history cleared). Fires
   ## `onChange` when the text differs.
+  e.composition = ""
+  e.stopDrag()
   e.model.setText(v)
   e.touched()
 
@@ -309,8 +311,12 @@ proc clear*(e: Edit) =
   ## Removes all text (one undo step), also when `readOnly` (as in Delphi).
   let ro = e.model.readOnly
   e.model.readOnly = false
-  e.model.clear()
-  e.model.readOnly = ro
+  try:
+    e.composition = ""
+    e.stopDrag()
+    e.model.clear()
+  finally:
+    e.model.readOnly = ro
 
 proc canUndo*(e: Edit): bool = e.model.canUndo
 proc canRedo*(e: Edit): bool = e.model.canRedo
