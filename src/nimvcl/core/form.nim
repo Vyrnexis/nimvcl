@@ -557,7 +557,7 @@ proc showModal*(f: Form): ModalResult =
       if f.fShown: f.hide()
     f.fModalResult = mrNone
     for o in openForms(): o.fUi.refreshHover()
-    if parent != nil and parent.fUi.win != nil: parent.bringToFront()
+    if parent != nil and parent.fShown and parent.fUi.win != nil: parent.bringToFront()
 
 proc executeModalForm*(f: Form): ModalResult {.discardable.} =
   ## `showModal`, then frees the form's window (also when a handler raised),

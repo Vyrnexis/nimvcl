@@ -252,6 +252,18 @@ suite "modal state and loop guards (findings 3, 4)":
     expect ValueError: discard m.showModal()
     check modalForm() == nil and o.acceptsInput and not m.isModal
 
+  test "showModal does not re-show a parent that was hidden while modal was open":
+    let parent = newForm(nil, 300, 200)
+    let dlg = newForm(nil, 200, 120)
+    parent.show()
+    dlg.onShow = proc(s: Control) =
+      parent.hide()
+      dlg.modalResult = mrOk
+    check dlg.showModal() == mrOk
+    check not parent.visible
+    dlg.freeWindow()
+    parent.freeWindow()
+
   test "paint and layout errors go to onException":
     var errors: seq[string]
     Application.onException = proc(e: ref Exception) = errors.add e.msg
