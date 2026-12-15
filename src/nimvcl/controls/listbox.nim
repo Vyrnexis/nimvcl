@@ -610,7 +610,10 @@ method doKeyDown*(lb: ListBox, key: var Key, shift: ShiftState) =
       lb.notifyUser(v)
   elif lb.fMulti and lb.fExtended and ssCtrl in shift and key == 'a'.key:
     key = Key(0)
-    lb.selectAll()
+    if lb.count > 0:
+      let v = lb.fVer
+      lb.selectRange(0, lb.count - 1)
+      lb.notifyUser(v)
   else:
     let ch = lb.fType.keyChar(key, shift)
     if ch != '\0':

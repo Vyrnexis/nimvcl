@@ -500,6 +500,24 @@ suite "listbox":
     lb.onData = nil
     check lb.count == 0
 
+  test "Ctrl+A in multi-select fires both onChange and onSelect":
+    let f = newShown()
+    let lb = mkList(f, 5)
+    lb.multiSelect = true
+    lb.setFocus()
+    var changes, selects = 0
+    lb.onChange = proc(s: Control) = inc changes
+    lb.onSelect = proc(s: Control) = inc selects
+    f.tap(key('a'), {ssCtrl})
+    check lb.selCount == 5
+    check changes == 1 and selects == 1
+    # programmatic selectAll still fires onChange only
+    lb.clearSelection()
+    changes = 0; selects = 0
+    lb.selectAll()
+    check lb.selCount == 5
+    check changes == 1 and selects == 0
+
 suite "indexset":
   test "runs merge, split and shift":
     var s = initIndexSet()
