@@ -7,6 +7,33 @@ between minor versions.
 
 ## Unreleased
 
+### Fixed
+
+- **Form timer cleanup on nested containers (`nimvcl/core/form`):** `stopTimers` now tracks visited components instead of traversing shared ownership and child edges exponentially (`O(2^D)`).
+- **Modal parent visibility (`nimvcl/core/form`):** closing a modal form no longer re-shows a parent form that is hidden.
+- **Popup IME isolation & paint cleanup (`nimvcl/core/popup`):** open menu popups now swallow `ekTextEditing` IME events so composition does not leak to the owner form, and `showPopup` cleans up its window if the first paint raises a `Defect`.
+- **NIF form loading (`nimvcl/dsl/nfm`):** supports base-prefixed NIF integers (`0x`/`0o`/`0b`), accepts integer literals for float/color properties, wraps `ValueError` as `NfmError`, and rejects non-finite or `float32`-overflowing floats.
+- **Platform timer thread safety (`nimvcl/platform/timers`):** `TimerSlot.id` is now atomic and stopped slots are quarantined before reuse so an in-flight SDL timer callback cannot deliver a spurious tick to a newly started timer.
+- **Editors & drag capture (`nimvcl/controls/edit`, `memo`, `codeedit`, `listbox`, `listview`, `grids`):**
+  - `CodeEdit` `Alt+Backspace` now synchronises state and fires `onChange`, `onCaretMove`, and `onModifiedChanged`.
+  - `Edit`, `Memo`, `CodeEdit`, `ListBox`, `ListView`, and `DrawGrid` stop drag-scroll timers and reset drag/resize state on `captureLost`.
+  - `Memo` and `CodeEdit` pause blink and background timers while hidden, and `CodeEdit.releaseResources` frees its internal timers.
+  - `Edit.text=` and `Memo.text=` clear active IME composition and drag state; `Edit.clear()` restores `readOnly` in `try/finally`.
+  - `Memo` omits the focus ring when `borderStyle == bsNone`.
+  - `codecommands` guards negative `first` and inverted line ranges.
+- **Menus, actions, lists, trees & docking (`nimvcl/controls/menus`, `actions`, `listbox`, `listview`, `treeview`, `docking`):**
+  - Menu shortcuts ignore plain single-key shortcuts while a text-input control is focused, `newPanel` guards small `menuMaxHeight`, and `MainMenu` clears pressed state on `captureLost`.
+  - `ActionLink.clientClicked` guards against handlers that unlink the client during execution.
+  - `ListBox` `Ctrl+A` in multi-select mode fires `onSelect` as well as `onChange`.
+  - `ListView.viewStyle=` cancels any active in-place edit, and `ListView.doMouseLeave` resets the column-resize cursor.
+  - `TreeView.multiSelect = false` aligns selection to the focused node and fires `onChange`; `refresh` repositions active in-place edits.
+  - `DockTabs` frees its context `PopupMenu` when groups collapse or layouts reload, and `loadLayout` clamps loaded hidden `DockPlace.frac` values to prevent division by zero on `dockBack`.
+- **ObjectInspector & property editors (`nimvcl/controls/inspector`, `propeditors`):** picture/image-list import catches `OSError` in addition to `IOError`, `pkFloat` rejects values that overflow `float32`, and `rebuild()`/`selectRow()` no longer steal focus back when called during a focus-loss commit.
+- **Graphics, fonts, accessibility & Linux packaging (`nimvcl/graphics/image`, `canvas`, `font`, `core/accessibility`, `private/sdlimage`):**
+  - `newImage` and `imageFromRgba` reject non-positive dimensions with `ImageError`; `Canvas.drawImage` ignores `nil` images; `Canvas.measureText` keeps wrapping for tiny positive `maxWidth`; `resolveFont` trims whitespace-only family names.
+  - `focusNode` checks `focusTarget`, `host`, and `canTakeFocus` before moving focus.
+  - Linux `sdlimage` binding accepts `libSDL3_image.so.0` as well as `libSDL3_image.so`.
+
 ## [0.8.1] - 2026-12-15
 
 ### Fixed
