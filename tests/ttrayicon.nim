@@ -3,7 +3,7 @@
 ## StatusNotifierItem suite is skipped without a tray host or `gdbus`.
 
 import std/[unittest, typedthreads, os, osproc, streams, strutils, monotimes, times]
-from sdl3_image import nil
+from nimvcl/private/sdlimage as sdl3_image import nil
 import nimvcl/core/[component, application]
 import nimvcl/graphics/[color, image]
 import nimvcl/platform/sni

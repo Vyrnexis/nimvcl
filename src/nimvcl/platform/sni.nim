@@ -13,7 +13,7 @@
 
 import std/[dynlib, os, unicode]
 from sdl3 import ioFromDynamicMem, getIOSize, seekIO, readIO, closeIO, IOWhence
-from sdl3_image import nil
+from ../private/sdlimage as sdl3_image import nil
 import ../graphics/image
 
 const
