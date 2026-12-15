@@ -1058,7 +1058,7 @@ proc editExtra*(ins: ObjectInspector, host: PropEditorHost, target: Obj, prop: s
     let d = newPictureDlg(host, v.image, title)
     if host.run(d) == mrOk:
       try: ins.setValue(prop, PropValue(kind: pkImage, image: d.commit))
-      except IOError as e: ins.reportError(e.msg)
+      except IOError, OSError: ins.reportError(getCurrentExceptionMsg())
   of pkImages:
     var w = 16'f32
     var h = 16'f32
@@ -1069,7 +1069,7 @@ proc editExtra*(ins: ObjectInspector, host: PropEditorHost, target: Obj, prop: s
     let d = newImageListDlg(host, v.imgs, w, h, title)
     if host.run(d) == mrOk:
       try: ins.setValue(prop, PropValue(kind: pkImages, imgs: d.commit))
-      except IOError as e: ins.reportError(e.msg)
+      except IOError, OSError: ins.reportError(getCurrentExceptionMsg())
   of pkCollection:
     let d = newCollectionDlg(host, target, info, title)
     discard host.run(d)

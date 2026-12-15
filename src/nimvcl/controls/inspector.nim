@@ -337,11 +337,12 @@ proc updateContent(ins: ObjectInspector) =
   ins.setContentSize(0, float64(ins.fRows.len) * float64(RowH))
 
 proc cancelEdit*(ins: ObjectInspector, refocus = true)
+proc editorHasFocus(ins: ObjectInspector): bool
 
 proc rebuild*(ins: ObjectInspector) =
   ## Recomputes the rows (after targets, tab or grouping changed).
   let selKey = if ins.fSel in 0 ..< ins.fRows.len: ins.fRows[ins.fSel].key else: ""
-  ins.cancelEdit()
+  ins.cancelEdit(refocus = ins.editorHasFocus)
   ins.fRows.setLen 0
   var props: seq[PropInfo]
   for p in ins.commonProps:
@@ -456,7 +457,7 @@ proc setExpanded*(ins: ObjectInspector, name: string, on: bool) =
 
 proc selectRow*(ins: ObjectInspector, i: int) =
   if i < 0 or i >= ins.fRows.len or i == ins.fSel: return
-  ins.cancelEdit()
+  ins.cancelEdit(refocus = ins.editorHasFocus)
   ins.fSel = i
   ins.scrollRowIntoView(i)
   ins.invalidate()
@@ -598,7 +599,9 @@ proc parseText(info: PropInfo, text: string, v: var PropValue): string =
     var f: float
     try: f = parseFloat(t)
     except ValueError: return "`" & t & "` is not a number"
-    if classify(f) in {fcNan, fcInf, fcNegInf}: return "`" & t & "` is not a finite number"
+    if classify(f) in {fcNan, fcInf, fcNegInf} or
+       classify(float32(f)) in {fcNan, fcInf, fcNegInf}:
+      return "`" & t & "` is not a finite number"
     v = pvFloat(f)
   of pkColor:
     for (n, c) in Palette:
@@ -620,6 +623,12 @@ proc editorOf(ins: ObjectInspector): Control =
   of ekText: Control(ins.fEditText)
   of ekCombo: Control(ins.fEditCombo)
   else: nil
+
+proc editorHasFocus(ins: ObjectInspector): bool =
+  case ins.fEditKind
+  of ekText: ins.fEditText != nil and ins.fEditText.focused
+  of ekCombo: ins.fEditCombo != nil and (ins.fEditCombo.focused or ins.fEditCombo.edit.focused)
+  else: false
 
 proc editing*(ins: ObjectInspector): bool = ins.fEditKind != ekNone
 func editRow*(ins: ObjectInspector): int = (if ins.fEditKind == ekNone: -1 else: ins.fEditRow)

@@ -255,6 +255,21 @@ suite "editors through the inspector":
     ins.beginEdit("picture")
     check im.picture == nil
 
+  test "picture import OSError is reported on the inspector instead of crashing":
+    let f = newForm(nil, 400, 300)
+    let im = newImageControl(f)
+    let ins = newObjectInspector(f)
+    writeFile(ctx() / "proj" / "images", "blocker file")
+    let host = newPropEditorHost(ctx() / "proj")
+    attachEditors(ins, host)
+    ins.inspect(im)
+    host.runModal = proc(d: Form): ModalResult =
+      PictureDlgForm(d).loadFile(nfmDir / "images" / "red.png")
+      mrOk
+    ins.beginEdit("picture")
+    check im.picture == nil
+    check ins.lastError.len > 0
+
   test "Delete clears a picture in the inspector":
     let f = newForm(nil, 400, 300)
     let im = newImageControl(f)

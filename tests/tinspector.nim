@@ -558,13 +558,29 @@ suite "ObjectInspector editors":
     let b = r.mkButton()
     r.ins.inspect(b)
     let w = b.width
-    for txt in ["inf", "-inf", "nan"]:
+    for txt in ["inf", "-inf", "nan", "1e40", "-1e40"]:
       r.ins.beginEdit("width")
       r.ins.editText.text = txt
       check not r.ins.commitEdit()
       check "finite" in r.ins.lastError
       check b.width == w
       r.ins.cancelEdit()
+
+  test "rebuild in onPropertyChanged during focus-loss commit does not steal focus":
+    let r = rig()
+    let b = r.mkButton("old")
+    let other = newEdit(r.f, "elsewhere", 240, 10, 80, 24)
+    r.ins.inspect(b)
+    r.f.settle
+    r.ins.onPropertyChanged = proc(s: Control, t: Obj, prop: string) =
+      r.ins.rebuild()
+    r.ins.beginEdit("caption")
+    check r.ins.editText.focused
+    r.ins.editText.text = "new"
+    other.setFocus()
+    check b.caption == "new"
+    check other.focused
+    check not r.ins.focused
 
   test "a right click selects the row under the cursor and reports it":
     let r = rig()
