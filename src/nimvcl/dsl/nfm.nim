@@ -150,6 +150,29 @@ proc loadPicture(opt: NfmOptions, baseDir, file: string, v: NfmValue,
                      ": cannot load image `" & path & "`: " & e.msg
   result.source = path
 
+proc parseNfmInt(s: string): int =
+  ## Parses a decimal or NIF base-prefixed integer (`0x`, `0o`, `0b`, optional
+  ## leading `+`/`-`). Raises `ValueError` on invalid or out-of-range input.
+  if s.len == 0: raise newException(ValueError, "empty integer")
+  var neg = false
+  var i = 0
+  if s[0] == '-': neg = true; i = 1
+  elif s[0] == '+': i = 1
+  if i + 2 <= s.len and s[i] == '0' and s[i + 1] in {'x', 'X', 'o', 'O', 'b', 'B'}:
+    let rest = s[i .. ^1]
+    let u = case s[i + 1]
+      of 'x', 'X': fromHex[uint64](rest)
+      of 'o', 'O': fromOct[uint64](rest)
+      else: fromBin[uint64](rest)
+    if neg:
+      if u > uint64(high(int)) + 1'u64: raise newException(ValueError, "integer overflow")
+      if u == uint64(high(int)) + 1'u64: return low(int)
+      return -int(u)
+    else:
+      if u > uint64(high(int)): raise newException(ValueError, "integer overflow")
+      return int(u)
+  parseInt(s)
+
 proc convertValue(info: PropInfo, v: NfmValue, file: string,
                   byName: Table[string, Obj], opt: NfmOptions,
                   baseDir: string): PropValue =
@@ -161,11 +184,20 @@ proc convertValue(info: PropInfo, v: NfmValue, file: string,
     pvBool(v.text == "true")
   of pkInt:
     if v.kind != nvInt: bad("`" & info.name & "` expects a whole number")
-    try: pvInt(parseInt(v.text))
-    except ValueError: bad("`" & info.name & "`: `" & v.text & "` is too large for a whole number")
+    try: pvInt(parseNfmInt(v.text))
+    except ValueError: bad("`" & info.name & "`: `" & v.text & "` is not a valid whole number")
   of pkFloat:
     if v.kind notin {nvInt, nvFloat}: bad("`" & info.name & "` expects a number")
-    pvFloat(parseFloat(v.text))
+    var f: float
+    try:
+      if v.kind == nvInt: f = float(parseNfmInt(v.text))
+      else: f = parseFloat(v.text)
+    except ValueError:
+      bad("`" & info.name & "`: `" & v.text & "` is not a valid number")
+    let f32 = float32(f)
+    if classify(f) in {fcNan, fcInf, fcNegInf} or classify(f32) in {fcNan, fcInf, fcNegInf}:
+      bad("`" & info.name & "`: `" & v.text & "` is not a finite number")
+    pvFloat(f)
   of pkString:
     if v.kind != nvString: bad("`" & info.name & "` expects a 'string'")
     pvString(v.text)
@@ -190,7 +222,8 @@ proc convertValue(info: PropInfo, v: NfmValue, file: string,
     pvSet(bits)
   of pkColor:
     if v.kind != nvColor: bad("`" & info.name & "` expects a colour like #336699")
-    pvColor(parseColor(v.text))
+    try: pvColor(parseColor(v.text))
+    except ValueError: bad("`" & info.name & "`: `" & v.text & "` is not a valid colour")
   of pkStrings:
     if v.kind != nvList: bad("`" & info.name & "` expects a list like ( 'a' 'b' )")
     pvStrings(v.items)
@@ -265,10 +298,10 @@ proc applyProps(b: Built, file: string, opt: NfmOptions,
       if not (b.obj of Component) or p.value.kind != nvInt:
         opt.problem(file, p.line, p.col, "`" & p.name & "` takes a whole number")
         continue
-      let v = try: parseInt(p.value.text)
+      let v = try: parseNfmInt(p.value.text)
               except ValueError:
                 opt.problem(file, p.line, p.col, "`" & p.name & "`: `" & p.value.text &
-                            "` is too large for a whole number")
+                            "` is not a valid whole number")
                 continue
       if p.name == "designLeft": Component(b.obj).designLeft = v
       else: Component(b.obj).designTop = v

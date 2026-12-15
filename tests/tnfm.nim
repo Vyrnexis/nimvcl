@@ -671,3 +671,32 @@ suite "tools/nfm2nif":
     check code == 1
     check "nothing deleted" in o
     check fileExists(forms / "bad.nfm") and fileExists(forms / "sample.nfm")
+
+suite "NIF numeric edge cases":
+  test "base-prefixed NIF integers load for int, float and design coords":
+    let src = """(.nif27)
+(form :F Form
+  (width 0x100)
+  (height 0o200)
+  (tag -0x10)
+  (object :t Timer
+    (designLeft 0x20)
+    (designTop 0b1010)))"""
+    let f = loadNfm(src)
+    check f.width == 256'f32
+    check f.height == 128'f32
+    check f.tag == -16
+    let t = f.findComponent("t")
+    check t != nil
+    check t.designLeft == 32
+    check t.designTop == 10
+
+  test "non-finite and float32-overflowing floats raise NfmError (or warn when non-strict)":
+    for badVal in ["1E400", "1E40", "(float \"1e400\")"]:
+      let src = "(.nif27)\n(form :F Form (width " & badVal & "))"
+      expect(NfmError):
+        discard loadNfm(src)
+      let opt = NfmOptions(strict: false)
+      let f = loadNfm(src, options = opt)
+      check opt.warnings.len == 1
+      check f.width > 0 and f.width < 1e30'f32
