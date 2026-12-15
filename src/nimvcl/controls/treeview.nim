@@ -246,6 +246,7 @@ proc itemHeight*(tv: TreeView): float32 =
 method scrollLineSize*(tv: TreeView): SizeF = sizeF(24, tv.itemHeight)
 
 proc measureExtent(tv: TreeView): float32
+proc layoutEdit(tv: TreeView)
 
 proc refresh(tv: TreeView) =
   if tv.fUpdating > 0: return
@@ -266,6 +267,7 @@ proc refresh(tv: TreeView) =
   else:
     tv.fLastIh = ih
     tv.setContentSize(csW, csH)
+  tv.layoutEdit()
   tv.invalidate()
 
 method beforeLayout*(tv: TreeView) =
@@ -342,7 +344,6 @@ proc makeRowVisible*(tv: TreeView, row: int) =
   let ih = tv.itemHeight
   tv.scrollIntoView(tv.scrollPosX, float64(row) * float64(ih), 1, float64(ih))
 
-proc layoutEdit(tv: TreeView)
 proc endEdit*(tv: TreeView, cancel = false)
 
 method contentScrolled*(tv: TreeView) =
@@ -657,9 +658,19 @@ proc selected*(n: TreeNode): bool = n.fTree != nil and n in n.fTree.fSel
 
 proc `multiSelect=`*(tv: TreeView, v: bool) =
   if v == tv.fMulti: return
+  let ver = tv.fVer
   tv.fMulti = v
-  if not v and tv.fSel.len > 1: tv.selectOnly(tv.fFocus)
+  if not v:
+    if tv.fFocus == nil and tv.fSel.len > 0:
+      let sel = tv.selectedNodes
+      if sel.len > 0: tv.fFocus = sel[0]
+    if tv.fFocus != nil:
+      tv.selectOnly(tv.fFocus)
+    elif tv.fSel.len > 0:
+      tv.fSel.clear()
+      tv.touch()
   tv.invalidate()
+  tv.notifyChange(ver)
 
 proc `extendedSelect=`*(tv: TreeView, v: bool) = tv.fExtended = v
 

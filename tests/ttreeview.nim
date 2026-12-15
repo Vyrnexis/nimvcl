@@ -905,6 +905,53 @@ suite "treeview (selection and extent)":
     f.tap('-'.key, {ssCtrl})
     check p.expanded
 
+  test "multiSelect = false collapses selection to focus and fires onChange":
+    let f = newShown()
+    let tv = mkTree(f)
+    tv.multiSelect = true
+    let a = tv.items.addChild(nil, "a")
+    let b = tv.items.addChild(nil, "b")
+    let c = tv.items.addChild(nil, "c")
+    tv.selected = a
+    b.selected = true
+    c.selected = true
+    var changes = 0
+    tv.onChange = proc(s: Control, n: TreeNode) = inc changes
+    tv.multiSelect = false
+    check tv.selCount == 1 and tv.selected == a and a.selected
+    check changes == 1
+    # Ctrl+Down leaves focus on b while only a is selected; turning multiSelect off aligns them
+    tv.multiSelect = true
+    tv.setFocus()
+    f.tap(keyDown, {ssCtrl})
+    check tv.selected == b and a.selected and not b.selected
+    changes = 0
+    tv.multiSelect = false
+    check tv.selCount == 1 and tv.selected == b and b.selected and not a.selected
+    check changes == 1
+
+  test "active in-place edit follows its node when rows above expand or collapse":
+    let f = newShown()
+    let tv = mkTree(f)
+    let a = tv.items.addChild(nil, "A")
+    discard a.addChild("a1")
+    discard a.addChild("a2")
+    let b = tv.items.addChild(nil, "B")
+    f.settle()
+    tv.beginEdit(b)
+    check tv.isEditing
+    let y0 = tv.labelRect(b).y
+    a.expand()
+    let y1 = tv.labelRect(b).y
+    check y1 > y0
+    # editor control moved with row B
+    var ed: Edit
+    for ch in tv.children:
+      if ch of Edit and ch.visible: ed = Edit(ch)
+    check ed != nil and abs(ed.top - y1) < 1'f32
+    a.collapse()
+    check abs(ed.top - y0) < 1'f32
+
 suite "treeview design-time node data":
   Application.init()
 
