@@ -391,9 +391,11 @@ proc newPanel(owner: Form, root: MenuItem): MenuPanel =
   if maxH <= 0 and owner.hasWindow:
     let d = owner.win.displayUsableBounds()
     if d.ok: maxH = d.h / owner.win.coordScale - 8
-  if maxH > 0 and h > maxH:
-    result.fullH = h
-    h = max(maxH, 3 * RowH)
+  if maxH > 0:
+    let cap = max(maxH, 3 * RowH)
+    if h > cap:
+      result.fullH = h
+      h = cap
   result.setBounds(0, 0, ceil(max(w, MinPanelW)), h)
 
 proc scrollTo(p: MenuPanel, v: float32) =
@@ -1184,6 +1186,10 @@ method doMouseUp*(m: MainMenu, button: MouseButton, shift: ShiftState,
         if pn.selectable(i) and not pn.entries[i].hasSubmenu: pn.activate(i)
   procCall doMouseUp(Control(m), button, shift, x, y)
 
+method captureLost*(m: MainMenu) =
+  m.fPressed = false
+  procCall captureLost(Control(m))
+
 # ----------------------------------------------------------- form integration
 
 proc menu*(f: Form): MainMenu =
@@ -1210,6 +1216,10 @@ proc handleMenuKey(f: Form, key: var Key, shift: ShiftState) =
       key = Key(0)
       return
   if ssSuper in shift: return            # Super+key is never a menu shortcut
+  let ac = f.activeControl
+  if mods * {ssCtrl, ssAlt} == {} and uint32(k) >= 0x20 and uint32(k) <= 0x7e and
+     ac != nil and ac.wantsTextInput():
+    return                               # plain typing in an Edit/Memo is never a shortcut
   if mods == {} and (uint32(k) < 0x20 or uint32(k) > 0x7e) and k notin [
       keyF1, keyF2, keyF3, keyF4, keyF5, keyF6, keyF7, keyF8, keyF9, keyF10, keyF11,
       keyF12, keyDelete, keyInsert, keyHome, keyEnd, keyPageUp, keyPageDown]:

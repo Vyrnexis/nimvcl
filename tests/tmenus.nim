@@ -741,3 +741,30 @@ suite "main menu":
     il.width = 18
     pm.images = nil
     closeAllPopups(x.f)
+
+  test "plain single-key menu shortcut does not fire while typing in an Edit":
+    let x = build()
+    let ed = newEdit(x.f, "", 20, 60, 120, 26)
+    let btn = newButton(x.f, "Btn", 20, 100, 80, 28)
+    x.file.addItem("Play", mk("play"), shortcut('p'))
+    log = @[]
+    x.f.activeControl = ed
+    x.f.tap('p')
+    check log.len == 0
+    x.f.activeControl = btn
+    x.f.tap('p')
+    check log == @["play"]
+
+  test "small menuMaxHeight below 3 rows does not produce negative scroll offset":
+    let x = build()
+    let pm = newPopupMenu(x.f)
+    pm.addItem("One")
+    pm.addItem("Two")
+    let prevMax = menuMaxHeight
+    menuMaxHeight = 40
+    defer: menuMaxHeight = prevMax
+    let p = pm.popup(x.f, 10, 60)
+    check p != nil
+    p.scrollBy(20)
+    check menuScrollOffset(p) == 0
+    closeAllPopups(x.f)
