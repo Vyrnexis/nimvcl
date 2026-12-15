@@ -1698,3 +1698,19 @@ suite "codeedit":
     check h.scrollPos.y > hClick
     f.mouse(ekMouseUp, hx, hy + 40)
     check h.selectedText == "line 77"     # the strip never touches the selection
+
+  test "Alt+Backspace updates UI, fires onChange/onCaretMove/onModifiedChanged":
+    let f = newShown()
+    let e = f.mk("hello world")
+    e.caretPos = (0, 11)
+    var changes, caretMoves, modChanges = 0
+    e.onChange = proc(s: Control) = inc changes
+    e.onCaretMove = proc(s: Control, line, col: int) = inc caretMoves
+    e.onModifiedChanged = proc(s: Control) = inc modChanges
+    f.key(keyBackspace, {ssAlt})
+    check e.text == "hello "
+    check e.caretPos == (0, 6)
+    check e.modified
+    check changes == 1
+    check caretMoves == 1
+    check modChanges == 1

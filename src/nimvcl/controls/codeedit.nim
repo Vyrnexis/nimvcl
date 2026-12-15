@@ -2623,7 +2623,11 @@ method doKeyDown*(e: CodeEdit, key: var Key, shift: ShiftState) =
     if ctrl: return
     if key == keyUp: e.moveLineUp()
     elif key == keyDown: e.moveLineDown()
-    elif key == keyBackspace and not shf: e.backspace(true)   # Option+Backspace: the word before the caret
+    elif key == keyBackspace and not shf:
+      # Option+Backspace: the word before the caret
+      e.fDesiredX = -1
+      e.backspace(true)
+      e.touched()
     else: return
     key = Key(0)
     return
