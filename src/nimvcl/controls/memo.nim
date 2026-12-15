@@ -1300,6 +1300,6 @@ method paint*(e: Memo, c: Canvas) =
     let cw = max(round(s), 1'f32) / s
     c.fillRect(rectF(floor(cr.x * s) / s, cr.y, cw, cr.h), e.ink(t, bg))
   c.popClip()
-  if foc and enabled:
+  if foc and enabled and e.fBorder != bsNone:
     drawFocusRing(c, r, t)
   procCall paint(Control(e), c)

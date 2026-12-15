@@ -2,10 +2,11 @@
 ## like the loop does.
 
 import std/[unittest, strutils, monotimes, times]
+import sdl3 except Color
 import nimvcl/core/[types, control, form, application, input]
 import nimvcl/platform/[events, window]
-import nimvcl/graphics/[context, geometry]
-import nimvcl/controls/[edit, memo, button]
+import nimvcl/graphics/[context, geometry, color]
+import nimvcl/controls/[edit, memo, button, common]
 
 var
   clip = ""
@@ -538,6 +539,23 @@ suite "memo":
     clip = "c\r\nd\ne"
     m.pasteFromClipboard()
     check m.text == "a bc d e" and m.lineCount == 1
+
+  test "borderStyle = bsNone omits border and focus ring when focused":
+    let f = newShown()
+    let m = f.mkMemo(x = 20, y = 20, w = 120, h = 80)
+    m.color = rgb(200, 220, 240)
+    m.borderStyle = bsNone
+    m.setFocus()
+    settle(f)
+    let raw = renderReadPixels(f.win.renderer, nil)
+    doAssert raw != nil
+    let surf = convertSurface(raw, PIXELFORMAT_RGBA32)
+    destroySurface raw
+    defer: destroySurface surf
+    # Top edge of the memo (y = 20, x = 60) should be pure background, not focus ring
+    let o = 20 * surf.pitch + 60 * 4
+    let px = rgb(int(surf.pixels[o]), int(surf.pixels[o + 1]), int(surf.pixels[o + 2]))
+    check px == rgb(200, 220, 240)
 
 suite "memo large":
   setup:
