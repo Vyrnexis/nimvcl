@@ -593,3 +593,16 @@ suite "actions":
     check a.clientCount == 1 and il.listenerCount == 1 and pm.owner == nil
     x.mm.free()
     check a.clientCount == 0 and il.listenerCount == 0
+
+  test "unlinking a checkable client during onExecute does not crash clientClicked":
+    let x = fixture()
+    let a = newAction(x.acts, "Toggle")
+    a.autoCheck = true
+    let cb = newCheckBox(x.f, "Toggle", false, 10, 10)
+    cb.action = a
+    x.acts.onExecute = proc(act: Action, handled: var bool) =
+      cb.action = nil
+      handled = false
+    x.f.click(cb)
+    check cb.action == nil
+    check not a.checked

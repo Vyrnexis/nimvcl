@@ -271,10 +271,10 @@ method clientClicked(l: ActionLink) =
   if checkable:          # the client toggled itself: the action follows
     let before = a.fChecked
     a.checked = state
-    l.apply()            # resync a client that toggled against the action's state
-    if not a.run() and a.fGroup == 0:    # nothing handled it: the check goes back
+    if l.action == a: l.apply()            # resync a client that toggled against the action's state
+    if not a.run() and a.fGroup == 0:      # nothing handled it: the check goes back
       a.checked = before
-      l.apply()
+      if l.action == a: l.apply()
   else:
     discard a.execute()
 
