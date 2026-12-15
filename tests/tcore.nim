@@ -832,6 +832,28 @@ suite "misc (findings 13, 14, 15, 19, 20)":
     check openPopups().len == 0
     check content.host == nil
 
+  test "open menu popup swallows IME ekTextEditing and Defect in first paint cleans up":
+    let f = newForm(nil, 240, 160)
+    let ed = newEdit(f, "abc", 10, 10, 120, 26)
+    f.show()
+    f.settle()
+    ed.setFocus()
+    let menu = newContainer()
+    menu.setBounds(0, 0, 60, 40)
+    let pop = showPopup(f, menu, rectF(10, 40, 40, 20), plBelow, pkMenu)
+    Application.dispatch(PlatformEvent(kind: ekTextEditing, windowId: f.win.id,
+                                       text: "kanji", editStart: 0, editLength: 5))
+    check ed.composition.len == 0
+    closePopup(pop)
+    # Defect during first paint cleans up the popup
+    let bad = newContainer()
+    bad.setBounds(0, 0, 50, 30)
+    bad.onPaint = proc(s: Control, c: Canvas) =
+      raise newException(IndexDefect, "paint defect")
+    expect IndexDefect: discard showPopup(f, bad, rectF(10, 10, 40, 20))
+    check openPopups().len == 0
+    check bad.host == nil
+
   test "paintPopups paints a copy and reports errors per popup":
     let f = newForm(nil, 200, 100)
     f.show()

@@ -221,7 +221,7 @@ proc showPopup*(owner: Form, content: Container, anchorRectInForm: RectF,
     gPopups.add result
     w.show()
     paintPopup(result)
-  except CatchableError:
+  except Exception:
     # unregister and let go of `content`, so the caller can reuse or free it
     result.fClosed = true
     let i = gPopups.find(result)
@@ -291,7 +291,7 @@ proc handlePopupEvent*(pe: PlatformEvent): bool =
     closeAllPopups(f)
     true
   of ekMouseWheel: true
-  of ekKeyDown, ekKeyUp, ekTextInput:
+  of ekKeyDown, ekKeyUp, ekTextInput, ekTextEditing:
     routeKey(f, pe)
     true
   of ekWindowFocusLost:
