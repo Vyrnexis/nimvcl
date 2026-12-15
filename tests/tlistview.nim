@@ -955,6 +955,27 @@ suite "listview (review fixes)":
     il.add(icon(rgb(0, 0, 1)))
     check not f.paintIfDirty()
 
+  test "changing viewStyle cancels an active in-place edit":
+    let f = newShown()
+    let lv = mkList(f, vsReport, 3)
+    f.settle()
+    check lv.beginEdit(0)
+    check lv.isEditing
+    lv.viewStyle = vsList
+    check not lv.isEditing
+
+  test "doMouseLeave resets column-resize cursor when not dragging":
+    let f = newShown()
+    let lv = mkList(f, vsReport, 2)
+    f.settle()
+    # Hover over the border between column 0 (width 140) and column 1 in the header
+    let p = lv.clientToForm(pointF(lv.viewport.x + 140, 10))
+    Application.dispatch(PlatformEvent(kind: ekMouseMove, windowId: f.win.id, x: p.x, y: p.y))
+    check lv.cursor == crSizeWE
+    # Move outside the listview
+    Application.dispatch(PlatformEvent(kind: ekMouseMove, windowId: f.win.id, x: 1, y: 1))
+    check lv.cursor == crDefault
+
 suite "listview (selection model)":
   setup:
     Application.init()

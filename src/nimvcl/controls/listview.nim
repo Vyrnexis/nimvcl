@@ -1049,6 +1049,7 @@ iterator items*(l: ListColumns): ListColumn =
 # ---------------------------------------------------------- property setters
 
 proc `viewStyle=`*(lv: ListView, v: ListViewStyle) =
+  if lv.fEditIdx >= 0: lv.endEdit(cancel = true)
   lv.fStyle = v
   case v
   of vsReport:
@@ -1182,6 +1183,7 @@ method doMouseEnter*(lv: ListView) =
 method doMouseLeave*(lv: ListView) =
   lv.fMouseIn = false
   lv.fHdrHot = -1
+  if lv.fResizeCol < 0 and lv.cursor != crDefault: lv.cursor = crDefault
   lv.hotUpdate()
   lv.invalidate()
   procCall doMouseLeave(Control(lv))
