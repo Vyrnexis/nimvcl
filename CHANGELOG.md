@@ -7,6 +7,12 @@ between minor versions.
 
 ## Unreleased
 
+## [0.8.4] - 2026-12-16
+
+### Changed
+
+- **sdl3 1.2 (`nimvcl/graphics/image`, `platform/window`, `platform/sni`, `controls/trayicon`):** nimvcl now requires `https://github.com/nim-lang/sdl3 >= 1.2` and uses its `sdl3_image` module; the private copy of the four SDL3_image functions (`nimvcl/private/sdlimage`) is gone. As with SDL3 and SDL3_ttf, Linux now needs `libSDL3_image.so` (the development package) rather than only `libSDL3_image.so.0`.
+
 ## [0.8.3] - 2026-12-16
 
 ### Fixed
