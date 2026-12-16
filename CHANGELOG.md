@@ -7,6 +7,12 @@ between minor versions.
 
 ## Unreleased
 
+## [0.8.3] - 2026-12-16
+
+### Fixed
+
+- **Keys dropped after a focus change (`nimvcl/core/input`):** SDL3 on Wayland with an input method can give every key event the same frozen timestamp, so after a focus change made outside an event (a timer, for example) the stale-event guard dropped every key press: Enter, Backspace and the arrows stopped working while typed text still arrived. A key/text/IME timestamp that does not advance past the previous event of its kind is now ignored by the guard, and a focus change caused by such an event is stamped with the current time.
+
 ## [0.8.2] - 2026-12-16
 
 ### Fixed
