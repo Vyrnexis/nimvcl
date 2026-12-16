@@ -9,7 +9,7 @@
 
 import std/[strutils, math]
 import sdl3 except Color, Cursor
-from ../private/sdlimage as sdl3_image import nil
+from sdl3_image import nil
 import ../graphics/[geometry, image]
 import ./sdlutil
 

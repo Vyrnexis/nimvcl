@@ -8,7 +8,7 @@
 import std/assertions
 import std/atomics
 import sdl3 except Color
-import ../private/sdlimage as sdl3_image
+import sdl3_image
 import ./color
 
 type

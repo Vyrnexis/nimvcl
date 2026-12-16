@@ -11,7 +11,7 @@
 
 import std/tables
 import sdl3 except Color
-from ../private/sdlimage as sdl3_image import nil
+from sdl3_image import nil
 import ../platform/[events, sni]
 import ../core/[component, application, timer]
 
