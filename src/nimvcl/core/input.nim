@@ -71,6 +71,8 @@ type
     fDesignCursor: bool
     focusChangedAt*: uint64      ## timestamp (ns) of the last focus change
     activeEventTimestamp: uint64 ## timestamp of the event currently in `handle`
+    lastTextTs: array[ekKeyDown..ekTextEditing, uint64]
+      ## last timestamp seen per key/text/IME event kind (see `handle`)
     buttons: set[MouseButton]
     lastPos: PointF
     mouseInside: bool
@@ -707,10 +709,17 @@ proc handle*(ui: UiRoot, pe: PlatformEvent): bool =
   ## Routes one event. Returns true when the UI consumed it: mouse events over
   ## a control (or during capture), keyboard and text events while a control
   ## has focus. Window geometry events update scale and size and return false.
-  if isStaleTextControlEvent(pe, ui.focusChangedAt):
+  var ts = pe.timestamp
+  if pe.kind in {ekKeyDown..ekTextEditing}:
+    # Some backends (SDL3 on Wayland with an input method) give every key event
+    # one frozen timestamp. A time that does not advance tells nothing: such an
+    # event is never stale, and a focus change it causes is stamped with now.
+    if ts != 0'u64 and ts <= ui.lastTextTs[pe.kind]: ts = 0'u64
+    ui.lastTextTs[pe.kind] = max(ui.lastTextTs[pe.kind], pe.timestamp)
+  if ts != 0'u64 and isStaleTextControlEvent(pe, ui.focusChangedAt):
     return false
   let prevEventTs = ui.activeEventTimestamp
-  ui.activeEventTimestamp = pe.timestamp
+  ui.activeEventTimestamp = ts
   defer: ui.activeEventTimestamp = prevEventTs
   case pe.kind
   of ekMouseMove, ekMouseDown, ekMouseUp, ekMouseWheel:

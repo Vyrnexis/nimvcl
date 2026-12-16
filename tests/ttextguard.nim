@@ -138,3 +138,35 @@ suite "stale text & IME event guard":
     Application.dispatch(PlatformEvent(
       kind: ekTextInput, windowId: f.win.id, text: "ok", timestamp: 4001'u64))
     check e1.text == "ok"
+
+  test "keys with a frozen timestamp still arrive after a focus change":
+    # SDL3 on Wayland with an input method can stamp every key event alike.
+    let f = newForm(nil, 400, 200)
+    f.show()
+    let e1 = newEdit(f, "", 10, 10, 160)
+    e1.setBounds(10, 10, 160, 28)
+    let e2 = newEdit(f, "", 10, 60, 160)
+    e2.setBounds(10, 60, 160, 28)
+    var keyDowns = 0
+    e2.onKeyDown = proc(sender: Control, key: var Key, shift: ShiftState) =
+      inc keyDowns
+
+    f.ui.focusControl(e1, changedAt = 1000'u64)
+    Application.dispatch(PlatformEvent(
+      kind: ekKeyDown, windowId: f.win.id, key: 'a'.key, timestamp: 1500'u64))
+    # focus moves later in time (a timer, say), then more keys come, all at 1500
+    f.ui.focusControl(e2, changedAt = 5000'u64)
+    for k in ['b'.key, keyBackspace, keyEnter]:
+      Application.dispatch(PlatformEvent(
+        kind: ekKeyDown, windowId: f.win.id, key: k, timestamp: 1500'u64))
+    check keyDowns == 3
+
+    # a focus change caused by such a key is stamped with the current time, so
+    # text of the same key press, queued before it, is still dropped
+    Application.dispatch(PlatformEvent(
+      kind: ekKeyDown, windowId: f.win.id, key: keyTab, shift: {ssShift}, timestamp: 1500'u64))
+    check e1.focused
+    check f.ui.focusChangedAt > 5000'u64
+    Application.dispatch(PlatformEvent(
+      kind: ekTextInput, windowId: f.win.id, text: "leak", timestamp: 5001'u64))
+    check e1.text == ""
