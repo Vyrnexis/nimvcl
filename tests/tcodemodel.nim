@@ -167,6 +167,23 @@ suite "codemodel load":
         removeDir here
         removeDir there
 
+    test "a path through a link and \"..\": the temporary file is where the system puts the file":
+      # "link/.." was cleaned up as written, so the temporary file went to
+      # the folder the link is in, not the one the system reaches
+      let top = createTempDir("tcodemodel-dotdot-", "")
+      createDir top / "real" / "sub"
+      createSymlink(top / "real" / "sub", top / "link")
+      let p = top / "link" & "/../a.txt"            # the system: real/a.txt
+      writeFile(top / "real" / "a.txt", "old\n")
+      setFilePermissions(top, {fpUserRead, fpUserExec})
+      try:
+        mk("new\n").saveFile(p)
+        check readFile(top / "real" / "a.txt") == "new\n"
+      finally:
+        setFilePermissions(top, {fpUserRead, fpUserWrite, fpUserExec})
+      check not fileExists(top / "a.txt")
+      removeDir top
+
     test "saving does not change the process umask, which other threads use":
       # it was set to 0 for a moment to read it: a file another thread made
       # then was open to everyone

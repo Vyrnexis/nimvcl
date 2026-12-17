@@ -745,12 +745,18 @@ proc createTemp(path: string, tmp: var string): File =
   ## A new, empty temporary file in the folder of `path`, created here (never
   ## an existing file or link: a name that is taken is skipped, not
   ## removed), readable by its owner only until it replaces `path`.
-  let dir = parentDir(path)
-  let name = extractFilename(path)
+  # the folder as written, up to the last separator: no lexical clean-up,
+  # which would take "link/.." for another folder than the system does
+  var cut = -1
+  for i in countdown(path.high, 0):
+    if path[i] in {'/', DirSep, AltSep}:
+      cut = i
+      break
+  let dir = path[0 .. cut]                  # "" or ending in the separator
+  let name = path[cut + 1 .. ^1]
   for attempt in 0 ..< 100:
     inc tmpSerial
-    let base = "." & name & "." & $getCurrentProcessId() & "-" & $tmpSerial & ".nimvcl-tmp"
-    tmp = if dir.len > 0: dir / base else: base
+    tmp = dir & "." & name & "." & $getCurrentProcessId() & "-" & $tmpSerial & ".nimvcl-tmp"
     when defined(posix):
       let fd = posix.open(tmp.cstring, O_WRONLY or O_CREAT or O_EXCL or O_CLOEXEC,
                           Mode(0o600))
