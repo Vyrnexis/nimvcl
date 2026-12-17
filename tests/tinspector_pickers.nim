@@ -343,3 +343,136 @@ suite "ObjectInspector color and font pickers":
     check b.font.family == "mono"
     check b.font.size == 18'f32
     check b.font.style == {fsBold}
+
+  test "accepting unchanged inherited color, font, and font.color preserves parentColor/parentFont and records no undo":
+    let r = makeRig()
+    let hostForm = newForm(nil, 300, 200)
+    hostForm.color = hex"#e2e8f0"
+    hostForm.font = FontSpec(family: "sans", size: 15, style: {}, color: hex"#334155")
+    let lbl = newLabel(hostForm, "Inherited", 10, 10, 120, 24)
+    lbl.name = "lbl"
+    check lbl.parentColor and lbl.parentFont
+
+    let designer = newFormDesigner(hostForm, attachNow = false)
+    var modCount = 0
+    designer.onModified = proc(d: FormDesigner) = inc modCount
+    r.ins.designer = designer
+    r.ins.inspect(lbl)
+
+    let peHost = newPropEditorHost()
+    attachEditors(r.ins, peHost)
+
+    # 1. ColorDialog OK without change
+    peHost.runModal = proc(d: Form): ModalResult =
+      check ColorDialogForm(d).chosenColor == hex"#e2e8f0"
+      d.freeWindow()
+      mrOk
+    r.f.click(r.extraPoint("color"))
+    check lbl.parentColor
+    check not designer.canUndo
+    check modCount == 0
+    check r.changes.len == 0
+
+    # 2. FontDialog OK without change
+    peHost.runModal = proc(d: Form): ModalResult =
+      check FontDialogForm(d).selectedFont == hostForm.font
+      d.freeWindow()
+      mrOk
+    r.f.click(r.extraPoint("font"))
+    check lbl.parentFont
+    check not designer.canUndo
+    check modCount == 0
+    check r.changes.len == 0
+
+    # 3. font.color ColorDialog OK without change
+    r.ins.setExpanded("font", true)
+    peHost.runModal = proc(d: Form): ModalResult =
+      check ColorDialogForm(d).chosenColor == hex"#334155"
+      d.freeWindow()
+      mrOk
+    r.f.click(r.extraPoint("font.color"))
+    check lbl.parentFont
+    check not designer.canUndo
+    check modCount == 0
+    check r.changes.len == 0
+
+    # 4. Callbacks accepting unchanged values also preserve inheritance flags
+    r.ins.onEditColor = proc(s: Control, t: Obj, prop: string, c: var Color): bool = true
+    r.ins.onEditFont = proc(s: Control, t: Obj, prop: string, sp: var FontSpec): bool = true
+    r.f.click(r.extraPoint("color"))
+    r.f.click(r.extraPoint("font"))
+    r.f.click(r.extraPoint("font.color"))
+    check lbl.parentColor and lbl.parentFont
+    check not designer.canUndo
+    check modCount == 0
+    check r.changes.len == 0
+
+    # 5. Standalone inspector without designer also skips unchanged assignments
+    r.ins.designer = nil
+    check r.ins.setValue("color", pvColor(hostForm.color))
+    check r.ins.setValue("font", pvFont(hostForm.font))
+    check r.ins.setValue("font.color", pvColor(hostForm.font.color))
+    check lbl.parentColor and lbl.parentFont
+    check r.changes.len == 0
+    hostForm.freeWindow()
+
+  test "undo and redo preserve parentColor and parentFont flags including font.color":
+    let r = makeRig()
+    let hostForm = newForm(nil, 300, 200)
+    hostForm.color = hex"#f1f5f9"
+    hostForm.font = FontSpec(family: "sans", size: 14, style: {}, color: hex"#1e293b")
+    let lbl = newLabel(hostForm, "Child", 10, 10, 120, 24)
+    lbl.name = "child"
+    check lbl.parentColor and lbl.parentFont
+
+    let designer = newFormDesigner(hostForm, attachNow = false)
+    r.ins.designer = designer
+    r.ins.inspect(lbl)
+
+    # color: inherited -> own -> undo (inherited again!) -> redo (own)
+    check r.ins.setValue("color", pvColor(hex"#ef4444"))
+    check not lbl.parentColor and lbl.color == hex"#ef4444"
+    check designer.undo()
+    check lbl.parentColor and lbl.color == hex"#f1f5f9"
+    check designer.redo()
+    check not lbl.parentColor and lbl.color == hex"#ef4444"
+    check designer.undo()
+    check lbl.parentColor
+
+    # font: inherited -> own -> undo (inherited again!) -> redo (own)
+    check r.ins.setFontValue("font", FontSpec(family: "mono", size: 18, style: {fsBold}))
+    check not lbl.parentFont and lbl.font.family == "mono" and lbl.font.size == 18'f32
+    check lbl.font.color == hex"#1e293b"
+    check designer.undo()
+    check lbl.parentFont and lbl.font == hostForm.font
+    check designer.redo()
+    check not lbl.parentFont and lbl.font.family == "mono" and lbl.font.style == {fsBold}
+    check designer.undo()
+    check lbl.parentFont
+
+    # font.color: inherited -> red -> green -> undo (stays own red!) -> undo (parentFont true!) -> redo x2
+    r.ins.setExpanded("font", true)
+    check r.ins.setValue("font.color", pvColor(hex"#ef4444"))
+    check not lbl.parentFont and lbl.font.color == hex"#ef4444"
+    check r.ins.setValue("font.color", pvColor(hex"#22c55e"))
+    check not lbl.parentFont and lbl.font.color == hex"#22c55e"
+    check designer.undo()
+    check not lbl.parentFont and lbl.font.color == hex"#ef4444"
+    check designer.undo()
+    check lbl.parentFont and lbl.font.color == hex"#1e293b"
+    # Verify inheritance is genuinely live: changing parent font propagates to child
+    hostForm.font = FontSpec(family: "sans", size: 16, style: {}, color: hex"#0f172a")
+    check lbl.font.size == 16'f32 and lbl.font.color == hex"#0f172a"
+    check designer.redo()
+    check not lbl.parentFont and lbl.font.color == hex"#ef4444"
+    check designer.redo()
+    check not lbl.parentFont and lbl.font.color == hex"#22c55e"
+
+    # Re-enabling parentFont explicitly can also be undone back to the own font
+    check r.ins.setValue("parentFont", pvBool(true))
+    check lbl.parentFont and lbl.font.color == hex"#0f172a"
+    check designer.undo()
+    check not lbl.parentFont and lbl.font.color == hex"#22c55e"
+    check designer.redo()
+    check lbl.parentFont
+    hostForm.freeWindow()

@@ -62,7 +62,8 @@ import ./common, ./panel, ./scrolling, ./scrollbar, ./scrollbox, ./pagecontrol
 import ../graphics/image
 import ../core/design
 from ../dsl/nfmsyntax import isReservedFieldName
-from ../dsl/props import Obj, PropValue, PropKind, pkObject, PropInfo, classOf, findProp, getProp, setProp, `==`
+from ../dsl/props import Obj, PropValue, PropKind, pkBool, pkInt, pkFloat, pkObject, pkEvent,
+                         PropInfo, ClassInfo, pvBool, classOf, findProp, propsOf, getProp, setProp, `==`
 export design, Obj, PropValue
 
 type
@@ -117,6 +118,10 @@ type
     target: Obj
     name: string
     before, after: PropValue
+    flagName: string             ## `defaultWhen` bool flag (e.g. `parentFont`, `parentColor`)
+    flagBefore, flagAfter: bool
+    ownedProp: string            ## when `name` is a `defaultWhen` flag, the governed prop
+    ownedBefore: PropValue       ## own value before enabling the flag (restored on undo)
 
   DesignOp = ref object
     items: seq[OpItem]
@@ -649,13 +654,54 @@ proc moved(c: Control, expect: Placement): bool =
   (c.isTile or (c.align == alNone and c.anchors == {akLeft, akTop})) and
     not sameRect(rectF(c.left, c.top, c.width, c.height), expect.bounds)
 
+proc samePropValue(a, b: PropValue): bool =
+  if a == b: return true
+  if a.kind == pkFloat and b.kind == pkInt: return a.f == float(b.i)
+  if a.kind == pkInt and b.kind == pkFloat: return float(a.i) == b.f
+  false
+
+proc unchangedProp*(q: PropInfo, t: Obj, old, value: PropValue): bool =
+  ## Shared by the inspector and designer. Even an identical assignment can
+  ## turn an inherited colour or font into an explicit override.
+  if not samePropValue(old, value): return false
+  # An event bound from code (no handler name) still needs `""` to clear it.
+  if q.kind == pkEvent and value.handler.len == 0 and q.isAssigned != nil and q.isAssigned(t):
+    return false
+  true
+
+proc defaultFlagProp(ci: ClassInfo, name: string): PropInfo =
+  let base = if '.' in name: name[0 ..< name.find('.')] else: name
+  let bp = ci.findProp(base)
+  if bp != nil and bp.defaultWhen.len > 0:
+    return ci.findProp(bp.defaultWhen)
+
+proc governedProp(ci: ClassInfo, flagName: string): PropInfo =
+  for p in ci.propsOf:
+    if p.defaultWhen == flagName: return p
+
 proc applyEdit(d: FormDesigner, pe: PropEdit, undone: bool) =
   ## Sets the value `undone` asks for (the old one when undoing) and reports it.
   let ci = classOf(pe.target)
   let q = if ci == nil: nil else: findProp(ci, pe.name)
   if q == nil: return
   let (cur, nv) = if undone: (pe.after, pe.before) else: (pe.before, pe.after)
-  try: q.set(pe.target, nv)
+  try:
+    if pe.flagName.len > 0:
+      let wantFlag = if undone: pe.flagBefore else: pe.flagAfter
+      let fp = findProp(ci, pe.flagName)
+      if wantFlag and fp != nil:
+        fp.set(pe.target, pvBool(true))
+      else:
+        q.set(pe.target, nv)
+        if fp != nil and fp.get(pe.target).b != wantFlag:
+          fp.set(pe.target, pvBool(wantFlag))
+    elif pe.ownedProp.len > 0 and undone and pe.before.kind == pkBool and not pe.before.b and
+         pe.after.kind == pkBool and pe.after.b:
+      let op = findProp(ci, pe.ownedProp)
+      if op != nil: op.set(pe.target, pe.ownedBefore)
+      else: q.set(pe.target, nv)
+    else:
+      q.set(pe.target, nv)
   except CatchableError: return
   if d.onPropertyChanged != nil: d.onPropertyChanged(d, pe.target, pe.name, cur, nv)
 
@@ -722,10 +768,21 @@ proc setProps*(d: FormDesigner, targets: openArray[Obj], name: string,
       let q = if ci == nil: nil else: findProp(ci, name)
       if q == nil: continue
       let old = q.get(t)
+      if unchangedProp(q, t, old, value): continue
+      let fp = defaultFlagProp(ci, name)
+      let flagBefore = if fp != nil: fp.get(t).b else: false
+      let op = if fp == nil and q.kind == pkBool: governedProp(ci, name) else: nil
+      let ownedBefore = if op != nil: op.get(t) else: PropValue()
       q.set(t, value)
       let nv = q.get(t)
-      if old == nv: continue
-      d.record DesignOp(props: @[PropEdit(target: t, name: name, before: old, after: nv)])
+      let flagAfter = if fp != nil: fp.get(t).b else: false
+      if old == nv and flagBefore == flagAfter: continue
+      d.record DesignOp(props: @[PropEdit(
+        target: t, name: name, before: old, after: nv,
+        flagName: (if fp != nil: fp.name else: ""),
+        flagBefore: flagBefore, flagAfter: flagAfter,
+        ownedProp: (if op != nil: op.name else: ""),
+        ownedBefore: ownedBefore)])
       if d.onPropertyChanged != nil: d.onPropertyChanged(d, t, name, old, nv)
   finally:
     d.endGroup()

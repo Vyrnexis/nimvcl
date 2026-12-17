@@ -553,22 +553,8 @@ proc vetoed(ins: ObjectInspector, t: Obj, name: string, v: PropValue): bool =
   ins.invalidate()
   true
 
-proc assign(ins: ObjectInspector, t: Obj, q: PropInfo, name: string, v: PropValue) =
-  ## Sets one target (through the designer when there is one) and reports it.
-  let wantOld = ins.onPropertyChangedEx != nil
-  let old = if wantOld: q.get(t) else: PropValue()
-  if ins.designer != nil: ins.designer.setProp(t, name, v)
-  else: q.set(t, v)
-  ins.dropValueCache()
-  if wantOld: ins.onPropertyChangedEx(ins, t, name, old, q.get(t))
-  if ins.onPropertyChanged != nil: ins.onPropertyChanged(ins, t, name)
-
-proc applyValue(ins: ObjectInspector, row: Row, v: PropValue): bool =
-  ## Sets `v` on every target; false (and `lastError`) when one refuses. Each
-  ## target that took the value is reported through `onPropertyChanged` at once,
-  ## so a failure on a later one does not hide the change of the earlier ones.
-  let targets = ins.fTargets
-  let name = row.info.name
+proc validForTargets(ins: ObjectInspector, targets: seq[Obj], name: string,
+                     v: PropValue): bool =
   # a name the form file cannot hold (`end`, `a b`, empty...) is refused here, whoever asks
   if (name == "name" and v.kind == pkString and not validNfmName(v.s)) or
      (v.kind == pkEvent and v.handler.len > 0 and not validNfmName(v.handler)):
@@ -584,17 +570,50 @@ proc applyValue(ins: ObjectInspector, row: Row, v: PropValue): bool =
         ins.fError = "`" & v.s & "` is reserved (a field or property of Component, Control or Form)"
         ins.invalidate()
         return false
+  true
+
+proc assign(ins: ObjectInspector, t: Obj, q: PropInfo, name: string, v: PropValue) =
+  ## Sets one target (through the designer when there is one) and reports it.
+  let old = q.get(t)
+  if unchangedProp(q, t, old, v): return
+  let wasAssigned = q.kind == pkEvent and q.isAssigned != nil and q.isAssigned(t)
+  if ins.designer != nil: ins.designer.setProp(t, name, v)
+  else: q.set(t, v)
+  let nv = q.get(t)
+  if old == nv and not (wasAssigned and q.kind == pkEvent and v.handler.len == 0 and
+                        not q.isAssigned(t)):
+    return
+  ins.dropValueCache()
+  if ins.onPropertyChangedEx != nil: ins.onPropertyChangedEx(ins, t, name, old, nv)
+  if ins.onPropertyChanged != nil: ins.onPropertyChanged(ins, t, name)
+
+proc applyValues(ins: ObjectInspector, name: string, value: PropValue,
+                 preserveFontColor = false): bool =
+  ## Sets `value` on every target; false (and `lastError`) when
+  ## one refuses. Targets whose value is already unchanged are skipped without
+  ## clearing inheritance flags (`parentFont`/`parentColor`), recording undo
+  ## steps, or firing change events.
+  let targets = ins.fTargets
+  if not ins.validForTargets(targets, name, value): return false
+  var pending: seq[tuple[t: Obj, q: PropInfo, v: PropValue]]
   for t in targets:
     let q = infoFor(t, name)
-    if q != nil and ins.vetoed(t, name, v): return false
+    if q == nil: continue
+    let cur = q.get(t)
+    var v = value
+    if preserveFontColor and cur.kind == pkFont: v.font.color = cur.font.color
+    if unchangedProp(q, t, cur, v): continue
+    if ins.vetoed(t, name, v): return false
+    pending.add (t, q, v)
   ins.fError = ""
   result = true
+  if pending.len == 0:
+    ins.invalidate()
+    return true
   if ins.designer != nil: ins.designer.beginGroup()   # all targets: one undo step
   try:
-    for t in targets:
-      let q = infoFor(t, name)
-      if q == nil: continue
-      try: ins.assign(t, q, name, v)
+    for item in pending:
+      try: ins.assign(item.t, item.q, name, item.v)
       except CatchableError as e:
         ins.fError = e.msg
         result = false
@@ -603,6 +622,12 @@ proc applyValue(ins: ObjectInspector, row: Row, v: PropValue): bool =
     if ins.designer != nil: ins.designer.endGroup()
   ins.dropValueCache()
   ins.invalidate()
+
+proc applyValue(ins: ObjectInspector, row: Row, v: PropValue): bool =
+  ## Sets `v` on every target; false (and `lastError`) when one refuses. Each
+  ## target that took the value is reported through `onPropertyChanged` at once,
+  ## so a failure on a later one does not hide the change of the earlier ones.
+  ins.applyValues(row.info.name, v)
 
 proc reportError*(ins: ObjectInspector, msg: string) =
   ## Shows `msg` in the error line (an editor dialog the application ran failed).
