@@ -42,7 +42,7 @@
 ## property registry): `import nimvcl/controls/inspector`.
 
 import std/[strutils, algorithm, sets, math]
-import ./common, ./scrolling, ./edit, ./combobox, ./listbox, ./viewsupport
+import ./common, ./scrolling, ./edit, ./combobox, ./listbox, ./viewsupport, ./fontdialog
 import ../core/form
 import ./designsurface
 import ../graphics/font
@@ -50,6 +50,8 @@ import ../graphics/image
 import ../dsl/props_std
 from ../dsl/nfmsyntax import formatNumber, validNfmName, isReservedFieldName
 export props_std
+export fontdialog.FontGroupBundled, fontdialog.FontGroupProject,
+       fontdialog.FontGroupSystem, fontdialog.isFontGroupHeader
 
 type
   InspectorTab* = enum itProperties, itEvents
@@ -153,15 +155,6 @@ type
       ## The family names of the host's project fonts, offered under "Project" in
       ## the `font.family` drop-down. When nil the families registered with
       ## `registerFontFamily*` are offered.
-
-const
-  FontGroupBundled* = "-- Bundled --"
-  FontGroupProject* = "-- Project --"
-  FontGroupSystem* = "-- System (may be missing on other machines) --"
-    ## Group headers of the `font.family` drop-down; not selectable.
-
-proc isFontGroupHeader*(s: string): bool =
-  s in [FontGroupBundled, FontGroupProject, FontGroupSystem]
 
 const
   ExtraKinds = {pkStrings, pkImage, pkImages, pkCollection}
@@ -758,22 +751,12 @@ proc fontFamilyItems*(ins: ObjectInspector): seq[string] =
   ## The entries of the `font.family` drop-down: the group headers
   ## (`FontGroupBundled`, `FontGroupProject`, `FontGroupSystem`) each followed
   ## by its families. A group without families has no header.
-  result = @[FontGroupBundled, DefaultFamily, MonoFamily]
-  var proj: seq[string]
-  if ins.onGetFontFamilies != nil and ins.fTargets.len > 0:
-    proj = ins.onGetFontFamilies(ins, ins.fTargets[0])
-  else:
-    proj = registeredFontFamilies()
-  var seen = [DefaultFamily.toLowerAscii, MonoFamily.toLowerAscii].toHashSet
-  var group: seq[string]
-  for n in proj:
-    if n.len > 0 and not seen.containsOrIncl(n.toLowerAscii):
-      group.add n
-  if group.len > 0: result.add FontGroupProject; result.add group
-  group.setLen 0
-  for n in systemFontFamilies():
-    if n.len > 0 and not seen.containsOrIncl(n.toLowerAscii): group.add n
-  if group.len > 0: result.add FontGroupSystem; result.add group
+  let proj =
+    if ins.onGetFontFamilies != nil and ins.fTargets.len > 0:
+      ins.onGetFontFamilies(ins, ins.fTargets[0])
+    else:
+      registeredFontFamilies()
+  collectFontFamilies(proj)
 
 proc paletteIndex(c: Color): int =
   for i, (_, p) in Palette:

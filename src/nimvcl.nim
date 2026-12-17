@@ -19,7 +19,7 @@ import nimvcl/controls/[common, label, button, checkbox, radiobutton, panel,
                         scrollbar, scrolling, scrollbox, listbox, menus, hint,
                         progressbar, trackbar, spinedit, splitter, statusbar,
                         toolbar, pagecontrol, flowpanel, dialogs, colordialog,
-                        memomodel, memo, combobox,
+                        fontdialog, memomodel, memo, combobox,
                         imagelist, viewsupport, virtualization, treeview, listview,
                         gridmodel, grids, actions,
                         toggleswitch, segmentedcontrol, richview, trayicon]
@@ -37,7 +37,7 @@ export types, component, theme, control, layout, input, form, timer,
 export common, label, button, checkbox, radiobutton, panel, paintbox, bevel,
        imagectl, edit, frame, scrollbar, scrolling, scrollbox, listbox, menus,
        hint, progressbar, trackbar, spinedit, splitter, statusbar, toolbar,
-       pagecontrol, flowpanel, dialogs, colordialog, memomodel, memo, combobox,
+       pagecontrol, flowpanel, dialogs, colordialog, fontdialog, memomodel, memo, combobox,
        imagelist, viewsupport, virtualization, treeview, listview, gridmodel, grids, actions,
        toggleswitch, segmentedcontrol, richview, trayicon
 export docking
