@@ -56,7 +56,7 @@ func parseColorText*(text: string, fallbackAlpha: uint8,
   ## digits (no alpha channel), `fallbackAlpha` is kept.
   var h = text.strip()
   if h.startsWith("#"): h = h[1 .. ^1]
-  if h.len notin [3, 4, 6, 8]: return false
+  if h.len notin [3, 4, 6, 8] or not h.allCharsInSet(HexDigits): return false
   try:
     var c = parseColor(h)
     if preserveAlphaWhenOmitted and h.len in [3, 6]:
@@ -369,6 +369,12 @@ proc resetColor*(p: ColorPicker) =
   ## Restores `initialColor`.
   p.applyColor(p.fInitialColor, updateHex = true, notify = true)
 
+proc parsePickerHex(p: ColorPicker, parsed: var Color): bool =
+  if not parseColorText(p.hexEdit.text, p.fSelectedColor.a, false, parsed): return false
+  # The fourth digit of a partially typed RGB value must not change hidden alpha.
+  if not p.fShowAlpha: parsed.a = p.fSelectedColor.a
+  true
+
 proc validate*(p: ColorPicker): bool =
   ## Commits any pending channel edits and validates the hex input. Returns
   ## `true` when the input is valid; otherwise shows the error message.
@@ -380,7 +386,7 @@ proc validate*(p: ColorPicker): bool =
     if p.fShowAlpha: p.aSpin.commit()
     return true
   var parsed: Color
-  if parseColorText(p.hexEdit.text, p.fSelectedColor.a, not p.fShowAlpha, parsed):
+  if p.parsePickerHex(parsed):
     p.applyColor(parsed, updateHex = true, notify = true)
     return true
   p.setErrorState(ColorHexError)
@@ -469,7 +475,7 @@ proc initColorPicker*(p: ColorPicker, owner: Component = nil,
   p.hexEdit.onChange = proc(s: Control) =
     if p.fSyncing: return
     var parsed: Color
-    if parseColorText(p.hexEdit.text, p.fSelectedColor.a, not p.fShowAlpha, parsed):
+    if p.parsePickerHex(parsed):
       p.applyColor(parsed, updateHex = false, notify = true)
     else:
       p.setErrorState(ColorHexError)
@@ -478,7 +484,7 @@ proc initColorPicker*(p: ColorPicker, owner: Component = nil,
     # Preserve existing non-zero translucency; picking from transparent (a == 0)
     # uses the preset's own alpha so the chosen colour is visible.
     let alpha =
-      if p.fSelectedColor.a > 0 and p.fSelectedColor.a < 255: p.fSelectedColor.a.int
+      if not p.fShowAlpha or (p.fSelectedColor.a > 0 and p.fSelectedColor.a < 255): p.fSelectedColor.a.int
       else: preset.a.int
     p.applyColor(rgba(preset.r.int, preset.g.int, preset.b.int, alpha),
                  updateHex = true, notify = true)

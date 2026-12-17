@@ -87,6 +87,21 @@ suite "ColorPicker":
     check p.errorLbl.caption == ""
     check p.selectedColor == rgba(0x33, 0x66, 0x99, 0xcc)
 
+  test "typing RGB keeps hidden alpha and rejects a duplicate prefix":
+    let f = newForm(nil, 420, 300)
+    let p = newColorPicker(f, rgba(10, 20, 30, 127), 10, 10)
+    p.showAlpha = false
+    f.show()
+    p.hexEdit.setFocus()
+    p.hexEdit.selectAll()
+    for ch in "#123456":
+      Application.dispatch(PlatformEvent(kind: ekTextInput, windowId: f.win.id, text: $ch))
+    check p.validate()
+    check p.selectedColor == rgba(0x12, 0x34, 0x56, 127)
+    p.hexEdit.text = "##abc"
+    check not p.validate()
+    check p.selectedColor == rgba(0x12, 0x34, 0x56, 127)
+
   test "presets preserve translucency and lift transparent alpha":
     let f = newForm(nil, 420, 300)
     let p = newColorPicker(f, rgba(10, 20, 30, 128), 10, 10)
