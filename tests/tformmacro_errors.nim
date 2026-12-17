@@ -86,6 +86,27 @@ suite "loadForm errors (NIF form files)":
   test "new object named like an ancestor's":
     expectError("form_inherit_dup.nim", "form_inherit_dup.nif:4:3: duplicate object name `ok`", 5)
 
+suite "loadForm field errors point to their declarations":
+  test "only var declarations":
+    expectError("field_let.nim", "only `var` field declarations", 5)
+    expectError("field_const.nim", "only `var` field declarations", 5)
+    expectError("field_statement.nim", "only `var` field declarations", 5)
+
+  test "explicit type and no initializer":
+    expectError("field_initializer.nim", "fields cannot have initializers", 5)
+    expectError("field_untyped.nim", "a field needs an explicit type", 5)
+
+  test "names follow Nim identifier equality":
+    expectError("field_control.nim", "field `o_k` conflicts with form object `ok`", 5)
+    expectError("field_duplicate.nim", "duplicate field `item_count`", 6)
+
+  test "Nim type errors retain the field type location":
+    expectError("field_unknown_type.nim", "MissingFieldType", 5)
+
+  test "ancestor control and private field":
+    expectError("field_inherited.nim", "conflicts with form object `okButton`", 6)
+    expectError("field_redefined.nim", "redefine: 'counter'", 6)
+
 suite "loadForm refuses .nfm files":
   const retired = ".nfm form files are no longer supported; convert it to NIF " &
     "with tools/nfm2nif.nim from the nimvcl repository " &

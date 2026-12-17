@@ -312,6 +312,41 @@ property may refer to any named object, also one further down. A root of class
 height)`. A root of another class uses `initThatClass(self, owner)` as the `form`
 macro does for `form Name of Base`.
 
+### Per-instance fields
+
+Add a `var` section to `loadForm` to keep state on each form. For example,
+if `unit1.nif` binds a button's `onClick` to `addClick`, the handler can record
+the selected customer's name on that instance.
+
+```nim
+import nimvcl
+import nimvcl/dsl/formload
+
+type Customer* = object
+  name*: string
+
+loadForm Form1, "unit1.nif":
+  var
+    counter: int
+    customer*: Customer
+    items: seq[string]
+
+proc addClick(self: Form1, sender: Control) =
+  inc self.counter
+  self.items.add self.customer.name
+```
+
+Each `newForm1()` starts with Nim's default values, including a zero counter
+and an empty sequence. Fields are private to this module unless marked with
+`*`, so another module can set `customer`. A descendant form inherits these
+fields and can declare more in its own `loadForm` body. The fields live only
+in Nim. The NIF file and the constructor signature stay the same.
+
+Use only `var` declarations with explicit types in the body. Choose names
+distinct from the controls and other fields, including inherited ones.
+For a non-default starting value, assign it in an `onCreate` handler or after
+construction. The compiler reports field errors at their declarations.
+
 ### What `loadForm` imports
 
 `loadForm` lives in `nimvcl/dsl/formload`, which needs only the form syntax
@@ -375,8 +410,8 @@ type error. The handler name is also recorded on the object, so
 
 ### Errors
 
-Problems are reported at the `loadForm` line, with the position in the file in
-the message:
+The compiler reports NIF errors at the `loadForm` line and includes the file
+position in the message.
 
 * `MainForm.nif:4:5: `Button` has no property `captoin``;
 * `MainForm.nif:4:5: the value of `width` does not fit its type in `Button``;
