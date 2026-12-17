@@ -7,6 +7,7 @@ import nfm/inherit/fieldbase
 loadForm Over, "nfm/inherit/over.nif":
   var first, second*: int
   var history: seq[Customer]
+  var Base, Over: int  # Root names do not generate control fields.
 
 proc okClick(self: Over, sender: Control) =
   okClick(Base(self), sender)

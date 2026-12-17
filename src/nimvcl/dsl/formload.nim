@@ -116,7 +116,7 @@ type AncestorInfo = object
   ## What a compile-time `loadForm` of an inherited form needs from the chain
   ## of ancestor files.
   typeName: string                    ## the Nim type of the direct ancestor (its root name)
-  baseClass: string                   ## class of the first non-inherited root
+  baseClass, baseName: string         ## class and name of the first non-inherited root
   classes: Table[string, string]      ## every named object of the ancestors -> class
   files: seq[string]                  ## the ancestor files (for `staticRead`)
   events: seq[tuple[target, className, event, handler: string]]
@@ -151,6 +151,7 @@ proc collectAncestors(root: NfmNode, dir, shownFile: string, site: NimNode,
       if n.name.len > 0 and not n.inherited: info.classes[n.name] = n.className
   else:
     info.baseClass = a.className
+    info.baseName = a.name
     for n in walk(a):
       if n.name.len > 0: info.classes[n.name] = n.className
   # the events this file binds (a later binding of the same event replaces an earlier one)
@@ -602,6 +603,9 @@ macro loadForm*(name: untyped, path: static[string], body: untyped = nil): untyp
   result = parseStmt(src)
   setLineInfoRec(result, site)
   if body.kind != nnkNilLit:
+    # Roots participate in NIF references, but only children generate fields.
+    if root.name notin anc.classes: names.excl root.name
+    names.excl anc.baseName
     for stmt in result:
       if stmt.kind == nnkTypeSection:
         let obj = stmt[0][2][0]  # TypeDef -> RefTy -> ObjectTy
