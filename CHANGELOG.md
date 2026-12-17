@@ -9,7 +9,7 @@ between minor versions.
 
 ### Added
 
-- **Sticky scroll (`nimvcl/controls/codeedit`):** with `stickyScroll` the header lines of the blocks enclosing the top of the view stay pinned there (nested ones stacked, at most `stickyMaxLines`, default 5); clicking one goes to it, and a followed caret is scrolled clear of them. `stickyHeaders` returns the pinned lines. It is built on the fold regions (`FoldMap.revision` is new), so it needs `folding`.
+- **Sticky scroll (`nimvcl/controls/codeedit`):** with `stickyScroll` the header lines of the blocks enclosing the top of the view stay pinned there (nested ones stacked, at most `stickyMaxLines`, default 5); clicking one goes to it, and a followed caret is scrolled clear of them. `stickyHeaders` returns the pinned lines. It is built on the fold regions (`FoldMap.revision` is new), so it needs `folding`. The pinned rows are tinted toward the text colour and cast a short shadow, so they stand apart from the code under them.
 
 ## [0.8.5] - 2026-12-17
 
