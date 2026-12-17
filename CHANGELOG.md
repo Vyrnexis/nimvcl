@@ -7,6 +7,12 @@ between minor versions.
 
 ## Unreleased
 
+## [0.8.5] - 2026-12-17
+
+### Fixed
+
+- **Missing symbol glyphs outside Arch (`nimvcl/graphics/font`):** the Noto symbol fonts were looked up only in `/usr/share/fonts/noto` (Arch, openSUSE), so on Fedora and Debian/Ubuntu symbols such as ✓ ▶ ◇ ↑ ⚠ rendered as boxes. The fallback probe now also checks `/usr/share/fonts/google-noto` and `/usr/share/fonts/truetype/noto`, and on Linux/BSD asks fontconfig (`fc-match -s`) for a regular upright font that covers each symbol, because Noto Sans Symbols 2 has no arrows. Without fontconfig nothing changes. Thanks to @Zuko ([#5](https://github.com/Vyrnexis/nimvcl/pull/5)).
+
 ## [0.8.4] - 2026-12-16
 
 ### Changed
