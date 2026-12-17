@@ -720,20 +720,105 @@ proc setText*(m: CodeModel, s: string) =
   ## Programmatic replacement (line endings detected like `loadText`).
   discard m.loadText(s)
 
+proc c_fflush(f: File): cint {.importc: "fflush", header: "<stdio.h>".}
+proc c_ferror(f: File): cint {.importc: "ferror", header: "<stdio.h>".}
+proc c_fclose(f: File): cint {.importc: "fclose", header: "<stdio.h>".}
+when defined(posix):
+  import std/posix
+  proc c_fsync(fd: cint): cint {.importc: "fsync", header: "<unistd.h>".}
+  proc c_rename(a, b: cstring): cint {.importc: "rename", header: "<stdio.h>".}
+
+  proc newFileMode(probe: string): Mode =
+    ## The permissions a new file made now at `probe` gets (0666 less the
+    ## umask, or what the folder's default ACL makes of it): a file is made
+    ## there to see, and removed. The umask cannot be read without setting
+    ## it, which other threads would see. 0600 when the probe fails.
+    let fd = posix.open(probe.cstring, O_WRONLY or O_CREAT or O_EXCL or O_CLOEXEC, Mode(0o666))
+    if fd < 0: return Mode(0o600)
+    var st: Stat
+    result = if fstat(fd, st) == 0: Mode(st.st_mode.int and 0o777) else: Mode(0o600)
+    discard posix.close(fd)
+    discard posix.unlink(probe.cstring)
+elif defined(windows):
+  import std/winlean
+  proc c_open_osfhandle(h: int, flags: cint): cint {.importc: "_open_osfhandle", header: "<io.h>".}
+  const O_BINARY_WRONLY = 0x8001.cint     # _O_BINARY | _O_WRONLY
+
+var tmpSerial = 0
+
+proc createTemp(path: string, tmp: var string): File =
+  ## A new, empty temporary file in the folder of `path`, created here (never
+  ## an existing file or link: a name that is taken is skipped, not
+  ## removed), readable by its owner only until it replaces `path`.
+  # the folder as written, up to the last separator: no lexical clean-up,
+  # which would take "link/.." for another folder than the system does
+  var cut = -1
+  for i in countdown(path.high, 0):
+    if path[i] in {'/', DirSep, AltSep}:
+      cut = i
+      break
+  let dir = path[0 .. cut]                  # "" or ending in the separator
+  let name = path[cut + 1 .. ^1]
+  for attempt in 0 ..< 100:
+    inc tmpSerial
+    tmp = dir & "." & name & "." & $getCurrentProcessId() & "-" & $tmpSerial & ".nimvcl-tmp"
+    when defined(posix):
+      let fd = posix.open(tmp.cstring, O_WRONLY or O_CREAT or O_EXCL or O_CLOEXEC,
+                          Mode(0o600))
+      if fd >= 0:
+        if open(result, FileHandle(fd), fmWrite): return
+        discard posix.close(fd)
+        discard tryRemoveFile(tmp)
+        raise newException(IOError, "cannot open " & tmp)
+      if errno != EEXIST: raise newException(IOError, "cannot create " & tmp & ": " & osErrorMsg(osLastError()))
+    elif defined(windows):
+      # wide-char name (any characters), CREATE_NEW: fails when the name is taken
+      let h = createFileW(newWideCString(tmp), GENERIC_WRITE, 0, nil, CREATE_NEW,
+                          FILE_ATTRIBUTE_NORMAL, 0)
+      if h != INVALID_HANDLE_VALUE:
+        let fd = c_open_osfhandle(h.int, O_BINARY_WRONLY)
+        if fd >= 0 and open(result, FileHandle(fd), fmWrite): return
+        discard closeHandle(h)
+        discard tryRemoveFile(tmp)
+        raise newException(IOError, "cannot open " & tmp)
+      if getLastError() notin [ERROR_FILE_EXISTS.int32, 183'i32]:   # 183: ERROR_ALREADY_EXISTS
+        raise newException(IOError, "cannot create " & tmp & ": " & osErrorMsg(osLastError()))
+    else:
+      {.error: "saveCopy needs exclusive file creation on this system".}
+  raise newException(IOError, "cannot create a temporary file next to " & path)
+
+proc replaceFile(tmp, path: string) =
+  ## Renames `tmp` over `path` in one step; raises when the system cannot
+  ## (another file system, a folder in the way): never a copy and delete,
+  ## which a full disk could leave half done.
+  when defined(posix):
+    if c_rename(tmp.cstring, path.cstring) != 0:
+      raise newException(IOError, "cannot replace " & path & ": " & osErrorMsg(osLastError()))
+  elif defined(windows):
+    if moveFileExW(newWideCString(tmp), newWideCString(path),
+                   MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH) == 0:
+      raise newException(IOError, "cannot replace " & path & ": " & osErrorMsg(osLastError()))
+
 proc saveCopy*(m: CodeModel, path: string, ensureTrailingNewline = false) =
   ## Writes the document with its detected line ending, in chunks (no copy of
   ## the whole text), without touching the saved state. The text goes to a
-  ## temporary file next to `path` that replaces it when every write worked, so
-  ## a full disk leaves the old file intact. Raises IOError on failure.
+  ## temporary file next to `path` that replaces it only when every write, the
+  ## flush, the sync to disk and the close worked and the file has the size
+  ## written, so a full disk or a file size limit leaves the old file intact.
+  ## The temporary file has a name of its own and is created by this call
+  ## (a file or link already there is never written through or removed).
+  ## Raises IOError on failure.
   let eol = eolString(m.fLineEnding)
-  let tmp = path & ".nimvcl-tmp"
-  var ok = false
-  let f = open(tmp, fmWrite)
+  var tmp: string
+  var written = 0
+  let f = createTemp(path, tmp)
+  var isOpen = true
   try:
     proc put(f: File, chunk: var string) =
       if chunk.len > 0:
         if f.writeBuffer(addr chunk[0], chunk.len) != chunk.len:
           raise newException(IOError, "cannot write " & tmp)
+        written += chunk.len
         chunk.setLen 0
     var chunk = newStringOfCap(1 shl 20)
     if m.fBom: chunk.add "\xEF\xBB\xBF"
@@ -744,18 +829,33 @@ proc saveCopy*(m: CodeModel, path: string, ensureTrailingNewline = false) =
     if ensureTrailingNewline and not m.trailingNewline and m.docEnd != (0, 0):
       chunk.add eol
     f.put chunk
-    f.flushFile()
-    ok = true
-  finally:
-    f.close()
-    if not ok: discard tryRemoveFile(tmp)
-  try:
-    try: setFilePermissions(tmp, getFilePermissions(path))
-    except OSError: discard         # a new file keeps the default permissions
-    moveFile(tmp, path)
-  except OSError as e:
+    # buffered data is only written here: errors of the flush and the close
+    # (a full disk, a size limit) must fail the save, not be dropped
+    if c_fflush(f) != 0 or c_ferror(f) != 0:
+      raise newException(IOError, "cannot write " & tmp & ": " & osErrorMsg(osLastError()))
+    when defined(posix):
+      # the permissions of the file it replaces (or a new file's), set on the
+      # open file before it gets the name: never wider in between
+      var st: Stat
+      let mode = if posix.stat(path.cstring, st) == 0: Mode(st.st_mode.int and 0o7777)
+                 else: newFileMode(tmp & ".mode")
+      discard fchmod(getFileHandle(f), mode)     # a file system without modes: as made
+      if c_fsync(getFileHandle(f)) != 0:
+        raise newException(IOError, "cannot sync " & tmp & ": " & osErrorMsg(osLastError()))
+    isOpen = false
+    if c_fclose(f) != 0:
+      raise newException(IOError, "cannot close " & tmp & ": " & osErrorMsg(osLastError()))
+    if getFileSize(tmp) != written:
+      raise newException(IOError, "cannot write " & tmp & ": the file is incomplete")
+  except CatchableError:
+    if isOpen: discard c_fclose(f)
     discard tryRemoveFile(tmp)
-    raise newException(IOError, "cannot replace " & path & ": " & e.msg)
+    raise
+  try:
+    replaceFile(tmp, path)
+  except CatchableError:
+    discard tryRemoveFile(tmp)
+    raise
 
 proc saveFile*(m: CodeModel, path: string, ensureTrailingNewline = false) =
   ## `saveCopy`, then `markSaved` (only when the write succeeded).

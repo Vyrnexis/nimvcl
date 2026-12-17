@@ -1,6 +1,7 @@
 ## CodeModel: pure logic, no SDL.
 
-import std/[unittest, strutils, random, os, unicode]
+import std/[unittest, strutils, random, os, unicode, tempfiles, atomics, times]
+when defined(posix): import std/posix
 import nimvcl/controls/codemodel
 
 proc mk(s: string): CodeModel = newCodeModel(s)
@@ -71,6 +72,174 @@ suite "codemodel load":
     check readFile(p) == "hi"
     check not m.loadText("hi").bom and not m.hasBom
     check m.loadText("\xEF\xBB\xBFa\r\nb").bom and m.toText == "a\r\nb"
+    removeDir dir
+
+  when defined(linux):
+    test "a write cut short by a file size limit fails and keeps the old file":
+      # the text sits in the stdio buffer until the flush: its error used to be
+      # dropped, the short file replaced the old one and the save "worked".
+      # The limit and the ignored SIGXFSZ stay in a child process.
+      var RLIMIT_FSIZE {.importc: "RLIMIT_FSIZE", header: "<sys/resource.h>".}: cint
+      let dir = createTempDir("tcodemodel-limit-", "")
+      let p = dir / "a.txt"
+      writeFile(p, "old\n")
+      let m = mk("x".repeat(620))
+      let pid = fork()
+      if pid == 0:
+        discard signal(SIGXFSZ, SIG_IGN)            # EFBIG instead of the signal
+        var lim: RLimit
+        discard getrlimit(RLIMIT_FSIZE, lim)
+        lim.rlim_cur = 64
+        if setrlimit(RLIMIT_FSIZE, lim) != 0: exitnow(3)
+        var code = 1
+        try: m.saveFile(p)
+        except IOError: code = 0
+        exitnow(code.cint)
+      var status: cint
+      doAssert waitpid(pid, status, 0) == pid
+      check WIFEXITED(status) and WEXITSTATUS(status) == 0
+      check readFile(p) == "old\n"
+      var left: seq[string]
+      for f in walkDir(dir): left.add f.path.extractFilename
+      check left == @["a.txt"]                       # no temporary file left
+      removeDir dir
+
+  when defined(posix):
+    test "the temporary file is new: a link at a likely name is not written through":
+      let dir = createTempDir("tcodemodel-tmp-", "")
+      let p = dir / "a.txt"
+      let victim = dir / "victim.txt"
+      writeFile(p, "old\n")
+      writeFile(victim, "keep\n")
+      setFilePermissions(p, {fpUserRead, fpUserWrite, fpGroupRead})
+      createSymlink(victim, p & ".nimvcl-tmp")       # the name an older version used
+      let m = mk("new\n")
+      m.saveFile(p)
+      check readFile(p) == "new\n"
+      check readFile(victim) == "keep\n"
+      check symlinkExists(p & ".nimvcl-tmp")         # not ours: left alone
+      check getFilePermissions(p) == {fpUserRead, fpUserWrite, fpGroupRead}
+      var n = 0
+      for f in walkDir(dir): inc n
+      check n == 3
+      removeDir dir
+
+  when defined(posix):
+    test "the temporary file is made next to the file, not next to its folder":
+      # it used to be named "<folder>.<name>...", one level up: a save failed
+      # when only the file's own folder was writable
+      let top = createTempDir("tcodemodel-dir-", "")
+      let sub = top / "sub"
+      createDir sub
+      let p = sub / "a.txt"
+      writeFile(p, "old\n")
+      setFilePermissions(top, {fpUserRead, fpUserExec})
+      try:
+        mk("new\n").saveFile(p)
+        check readFile(p) == "new\n"
+      finally:
+        setFilePermissions(top, {fpUserRead, fpUserWrite, fpUserExec})
+      var left: seq[string]
+      for f in walkDir(top): left.add f.path.extractFilename
+      check left == @["sub"]
+      removeDir top
+
+  when defined(linux):
+    test "a folder link to another file system: the file is replaced in one step":
+      # the temporary file landed on the link's side and the replace became a
+      # copy and delete (which a full disk leaves half written)
+      if not dirExists("/dev/shm"): skip()
+      else:
+        let here = createTempDir("tcodemodel-link-", "")
+        let there = createTempDir("tcodemodel-other-", "", "/dev/shm")
+        createSymlink(there, here / "link")
+        let p = here / "link" / "a.txt"
+        writeFile(p, "old\n")
+        var before, after: Stat
+        doAssert stat(p.cstring, before) == 0
+        mk("new\n").saveFile(p)
+        doAssert stat(p.cstring, after) == 0
+        check readFile(p) == "new\n"
+        check after.st_ino != before.st_ino          # renamed into place, not copied over
+        var left: seq[string]
+        for f in walkDir(here): left.add f.path.extractFilename
+        check left == @["link"]
+        removeDir here
+        removeDir there
+
+    test "a path through a link and \"..\": the temporary file is where the system puts the file":
+      # "link/.." was cleaned up as written, so the temporary file went to
+      # the folder the link is in, not the one the system reaches
+      let top = createTempDir("tcodemodel-dotdot-", "")
+      createDir top / "real" / "sub"
+      createSymlink(top / "real" / "sub", top / "link")
+      let p = top / "link" & "/../a.txt"            # the system: real/a.txt
+      writeFile(top / "real" / "a.txt", "old\n")
+      setFilePermissions(top, {fpUserRead, fpUserExec})
+      try:
+        mk("new\n").saveFile(p)
+        check readFile(top / "real" / "a.txt") == "new\n"
+      finally:
+        setFilePermissions(top, {fpUserRead, fpUserWrite, fpUserExec})
+      check not fileExists(top / "a.txt")
+      removeDir top
+
+    test "a new file gets the umask in force when it is saved":
+      # the umask was read once at start
+      let dir = createTempDir("tcodemodel-newmode-", "")
+      let saved = umask(0o077)
+      try:
+        mk("x\n").saveFile(dir / "private.txt")
+        discard umask(0o002)
+        mk("x\n").saveFile(dir / "shared.txt")
+      finally:
+        discard umask(saved)
+      check getFilePermissions(dir / "private.txt") == {fpUserRead, fpUserWrite}
+      check getFilePermissions(dir / "shared.txt") ==
+        {fpUserRead, fpUserWrite, fpGroupRead, fpGroupWrite, fpOthersRead}
+      var n = 0
+      for f in walkDir(dir): inc n
+      check n == 2                                     # no probe left
+      removeDir dir
+
+    test "saving does not change the process umask, which other threads use":
+      # it was set to 0 for a moment to read it: a file another thread made
+      # then was open to everyone
+      proc readUmask(): string =
+        for line in lines("/proc/self/status"):
+          if line.startsWith("Umask:"): return line.split(':')[1].strip
+      var stop, seenZero: Atomic[bool]
+      var th: Thread[ptr (Atomic[bool], Atomic[bool])]
+      var flags = (stop, seenZero)
+      let mask = umask(0o022)
+      createThread(th, proc (f: ptr (Atomic[bool], Atomic[bool])) {.thread.} =
+        while not f[0].load:
+          if readUmask() == "0000": f[1].store(true)
+      , addr flags)
+      let dir = createTempDir("tcodemodel-umask-", "")
+      let m = mk("x\n")
+      let t0 = epochTime()
+      var i = 0
+      while epochTime() - t0 < 2.0 and not flags[1].load:
+        let p = dir / ("f" & $i & ".txt")
+        m.saveFile(p)                                # new files: the default mode is read
+        removeFile p
+        inc i
+      flags[0].store(true)
+      joinThread th
+      discard umask(mask)
+      check not flags[1].load
+      removeDir dir
+
+  test "a name outside the ANSI code page is saved under that name":
+    # Windows: the narrow fopen read "é" in the ANSI code page ("Ã©")
+    let dir = createTempDir("tcodemodel-name-", "")
+    let p = dir / "é ж 字.txt"
+    mk("new\n").saveFile(p)
+    check readFile(p) == "new\n"
+    var left: seq[string]
+    for f in walkDir(dir): left.add f.path.extractFilename
+    check left == @["é ж 字.txt"]
     removeDir dir
 
 suite "codemodel positions":
