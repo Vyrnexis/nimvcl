@@ -68,6 +68,18 @@ suite "combobox":
     closeAllPopups(nil)
     for f in openForms(): f.freeWindow()
 
+  test "Ctrl+Enter callback can close the popup without consuming the key":
+    let f = newShown()
+    let c = f.mk(csDropDownList)
+    c.onKeyDown = proc(sender: Control, key: var Key, shift: ShiftState) =
+      if key == keyEnter and shift == {ssCtrl}: c.closeUp()
+    c.focus()
+    c.dropDown()
+    check c.droppedDown
+    f.tap(keyEnter, {ssCtrl})
+    check not c.droppedDown
+    check closes == 1
+
   test "list style: click opens, sized to dropDownCount rows and the combo width":
     let f = newShown()
     let c = f.mk(csDropDownList)
