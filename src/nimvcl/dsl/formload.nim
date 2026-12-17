@@ -116,7 +116,7 @@ type AncestorInfo = object
   ## What a compile-time `loadForm` of an inherited form needs from the chain
   ## of ancestor files.
   typeName: string                    ## the Nim type of the direct ancestor (its root name)
-  baseClass: string                   ## class of the first non-inherited root
+  baseClass, baseName: string         ## class and name of the first non-inherited root
   classes: Table[string, string]      ## every named object of the ancestors -> class
   files: seq[string]                  ## the ancestor files (for `staticRead`)
   events: seq[tuple[target, className, event, handler: string]]
@@ -151,6 +151,7 @@ proc collectAncestors(root: NfmNode, dir, shownFile: string, site: NimNode,
       if n.name.len > 0 and not n.inherited: info.classes[n.name] = n.className
   else:
     info.baseClass = a.className
+    info.baseName = a.name
     for n in walk(a):
       if n.name.len > 0: info.classes[n.name] = n.className
   # the events this file binds (a later binding of the same event replaces an earlier one)
@@ -298,7 +299,45 @@ proc handlerHeaders(defs: HandlerDefs, name, formType: string, siteLine: int,
       headers.add d.header
   true
 
-macro loadForm*(name: untyped, path: static[string]): untyped =
+proc addFormFields(obj, body: NimNode, objects: HashSet[string]) =
+  ## Keep the caller's IdentDefs intact, including types, export markers and
+  ## source positions. A form without new controls has no record list yet.
+  if body.kind != nnkStmtList:
+    error("loadForm: expected an indented block of `var` fields", body)
+  if obj[2].kind == nnkEmpty:
+    obj[2] = newNimNode(nnkRecList, body)
+  var seen: seq[string]
+  for section in body:
+    if section.kind == nnkCommentStmt: continue
+    if section.kind != nnkVarSection:
+      error("loadForm: only `var` field declarations are allowed", section)
+    for d in section:
+      if d.kind == nnkCommentStmt: continue
+      if d.kind != nnkIdentDefs:
+        error("loadForm: expected `var field: Type`", d)
+      if d[^2].kind == nnkEmpty:
+        error("loadForm: a field needs an explicit type", d)
+      if d[^1].kind != nnkEmpty:
+        error("loadForm: fields cannot have initializers", d)
+      for i in 0 ..< d.len - 2:
+        var id = d[i]
+        if id.kind == nnkPragmaExpr: id = id[0]
+        if id.kind == nnkPostfix: id = id[1]
+        let field = $id
+        if isHardReservedName(field):
+          error("loadForm: `" & field & "` is reserved by Component/Control/Form", id)
+        elif isReservedFieldName(field):
+          warning("loadForm: `" & field & "` shadows a member of Component/Control/Form", id)
+        for name in objects:
+          if field.eqIdent(name):
+            error("loadForm: field `" & field & "` conflicts with form object `" & name & "`", id)
+        for name in seen:
+          if field.eqIdent(name):
+            error("loadForm: duplicate field `" & field & "`", id)
+        seen.add field
+      obj[2].add d
+
+macro loadForm*(name: untyped, path: static[string], body: untyped = nil): untyped =
   ## Reads the form file `path` (relative to the calling module) at compile time
   ## and declares the typed form `name`, like the `form` macro would for the
   ## same tree:
@@ -308,6 +347,10 @@ macro loadForm*(name: untyped, path: static[string]): untyped =
   ## proc okClick(self: MainForm, sender: Control) = ...   # one per `onXxx = okClick`
   ## Application.run(newMainForm())
   ## ```
+  ##
+  ## An optional indented body of `var` declarations adds per-instance fields
+  ## with explicit types and Nim's default values. Mark a field with `*` to
+  ## export it. Initializers belong in a handler such as `onCreate`.
   ##
   ## Generated (exported): `type MainForm* = ref object of Form` with a field for
   ## every named object, `initMainForm` and `newMainForm`. Handlers named in the
@@ -557,6 +600,15 @@ macro loadForm*(name: untyped, path: static[string]): untyped =
   src.add "static: discard staticRead(" & nimStr(formPath) & ")\n"
   for f in anc.files:
     if f != formPath: src.add "static: discard staticRead(" & nimStr(f) & ")\n"
-  when defined(nfmDump): echo src
   result = parseStmt(src)
   setLineInfoRec(result, site)
+  if body.kind != nnkNilLit:
+    # Roots participate in NIF references, but only children generate fields.
+    if root.name notin anc.classes: names.excl root.name
+    names.excl anc.baseName
+    for stmt in result:
+      if stmt.kind == nnkTypeSection:
+        let obj = stmt[0][2][0]  # TypeDef -> RefTy -> ObjectTy
+        addFormFields(obj, body, names)
+        break
+  when defined(nfmDump): echo (if body.kind == nnkNilLit: src else: result.repr)

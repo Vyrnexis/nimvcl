@@ -9,6 +9,8 @@ between minor versions.
 
 ### Added
 
+- **Per-instance fields on `loadForm` ([#4](https://github.com/Vyrnexis/nimvcl/issues/4)).** An optional `var` block adds typed fields with Nim's default values to a form or descendant. Fields are private unless marked with `*`. Existing calls, NIF files and constructors stay unchanged.
+
 - **Side-by-side comparison.** `DiffView` shows two read-only texts with shared scrolling, syntax colours, line numbers and highlighted word changes. Use the buttons or F7 and Shift+F7 to move between changes. The pure `lineDiff` API also works without SDL.
 
 - **Sticky scroll (`nimvcl/controls/codeedit`):** with `stickyScroll` the header lines of the blocks enclosing the top of the view stay pinned there (nested ones stacked, at most `stickyMaxLines`, default 5); clicking one goes to it, and a followed caret is scrolled clear of them. `stickyHeaders` returns the pinned lines. It is built on the fold regions (`FoldMap.revision` is new), so it needs `folding`. The pinned rows are tinted toward the text colour and cast a short shadow, so they stand apart from the code under them.
