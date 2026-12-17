@@ -734,9 +734,10 @@ when defined(posix):
     let mask = umask(0)
     discard umask(mask)
     Mode(0o666 and not mask.int)
-else:
+elif defined(windows):
   import std/winlean
-  proc c_fopen(path, mode: cstring): File {.importc: "fopen", header: "<stdio.h>".}
+  proc c_open_osfhandle(h: int, flags: cint): cint {.importc: "_open_osfhandle", header: "<io.h>".}
+  const O_BINARY_WRONLY = 0x8001.cint     # _O_BINARY | _O_WRONLY
 
 var tmpSerial = 0
 
@@ -759,11 +760,20 @@ proc createTemp(path: string, tmp: var string): File =
         discard tryRemoveFile(tmp)
         raise newException(IOError, "cannot open " & tmp)
       if errno != EEXIST: raise newException(IOError, "cannot create " & tmp & ": " & osErrorMsg(osLastError()))
-    else:
-      result = c_fopen(tmp.cstring, "wbx")      # "x": fails when the name is taken
-      if result != nil: return
-      if not (fileExists(tmp) or symlinkExists(tmp) or dirExists(tmp)):
+    elif defined(windows):
+      # wide-char name (any characters), CREATE_NEW: fails when the name is taken
+      let h = createFileW(newWideCString(tmp), GENERIC_WRITE, 0, nil, CREATE_NEW,
+                          FILE_ATTRIBUTE_NORMAL, 0)
+      if h != INVALID_HANDLE_VALUE:
+        let fd = c_open_osfhandle(h.int, O_BINARY_WRONLY)
+        if fd >= 0 and open(result, FileHandle(fd), fmWrite): return
+        discard closeHandle(h)
+        discard tryRemoveFile(tmp)
+        raise newException(IOError, "cannot open " & tmp)
+      if getLastError() notin [ERROR_FILE_EXISTS.int32, 183'i32]:   # 183: ERROR_ALREADY_EXISTS
         raise newException(IOError, "cannot create " & tmp & ": " & osErrorMsg(osLastError()))
+    else:
+      {.error: "saveCopy needs exclusive file creation on this system".}
   raise newException(IOError, "cannot create a temporary file next to " & path)
 
 proc replaceFile(tmp, path: string) =

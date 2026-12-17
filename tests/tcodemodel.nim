@@ -196,6 +196,17 @@ suite "codemodel load":
       check not flags[1].load
       removeDir dir
 
+  test "a name outside the ANSI code page is saved under that name":
+    # Windows: the narrow fopen read "é" in the ANSI code page ("Ã©")
+    let dir = createTempDir("tcodemodel-name-", "")
+    let p = dir / "é ж 字.txt"
+    mk("new\n").saveFile(p)
+    check readFile(p) == "new\n"
+    var left: seq[string]
+    for f in walkDir(dir): left.add f.path.extractFilename
+    check left == @["é ж 字.txt"]
+    removeDir dir
+
 suite "codemodel positions":
   test "snapping and offsets":
     let m = mk("héllo\nwörld\n!")
