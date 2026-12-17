@@ -26,7 +26,7 @@ import nimvcl/controls/[common, label, button, checkbox, radiobutton, panel,
 import nimvcl/controls/docking
 import nimvcl/controls/designsurface
 import nimvcl/controls/[codemodel, highlight, nimlexer, folding, brackets, search,
-                        codecommands, findbar, codeedit]
+                        codecommands, findbar, codeedit, diffview]
 import nimvcl/core/accessibility
 import nimvcl/platform/atspi
 import nimvcl/dsl/formmacro
@@ -43,7 +43,7 @@ export common, label, button, checkbox, radiobutton, panel, paintbox, bevel,
 export docking
 export designsurface
 export codemodel, highlight, nimlexer, folding, brackets, search, codecommands,
-       findbar, codeedit
+       findbar, codeedit, diffview
 export accessibility, atspi
 export formmacro
 
