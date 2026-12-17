@@ -1,8 +1,9 @@
 # Dialogs
 
-Ready-made modal dialogs: message boxes, a text prompt, and native file and
-folder dialogs (Delphi `ShowMessage`, `MessageDlg`, `InputQuery`,
-`TOpenDialog`, `TSaveDialog`, `TSelectDirectoryDialog`).
+Ready-made modal dialogs: message boxes, a text prompt, colour and font
+pickers, and native file and folder dialogs (Delphi `ShowMessage`, `MessageDlg`,
+`InputQuery`, `TColorDialog`, `TFontDialog`, `TOpenDialog`, `TSaveDialog`,
+`TSelectDirectoryDialog`).
 
 ## Quick example
 
@@ -40,6 +41,62 @@ Types:
 * Results: `mrYes`, `mrNo`, `mrOk`, `mrCancel`, `mrAbort`, `mrRetry`, `mrIgnore`
 
 Esc or the close button gives Cancel, else No, else the only button.
+
+## Colour picker and dialog
+
+`ColorPicker` (`nimvcl/controls/colordialog`, re-exported by `import nimvcl`)
+is an embeddable picker control with a live preview (including a transparency
+checkerboard and clickable original-colour comparison strip), validated hex
+input (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`), RGBA channel spin edits
+(`0..255`), and a keyboard-accessible preset swatch grid (arrows, Home/End,
+Space). Alpha is preserved across channel and preset edits; invalid hex input
+shows an inline error and blocks OK until fixed or cancelled.
+
+```nim
+var accent = hex"#3b82f6"
+if pickColor(accent, "Choose Accent"):
+  panel.color = accent
+
+let dlg = newColorDialog(form, accent, title = "Pick Colour", showAlpha = true)
+if dlg.execute():
+  panel.color = dlg.color
+```
+
+| Call / Type | Description |
+|---|---|
+| `pickColor(color: var Color, title, showAlpha, presets): bool` | Modal colour dialog; updates `color` once on OK; Esc / Cancel / close preserves initial value |
+| `ColorDialog` (`newColorDialog`, `execute`, `executeModal`) | Reusable component with `title`, `color`, `showAlpha`, `presets`, and `runModal` hook |
+| `ColorPicker` (`newColorPicker`) | Embeddable control with `selectedColor`, `initialColor`, `showAlpha`, `showComparison`, `presets`, `valid`, `validationError`, `validate()`, `resetColor()`, `onChange` |
+| `newColorDlg(initial, title, showAlpha, presets)` | Builds `ColorDialogForm` without showing it (for headless tests) |
+
+## Font dialog
+
+`FontDialog` (`nimvcl/controls/fontdialog`, re-exported by `import nimvcl`)
+selects a `FontSpec` (family, logical size, and `fsBold` / `fsItalic` /
+`fsUnderline` / `fsStrikeOut`) with a live preview. It shares grouped font
+family discovery (`collectFontFamilies`, `FontGroupBundled`,
+`FontGroupProject`, `FontGroupSystem`) with `ObjectInspector`, supports quick
+filtering, skips non-selectable group headers during keyboard navigation, and
+preserves `FontSpec.color`.
+
+```nim
+var f = label.font
+if pickFont(f, "Choose Font"):
+  label.font = f
+
+let dlg = newFontDialog(form, label.font)
+dlg.projectFamilies = @["MyBrandSans"]
+dlg.useRegisteredFamilies = false
+if dlg.execute():
+  label.font = dlg.font
+```
+
+| Call / Type | Description |
+|---|---|
+| `pickFont(spec: var FontSpec, title, projectFamilies, useRegistered): bool` | Modal font dialog; updates `spec` once on OK; Esc / Cancel / close preserves initial value |
+| `FontDialog` (`newFontDialog`, `execute`, `executeModal`) | Reusable component with `title`, `font`, `projectFamilies`, `useRegisteredFamilies`, `previewText`, `minSize`, `maxSize`, and `runModal` hook |
+| `newFontDlg(initial, title, projectFamilies, useRegistered, ...)` | Builds `FontDialogForm` without showing it (for headless tests) |
+| `collectFontFamilies(projectFamilies)` / `defaultFontFamilies()` | Grouped family discovery (Bundled, Project, System) shared with `ObjectInspector` |
 
 ## File dialogs
 
@@ -86,8 +143,8 @@ if dlg.executeModal():
 
 ## Tips
 
-* Message dialogs are drawn by nimvcl, so they match the theme. File dialogs are
-  native.
+* Message, colour, and font dialogs are drawn by nimvcl, so they match light
+  and dark themes. File dialogs are native.
 * `execute` is ignored while the dialog is already open.
 * The dialogs are centered on the active form.
 * Custom dialogs: build a `Form` and call `showModal`, see

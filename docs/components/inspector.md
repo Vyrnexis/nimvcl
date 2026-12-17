@@ -56,7 +56,8 @@ Click a value (or select the row and press Enter):
 |---|---|
 | string, int, float | an `Edit`; Enter applies, Esc cancels. A number that does not parse is rejected: the row stays in edit mode and `lastError` explains (`` `abc` is not a whole number ``) |
 | enum, bool | a drop-down `ComboBox`; a double click cycles to the next value |
-| colour | an editable combo: type `#rrggbb` or a palette name, or pick from the palette list |
+| colour | an editable combo: type `#rrggbb` or a palette name, or pick from the palette list; plus a "..." button and `Ctrl+Enter` to open `ColorDialog` (also on `font.color`) |
+| font | expandable into `family`, `size`, `style`, and `color`; plus a "..." button and `Ctrl+Enter` to open `FontDialog` |
 | reference to another object (`Label.focusControl`, `images`) | a combo of the named objects of the same form |
 | string list (`items`, `lines`, `tabs`), image (`picture`), image list (`ImageList.images`), collection (`columns`, `panels`, `pages`, `buttons`, menu `items`) | a "..." button that calls `onEditExtra`; `attachEditors` (below) opens ready-made dialogs. Delete on an image row clears it |
 | set element (`anchors.akLeft`) | a check box; one click toggles it |
@@ -76,7 +77,9 @@ they do not. An edit applies to every target.
 
 Keyboard: Up, Down, PageUp, PageDown, Home, End move the selection; Enter edits;
 Esc cancels; Tab applies and edits the next row (Shift+Tab: the previous one);
-Left and Right collapse and expand; Space toggles a check box.
+Left and Right collapse and expand; Space toggles a check box; `Ctrl+Enter`
+opens the "..." picker dialog on colour, font, list, image, and collection rows
+(including while an inline colour editor is open).
 
 ## Property editor dialogs
 
@@ -91,6 +94,8 @@ attachEditors(inspector, host)          # sets inspector.onEditExtra
 
 | Property kind | Dialog | What it does |
 |---|---|---|
+| `Color` (`color`, `font.color`) | `ColorDialogForm` (`newColorDlg`) | Live preview with alpha checkerboard, validated hex input, RGBA channels, and preset swatches; OK commits once via `setValue` |
+| `FontSpec` (`font`) | `FontDialogForm` (`newFontDlg`) | Grouped family list (reusing `onGetFontFamilies`), filter, size spin/presets, style check boxes, and live preview; OK commits once via `setValue` |
 | `seq[string]` | `StringListDlgForm` (`editStringList`) | A memo, one entry per line |
 | `Image` | `PictureDlgForm` | Preview, Load... (a file dialog for PNG/JPG/BMP), Clear, OK, Cancel |
 | `ImageList.images` | `ImageListDlgForm` | Thumbnails; Add... (several files), Delete, Up, Down |
@@ -135,7 +140,9 @@ are the object's child nodes in the form file.
 | `onPropertyChanged(sender, target: Obj, prop: string)` | A value was changed by the user (after it was applied) |
 | `onPropertyChangedEx(sender, target: Obj, prop: string, oldValue, newValue: PropValue)` | Like `onPropertyChanged`, with the value before the edit and the one the property holds now (called first) |
 | `onCreateHandler(sender, target: Obj, event: string): string` | Double click on an event row without a handler: return the name of a new handler (the application writes the stub), or "" to do nothing. When nil, `<Name><Event>` is used |
-| `onEditExtra(sender, target: Obj, prop: string)` | The "..." button of a string list, image, image list or collection was pressed |
+| `onEditExtra(sender, target: Obj, prop: string)` | The "..." button (or `Ctrl+Enter`) of a string list, image, image list, collection, colour, or font row was triggered. `attachEditors` handles all of them through `PropEditorHost`; when neither `onEditColor`/`onEditFont` nor `onEditExtra` is set, colour and font rows open the built-in `pickColor` / `pickFont` dialogs |
+| `onEditColor(sender, target: Obj, prop: string, color: var Color): bool` | Optional override for colour rows (`color`, `font.color`); takes precedence over `onEditExtra`. Return `true` to apply `color` through `setValue` (validation, undo, multi-selection) or `false` on cancel |
+| `onEditFont(sender, target: Obj, prop: string, spec: var FontSpec): bool` | Optional override for font rows (`font`); takes precedence over `onEditExtra`. Return `true` to apply `spec` through `setValue` or `false` on cancel |
 | `onGetChoices(sender, target: Obj, prop: string): seq[Obj]` | The objects an object-reference property offers (filtered by the property's class). When nil, the named objects of the target's form are found by walking up from the target; set it when the target lives inside a design surface |
 | `onGetHandlers(sender, target: Obj, event: string): seq[string]` | More handler names for the event editor, besides `knownHandlers` |
 | `onSelectionChanged` | The selected row changed |
@@ -150,10 +157,10 @@ are the object's child nodes in the form file.
 | `refresh()` | Re-read the values after the target changed behind the inspector's back |
 | `selectProp(name)`, `selectedProp()` | Select a row by property name (expands its parents) |
 | `setExpanded(name, on)` | Expand or collapse a composite property or a category (`"cat:Layout"`) |
-| `beginEdit(name, openList = true)`, `commitEdit()`, `cancelEdit()` | Drive the editor from code |
+| `beginEdit(name, openList = true)`, `openExtra(name)`, `commitEdit()`, `cancelEdit()` | Drive the inline editor or "..." picker dialog from code |
 | `setValue(name, value)` | Set a property of all targets as if edited (also a hidden one, or one on another tab) |
 | `valueTextOf(name)`, `isBold(name)`, `overridden(name)`, `rowCount`, `rowName(i)`, `indexOfProp(name)` | Inspect the grid (tests, accessibility) |
-| `rowRect(i)`, `nameRect(i)`, `valueRect(i)` | Geometry of a row in client coordinates |
+| `rowRect(i)`, `nameRect(i)`, `valueRect(i)`, `extraButtonRect(i)` | Geometry of a row and its "..." button in client coordinates |
 
 ## Tips
 

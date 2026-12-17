@@ -109,7 +109,7 @@ quick example, then tables for properties, events and methods.
 |---|---|
 | [Menus](components/menus.md) | `MainMenu`, `PopupMenu`, `MenuItem` |
 | [ToolBar](components/toolbar.md) | `ToolBar` and `ToolButton` |
-| [Dialogs](components/dialogs.md) | Message boxes, input prompt, file dialogs |
+| [Dialogs](components/dialogs.md) | Message boxes, input prompt, colour and font pickers, file dialogs |
 | [Timer](components/timer.md) | Periodic `onTimer`, tick coalescing |
 | [TrayIcon](components/trayicon.md) | System tray icon and menu (Linux SNI/dbusmenu + SDL3 fallback) |
 | [Notifier](components/notifier.md) | Desktop notifications over D-Bus (`org.freedesktop.Notifications`) |

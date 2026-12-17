@@ -9,6 +9,11 @@ between minor versions.
 
 ### Added
 
+- **Colour and font picker dialogs (`nimvcl/controls/colordialog`, `nimvcl/controls/fontdialog`, `nimvcl/controls/inspector`, `nimvcl/controls/propeditors`):**
+  - Reusable `ColorPicker` control, `ColorDialogForm`, `ColorDialog` component, and `pickColor` modal helper with live preview (alpha checkerboard + original-colour reset strip), validated hex input (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`), RGBA channel spin edits (`0..255`), alpha preservation, and a keyboard-accessible preset swatch grid.
+  - Reusable `FontDialogForm`, `FontDialog` component, and `pickFont` modal helper sharing grouped font family discovery (`collectFontFamilies`) with `ObjectInspector`, with family filtering, logical size spin/presets, `fsBold`/`fsItalic`/`fsUnderline`/`fsStrikeOut` toggles, preserved `FontSpec.color`, and live preview.
+  - Discoverable `...` buttons and `Ctrl+Enter` keyboard shortcut on `ObjectInspector` colour (`color`, `font.color`) and font (`font`) rows, keeping existing inline hex/palette editing and font expansion intact; wired into `propeditors.attachEditors` and `ObjectInspector`'s validation, multi-selection, and `FormDesigner` single-step undo pipeline, with optional `onEditColor` / `onEditFont` hooks and standalone fallback dialogs.
+
 - **Per-instance fields on `loadForm` ([#4](https://github.com/Vyrnexis/nimvcl/issues/4)).** An optional `var` block adds typed fields with Nim's default values to a form or descendant. Fields are private unless marked with `*`. Existing calls, NIF files and constructors stay unchanged.
 
 - **Side-by-side comparison.** `DiffView` shows two read-only texts with shared scrolling, syntax colours, line numbers and highlighted word changes. Use the buttons or F7 and Shift+F7 to move between changes. The pure `lineDiff` API also works without SDL.
