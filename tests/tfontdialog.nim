@@ -23,6 +23,24 @@ suite "FontDialog":
   teardown:
     for f in openForms(): f.freeWindow()
 
+  test "explicit sizes override fractional defaults, including custom runners":
+    var spec = font(size = 13.5)
+    whileModal:
+      let d = FontDialogForm(dlg)
+      d.sizeSpin.edit.setFocus()
+      d.sizeSpin.edit.selectAll()
+      for ch in "14":
+        Application.dispatch(PlatformEvent(kind: ekTextInput, windowId: dlg.win.id, text: $ch))
+      dlg.key(keyEnter)
+    check pickFont(spec)
+    check spec.size == 14
+    let dialog = newFontDialog(nil, spec)
+    dialog.runModal = proc(f: Form): ModalResult =
+      FontDialogForm(f).sizeSpin.edit.text = "22"
+      mrOk
+    check dialog.execute()
+    check dialog.font.size == 22
+
   test "shared discovery lists bundled, project, and system families without duplicates":
     let items = collectFontFamilies(["Brand Sans", "sans", "Code Pro", "brand sans"])
     check items[0] == FontGroupBundled

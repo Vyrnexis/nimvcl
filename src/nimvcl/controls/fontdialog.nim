@@ -145,6 +145,7 @@ form FontDialogForm:
   var fLastFamilyIdx = -1
   var fPreviewText = DefaultPreviewText
   var fSyncing = false
+  var fSizeEdited = false
 
   Label familyLbl:
     caption = "&Family:"
@@ -272,10 +273,19 @@ proc syncFromFont(d: FontDialogForm) =
 
 proc setFont*(d: FontDialogForm, spec: FontSpec) =
   ## Loads `spec` into the dialog controls and updates the live preview.
+  d.fSizeEdited = false
   d.fSelectedFont = spec
   if d.fSelectedFont.size <= 0:
     d.fSelectedFont.size = DefaultFontSize
   d.syncFromFont()
+
+proc commitSize*(d: FontDialogForm) =
+  ## A typed integer can equal the rounded display of a fractional size.
+  ## Only replace the original size if the user actually edited it.
+  d.sizeSpin.commit()
+  if d.fSizeEdited:
+    d.fSelectedFont.size = float32(d.sizeSpin.value)
+    d.fSizeEdited = false
 
 proc setFilter*(d: FontDialogForm, query: string) =
   ## Filters the visible font family list by `query` (case-insensitive).
@@ -431,6 +441,9 @@ proc newFontDlg*(initial: FontSpec, title = "Choose Font",
     d.fSelectedFont.family = item
     d.refreshPreview()
 
+  d.sizeSpin.edit.onChange = proc(s: Control) =
+    if not d.fSyncing: d.fSizeEdited = true
+
   d.sizeSpin.onChange = proc(s: Control) =
     if d.fSyncing: return
     d.fSelectedFont.size = float32(d.sizeSpin.value)
@@ -467,7 +480,7 @@ proc newFontDlg*(initial: FontSpec, title = "Choose Font",
 
   d.okBtn.onClick = proc(s: Control) =
     # Commit any typed digits in the size spin box before closing.
-    d.sizeSpin.commit()
+    d.commitSize()
 
   d.setFont(initial)
 
@@ -510,6 +523,7 @@ proc execute*(d: FontDialog): bool =
                        previewText = d.previewText)
   let res = if d.runModal != nil: d.runModal(dlg) else: dlg.executeModalForm()
   if res == mrOk:
+    dlg.commitSize()
     d.font = dlg.selectedFont
     return true
   false
@@ -526,6 +540,7 @@ proc pickFont*(spec: var FontSpec, title = "Choose Font",
   ## preserved and `false` is returned.
   let dlg = newFontDlg(spec, title, projectFamilies, useRegistered)
   if dlg.executeModalForm() == mrOk:
+    dlg.commitSize()
     spec = dlg.selectedFont
     return true
   false
