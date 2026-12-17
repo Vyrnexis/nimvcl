@@ -1060,7 +1060,7 @@ proc editExtra*(ins: ObjectInspector, host: PropEditorHost, target: Obj, prop: s
     let proj = if customProj: ins.onGetFontFamilies(ins, target) else: @[]
     let d = newFontDlg(v.font, title, proj, useRegistered = not customProj)
     if host.run(d) == mrOk:
-      ins.setValue(prop, pvFont(d.selectedFont))
+      ins.setFontValue(prop, d.selectedFont, preserveColor = true)
   of pkStrings:
     let d = newStringListDlg(title, v.strs)
     if host.run(d) == mrOk:

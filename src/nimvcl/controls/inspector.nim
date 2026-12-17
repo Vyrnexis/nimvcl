@@ -645,6 +645,20 @@ proc setValue*(ins: ObjectInspector, name: string, v: PropValue): bool {.discard
   if info == nil: return false
   ins.applyValue(Row(kind: rkProp, info: info, key: name), v)
 
+proc setFontValue*(ins: ObjectInspector, name: string, spec: FontSpec,
+                   preserveColor = true): bool {.discardable.} =
+  ## Sets a font property of all targets (as from a font picker dialog). When
+  ## `preserveColor` is true, each target keeps its own `font.color` within one
+  ## validated undo group so dialogs that cannot edit colour never overwrite
+  ## colours in a multi-selection.
+  let i = ins.findRowByKey(name)
+  let info =
+    if i >= 0 and ins.fRows[i].kind == rkProp: ins.fRows[i].info
+    elif ins.fTargets.len > 0: infoFor(ins.fTargets[0], name)
+    else: nil
+  if info == nil or info.kind != pkFont: return false
+  ins.applyValues(info.name, pvFont(spec), preserveFontColor = preserveColor)
+
 proc parseText(info: PropInfo, text: string, v: var PropValue): string =
   ## Parses edited text; returns an error message ("" when fine).
   let t = text.strip()
@@ -867,9 +881,10 @@ proc openExtra*(ins: ObjectInspector, row: int): bool {.discardable.} =
   of pkFont:
     if ins.onEditFont != nil:
       let (v, _) = ins.valueOf(r.info)
-      var spec = if v.kind == pkFont: v.font else: font()
+      let orig = if v.kind == pkFont: v.font else: font()
+      var spec = orig
       if ins.onEditFont(ins, target, prop, spec):
-        return ins.setValue(prop, pvFont(spec))
+        return ins.setFontValue(prop, spec, preserveColor = (spec.color == orig.color))
       return false
     if ins.onEditExtra != nil:
       ins.onEditExtra(ins, target, prop)
@@ -879,7 +894,7 @@ proc openExtra*(ins: ObjectInspector, row: int): bool {.discardable.} =
     let customProj = ins.onGetFontFamilies != nil
     let proj = if customProj: ins.onGetFontFamilies(ins, target) else: @[]
     if pickFont(spec, title, proj, useRegistered = not customProj):
-      return ins.setValue(prop, pvFont(spec))
+      return ins.setFontValue(prop, spec, preserveColor = true)
     return false
   of ExtraKinds:
     if ins.onEditExtra != nil:

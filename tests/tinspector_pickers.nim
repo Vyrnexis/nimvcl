@@ -476,3 +476,104 @@ suite "ObjectInspector color and font pickers":
     check designer.redo()
     check lbl.parentFont
     hostForm.freeWindow()
+
+  test "multi-selection font edit preserves each target's font.color across attachEditors, onEditFont, and pickFont":
+    let r = makeRig()
+    let hostForm = newForm(nil, 300, 200)
+    let redLbl = newLabel(hostForm, "Red", 10, 10, 80, 24)
+    redLbl.name = "redLbl"
+    redLbl.font = FontSpec(family: "sans", size: 14, style: {}, color: hex"#ef4444")
+    let blueLbl = newLabel(hostForm, "Blue", 10, 44, 80, 24)
+    blueLbl.name = "blueLbl"
+    blueLbl.font = FontSpec(family: "sans", size: 14, style: {}, color: hex"#2563eb")
+
+    let designer = newFormDesigner(hostForm, attachNow = false)
+    var modCount = 0
+    designer.onModified = proc(d: FormDesigner) = inc modCount
+    r.ins.designer = designer
+    var exLog: seq[string]
+    r.ins.onPropertyChangedEx = proc(s: Control, t: Obj, prop: string, o, n: PropValue) =
+      exLog.add objectName(t) & ":" & o.font.color.toHex & "->" & n.font.color.toHex
+    r.ins.inspect([Obj(redLbl), Obj(blueLbl)])
+
+    # 1. attachEditors: enable Bold -> red stays red, blue stays blue, ONE undo step
+    let peHost = newPropEditorHost()
+    attachEditors(r.ins, peHost)
+    peHost.runModal = proc(d: Form): ModalResult =
+      let fd = FontDialogForm(d)
+      fd.boldCheck.checked = true
+      d.freeWindow()
+      mrOk
+    r.f.click(r.extraPoint("font"))
+    check redLbl.font.style == {fsBold} and redLbl.font.color == hex"#ef4444"
+    check blueLbl.font.style == {fsBold} and blueLbl.font.color == hex"#2563eb"
+    check modCount == 1
+    check r.changes == @["redLbl.font", "blueLbl.font"]
+    check exLog == @["redLbl:#ef4444->#ef4444", "blueLbl:#2563eb->#2563eb"]
+
+    check designer.undo()
+    check redLbl.font.style == {} and redLbl.font.color == hex"#ef4444"
+    check blueLbl.font.style == {} and blueLbl.font.color == hex"#2563eb"
+    check not designer.undo()
+    check designer.redo()
+    check redLbl.font.style == {fsBold} and redLbl.font.color == hex"#ef4444"
+    check blueLbl.font.style == {fsBold} and blueLbl.font.color == hex"#2563eb"
+    check designer.undo()
+
+    # 2. Validation sees each target's preserved font.color and vetoes atomically
+    var sawBlueColor = false
+    r.ins.onPropertyChanging = proc(s: Control, t: Obj, prop: string, nv: PropValue,
+                                    accept: var bool, msg: var string) =
+      if t == Obj(blueLbl) and prop == "font" and nv.kind == pkFont:
+        sawBlueColor = nv.font.color == hex"#2563eb"
+        accept = false
+        msg = "blue label locked"
+    let modsBeforeVeto = modCount
+    r.f.click(r.extraPoint("font"))
+    check sawBlueColor
+    check r.ins.lastError == "blue label locked"
+    check redLbl.font.style == {} and blueLbl.font.style == {}
+    check modCount == modsBeforeVeto
+    r.ins.onPropertyChanging = nil
+
+    # 3. onEditFont callback preserves each target's colour when sp.color is untouched
+    r.ins.onEditFont = proc(s: Control, t: Obj, prop: string, sp: var FontSpec): bool =
+      sp.style.incl fsItalic
+      true
+    let modsBeforeCb = modCount
+    r.f.click(r.extraPoint("font"))
+    check redLbl.font.style == {fsItalic} and redLbl.font.color == hex"#ef4444"
+    check blueLbl.font.style == {fsItalic} and blueLbl.font.color == hex"#2563eb"
+    check modCount == modsBeforeCb + 1
+    check designer.undo()
+    check redLbl.font.style == {} and blueLbl.font.style == {}
+    r.ins.onEditFont = nil
+
+    # 4. Standalone built-in pickFont preserves each target's colour in one undo step
+    r.ins.onEditExtra = nil
+    let modsBeforeBuiltIn = modCount
+    whileModal:
+      let d = FontDialogForm(dlg)
+      d.underlineCheck.checked = true
+      dlg.tap(keyEnter)
+    r.f.click(r.extraPoint("font"))
+    check redLbl.font.style == {fsUnderline} and redLbl.font.color == hex"#ef4444"
+    check blueLbl.font.style == {fsUnderline} and blueLbl.font.color == hex"#2563eb"
+    check modCount == modsBeforeBuiltIn + 1
+    check designer.undo()
+    check redLbl.font.style == {} and redLbl.font.color == hex"#ef4444"
+    check blueLbl.font.style == {} and blueLbl.font.color == hex"#2563eb"
+
+    # 5. Mixed inherited + coloured target preserves inheritance on undo
+    let inhLbl = newLabel(hostForm, "Inh", 10, 78, 80, 24)
+    inhLbl.name = "inhLbl"
+    check inhLbl.parentFont
+    r.ins.inspect([Obj(inhLbl), Obj(blueLbl)])
+    attachEditors(r.ins, peHost)
+    r.f.click(r.extraPoint("font"))
+    check not inhLbl.parentFont and inhLbl.font.style == {fsBold}
+    check blueLbl.font.style == {fsBold} and blueLbl.font.color == hex"#2563eb"
+    check designer.undo()
+    check inhLbl.parentFont
+    check blueLbl.font.style == {} and blueLbl.font.color == hex"#2563eb"
+    hostForm.freeWindow()
