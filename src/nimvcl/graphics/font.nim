@@ -265,6 +265,52 @@ proc winFontsDir(): string =
   when defined(windows): getEnv("WINDIR", "C:\\Windows") / "Fonts"
   else: "/nonexistent-windows-fonts"
 
+const
+  # -d:nimvclFontScan forces the folder scan on Linux (for testing it there)
+  HaveFontScan = defined(windows) or defined(macosx) or defined(nimvclFontScan)
+  HaveFontconfig = (defined(linux) or defined(bsd)) and not HaveFontScan
+  HaveFontList = HaveFontScan or HaveFontconfig   ## `scanned` is filled
+
+proc runTool(cmd: string, args: openArray[string]): string =
+  ## Standard output of `cmd` ("" when it is missing or fails).
+  when HaveFontconfig:
+    try:
+      let p = startProcess(cmd, args = args, options = {poUsePath})
+      defer: p.close()
+      result = p.outputStream.readAll()
+      if p.waitForExit() != 0: result = ""
+    except CatchableError:
+      result = ""
+
+when HaveFontconfig:
+  const SymbolProbeCodepoints = [
+    "2713",  # check mark
+    "25b6",  # black right-pointing triangle
+    "25c7",  # white diamond
+    "2191",  # up arrow (Noto Sans Symbols 2 lacks it)
+    "26a0"]  # warning sign
+
+  proc probeSymbolFallbacks() =
+    ## Adds an installed font covering each probe codepoint, for symbol glyphs
+    ## that no probed font has (Noto Sans Symbols 2, for one, has no arrows at
+    ## all) and for systems whose symbol fonts live outside the probed folders.
+    ## One `fc-match` query per codepoint (~10 ms); `fc-match -s` lists every
+    ## match sorted by pattern quality, so upright regular faces outrank odd
+    ## fonts that merely cover the codepoint (fc-list's order is unspecified).
+    ## The first face-0 match wins (SDL_ttf opens face 0 of a collection) and
+    ## bitmap fonts are skipped: they cannot take the rendered size.
+    for cp in SymbolProbeCodepoints:
+      let listing = runTool("fc-match", ["-s", "-f", "%{index}\t%{file}\n",
+                                         ":charset=" & cp])
+      for line in listing.splitLines:
+        let parts = line.split('\t')
+        if parts.len != 2 or parts[0].strip != "0": continue
+        let path = parts[1].strip
+        if path.splitFile.ext.toLowerAscii notin [".ttf", ".otf", ".ttc", ".otc"]:
+          continue
+        addFallbackFontFile(path)
+        break
+
 proc ensureFontRegistry() =
   if initialized: return
   initialized = true
@@ -274,14 +320,24 @@ proc ensureFontRegistry() =
                                  italic: bundledFont("NotoSans-Italic.ttf"))
   if "mono" notin families:
     families["mono"] = FontFiles(regular: bundledFont("NotoSansMono-Regular.ttf"))
-  const sys = "/usr/share/fonts/noto"
   # NotoColorEmoji.ttf is deliberately NOT probed: SDL_ttf 3.2 does not scale
   # CBDT bitmap strikes, so its glyphs render at a fixed 136x128 px. Opt in
   # with addFallbackFontFile once colour glyph scaling is solved.
-  for f in ["NotoSansSymbols2-Regular.ttf", "NotoSansSymbols-Regular.ttf"]:
-    addFallbackFontFile(sys / f)   # probes the path; no fontconfig yet
+  # The Noto symbol fonts sit in different folders per distribution:
+  # /usr/share/fonts/noto (Arch, openSUSE), /usr/share/fonts/google-noto
+  # (Fedora, google-noto-sans-symbols2-fonts) and /usr/share/fonts/truetype/noto
+  # (Debian/Ubuntu, fonts-noto-core).
+  for d in ["/usr/share/fonts/noto", "/usr/share/fonts/google-noto",
+            "/usr/share/fonts/truetype/noto"]:
+    for f in ["NotoSansSymbols2-Regular.ttf", "NotoSansSymbols-Regular.ttf"]:
+      addFallbackFontFile(d / f)   # probes the path; no fontconfig yet
   when defined(windows):
     addFallbackFontFile(winFontsDir() / "seguisym.ttf")
+  when HaveFontconfig:
+    # The symbol fonts above may lack some symbols (Noto Sans Symbols 2 has no
+    # arrows) and some systems keep them elsewhere: ask fontconfig for the
+    # codepoints interface text needs. No-op when fc-match is missing.
+    probeSymbolFallbacks()
   # One common CJK font (first found), as the LAST fallback: the bundled fonts
   # and the symbol fonts win for the glyphs they have.
   for c in CjkCandidates:
@@ -317,12 +373,6 @@ proc fontRegistryEpoch*(): int =
 # family and style are read from each file's `name` table (file name
 # heuristics when that fails). TTC/OTC collections count with their first face
 # only, because SDL_ttf opens face 0. No DirectWrite / CoreText is involved.
-
-const
-  # -d:nimvclFontScan forces the folder scan on Linux (for testing it there)
-  HaveFontScan = defined(windows) or defined(macosx) or defined(nimvclFontScan)
-  HaveFontconfig = (defined(linux) or defined(bsd)) and not HaveFontScan
-  HaveFontList = HaveFontScan or HaveFontconfig   ## `scanned` is filled
 
 type
   ScanEntry = object
@@ -435,17 +485,6 @@ when HaveFontScan:
     while words.len > 1 and words[^1].toLowerAscii in ["bold", "italic", "oblique", "regular"]:
       sub.insert(words.pop, 0)
     result = (words.join(" "), sub.join(" "))
-
-proc runTool(cmd: string, args: openArray[string]): string =
-  ## Standard output of `cmd` ("" when it is missing or fails).
-  when HaveFontconfig:
-    try:
-      let p = startProcess(cmd, args = args, options = {poUsePath})
-      defer: p.close()
-      result = p.outputStream.readAll()
-      if p.waitForExit() != 0: result = ""
-    except CatchableError:
-      result = ""
 
 const FcFormat = "%{family}\t%{style}\t%{weight}\t%{slant}\t%{index}\t%{file}\n"
 
