@@ -56,6 +56,13 @@
 ## region scan is a full pass per edit). Ctrl+Shift+[ folds, Ctrl+Shift+]
 ## unfolds, Ctrl+K Ctrl+0 folds all, Ctrl+K Ctrl+J unfolds all.
 ##
+## Sticky scroll
+## -------------
+## With `stickyScroll` the header lines of the blocks around the top of the
+## view (the fold regions, so it needs `folding`) stay pinned at the top,
+## outermost first, at most `stickyMaxLines`; clicking one goes to it. The
+## view scrolls far enough that a followed caret is never under them.
+##
 ## Keys
 ## ----
 ## Arrows, Ctrl+Left/Right (word), Home (first non-blank, then column 0), End,
@@ -237,6 +244,11 @@ type
     findTimer: Timer              ## recounts the matches shortly after typing stops
     fChord: bool
     fGutterHot: bool
+    fStickyScroll: bool
+    fStickyMax: int
+    fStickyMap: FoldMap              ## `fStickyUp` is for this map ...
+    fStickyRev: int                  ## ... at this revision
+    fStickyUp: seq[int]              ## per fold region: the enclosing one, or -1
     fLineClip: string
     fDecos: seq[tuple[layer: string, items: seq[Decoration]]]
     fHover: tuple[armed, shown: bool, pos: CodePos, area: HoverArea, pt: PointF,
@@ -416,6 +428,55 @@ proc fixHidden(e: CodeEdit, p: CodePos, forward: bool): CodePos =
   if forward and b + 1 < e.fModel.lineCount: (b + 1, 0)
   else: (a - 1, e.fModel.lineLen(a - 1))
 
+# ------------------------------------------------------------ sticky scroll
+
+proc syncSticky(e: CodeEdit) =
+  ## Links every fold region to the one around it; redone only when the region
+  ## list changed, so a scrolled frame costs a few binary searches.
+  let rev = e.fFold.revision
+  if e.fStickyMap == e.fFold and e.fStickyRev == rev: return
+  e.fStickyMap = e.fFold
+  e.fStickyRev = rev
+  let n = e.fFold.regions.len
+  e.fStickyUp.setLen n
+  var open: seq[int]
+  for i in 0 ..< n:
+    let start = e.fFold.regions[i].startLine
+    while open.len > 0 and e.fFold.regions[open[^1]].endLine < start: discard open.pop
+    e.fStickyUp[i] = if open.len > 0: open[^1] else: -1
+    open.add i
+
+proc enclosingHeaders(e: CodeEdit, above, below: int): seq[int] =
+  ## Visible headers of the regions that start above line `above` and reach
+  ## line `below`, outermost first (`above <= below`).
+  var lo = 0
+  var hi = e.fFold.regions.len
+  while lo < hi:                    # the regions that start above `above`
+    let mid = (lo + hi) shr 1
+    if e.fFold.regions[mid].startLine < above: lo = mid + 1 else: hi = mid
+  var i = lo - 1
+  while i >= 0:
+    let r = e.fFold.regions[i]
+    if r.endLine >= below and not e.isHidden(r.startLine): result.add r.startLine
+    i = e.fStickyUp[i]
+  result.reverse()
+
+proc stickyAt(e: CodeEdit, firstRow: int): seq[int] =
+  ## The pinned headers when `firstRow` is the top row. Pinned row k covers
+  ## row `firstRow + k`: its header is above that row, and its block goes on to
+  ## the row after it, so something of the block shows below the pinned rows.
+  if not e.fStickyScroll or e.fFold == nil or e.fModel.lineCount == 0: return
+  let rh = e.rowH
+  let limit = min(e.fStickyMax, int(e.viewport.h / rh) - 1)
+  if limit <= 0: return
+  e.syncSticky()
+  let rows = e.rowCount
+  while result.len < limit and firstRow + result.len + 1 < rows:
+    let row = firstRow + result.len
+    let around = e.enclosingHeaders(e.rowLine(row), e.rowLine(row + 1))
+    if around.len <= result.len or around[0 ..< result.len] != result: break
+    result.add around[result.len]
+
 # ------------------------------------------------------------------ gutter
 
 proc digitsOf(n: int): int =
@@ -453,6 +514,32 @@ proc rowTop(e: CodeEdit, row: int): float32 =
 proc rowAtY(e: CodeEdit, y: float32): int =
   int(floor((float64(y - e.viewport.y) - float64(PadY) + e.scrollPosY) /
             float64(e.rowH)))
+
+proc stickyFirstRow(e: CodeEdit): int =
+  max(int(floor((e.scrollPosY - float64(PadY)) / float64(e.rowH))), 0)
+
+proc stickyHeaders*(e: CodeEdit): seq[int] =
+  ## The header lines (0-based, outermost first) pinned at the top of the view
+  ## for the current scroll position; empty while `stickyScroll` is off.
+  e.stickyAt(e.stickyFirstRow)
+
+proc stickyRowAt(e: CodeEdit, x, y: float32): int =
+  ## Index in `stickyHeaders` of the pinned row at client (x, y), or -1.
+  if not e.fStickyScroll: return -1
+  let vp = e.viewport
+  if not vp.contains(pointF(x, y)) or x >= vp.right - e.minimapWidth: return -1
+  let k = int((y - vp.y) / e.rowH)
+  if k < 0 or k >= e.fStickyMax: return -1    # spare the lookup on mouse moves
+  if k < e.stickyHeaders.len: k else: -1
+
+proc stickyClear(e: CodeEdit, row: int) =
+  ## Scrolls up until the pinned rows no longer cover `row`.
+  while e.fStickyScroll:
+    let n = e.stickyAt(e.stickyFirstRow).len
+    if n == 0: break
+    let top = max(float64(PadY) + float64(row - n) * float64(e.rowH), 0)
+    if e.scrollPosY <= top + 0.01: break
+    e.scrollTo(e.scrollPosX, top)
 
 # ---------------------------------------------------------------- content
 
@@ -568,6 +655,7 @@ proc scrollCaretIntoView*(e: CodeEdit) =
   let cx = float64(PadX + x)
   # the gutter covers the left part of the viewport, the text area starts after it
   e.scrollIntoView(cx - float64(m), y0, float64(2 * m + 1 + e.gutterW + e.minimapWidth), y1 - y0)
+  e.stickyClear(row)
 
 proc updateIme(e: CodeEdit) =
   if e.focused:
@@ -992,6 +1080,8 @@ proc rebuildFold(e: CodeEdit) =
   if e.fFold != nil:
     e.fFold.detach()
     e.fFold = nil
+  e.fStickyMap = nil                  # don't keep the detached map alive
+  e.fStickyUp.setLen 0
   if not e.fFolding or e.fModel.lineCount > FoldMaxLines: return
   var kinds = e.fFoldKinds
   if not e.fFoldKindsSet:
@@ -1177,6 +1267,22 @@ proc `showMinimap=`*(e: CodeEdit, v: bool) =
   if not v: e.stopDrag()
   e.syncContent()
   e.invalidate()
+func stickyScroll*(e: CodeEdit): bool = e.fStickyScroll
+proc `stickyScroll=`*(e: CodeEdit, v: bool) =
+  ## Keeps the headers of the enclosing blocks pinned at the top of the view
+  ## (needs `folding`). Off by default.
+  if v == e.fStickyScroll: return
+  e.fStickyScroll = v
+  e.invalidate()
+
+func stickyMaxLines*(e: CodeEdit): int = e.fStickyMax
+proc `stickyMaxLines=`*(e: CodeEdit, v: int) =
+  ## The most rows `stickyScroll` pins (default 5); the outermost are kept.
+  let n = max(v, 0)
+  if n == e.fStickyMax: return
+  e.fStickyMax = n
+  e.invalidate()
+
 proc showIndentGuides*(e: CodeEdit): bool = e.fShowGuides
 proc `showIndentGuides=`*(e: CodeEdit, v: bool) =
   e.fShowGuides = v
@@ -1258,10 +1364,18 @@ proc compositionText*(e: CodeEdit): string = e.composition
 proc approximateHighlight*(e: CodeEdit): bool = e.fApprox
   ## True when the last paint used the approximate lexer (huge file, far jump).
 
-proc posAtPoint*(e: CodeEdit, x, y: float32): CodePos =
-  ## The caret position a click at client (x, y) would give.
+proc textPosAt(e: CodeEdit, x, y: float32): CodePos =
+  ## The position of the text at client (x, y), pinned rows not considered.
   let row = clamp(e.rowAtY(y), 0, max(e.rowCount - 1, 0))
   let line = e.rowLine(row)
+  (line, e.colAtX(e.fModel.line(line), x - e.textX0))
+
+proc posAtPoint*(e: CodeEdit, x, y: float32): CodePos =
+  ## The caret position a click at client (x, y) would give (on a pinned
+  ## sticky row: in that header line).
+  let k = e.stickyRowAt(x, y)
+  if k < 0: return e.textPosAt(x, y)
+  let line = e.stickyHeaders[k]
   (line, e.colAtX(e.fModel.line(line), x - e.textX0))
 
 proc pointOfPos*(e: CodeEdit, p: CodePos): PointF =
@@ -1292,6 +1406,7 @@ proc ensureVisible*(e: CodeEdit, line: int, col = 0, center = false) =
   let x = e.xOfCol(e.fModel.line(l), min(col, e.fModel.lineLen(l)))
   let m = min(24'f32, max(vp.w / 4, 1))
   e.scrollIntoView(float64(PadX + x - m), top, float64(2 * m + 1 + e.gutterW + e.minimapWidth), rh)
+  e.stickyClear(row)
   e.invalidate()
 
 # ------------------------------------------------------------- multi-cursor
@@ -2337,7 +2452,8 @@ proc trackHover(e: CodeEdit, x, y: float32, buttons: bool) =
     return
   let vp = e.viewport
   let row = e.rowAtY(y)
-  if not vp.contains(pointF(x, y)) or row < 0 or row >= e.rowCount:
+  if not vp.contains(pointF(x, y)) or row < 0 or row >= e.rowCount or
+     e.stickyRowAt(x, y) >= 0:
     e.endHover()
     return
   let line = e.rowLine(row)
@@ -2409,7 +2525,7 @@ proc ctrlTarget(e: CodeEdit, shift: ShiftState, x, y: float32,
      ssShift in shift or e.fModel.lineCount == 0:
     return false
   if not e.viewport.contains(pointF(x, y)) or e.inMinimap(x, y) or
-     e.gutterAreaAt(x) >= 0:
+     e.gutterAreaAt(x) >= 0 or e.stickyRowAt(x, y) >= 0:
     return false
   let row = e.rowAtY(y)
   if row < 0 or row >= e.rowCount: return false
@@ -2428,6 +2544,19 @@ method doMouseDown*(e: CodeEdit, button: MouseButton, shift: ShiftState,
   if button == mbMiddle: return
   let m = e.fModel
   e.fDesiredX = -1
+  let pinned = e.stickyRowAt(x, y)
+  if pinned >= 0:
+    # a pinned row: go to its header, which lands where the pinned row was
+    if button != mbLeft: return
+    var target = e.posAtPoint(x, y)
+    if e.gutterAreaAt(x) >= 0: target.col = 0
+    let row = e.lineRow(target.line)
+    e.clearExtraCarets()
+    m.setCaret(target, extend = ssShift in shift)
+    e.scrollTo(e.scrollPosX, if row == pinned: 0.0
+               else: float64(PadY) + float64(row - pinned) * float64(e.rowH))
+    e.touched()
+    return
   let p = e.posAtPoint(x, y)
   if button == mbRight:
     if e.inMinimap(x, y): return
@@ -2523,7 +2652,7 @@ method doMouseDown*(e: CodeEdit, button: MouseButton, shift: ShiftState,
 
 proc dragTo(e: CodeEdit) =
   let m = e.fModel
-  let p = e.posAtPoint(e.dragX, e.dragY)
+  let p = e.textPosAt(e.dragX, e.dragY)
   case e.dragMode
   of dmChar: m.setCaret(p, extend = true)
   of dmMinimap: discard
@@ -2551,7 +2680,9 @@ method doMouseMove*(e: CodeEdit, shift: ShiftState, x, y: float32) =
   procCall doMouseMove(Control(e), shift, x, y)
   let inMini = e.inMinimap(x, y)
   var ctrlPos: CodePos
-  let want = if not e.dragging and ssLeft notin shift and e.ctrlTarget(shift, x, y, ctrlPos): crHand
+  let onPinned = not e.dragging and e.stickyRowAt(x, y) >= 0
+  let want = if onPinned: crHand
+             elif not e.dragging and ssLeft notin shift and e.ctrlTarget(shift, x, y, ctrlPos): crHand
              elif e.gutterAreaAt(x) >= 0 or inMini: crArrow
              else: crIBeam
   if e.cursor != want: e.cursor = want
@@ -2573,7 +2704,7 @@ method doMouseMove*(e: CodeEdit, shift: ShiftState, x, y: float32) =
   e.dragTo()
   let vp = e.viewport
   let textRight = vp.right - e.minimapWidth
-  let outside = y < vp.y or y > vp.bottom or x < vp.x + e.gutterW or x > textRight
+  let outside = y < vp.y + float32(e.stickyHeaders.len) * e.rowH or y > vp.bottom or x < vp.x + e.gutterW or x > textRight
   if outside:
     if e.dragTimer == nil:
       e.dragTimer = newTimer(nil, DragScrollMs)
@@ -2581,7 +2712,7 @@ method doMouseMove*(e: CodeEdit, shift: ShiftState, x, y: float32) =
         if not e.dragging: return
         let vp = e.viewport
         let rh = e.rowH
-        if e.dragY < vp.y: e.scrollBy(0, -rh)
+        if e.dragY < vp.y + float32(e.stickyHeaders.len) * rh: e.scrollBy(0, -rh)
         elif e.dragY > vp.bottom: e.scrollBy(0, rh)
         if e.dragX < vp.x + e.gutterW: e.scrollBy(-20, 0)
         elif e.dragX > vp.right - e.minimapWidth: e.scrollBy(20, 0)
@@ -2978,6 +3109,47 @@ proc paintMiniRow(e: CodeEdit, c: Canvas, s: string, toks: openArray[Token],
     inc i
   flush(col)
 
+proc paintSticky(e: CodeEdit, c: Canvas, lines: openArray[int], bg, ink, gbg,
+                 numMuted: Color, baseOff: float32, textArea: RectF,
+                 enabled: bool) =
+  ## The pinned header rows, over the rows below them.
+  let t = e.theme
+  let vp = e.viewport
+  let rh = e.rowH
+  let m = e.fModel
+  let gw = e.gutterW
+  let h = float32(lines.len) * rh
+  let area = rectF(vp.x, vp.y, gw + textArea.w, h)
+  c.pushClip(area)
+  c.fillRect(area, bg)
+  if gw > 0:
+    c.fillRect(rectF(vp.x, vp.y, gw, h), gbg)
+    c.fillRect(rectF(vp.x + gw - 1, vp.y, 1, h), t.border)
+  for k, line in lines:
+    let y = vp.y + float32(k) * rh
+    var mk = e.fMarkers.lowerBound(Marker(line: line, kind: mkBookmark), markerLess)
+    while mk < e.fMarkers.len and e.fMarkers[mk].line == line:
+      e.drawMarkerIcon(c, rectF(vp.x, y, e.markerW, rh), e.fMarkers[mk].kind)
+      inc mk
+    if e.numbersW > 0:
+      let s = $(line + 1)
+      c.drawText(s, e.font, vp.x + e.markerW + e.numbersW - NumPadR - float32(s.len) * e.fAdv,
+                 y + baseOff, if line == m.caret.line: ink else: numMuted)
+  c.pushClip(rectF(textArea.x, vp.y, textArea.w, h))
+  # taken once: each exact lex moves the frontier, which would let the next
+  # header reach further and chain synchronous lexes in one paint
+  let exactTo = if e.fHl == nil: 0 else: e.fHl.cleanCount + ExactAhead
+  for k, line in lines:
+    template text: untyped = m.line(line)
+    var toks: seq[Token]
+    if e.fHl == nil: toks = @[Token(start: 0, len: text.len, kind: tkText)]
+    elif line <= exactTo: toks = e.fHl.tokens(line)
+    else: discard e.fHl.lexLine(text, LexState(0), toks)     # huge file, far jump
+    e.drawTokens(c, text, toks, e.textX0, vp.y + float32(k) * rh + baseOff, enabled, textArea)
+  c.popClip()
+  c.fillRect(rectF(area.x, area.bottom - 1, area.w, 1), t.border)
+  c.popClip()
+
 method paint*(e: CodeEdit, c: Canvas) =
   e.refreshMetrics()
   e.refreshStyles()
@@ -3227,16 +3399,16 @@ method paint*(e: CodeEdit, c: Canvas) =
   c.popClip()
 
   # gutter
+  let gbg = if e.ownColor: e.headerFill(t, bg) else: mix(bg, t.surfaceAlt, 0.55'f32)
+  let numMuted = mix(gbg, (if e.ownColor: legible(t.textMuted, gbg) else: t.textMuted), 0.85'f32)
   if gw > 0:
     let gutterRect = rectF(vp.x, vp.y, gw, vp.h)
     c.pushClip(gutterRect)
-    let gbg = if e.ownColor: e.headerFill(t, bg) else: mix(bg, t.surfaceAlt, 0.55'f32)
     c.fillRect(gutterRect, gbg)
     c.fillRect(rectF(gutterRect.right - 1, vp.y, 1, vp.h), t.border)
     let mw = e.markerW
     let nw = e.numbersW
     let numFont = e.font
-    let numMuted = mix(gbg, (if e.ownColor: legible(t.textMuted, gbg) else: t.textMuted), 0.85'f32)
     for ri in 0 ..< rowLines.len:
       let line = rowLines[ri]
       let y = rowTops[ri]
@@ -3262,6 +3434,11 @@ method paint*(e: CodeEdit, c: Canvas) =
         let col = if folded: ink elif e.fGutterHot: t.textMuted else: numMuted
         drawChevron(c, cell, not folded, col)
     c.popClip()
+
+  # sticky scroll
+  let pinned = e.stickyHeaders
+  if pinned.len > 0:
+    e.paintSticky(c, pinned, bg, ink, gbg, numMuted, baseOff, textArea, enabled)
 
   # minimap
   if mw > 0:
@@ -3363,6 +3540,7 @@ proc initCodeEdit*(e: CodeEdit, owner: Component = nil) =
     ed.markersSplice(a, b, repl)
     ed.decosSplice(a, b, repl)
   e.hoverDelay = 0.4
+  e.fStickyMax = 5
   e.fEmptyHit = ((-1, -1), -1)
 
 proc newCodeEdit*(parent: Container = nil, text = "", left = 0'f32, top = 0'f32,
