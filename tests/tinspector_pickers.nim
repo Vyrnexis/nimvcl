@@ -577,3 +577,109 @@ suite "ObjectInspector color and font pickers":
     check inhLbl.parentFont
     check blueLbl.font.style == {} and blueLbl.font.color == hex"#2563eb"
     hostForm.freeWindow()
+
+  test "Ctrl+Enter from inline color editor seeds picker with valid pending color and preserves pending text on cancel":
+    let r = makeRig()
+    let b = newButton(r.f, "Col", 20, 420)
+    b.name = "colBtn"
+    b.color = hex"#334455"
+    b.font = FontSpec(family: "sans", size: 14, style: {}, color: hex"#112233")
+    r.ins.inspect(b)
+
+    let host = newPropEditorHost()
+    attachEditors(r.ins, host)
+
+    # 1. attachEditors: valid pending #abcdef seeds picker; Cancel preserves text & allows Enter commit
+    check r.ins.beginEdit("color", openList = false)
+    r.ins.editCombo.text = "#abcdef"
+    var seenSeed = clBlack
+    host.runModal = proc(d: Form): ModalResult =
+      seenSeed = ColorDialogForm(d).chosenColor
+      d.freeWindow()
+      mrCancel
+    r.f.tap(keyEnter, {ssCtrl})
+    check seenSeed == hex"#abcdef"
+    check b.color == hex"#334455"
+    check r.ins.editing
+    check r.ins.editCombo.visible
+    check r.ins.editCombo.text == "#abcdef"
+    # Pressing Enter now commits the preserved pending text
+    r.f.tap(keyEnter)
+    check not r.ins.editing
+    check b.color == hex"#abcdef"
+
+    # 2. attachEditors: accepting seeded pending color on OK applies it and closes inline editor
+    b.color = hex"#334455"
+    r.ins.refresh()
+    check r.ins.beginEdit("color", openList = false)
+    r.ins.editCombo.text = "#abcdef"
+    host.runModal = proc(d: Form): ModalResult =
+      check ColorDialogForm(d).chosenColor == hex"#abcdef"
+      d.freeWindow()
+      mrOk
+    r.f.tap(keyEnter, {ssCtrl})
+    check not r.ins.editing
+    check b.color == hex"#abcdef"
+
+    # 3. Invalid pending text falls back to current color for seeding and is preserved on cancel
+    b.color = hex"#334455"
+    r.ins.refresh()
+    check r.ins.beginEdit("color", openList = false)
+    r.ins.editCombo.text = "#abcde"
+    seenSeed = clBlack
+    host.runModal = proc(d: Form): ModalResult =
+      seenSeed = ColorDialogForm(d).chosenColor
+      d.freeWindow()
+      mrCancel
+    r.f.tap(keyEnter, {ssCtrl})
+    check seenSeed == hex"#334455"
+    check r.ins.editing
+    check r.ins.editCombo.text == "#abcde"
+    r.ins.cancelEdit()
+
+    # 4. onEditColor callback also gets seeded pending color and preserves text on cancel
+    check r.ins.beginEdit("color", openList = false)
+    r.ins.editCombo.text = "#abcdef"
+    seenSeed = clBlack
+    r.ins.onEditColor = proc(s: Control, t: Obj, prop: string, c: var Color): bool =
+      seenSeed = c
+      false
+    r.f.tap(keyEnter, {ssCtrl})
+    check seenSeed == hex"#abcdef"
+    check r.ins.editing
+    check r.ins.editCombo.text == "#abcdef"
+    check b.color == hex"#334455"
+    r.ins.onEditColor = nil
+    r.ins.cancelEdit()
+
+    # 5. Built-in pickColor (without attachEditors) seeds pending color and preserves text on Esc
+    r.ins.onEditExtra = nil
+    check r.ins.beginEdit("color", openList = false)
+    r.ins.editCombo.text = "#abcdef"
+    seenSeed = clBlack
+    whileModal:
+      let d = ColorDialogForm(dlg)
+      seenSeed = d.chosenColor
+      dlg.tap(keyEscape)
+    r.f.tap(keyEnter, {ssCtrl})
+    check seenSeed == hex"#abcdef"
+    check r.ins.editing
+    check r.ins.editCombo.text == "#abcdef"
+    check b.color == hex"#334455"
+    r.ins.cancelEdit()
+
+    # 6. Palette name pending on font.color seeds picker and preserves text on cancel
+    attachEditors(r.ins, host)
+    r.ins.setExpanded("font", true)
+    check r.ins.beginEdit("font.color", openList = false)
+    r.ins.editCombo.text = "teal"
+    seenSeed = clBlack
+    host.runModal = proc(d: Form): ModalResult =
+      seenSeed = ColorDialogForm(d).chosenColor
+      d.freeWindow()
+      mrCancel
+    r.f.tap(keyEnter, {ssCtrl})
+    check seenSeed == rgb(13, 148, 136)
+    check r.ins.editing
+    check r.ins.editCombo.text == "teal"
+    r.ins.cancelEdit()

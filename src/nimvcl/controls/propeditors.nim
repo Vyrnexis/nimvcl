@@ -1052,7 +1052,7 @@ proc editExtra*(ins: ObjectInspector, host: PropEditorHost, target: Obj, prop: s
     return
   case info.kind
   of pkColor:
-    let d = newColorDlg(v.color, title)
+    let d = newColorDlg(ins.pendingColor(v.color), title)
     if host.run(d) == mrOk and d.picker.validate():
       ins.setValue(prop, pvColor(d.chosenColor))
   of pkFont:

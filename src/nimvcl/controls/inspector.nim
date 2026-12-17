@@ -114,6 +114,9 @@ type
     fEditStart: string          ## what the editor showed when it opened (see `editorState`)
     fChoices: seq[Obj]          ## objects behind the entries of an object combo
     fColorEdit: bool
+    fHasSeedColor: bool
+    fSeedColor: Color
+    fExtraAccepted: bool
     fDragSplit: bool
     fError: string
     fHandlers: seq[string]
@@ -637,6 +640,7 @@ proc reportError*(ins: ObjectInspector, msg: string) =
 proc setValue*(ins: ObjectInspector, name: string, v: PropValue): bool {.discardable.} =
   ## Sets a property of all targets as if edited by the user (also one the
   ## inspector does not list, such as a hidden or an events-tab property).
+  ins.fExtraAccepted = true
   let i = ins.findRowByKey(name)
   if i >= 0 and ins.fRows[i].kind == rkProp:
     return ins.applyValue(ins.fRows[i], v)
@@ -651,6 +655,7 @@ proc setFontValue*(ins: ObjectInspector, name: string, spec: FontSpec,
   ## `preserveColor` is true, each target keeps its own `font.color` within one
   ## validated undo group so dialogs that cannot edit colour never overwrite
   ## colours in a multi-selection.
+  ins.fExtraAccepted = true
   let i = ins.findRowByKey(name)
   let info =
     if i >= 0 and ins.fRows[i].kind == rkProp: ins.fRows[i].info
@@ -848,15 +853,44 @@ proc paletteIndex(c: Color): int =
     if p == c: return i
   -1
 
+func pendingColor*(ins: ObjectInspector, fallback: Color): Color =
+  ## While a colour picker is being opened from an inline colour edit, returns
+  ## the parsed pending colour; otherwise returns `fallback`.
+  if ins.fHasSeedColor: ins.fSeedColor else: fallback
+
+proc beginEdit*(ins: ObjectInspector, row: int, openList = true): bool {.discardable.}
+
+proc restoreColorEdit(ins: ObjectInspector, row: int, prop, text, startState: string,
+                      selStart, selLen, caret: int) =
+  let idx = if row in 0 ..< ins.fRows.len and ins.fRows[row].key == prop: row
+            else: ins.findRowByKey(prop)
+  if idx < 0: return
+  if ins.beginEdit(idx, openList = false):
+    ins.fEditCombo.text = text
+    ins.fEditStart = startState
+    if selLen > 0:
+      ins.fEditCombo.edit.select(selStart, selLen)
+    else:
+      ins.fEditCombo.edit.caretPos = caret
+    ins.invalidate()
+
 proc openExtra*(ins: ObjectInspector, row: int): bool {.discardable.} =
   ## Runs the "..." dialog editor for `row` (colour, font, string list, image,
   ## image list, or collection). For colour and font rows, `onEditColor` /
   ## `onEditFont` take precedence, then `onEditExtra` (used by `attachEditors`),
   ## then the built-in `pickColor` / `pickFont` modal dialogs. Edits route
-  ## through `setValue` (validation, undo, multi-selection, change events).
+  ## through `setValue` / `setFontValue` (validation, undo, multi-selection,
+  ## change events).
   if row < 0 or row >= ins.fRows.len or ins.fTargets.len == 0: return false
   let r = ins.fRows[row]
   if r.kind != rkProp or not hasExtraButton(r.info): return false
+  let hadInlineColor = ins.fEditKind == ekCombo and ins.fEditRow == row and
+                       r.info.kind == pkColor
+  let pendingText = if hadInlineColor: ins.fEditCombo.text else: ""
+  let pendingStart = if hadInlineColor: ins.fEditStart else: ""
+  let pendingSelStart = if hadInlineColor: ins.fEditCombo.edit.selStart else: 0
+  let pendingSelLen = if hadInlineColor: ins.fEditCombo.edit.selLength else: 0
+  let pendingCaret = if hadInlineColor: ins.fEditCombo.edit.caretPos else: 0
   ins.cancelEdit(refocus = true)
   ins.selectRow row
   let target = ins.fTargets[0]
@@ -864,20 +898,37 @@ proc openExtra*(ins: ObjectInspector, row: int): bool {.discardable.} =
   let title = (let n = objectName(target); (if n.len > 0: n & "." else: "") & prop)
   case r.info.kind
   of pkColor:
-    if ins.onEditColor != nil:
-      let (v, _) = ins.valueOf(r.info)
-      var col = if v.kind == pkColor: v.color else: clBlack
-      if ins.onEditColor(ins, target, prop, col):
-        return ins.setValue(prop, pvColor(col))
-      return false
-    if ins.onEditExtra != nil:
-      ins.onEditExtra(ins, target, prop)
-      return true
     let (v, _) = ins.valueOf(r.info)
-    var col = if v.kind == pkColor: v.color else: clBlack
-    if pickColor(col, title):
-      return ins.setValue(prop, pvColor(col))
-    return false
+    var seed = if v.kind == pkColor: v.color else: clBlack
+    if hadInlineColor:
+      var parsed: PropValue
+      if parseText(r.info, pendingText, parsed).len == 0 and parsed.kind == pkColor:
+        seed = parsed.color
+    var accepted = false
+    ins.fHasSeedColor = true
+    ins.fSeedColor = seed
+    try:
+      if ins.onEditColor != nil:
+        var col = seed
+        if ins.onEditColor(ins, target, prop, col):
+          accepted = true
+          result = ins.setValue(prop, pvColor(col))
+      elif ins.onEditExtra != nil:
+        ins.fExtraAccepted = false
+        ins.onEditExtra(ins, target, prop)
+        accepted = ins.fExtraAccepted
+        result = accepted
+      else:
+        var col = seed
+        if pickColor(col, title):
+          accepted = true
+          result = ins.setValue(prop, pvColor(col))
+    finally:
+      ins.fHasSeedColor = false
+    if not accepted and hadInlineColor:
+      ins.restoreColorEdit(row, prop, pendingText, pendingStart,
+                           pendingSelStart, pendingSelLen, pendingCaret)
+    return result
   of pkFont:
     if ins.onEditFont != nil:
       let (v, _) = ins.valueOf(r.info)
@@ -887,8 +938,9 @@ proc openExtra*(ins: ObjectInspector, row: int): bool {.discardable.} =
         return ins.setFontValue(prop, spec, preserveColor = (spec.color == orig.color))
       return false
     if ins.onEditExtra != nil:
+      ins.fExtraAccepted = false
       ins.onEditExtra(ins, target, prop)
-      return true
+      return ins.fExtraAccepted
     let (v, _) = ins.valueOf(r.info)
     var spec = if v.kind == pkFont: v.font else: font()
     let customProj = ins.onGetFontFamilies != nil
@@ -1028,7 +1080,6 @@ proc editorKey(ins: ObjectInspector, key: var Key, shift: ShiftState) =
     let row = ins.fEditRow
     if row in 0 ..< ins.fRows.len and hasExtraButton(ins.fRows[row].info):
       key = Key(0)
-      ins.cancelEdit()
       discard ins.openExtra(row)
     return
   if key == keyEnter:
@@ -1206,6 +1257,16 @@ proc handleDouble(ins: ObjectInspector, i: int)
 method doMouseDown*(ins: ObjectInspector, button: MouseButton, shift: ShiftState,
                     x, y: float32) =
   if button == mbLeft:
+    if ins.fEditKind != ekNone and y >= ins.viewport.y:
+      let hitRow = ins.rowAt(y)
+      if hitRow == ins.fEditRow and hitRow in 0 ..< ins.fRows.len and
+         ins.fRows[hitRow].kind == rkProp and
+         ins.fRows[hitRow].info.kind in PickerKinds:
+        let br = ins.extraButtonRect(hitRow)
+        if not br.isEmpty and x >= br.x - 4:
+          discard ins.openExtra(hitRow)
+          procCall doMouseDown(Control(ins), button, shift, x, y)
+          return
     if ins.fEditKind != ekNone:
       if not ins.commitEdit(): ins.endEditor(refocus = true)
     ins.setFocus()
