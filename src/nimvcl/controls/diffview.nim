@@ -152,7 +152,10 @@ proc drawLine(v: DiffView, c: Canvas, box: RectF, line: string, spans: seq[DiffS
       c.fillRect(rectF(x, box.y, float32(col - firstCol) * v.cell, box.h), strong)
     if line[start] != '\t':
       let kind = if token < tokens.len: tokens[token].kind else: tkText
-      c.drawText(line[start ..< i], font, x, box.y + 2, styles[kind].color)
+      # SDL_ttf stops at NUL. Keep the original byte indices for diff spans.
+      let run = line[start ..< i]
+      c.drawText(if '\0' in run: run.replace("\0", "␀") else: run,
+                 font, x, box.y + 2, styles[kind].color)
   c.popClip()
 
 method paint*(v: DiffView, c: Canvas) =
