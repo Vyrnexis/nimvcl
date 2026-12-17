@@ -446,33 +446,34 @@ proc syncSticky(e: CodeEdit) =
     e.fStickyUp[i] = if open.len > 0: open[^1] else: -1
     open.add i
 
-proc enclosingHeaders(e: CodeEdit, line: int): seq[int] =
-  ## Visible headers of the regions that contain `line` below their header,
-  ## outermost first.
+proc enclosingHeaders(e: CodeEdit, above, below: int): seq[int] =
+  ## Visible headers of the regions that start above line `above` and reach
+  ## line `below`, outermost first (`above <= below`).
   var lo = 0
   var hi = e.fFold.regions.len
-  while lo < hi:                    # the regions that start above `line`
+  while lo < hi:                    # the regions that start above `above`
     let mid = (lo + hi) shr 1
-    if e.fFold.regions[mid].startLine < line: lo = mid + 1 else: hi = mid
+    if e.fFold.regions[mid].startLine < above: lo = mid + 1 else: hi = mid
   var i = lo - 1
   while i >= 0:
     let r = e.fFold.regions[i]
-    if r.endLine >= line and not e.isHidden(r.startLine): result.add r.startLine
+    if r.endLine >= below and not e.isHidden(r.startLine): result.add r.startLine
     i = e.fStickyUp[i]
   result.reverse()
 
 proc stickyAt(e: CodeEdit, firstRow: int): seq[int] =
   ## The pinned headers when `firstRow` is the top row. Pinned row k covers
-  ## row `firstRow + k` and shows a block around that row, so every pinned
-  ## header is above the row it covers.
+  ## row `firstRow + k`: its header is above that row, and its block goes on to
+  ## the row after it, so something of the block shows below the pinned rows.
   if not e.fStickyScroll or e.fFold == nil or e.fModel.lineCount == 0: return
   let rh = e.rowH
   let limit = min(e.fStickyMax, int(e.viewport.h / rh) - 1)
   if limit <= 0: return
   e.syncSticky()
   let rows = e.rowCount
-  while result.len < limit and firstRow + result.len < rows:
-    let around = e.enclosingHeaders(e.rowLine(firstRow + result.len))
+  while result.len < limit and firstRow + result.len + 1 < rows:
+    let row = firstRow + result.len
+    let around = e.enclosingHeaders(e.rowLine(row), e.rowLine(row + 1))
     if around.len <= result.len or around[0 ..< result.len] != result: break
     result.add around[result.len]
 
@@ -528,6 +529,7 @@ proc stickyRowAt(e: CodeEdit, x, y: float32): int =
   let vp = e.viewport
   if not vp.contains(pointF(x, y)) or x >= vp.right - e.minimapWidth: return -1
   let k = int((y - vp.y) / e.rowH)
+  if k < 0 or k >= e.fStickyMax: return -1    # spare the lookup on mouse moves
   if k < e.stickyHeaders.len: k else: -1
 
 proc stickyClear(e: CodeEdit, row: int) =
@@ -1078,6 +1080,8 @@ proc rebuildFold(e: CodeEdit) =
   if e.fFold != nil:
     e.fFold.detach()
     e.fFold = nil
+  e.fStickyMap = nil                  # don't keep the detached map alive
+  e.fStickyUp.setLen 0
   if not e.fFolding or e.fModel.lineCount > FoldMaxLines: return
   var kinds = e.fFoldKinds
   if not e.fFoldKindsSet:
@@ -2544,7 +2548,8 @@ method doMouseDown*(e: CodeEdit, button: MouseButton, shift: ShiftState,
   if pinned >= 0:
     # a pinned row: go to its header, which lands where the pinned row was
     if button != mbLeft: return
-    let target = e.posAtPoint(x, y)
+    var target = e.posAtPoint(x, y)
+    if e.gutterAreaAt(x) >= 0: target.col = 0
     let row = e.lineRow(target.line)
     e.clearExtraCarets()
     m.setCaret(target, extend = ssShift in shift)
@@ -3115,7 +3120,7 @@ proc paintSticky(e: CodeEdit, c: Canvas, lines: openArray[int], bg, ink, gbg,
   let gw = e.gutterW
   let h = float32(lines.len) * rh
   let area = rectF(vp.x, vp.y, gw + textArea.w, h)
-  c.pushClip(rectF(area.x, area.y, area.w, h + 1))
+  c.pushClip(area)
   c.fillRect(area, bg)
   if gw > 0:
     c.fillRect(rectF(vp.x, vp.y, gw, h), gbg)
@@ -3131,15 +3136,18 @@ proc paintSticky(e: CodeEdit, c: Canvas, lines: openArray[int], bg, ink, gbg,
       c.drawText(s, e.font, vp.x + e.markerW + e.numbersW - NumPadR - float32(s.len) * e.fAdv,
                  y + baseOff, if line == m.caret.line: ink else: numMuted)
   c.pushClip(rectF(textArea.x, vp.y, textArea.w, h))
+  # taken once: each exact lex moves the frontier, which would let the next
+  # header reach further and chain synchronous lexes in one paint
+  let exactTo = if e.fHl == nil: 0 else: e.fHl.cleanCount + ExactAhead
   for k, line in lines:
     template text: untyped = m.line(line)
     var toks: seq[Token]
     if e.fHl == nil: toks = @[Token(start: 0, len: text.len, kind: tkText)]
-    elif line <= e.fHl.cleanCount + ExactAhead: toks = e.fHl.tokens(line)
+    elif line <= exactTo: toks = e.fHl.tokens(line)
     else: discard e.fHl.lexLine(text, LexState(0), toks)     # huge file, far jump
     e.drawTokens(c, text, toks, e.textX0, vp.y + float32(k) * rh + baseOff, enabled, textArea)
   c.popClip()
-  c.fillRect(rectF(area.x, area.bottom, area.w, 1), t.border)
+  c.fillRect(rectF(area.x, area.bottom - 1, area.w, 1), t.border)
   c.popClip()
 
 method paint*(e: CodeEdit, c: Canvas) =

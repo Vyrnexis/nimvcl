@@ -52,16 +52,31 @@ suite "sticky scroll":
     e.scrollToRow(6)
     check e.topLine == 6
     check e.stickyHeaders == @[0, 1, 2]
-    e.scrollToRow(12)                 # inner has no line left below the pins
+    e.scrollToRow(11)                 # inner has no line left below the pins
     check e.stickyHeaders == @[0, 1]
-    e.scrollToRow(19)
+    e.scrollToRow(12)                 # the line under the pins ends outer
     check e.stickyHeaders == @[0]
+    e.scrollToRow(18)
+    check e.stickyHeaders == @[0]
+    e.scrollToRow(19)                 # module's last line would be hidden
+    check e.stickyHeaders.len == 0
     e.scrollToRow(20)
     check e.stickyHeaders.len == 0
     e.scrollToRow(30)
     check e.stickyHeaders == @[20]
     f.invalidate()
     discard f.paintIfDirty()
+
+  test "a block is pinned only while some of it shows below":
+    var l = @["proc a() =", "  echo 1", "proc b() =", "  echo 2", "  echo 3"]
+    for i in 0 ..< 30: l.add "echo " & $i
+    let (_, e) = mk(l.join("\n"))
+    e.scrollToRow(1)                  # a's only body line is at the top
+    check e.stickyHeaders.len == 0
+    e.scrollToRow(3)
+    check e.stickyHeaders == @[2]
+    e.scrollToRow(4)
+    check e.stickyHeaders.len == 0
 
   test "stickyMaxLines keeps the outermost; folding off pins nothing":
     let (_, e) = mk(sample())
@@ -91,6 +106,56 @@ suite "sticky scroll":
     e.replaceRange((4, 0), (5, 0), "")    # the inner header is gone
     e.scrollToRow(8)
     check e.stickyHeaders == @[2, 3]
+
+  test "the cache follows unfold and foldKinds":
+    let (_, e) = mk(sample())
+    e.toggleFold(2)
+    e.scrollToRow(2)
+    check e.stickyHeaders == @[0]
+    e.toggleFold(2)
+    e.scrollToRow(2)
+    check e.stickyHeaders == @[0, 1, 2]
+    e.foldKinds = {fkBrackets}
+    check e.stickyHeaders.len == 0
+    e.foldKinds = {fkIndent}
+    check e.stickyHeaders == @[0, 1, 2]
+
+  test "clicking a pinned header whose row is not its slot":
+    let (f, e) = mk("# a\n# b\n" & sample())
+    let vp = e.viewport
+    e.scrollToRow(32)
+    check e.stickyHeaders == @[22]
+    f.click(e, e.pointOfPos((34, 2)).x + 1, vp.y + e.rowHeight * 0.5'f32)
+    check e.caretLine == 22
+    check e.topLine == 22             # row 22 in slot 0
+    check abs(e.caretRect.y - vp.y) < 1
+    e.scrollToRow(8)
+    check e.stickyHeaders == @[2, 3, 4]
+    f.click(e, e.pointOfPos((10, 4)).x + 1, vp.y + e.rowHeight * 1.5'f32)
+    check e.caretLine == 3
+    check e.topLine == 2              # row 3 in slot 1
+    check abs(e.caretRect.y - (vp.y + e.rowHeight)) < 1
+
+  test "a gutter click on a pinned row goes to column 0":
+    let (f, e) = mk("proc wide(" & "a, ".repeat(100) & "b: int) =\n" &
+                    "  echo 1\n".repeat(30))
+    e.scrollTo(300, 4 + 5 * float64(e.rowHeight))
+    check e.stickyHeaders == @[0]
+    f.click(e, e.viewport.x + e.markerWidth + e.numbersWidth / 2,
+            e.viewport.y + e.rowHeight * 0.5'f32)
+    check (e.caretLine, e.caretCol) == (0, 0)
+
+  test "without stickyScroll the top rows are ordinary text":
+    let (f, e) = mk(sample())
+    e.stickyScroll = false
+    e.scrollToRow(8)
+    let x = e.pointOfPos((8, 6)).x + 1
+    let y = e.viewport.y + e.rowHeight * 1.5'f32
+    check e.posAtPoint(x, y) == (9, 6)
+    let top = e.scrollPosY
+    f.click(e, x, y)
+    check (e.caretLine, e.caretCol) == (9, 6)
+    check e.scrollPosY == top
 
   test "clicking a pinned row goes to its header":
     let (f, e) = mk(sample())
