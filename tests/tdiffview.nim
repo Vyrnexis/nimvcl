@@ -1,5 +1,6 @@
 import std/[assertions, strutils]
 import nimvcl
+import nimvcl/graphics/context
 
 let f = newForm(nil, 720, 320)
 f.show()
@@ -55,3 +56,19 @@ block navigate:
   doAssert v.comparison.right[0] == "proc new() ="
   v.setTexts("", "")
   doAssert v.scrollPosX == 0 and v.scrollPosY == 0 and v.currentChange == 0
+
+block initialLayout:
+  let window = newForm(nil, 800, 480)
+  let view = newDiffView(window)
+  view.setTexts(repeat("x\n", 17) & "abc\0old", repeat("x\n", 17) & "abc\0new")
+  window.show()
+  window.syncMetrics()
+  discard window.paintIfDirty()
+  if view.vScrollBar.visible:
+    doAssert view.vScrollBar.boundsRect.x > 0
+  let ctx = view.renderCtx
+  let advance = ctx.measureWidthDevice(repeat("M", 64), view.theme.monoFont) / 64 / ctx.scale
+  doAssert abs(view.scrollLineSize.w / 2 - advance) < 0.001
+  view.setTexts(repeat("x\n", 100), "")
+  doAssert view.vScrollBar.largeChange <= view.viewport.h - 66
+  window.close()

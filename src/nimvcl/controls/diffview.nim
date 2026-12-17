@@ -1,5 +1,7 @@
 ## Read-only, side-by-side source comparison. Both halves share one pair
 ## of scroll bars and the same aligned rows, even for unequal line lengths.
+import std/strutils
+import ../graphics/context
 import ./[common, scrolling, button, highlight, linediff, codemodel, textutil]
 export linediff
 
@@ -30,7 +32,12 @@ proc metrics(v: DiffView) =
   let font = v.theme.monoFont
   let oldHeight = v.rowH
   let top = v.scrollPosY
-  v.cell = max(v.textWidth("M", font), 1'f32)
+  # Match CodeEdit's fractional advance instead of rounding each glyph.
+  const probe = repeat("M", 64)
+  v.cell = if v.canMeasure:
+             v.renderCtx.measureWidthDevice(probe, font) / probe.len.float32 / v.renderCtx.scale
+           else: font.size * 0.6'f32
+  v.cell = max(v.cell, 1'f32)
   v.rowH = max(v.textHeight(font) + 4, 18'f32)
   v.gutter = float32(($max(v.data.left.len, v.data.right.len)).len + 3) * v.cell
   # Each pane shows half the viewport. One pixel of horizontal motion
@@ -39,6 +46,14 @@ proc metrics(v: DiffView) =
                    Header + float64(v.data.rows.len) * v.rowH)
   if oldHeight > 0 and oldHeight != v.rowH:
     v.scrollTo(v.scrollPosX, top / oldHeight * v.rowH)
+
+proc pageStep(v: DiffView): float32 =
+  max(v.viewport.h - Header - v.rowH, v.rowH)
+
+method beforeLayout*(v: DiffView) =
+  v.metrics()
+  procCall beforeLayout(ScrollingControl(v))
+  v.vScrollBar.largeChange = v.pageStep
 
 proc selectChange(v: DiffView, index: int) =
   if v.changeCount == 0: return
@@ -73,6 +88,7 @@ proc setComparison*(v: DiffView, data: sink LineDiff, leftCaption = "Old",
   v.prepare(false, v.data.left)
   v.prepare(true, v.data.right)
   v.metrics()
+  v.vScrollBar.largeChange = v.pageStep
   v.current = 0
   v.prevBtn.enabled = v.changeCount > 0
   v.nextBtn.enabled = v.changeCount > 0
@@ -87,7 +103,7 @@ proc setTexts*(v: DiffView, oldText, newText: string, leftCaption = "Old",
 method doKeyDown*(v: DiffView, key: var Key, shift: ShiftState) =
   procCall doKeyDown(Control(v), key, shift)
   if not v.isEnabled or (shift - {ssShift}) != {}: return
-  let page = max(v.viewport.h - Header - v.rowH, v.rowH)
+  let page = v.pageStep
   case key
   of keyF7:
     if ssShift in shift: v.previousChange()
@@ -140,7 +156,6 @@ proc drawLine(v: DiffView, c: Canvas, box: RectF, line: string, spans: seq[DiffS
   c.popClip()
 
 method paint*(v: DiffView, c: Canvas) =
-  v.metrics()
   let t = v.theme
   let styles = syntaxStylesFor(t)
   let vp = v.viewport
