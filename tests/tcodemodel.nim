@@ -1,6 +1,7 @@
 ## CodeModel: pure logic, no SDL.
 
 import std/[unittest, strutils, random, os, unicode]
+when defined(linux): import std/posix
 import nimvcl/controls/codemodel
 
 proc mk(s: string): CodeModel = newCodeModel(s)
@@ -72,6 +73,34 @@ suite "codemodel load":
     check not m.loadText("hi").bom and not m.hasBom
     check m.loadText("\xEF\xBB\xBFa\r\nb").bom and m.toText == "a\r\nb"
     removeDir dir
+
+  when defined(linux):
+    test "a write cut short by a file size limit fails and keeps the old file":
+      # the text sits in the stdio buffer until the flush: its error used to be
+      # dropped, the short file replaced the old one and the save "worked"
+      var RLIMIT_FSIZE {.importc: "RLIMIT_FSIZE", header: "<sys/resource.h>".}: cint
+      let dir = getTempDir() / "tcodemodel_limit"
+      createDir dir
+      let p = dir / "a.txt"
+      writeFile(p, "old\n")
+      let m = mk("x".repeat(620))
+      discard signal(SIGXFSZ, SIG_IGN)              # EFBIG instead of the signal
+      var lim, saved: RLimit
+      doAssert getrlimit(RLIMIT_FSIZE, saved) == 0
+      lim = saved
+      lim.rlim_cur = 64
+      doAssert setrlimit(RLIMIT_FSIZE, lim) == 0
+      var failed = false
+      try:
+        m.saveFile(p)
+      except IOError:
+        failed = true
+      finally:
+        doAssert setrlimit(RLIMIT_FSIZE, saved) == 0
+      check failed
+      check readFile(p) == "old\n"
+      check not fileExists(p & ".nimvcl-tmp")
+      removeDir dir
 
 suite "codemodel positions":
   test "snapping and offsets":

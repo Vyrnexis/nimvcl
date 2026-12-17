@@ -720,20 +720,30 @@ proc setText*(m: CodeModel, s: string) =
   ## Programmatic replacement (line endings detected like `loadText`).
   discard m.loadText(s)
 
+proc c_fflush(f: File): cint {.importc: "fflush", header: "<stdio.h>".}
+proc c_ferror(f: File): cint {.importc: "ferror", header: "<stdio.h>".}
+proc c_fclose(f: File): cint {.importc: "fclose", header: "<stdio.h>".}
+when defined(posix):
+  proc c_fsync(fd: cint): cint {.importc: "fsync", header: "<unistd.h>".}
+
 proc saveCopy*(m: CodeModel, path: string, ensureTrailingNewline = false) =
   ## Writes the document with its detected line ending, in chunks (no copy of
   ## the whole text), without touching the saved state. The text goes to a
-  ## temporary file next to `path` that replaces it when every write worked, so
-  ## a full disk leaves the old file intact. Raises IOError on failure.
+  ## temporary file next to `path` that replaces it only when every write, the
+  ## flush, the sync to disk and the close worked and the file has the size
+  ## written, so a full disk or a file size limit leaves the old file intact.
+  ## Raises IOError on failure.
   let eol = eolString(m.fLineEnding)
   let tmp = path & ".nimvcl-tmp"
-  var ok = false
+  var written = 0
   let f = open(tmp, fmWrite)
+  var isOpen = true
   try:
     proc put(f: File, chunk: var string) =
       if chunk.len > 0:
         if f.writeBuffer(addr chunk[0], chunk.len) != chunk.len:
           raise newException(IOError, "cannot write " & tmp)
+        written += chunk.len
         chunk.setLen 0
     var chunk = newStringOfCap(1 shl 20)
     if m.fBom: chunk.add "\xEF\xBB\xBF"
@@ -744,11 +754,22 @@ proc saveCopy*(m: CodeModel, path: string, ensureTrailingNewline = false) =
     if ensureTrailingNewline and not m.trailingNewline and m.docEnd != (0, 0):
       chunk.add eol
     f.put chunk
-    f.flushFile()
-    ok = true
-  finally:
-    f.close()
-    if not ok: discard tryRemoveFile(tmp)
+    # buffered data is only written here: errors of the flush and the close
+    # (a full disk, a size limit) must fail the save, not be dropped
+    if c_fflush(f) != 0 or c_ferror(f) != 0:
+      raise newException(IOError, "cannot write " & tmp & ": " & osErrorMsg(osLastError()))
+    when defined(posix):
+      if c_fsync(getFileHandle(f)) != 0:
+        raise newException(IOError, "cannot sync " & tmp & ": " & osErrorMsg(osLastError()))
+    isOpen = false
+    if c_fclose(f) != 0:
+      raise newException(IOError, "cannot close " & tmp & ": " & osErrorMsg(osLastError()))
+    if getFileSize(tmp) != written:
+      raise newException(IOError, "cannot write " & tmp & ": the file is incomplete")
+  except CatchableError:
+    if isOpen: discard c_fclose(f)
+    discard tryRemoveFile(tmp)
+    raise
   try:
     try: setFilePermissions(tmp, getFilePermissions(path))
     except OSError: discard         # a new file keeps the default permissions
