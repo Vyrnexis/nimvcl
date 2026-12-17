@@ -184,6 +184,24 @@ suite "codemodel load":
       check not fileExists(top / "a.txt")
       removeDir top
 
+    test "a new file gets the umask in force when it is saved":
+      # the umask was read once at start
+      let dir = createTempDir("tcodemodel-newmode-", "")
+      let saved = umask(0o077)
+      try:
+        mk("x\n").saveFile(dir / "private.txt")
+        discard umask(0o002)
+        mk("x\n").saveFile(dir / "shared.txt")
+      finally:
+        discard umask(saved)
+      check getFilePermissions(dir / "private.txt") == {fpUserRead, fpUserWrite}
+      check getFilePermissions(dir / "shared.txt") ==
+        {fpUserRead, fpUserWrite, fpGroupRead, fpGroupWrite, fpOthersRead}
+      var n = 0
+      for f in walkDir(dir): inc n
+      check n == 2                                     # no probe left
+      removeDir dir
+
     test "saving does not change the process umask, which other threads use":
       # it was set to 0 for a moment to read it: a file another thread made
       # then was open to everyone
