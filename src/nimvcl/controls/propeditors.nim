@@ -86,7 +86,7 @@ type
     onItemRemoved*: proc(parent, item: Obj) {.closure.}
       ## Called before a collection editor removes `item`.
     runModal*: proc(d: Form): ModalResult {.closure.}
-      ## Runs a dialog (default `showModal` + `freeWindow`).
+      ## Runs a dialog (default `executeModalForm`).
 
 const
   ImageFilters* = @[("Images", "png;jpg;jpeg;bmp;gif"), ("All files", "*")]
@@ -126,9 +126,8 @@ proc importPicture*(host: PropEditorHost, path: string): string =
   relativePath(absolutePath(dest).normalizedPath, base, '/')
 
 proc showAndFree(d: Form): ModalResult =
-  ## Runs a dialog modally and releases its window.
-  result = d.showModal()
-  d.freeWindow()
+  ## Runs a dialog modally and releases its window (exception-safe).
+  d.executeModalForm()
 
 proc newPropEditorHost*(baseDir = "", imagesDir = ""): PropEditorHost =
   result = PropEditorHost(baseDir: baseDir, imagesDir: imagesDir)
@@ -1060,6 +1059,7 @@ proc editExtra*(ins: ObjectInspector, host: PropEditorHost, target: Obj, prop: s
     let proj = if customProj: ins.onGetFontFamilies(ins, target) else: @[]
     let d = newFontDlg(v.font, title, proj, useRegistered = not customProj)
     if host.run(d) == mrOk:
+      d.commitSize()
       ins.setFontValue(prop, d.selectedFont, preserveColor = true)
   of pkStrings:
     let d = newStringListDlg(title, v.strs)

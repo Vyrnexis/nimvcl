@@ -683,3 +683,41 @@ suite "ObjectInspector color and font pickers":
     check r.ins.editing
     check r.ins.editCombo.text == "teal"
     r.ins.cancelEdit()
+
+  test "propeditors cleans up openForms on modal exception and commits typed font size on mrOk":
+    let r = makeRig()
+    let b = newButton(r.f, "Modal", 20, 420)
+    b.name = "modalBtn"
+    b.font = FontSpec(family: "sans", size: 13.5'f32, style: {}, color: hex"#112233")
+    r.ins.inspect(b)
+
+    let host = newPropEditorHost()
+    attachEditors(r.ins, host)
+
+    # 1. Default showAndFree (executeModalForm) frees the modal window when a handler raises
+    let formsBefore = openForms().len
+    whileModal:
+      raise newException(ValueError, "boom during modal")
+    expect ValueError:
+      r.f.click(r.extraPoint("color"))
+    check openForms().len == formsBefore
+    check modalForm() == nil
+
+    # 2. Custom modal hook returning mrOk without clicking okBtn preserves unedited fractional size
+    host.runModal = proc(d: Form): ModalResult =
+      let fd = FontDialogForm(d)
+      fd.boldCheck.checked = true
+      d.freeWindow()
+      mrOk
+    r.f.click(r.extraPoint("font"))
+    check b.font.size == 13.5'f32
+    check b.font.style == {fsBold}
+
+    # 3. Custom modal hook returning mrOk with uncommitted typed digits commits via d.commitSize()
+    host.runModal = proc(d: Form): ModalResult =
+      let fd = FontDialogForm(d)
+      fd.sizeSpin.edit.text = "26"
+      d.freeWindow()
+      mrOk
+    r.f.click(r.extraPoint("font"))
+    check b.font.size == 26'f32
