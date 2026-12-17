@@ -124,6 +124,49 @@ suite "codemodel load":
       check n == 3
       removeDir dir
 
+  when defined(posix):
+    test "the temporary file is made next to the file, not next to its folder":
+      # it used to be named "<folder>.<name>...", one level up: a save failed
+      # when only the file's own folder was writable
+      let top = createTempDir("tcodemodel-dir-", "")
+      let sub = top / "sub"
+      createDir sub
+      let p = sub / "a.txt"
+      writeFile(p, "old\n")
+      setFilePermissions(top, {fpUserRead, fpUserExec})
+      try:
+        mk("new\n").saveFile(p)
+        check readFile(p) == "new\n"
+      finally:
+        setFilePermissions(top, {fpUserRead, fpUserWrite, fpUserExec})
+      var left: seq[string]
+      for f in walkDir(top): left.add f.path.extractFilename
+      check left == @["sub"]
+      removeDir top
+
+  when defined(linux):
+    test "a folder link to another file system: the file is replaced in one step":
+      # the temporary file landed on the link's side and the replace became a
+      # copy and delete (which a full disk leaves half written)
+      if not dirExists("/dev/shm"): skip()
+      else:
+        let here = createTempDir("tcodemodel-link-", "")
+        let there = createTempDir("tcodemodel-other-", "", "/dev/shm")
+        createSymlink(there, here / "link")
+        let p = here / "link" / "a.txt"
+        writeFile(p, "old\n")
+        var before, after: Stat
+        doAssert stat(p.cstring, before) == 0
+        mk("new\n").saveFile(p)
+        doAssert stat(p.cstring, after) == 0
+        check readFile(p) == "new\n"
+        check after.st_ino != before.st_ino          # renamed into place, not copied over
+        var left: seq[string]
+        for f in walkDir(here): left.add f.path.extractFilename
+        check left == @["link"]
+        removeDir here
+        removeDir there
+
 suite "codemodel positions":
   test "snapping and offsets":
     let m = mk("héllo\nwörld\n!")

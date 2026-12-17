@@ -726,19 +726,23 @@ proc c_fclose(f: File): cint {.importc: "fclose", header: "<stdio.h>".}
 when defined(posix):
   import std/posix
   proc c_fsync(fd: cint): cint {.importc: "fsync", header: "<unistd.h>".}
+  proc c_rename(a, b: cstring): cint {.importc: "rename", header: "<stdio.h>".}
 else:
+  import std/winlean
   proc c_fopen(path, mode: cstring): File {.importc: "fopen", header: "<stdio.h>".}
 
 var tmpSerial = 0
 
 proc createTemp(path: string, tmp: var string): File =
-  ## A new, empty temporary file next to `path`, created here (never an
-  ## existing file or link: a name that is taken is skipped, not removed),
-  ## readable by its owner only until it replaces `path`.
-  let (dir, name, ext) = splitFile(path)
+  ## A new, empty temporary file in the folder of `path`, created here (never
+  ## an existing file or link: a name that is taken is skipped, not
+  ## removed), readable by its owner only until it replaces `path`.
+  let dir = parentDir(path)
+  let name = extractFilename(path)
   for attempt in 0 ..< 100:
     inc tmpSerial
-    tmp = dir / "." & name & ext & "." & $getCurrentProcessId() & "-" & $tmpSerial & ".nimvcl-tmp"
+    let base = "." & name & "." & $getCurrentProcessId() & "-" & $tmpSerial & ".nimvcl-tmp"
+    tmp = if dir.len > 0: dir / base else: base
     when defined(posix):
       let fd = posix.open(tmp.cstring, O_WRONLY or O_CREAT or O_EXCL or O_CLOEXEC,
                           Mode(0o600))
@@ -771,6 +775,18 @@ proc newFilePermissions(): set[FilePermission] =
       if (mask.int and bit) == 0: result.incl p
   else:
     {fpUserRead, fpUserWrite}
+
+proc replaceFile(tmp, path: string) =
+  ## Renames `tmp` over `path` in one step; raises when the system cannot
+  ## (another file system, a folder in the way): never a copy and delete,
+  ## which a full disk could leave half done.
+  when defined(posix):
+    if c_rename(tmp.cstring, path.cstring) != 0:
+      raise newException(IOError, "cannot replace " & path & ": " & osErrorMsg(osLastError()))
+  elif defined(windows):
+    if moveFileExW(newWideCString(tmp), newWideCString(path),
+                   MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH) == 0:
+      raise newException(IOError, "cannot replace " & path & ": " & osErrorMsg(osLastError()))
 
 proc saveCopy*(m: CodeModel, path: string, ensureTrailingNewline = false) =
   ## Writes the document with its detected line ending, in chunks (no copy of
@@ -823,10 +839,10 @@ proc saveCopy*(m: CodeModel, path: string, ensureTrailingNewline = false) =
                 except OSError: newFilePermissions()   # a new file: the usual ones
     try: setFilePermissions(tmp, perms)
     except OSError: discard
-    moveFile(tmp, path)
-  except OSError as e:
+    replaceFile(tmp, path)
+  except CatchableError:
     discard tryRemoveFile(tmp)
-    raise newException(IOError, "cannot replace " & path & ": " & e.msg)
+    raise
 
 proc saveFile*(m: CodeModel, path: string, ensureTrailingNewline = false) =
   ## `saveCopy`, then `markSaved` (only when the write succeeded).
