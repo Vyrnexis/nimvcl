@@ -62,6 +62,7 @@ type
     hiddenCache: seq[tuple[a, b: int]]
     hiddenBefore: seq[int]        ## hidden lines in the ranges before range k
     hiddenDirty: bool
+    fRevision: int                ## bumped whenever the region list is rebuilt
     markerStarts*, markerEnds*: seq[string]
     onChanged*: proc()            ## regions or collapsed set changed
 
@@ -177,6 +178,7 @@ proc refreshFacts(f: FoldMap): bool =
 proc rebuild(f: FoldMap) =
   f.dirty = false
   if not f.refreshFacts(): return
+  inc f.fRevision
   let n = f.model.lineCount
   var all: seq[FoldRegion]
   if fkIndent in f.fKinds:
@@ -236,6 +238,11 @@ proc regions*(f: FoldMap): lent seq[FoldRegion] =
   ## All fold regions, sorted by header line (one per header).
   if f.dirty: f.rebuild()
   f.fRegions
+
+proc revision*(f: FoldMap): int =
+  ## Changes whenever `regions` may have changed; a key for caches built on it.
+  if f.dirty: f.rebuild()
+  f.fRevision
 
 proc regionAt*(f: FoldMap, line: int): int =
   ## Index in `regions` of the region whose header is `line`, or -1.

@@ -75,6 +75,8 @@ UTF-8 line (the status bar of an editor shows `line + 1`).
 | `font` | `FontSpec` | Default: the theme's monospace font (bundled Noto Sans Mono) |
 | `markerPainter` | `MarkerPainter` | Draws your own marker icons (return false for the built-in one) |
 | `gotoLineDialog` | `proc(e: CodeEdit)` | What Ctrl+G does; default asks with `inputQuery` |
+| `stickyScroll` | bool | Pins the header lines of the enclosing blocks at the top of the view; click one to go there. Uses the fold regions, so needs `folding` (default false) |
+| `stickyMaxLines` | int | The most pinned rows, outermost kept (default 5) |
 | `hoverDelay` | float | Rest delay in seconds before `onHover` fires (default `0.4`; `0` fires immediately on mouse move) |
 
 `wordWrap` is **not supported yet**: long lines scroll horizontally.
@@ -116,6 +118,7 @@ caret first unless it lands inside the selection.
 | `setSyntaxStyles(styles)`, `clearSyntaxStyles()`, `hasCustomSyntaxStyles()`, `syntaxStyles()` | Override the theme's syntax highlighting palette (`SyntaxStyles`, `TokenStyle`, `syntaxStylesFor`) persistently across theme changes until cleared |
 | `checkHover()`, `endHover()`, `isHovering()`, `hoverPos()` | Programmatic hover helpers |
 | `posAtPoint(x, y)`, `pointOfPos(pos)`, `caretRect` | Hit testing in client coordinates |
+| `stickyHeaders` | The header lines pinned for the current scroll position |
 | `model`, `foldMap` | The underlying `CodeModel` and `FoldMap` for advanced use |
 
 `SearchOptions` has `ignoreCase`, `wholeWord` and `regex`. A bad regular
