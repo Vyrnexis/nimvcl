@@ -3109,6 +3109,10 @@ proc paintMiniRow(e: CodeEdit, c: Canvas, s: string, toks: openArray[Token],
     inc i
   flush(col)
 
+const
+  StickyTint = 0.07'f32      ## how far the pinned rows lean toward the text colour
+  StickyShadow = 4'f32       ## pixels of shadow under the pinned rows
+
 proc paintSticky(e: CodeEdit, c: Canvas, lines: openArray[int], bg, ink, gbg,
                  numMuted: Color, baseOff: float32, textArea: RectF,
                  enabled: bool) =
@@ -3120,10 +3124,13 @@ proc paintSticky(e: CodeEdit, c: Canvas, lines: openArray[int], bg, ink, gbg,
   let gw = e.gutterW
   let h = float32(lines.len) * rh
   let area = rectF(vp.x, vp.y, gw + textArea.w, h)
+  # a tint toward the text colour sets the pinned rows apart from the code
+  # below in light and dark themes alike
+  let band = mixOklch(bg, ink, StickyTint)
   c.pushClip(area)
-  c.fillRect(area, bg)
+  c.fillRect(area, band)
   if gw > 0:
-    c.fillRect(rectF(vp.x, vp.y, gw, h), gbg)
+    c.fillRect(rectF(vp.x, vp.y, gw, h), mixOklch(gbg, ink, StickyTint))
     c.fillRect(rectF(vp.x + gw - 1, vp.y, 1, h), t.border)
   for k, line in lines:
     let y = vp.y + float32(k) * rh
@@ -3147,7 +3154,13 @@ proc paintSticky(e: CodeEdit, c: Canvas, lines: openArray[int], bg, ink, gbg,
     else: discard e.fHl.lexLine(text, LexState(0), toks)     # huge file, far jump
     e.drawTokens(c, text, toks, e.textX0, vp.y + float32(k) * rh + baseOff, enabled, textArea)
   c.popClip()
-  c.fillRect(rectF(area.x, area.bottom - 1, area.w, 1), t.border)
+  c.fillRect(rectF(area.x, area.bottom - 1, area.w, 1), t.borderStrong)
+  c.popClip()
+  # a soft shadow under the band, fading over a few pixels
+  c.pushClip(rectF(area.x, area.bottom, area.w, StickyShadow))
+  for i in 0 ..< int(StickyShadow):
+    let f = 1'f32 - float32(i) / StickyShadow
+    c.fillRect(rectF(area.x, area.bottom + float32(i), area.w, 1), t.shadow.mulAlpha(f))
   c.popClip()
 
 method paint*(e: CodeEdit, c: Canvas) =
