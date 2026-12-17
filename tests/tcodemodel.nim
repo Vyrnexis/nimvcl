@@ -1,6 +1,6 @@
 ## CodeModel: pure logic, no SDL.
 
-import std/[unittest, strutils, random, os, unicode, tempfiles]
+import std/[unittest, strutils, random, os, unicode, tempfiles, atomics, times]
 when defined(posix): import std/posix
 import nimvcl/controls/codemodel
 
@@ -166,6 +166,35 @@ suite "codemodel load":
         check left == @["link"]
         removeDir here
         removeDir there
+
+    test "saving does not change the process umask, which other threads use":
+      # it was set to 0 for a moment to read it: a file another thread made
+      # then was open to everyone
+      proc readUmask(): string =
+        for line in lines("/proc/self/status"):
+          if line.startsWith("Umask:"): return line.split(':')[1].strip
+      var stop, seenZero: Atomic[bool]
+      var th: Thread[ptr (Atomic[bool], Atomic[bool])]
+      var flags = (stop, seenZero)
+      let mask = umask(0o022)
+      createThread(th, proc (f: ptr (Atomic[bool], Atomic[bool])) {.thread.} =
+        while not f[0].load:
+          if readUmask() == "0000": f[1].store(true)
+      , addr flags)
+      let dir = createTempDir("tcodemodel-umask-", "")
+      let m = mk("x\n")
+      let t0 = epochTime()
+      var i = 0
+      while epochTime() - t0 < 2.0 and not flags[1].load:
+        let p = dir / ("f" & $i & ".txt")
+        m.saveFile(p)                                # new files: the default mode is read
+        removeFile p
+        inc i
+      flags[0].store(true)
+      joinThread th
+      discard umask(mask)
+      check not flags[1].load
+      removeDir dir
 
 suite "codemodel positions":
   test "snapping and offsets":

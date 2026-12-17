@@ -727,6 +727,13 @@ when defined(posix):
   import std/posix
   proc c_fsync(fd: cint): cint {.importc: "fsync", header: "<unistd.h>".}
   proc c_rename(a, b: cstring): cint {.importc: "rename", header: "<stdio.h>".}
+
+  let newFileMode = block:
+    ## What a new file gets: 0666 less the umask, read once at start (the
+    ## umask is never changed afterwards, which would race other threads).
+    let mask = umask(0)
+    discard umask(mask)
+    Mode(0o666 and not mask.int)
 else:
   import std/winlean
   proc c_fopen(path, mode: cstring): File {.importc: "fopen", header: "<stdio.h>".}
@@ -758,23 +765,6 @@ proc createTemp(path: string, tmp: var string): File =
       if not (fileExists(tmp) or symlinkExists(tmp) or dirExists(tmp)):
         raise newException(IOError, "cannot create " & tmp & ": " & osErrorMsg(osLastError()))
   raise newException(IOError, "cannot create a temporary file next to " & path)
-
-proc newFilePermissions(): set[FilePermission] =
-  ## What a new file gets (0666 less the umask).
-  when defined(posix):
-    let mask = umask(0)
-    discard umask(mask)
-    for p in [fpUserRead, fpUserWrite, fpGroupRead, fpGroupWrite, fpOthersRead, fpOthersWrite]:
-      let bit = case p
-        of fpUserRead: 0o400
-        of fpUserWrite: 0o200
-        of fpGroupRead: 0o040
-        of fpGroupWrite: 0o020
-        of fpOthersRead: 0o004
-        else: 0o002
-      if (mask.int and bit) == 0: result.incl p
-  else:
-    {fpUserRead, fpUserWrite}
 
 proc replaceFile(tmp, path: string) =
   ## Renames `tmp` over `path` in one step; raises when the system cannot
@@ -823,6 +813,12 @@ proc saveCopy*(m: CodeModel, path: string, ensureTrailingNewline = false) =
     if c_fflush(f) != 0 or c_ferror(f) != 0:
       raise newException(IOError, "cannot write " & tmp & ": " & osErrorMsg(osLastError()))
     when defined(posix):
+      # the permissions of the file it replaces (or a new file's), set on the
+      # open file before it gets the name: never wider in between
+      var st: Stat
+      let mode = if posix.stat(path.cstring, st) == 0: Mode(st.st_mode.int and 0o7777)
+                 else: newFileMode
+      discard fchmod(getFileHandle(f), mode)     # a file system without modes: as made
       if c_fsync(getFileHandle(f)) != 0:
         raise newException(IOError, "cannot sync " & tmp & ": " & osErrorMsg(osLastError()))
     isOpen = false
@@ -835,10 +831,6 @@ proc saveCopy*(m: CodeModel, path: string, ensureTrailingNewline = false) =
     discard tryRemoveFile(tmp)
     raise
   try:
-    let perms = try: getFilePermissions(path)
-                except OSError: newFilePermissions()   # a new file: the usual ones
-    try: setFilePermissions(tmp, perms)
-    except OSError: discard
     replaceFile(tmp, path)
   except CatchableError:
     discard tryRemoveFile(tmp)
