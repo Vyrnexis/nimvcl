@@ -1,7 +1,7 @@
 ## CodeModel: pure logic, no SDL.
 
-import std/[unittest, strutils, random, os, unicode]
-when defined(linux): import std/posix
+import std/[unittest, strutils, random, os, unicode, tempfiles]
+when defined(posix): import std/posix
 import nimvcl/controls/codemodel
 
 proc mk(s: string): CodeModel = newCodeModel(s)
@@ -77,29 +77,31 @@ suite "codemodel load":
   when defined(linux):
     test "a write cut short by a file size limit fails and keeps the old file":
       # the text sits in the stdio buffer until the flush: its error used to be
-      # dropped, the short file replaced the old one and the save "worked"
+      # dropped, the short file replaced the old one and the save "worked".
+      # The limit and the ignored SIGXFSZ stay in a child process.
       var RLIMIT_FSIZE {.importc: "RLIMIT_FSIZE", header: "<sys/resource.h>".}: cint
-      let dir = getTempDir() / "tcodemodel_limit"
-      createDir dir
+      let dir = createTempDir("tcodemodel-limit-", "")
       let p = dir / "a.txt"
       writeFile(p, "old\n")
       let m = mk("x".repeat(620))
-      discard signal(SIGXFSZ, SIG_IGN)              # EFBIG instead of the signal
-      var lim, saved: RLimit
-      doAssert getrlimit(RLIMIT_FSIZE, saved) == 0
-      lim = saved
-      lim.rlim_cur = 64
-      doAssert setrlimit(RLIMIT_FSIZE, lim) == 0
-      var failed = false
-      try:
-        m.saveFile(p)
-      except IOError:
-        failed = true
-      finally:
-        doAssert setrlimit(RLIMIT_FSIZE, saved) == 0
-      check failed
+      let pid = fork()
+      if pid == 0:
+        discard signal(SIGXFSZ, SIG_IGN)            # EFBIG instead of the signal
+        var lim: RLimit
+        discard getrlimit(RLIMIT_FSIZE, lim)
+        lim.rlim_cur = 64
+        if setrlimit(RLIMIT_FSIZE, lim) != 0: exitnow(3)
+        var code = 1
+        try: m.saveFile(p)
+        except IOError: code = 0
+        exitnow(code.cint)
+      var status: cint
+      doAssert waitpid(pid, status, 0) == pid
+      check WIFEXITED(status) and WEXITSTATUS(status) == 0
       check readFile(p) == "old\n"
-      check not fileExists(p & ".nimvcl-tmp")
+      var left: seq[string]
+      for f in walkDir(dir): left.add f.path.extractFilename
+      check left == @["a.txt"]                       # no temporary file left
       removeDir dir
 
 suite "codemodel positions":
