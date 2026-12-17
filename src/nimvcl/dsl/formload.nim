@@ -311,6 +311,7 @@ proc addFormFields(obj, body: NimNode, objects: HashSet[string]) =
     if section.kind != nnkVarSection:
       error("loadForm: only `var` field declarations are allowed", section)
     for d in section:
+      if d.kind == nnkCommentStmt: continue
       if d.kind != nnkIdentDefs:
         error("loadForm: expected `var field: Type`", d)
       if d[^2].kind == nnkEmpty:

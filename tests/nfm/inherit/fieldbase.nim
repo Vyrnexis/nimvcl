@@ -6,6 +6,7 @@ type Customer* = object
 
 loadForm Base, "base.nif":
   var
+    ## Number of clicks on this instance.
     counter: int
     customer*: Customer
     items*: seq[string]
