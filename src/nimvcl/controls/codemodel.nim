@@ -724,7 +724,53 @@ proc c_fflush(f: File): cint {.importc: "fflush", header: "<stdio.h>".}
 proc c_ferror(f: File): cint {.importc: "ferror", header: "<stdio.h>".}
 proc c_fclose(f: File): cint {.importc: "fclose", header: "<stdio.h>".}
 when defined(posix):
+  import std/posix
   proc c_fsync(fd: cint): cint {.importc: "fsync", header: "<unistd.h>".}
+else:
+  proc c_fopen(path, mode: cstring): File {.importc: "fopen", header: "<stdio.h>".}
+
+var tmpSerial = 0
+
+proc createTemp(path: string, tmp: var string): File =
+  ## A new, empty temporary file next to `path`, created here (never an
+  ## existing file or link: a name that is taken is skipped, not removed),
+  ## readable by its owner only until it replaces `path`.
+  let (dir, name, ext) = splitFile(path)
+  for attempt in 0 ..< 100:
+    inc tmpSerial
+    tmp = dir / "." & name & ext & "." & $getCurrentProcessId() & "-" & $tmpSerial & ".nimvcl-tmp"
+    when defined(posix):
+      let fd = posix.open(tmp.cstring, O_WRONLY or O_CREAT or O_EXCL or O_CLOEXEC,
+                          Mode(0o600))
+      if fd >= 0:
+        if open(result, FileHandle(fd), fmWrite): return
+        discard posix.close(fd)
+        discard tryRemoveFile(tmp)
+        raise newException(IOError, "cannot open " & tmp)
+      if errno != EEXIST: raise newException(IOError, "cannot create " & tmp & ": " & osErrorMsg(osLastError()))
+    else:
+      result = c_fopen(tmp.cstring, "wbx")      # "x": fails when the name is taken
+      if result != nil: return
+      if not (fileExists(tmp) or symlinkExists(tmp) or dirExists(tmp)):
+        raise newException(IOError, "cannot create " & tmp & ": " & osErrorMsg(osLastError()))
+  raise newException(IOError, "cannot create a temporary file next to " & path)
+
+proc newFilePermissions(): set[FilePermission] =
+  ## What a new file gets (0666 less the umask).
+  when defined(posix):
+    let mask = umask(0)
+    discard umask(mask)
+    for p in [fpUserRead, fpUserWrite, fpGroupRead, fpGroupWrite, fpOthersRead, fpOthersWrite]:
+      let bit = case p
+        of fpUserRead: 0o400
+        of fpUserWrite: 0o200
+        of fpGroupRead: 0o040
+        of fpGroupWrite: 0o020
+        of fpOthersRead: 0o004
+        else: 0o002
+      if (mask.int and bit) == 0: result.incl p
+  else:
+    {fpUserRead, fpUserWrite}
 
 proc saveCopy*(m: CodeModel, path: string, ensureTrailingNewline = false) =
   ## Writes the document with its detected line ending, in chunks (no copy of
@@ -732,11 +778,13 @@ proc saveCopy*(m: CodeModel, path: string, ensureTrailingNewline = false) =
   ## temporary file next to `path` that replaces it only when every write, the
   ## flush, the sync to disk and the close worked and the file has the size
   ## written, so a full disk or a file size limit leaves the old file intact.
+  ## The temporary file has a name of its own and is created by this call
+  ## (a file or link already there is never written through or removed).
   ## Raises IOError on failure.
   let eol = eolString(m.fLineEnding)
-  let tmp = path & ".nimvcl-tmp"
+  var tmp: string
   var written = 0
-  let f = open(tmp, fmWrite)
+  let f = createTemp(path, tmp)
   var isOpen = true
   try:
     proc put(f: File, chunk: var string) =
@@ -771,8 +819,10 @@ proc saveCopy*(m: CodeModel, path: string, ensureTrailingNewline = false) =
     discard tryRemoveFile(tmp)
     raise
   try:
-    try: setFilePermissions(tmp, getFilePermissions(path))
-    except OSError: discard         # a new file keeps the default permissions
+    let perms = try: getFilePermissions(path)
+                except OSError: newFilePermissions()   # a new file: the usual ones
+    try: setFilePermissions(tmp, perms)
+    except OSError: discard
     moveFile(tmp, path)
   except OSError as e:
     discard tryRemoveFile(tmp)

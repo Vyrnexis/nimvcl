@@ -104,6 +104,26 @@ suite "codemodel load":
       check left == @["a.txt"]                       # no temporary file left
       removeDir dir
 
+  when defined(posix):
+    test "the temporary file is new: a link at a likely name is not written through":
+      let dir = createTempDir("tcodemodel-tmp-", "")
+      let p = dir / "a.txt"
+      let victim = dir / "victim.txt"
+      writeFile(p, "old\n")
+      writeFile(victim, "keep\n")
+      setFilePermissions(p, {fpUserRead, fpUserWrite, fpGroupRead})
+      createSymlink(victim, p & ".nimvcl-tmp")       # the name an older version used
+      let m = mk("new\n")
+      m.saveFile(p)
+      check readFile(p) == "new\n"
+      check readFile(victim) == "keep\n"
+      check symlinkExists(p & ".nimvcl-tmp")         # not ours: left alone
+      check getFilePermissions(p) == {fpUserRead, fpUserWrite, fpGroupRead}
+      var n = 0
+      for f in walkDir(dir): inc n
+      check n == 3
+      removeDir dir
+
 suite "codemodel positions":
   test "snapping and offsets":
     let m = mk("héllo\nwörld\n!")
