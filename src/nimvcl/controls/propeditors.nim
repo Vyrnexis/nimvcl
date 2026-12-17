@@ -1,6 +1,6 @@
 ## Property editor dialogs for the Object Inspector: the dialogs behind the
-## "..." button of a string list, a picture, an image list or a collection
-## (columns, status panels, menu items, pages, tool buttons).
+## "..." button of a colour, font, string list, picture, image list or
+## collection (columns, status panels, menu items, pages, tool buttons).
 ##
 ## ```nim
 ## let host = newPropEditorHost(baseDir = "/my/project", imagesDir = "/my/project/images")
@@ -61,8 +61,9 @@ import std/[os, strutils, sequtils]
 import ../graphics/[geometry, canvas, image]
 import ../core/[types, component, control, form, theme]
 import ../dsl/[formmacro, props_std]
-import ./[common, label, button, edit, memo, listbox, imagectl, dialogs, inspector,
-          designsurface, grids, listview, treeview, spinedit, checkbox, viewsupport]
+import ./[common, label, button, edit, memo, listbox, imagectl, dialogs,
+          colordialog, fontdialog, inspector, designsurface, grids, listview,
+          treeview, spinedit, checkbox, viewsupport]
 export props_std
 
 type
@@ -1050,6 +1051,16 @@ proc editExtra*(ins: ObjectInspector, host: PropEditorHost, target: Obj, prop: s
         if ins.designer != nil: ins.designer.endGroup()
     return
   case info.kind
+  of pkColor:
+    let d = newColorDlg(v.color, title)
+    if host.run(d) == mrOk and d.picker.validate():
+      ins.setValue(prop, pvColor(d.chosenColor))
+  of pkFont:
+    let customProj = ins.onGetFontFamilies != nil
+    let proj = if customProj: ins.onGetFontFamilies(ins, target) else: @[]
+    let d = newFontDlg(v.font, title, proj, useRegistered = not customProj)
+    if host.run(d) == mrOk:
+      ins.setValue(prop, pvFont(d.selectedFont))
   of pkStrings:
     let d = newStringListDlg(title, v.strs)
     if host.run(d) == mrOk:

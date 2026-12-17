@@ -14,7 +14,10 @@
 ## * strings and numbers: an `Edit`; Enter applies it, a number that does not
 ##   parse is rejected (the row stays in edit mode, `lastError` says why);
 ## * enums and bools: a drop-down `ComboBox` (double click cycles);
-## * colours: an editable combo with a colour palette (hex text works too);
+## * colours: an editable combo with a colour palette (hex text works too),
+##   plus a "..." button and Ctrl+Enter to open a colour picker dialog;
+## * fonts: expandable into `family`, `size`, `style` and `color`, plus a "..."
+##   button and Ctrl+Enter to open a font picker dialog;
 ## * references to other objects (`focusControl`, `images`): a combo of the
 ##   objects of the same form;
 ## * string lists, images, image lists and collections (columns, panels, menu
@@ -42,7 +45,8 @@
 ## property registry): `import nimvcl/controls/inspector`.
 
 import std/[strutils, algorithm, sets, math]
-import ./common, ./scrolling, ./edit, ./combobox, ./listbox, ./viewsupport, ./fontdialog
+import ./common, ./scrolling, ./edit, ./combobox, ./listbox, ./viewsupport,
+       ./colordialog, ./fontdialog
 import ../core/form
 import ./designsurface
 import ../graphics/font
@@ -82,6 +86,10 @@ type
                                 message: var string)
   CreateHandlerEvent* = proc(sender: Control, target: Obj, event: string): string
   ExtraEditorEvent* = proc(sender: Control, target: Obj, prop: string)
+  EditColorEvent* = proc(sender: Control, target: Obj, prop: string,
+                         color: var Color): bool
+  EditFontEvent* = proc(sender: Control, target: Obj, prop: string,
+                        spec: var FontSpec): bool
   HandlerListEvent* = proc(sender: Control, target: Obj, event: string): seq[string]
   ChoicesEvent* = proc(sender: Control, target: Obj, prop: string): seq[Obj]
   FontFamiliesEvent* = proc(sender: Control, target: Obj): seq[string]
@@ -98,6 +106,7 @@ type
     fClosedCats: set[PropCategory]
     fSplit: float32
     fHot: int
+    fHotExtra: bool
     fEditRow: int
     fEditKind: EditKind
     fEditText: Edit
@@ -128,8 +137,21 @@ type
       ## Double click on an event row without a handler: returns the name of a
       ## new handler (""): nothing happens. When nil, `<Name><Event>` is used.
     onEditExtra*: ExtraEditorEvent
-      ## The "..." button of a string list, image, image list or collection
-      ## property was pressed (`setValue` applies the result).
+      ## The "..." button (or Ctrl+Enter) of a string list, image, image list,
+      ## collection, colour or font property was triggered (`setValue` applies
+      ## the result). For colour and font rows, `onEditColor` / `onEditFont`
+      ## take precedence when set; when neither is set, built-in `ColorDialog`
+      ## / `FontDialog` pickers open automatically.
+    onEditColor*: EditColorEvent
+      ## Optional override for the "..." button / Ctrl+Enter on colour rows
+      ## (`color`, `font.color`). Receives the current colour in `color`;
+      ## return `true` to apply the updated colour through the inspector's
+      ## validation, undo, and multi-selection pipeline, or `false` on cancel.
+    onEditFont*: EditFontEvent
+      ## Optional override for the "..." button / Ctrl+Enter on font rows
+      ## (`font`). Receives the current `FontSpec` in `spec`; return `true` to
+      ## apply the updated font through the inspector's validation, undo, and
+      ## multi-selection pipeline, or `false` on cancel.
     onGetHandlers*: HandlerListEvent
       ## Handler names offered for an event (besides `knownHandlers`).
     onSelectionChanged*: NotifyEvent
@@ -159,6 +181,11 @@ type
 const
   ExtraKinds = {pkStrings, pkImage, pkImages, pkCollection}
     ## values edited in a dialog the application opens (`onEditExtra`)
+  PickerKinds = {pkColor, pkFont}
+    ## values that keep inline editing/expansion and also offer a "..." picker
+  ExtraBtnW = 20'f32
+  ExtraBtnRightPad = 4'f32
+  ExtraBtnReserve = 28'f32
   TitleH = 24'f32
   TabsH = 28'f32
   TopH = TitleH + TabsH
@@ -421,10 +448,24 @@ proc nameRect*(ins: ObjectInspector, i: int): RectF =
   let r = ins.rowRect(i)
   rectF(r.x, r.y, ins.fSplit - r.x, r.h)
 
+proc hasExtraButton*(info: PropInfo): bool =
+  ## True when a property row shows a "..." dialog button and answers Ctrl+Enter.
+  info != nil and info.kind in ExtraKinds + PickerKinds
+
 proc valueRect*(ins: ObjectInspector, i: int): RectF =
   ## The value cell of row `i` in client coordinates.
   let r = ins.rowRect(i)
   rectF(ins.fSplit, r.y, r.right - ins.fSplit, r.h)
+
+proc extraButtonRect*(ins: ObjectInspector, i: int): RectF =
+  ## The "..." button rect of row `i` in client coordinates, or an empty rect
+  ## when the row has none.
+  if i notin 0 ..< ins.fRows.len: return rectF(0, 0, 0, 0)
+  let r = ins.fRows[i]
+  if r.kind != rkProp or not hasExtraButton(r.info): return rectF(0, 0, 0, 0)
+  let vr = ins.valueRect(i)
+  if vr.w < ExtraBtnW + ExtraBtnRightPad + 4: return rectF(0, 0, 0, 0)
+  rectF(vr.right - ExtraBtnW - ExtraBtnRightPad, vr.y + 3, ExtraBtnW, vr.h - 6)
 
 proc tabRect*(ins: ObjectInspector, t: InspectorTab): RectF =
   rectF(4 + float32(ord(t)) * TabW, TitleH, TabW, TabsH)
@@ -634,7 +675,12 @@ proc layoutEditor(ins: ObjectInspector) =
   if ins.fEditKind == ekNone: return
   let r = ins.valueRect(ins.fEditRow)
   let e = ins.editorOf
-  let vis = rectF(r.x + 1, r.y + 1, max(r.w - 2, 20), r.h - 2).intersect(ins.viewport)
+  var reserve = 0'f32
+  if ins.fEditRow in 0 ..< ins.fRows.len and
+     ins.fRows[ins.fEditRow].info.kind == pkColor and
+     r.w >= ExtraBtnReserve + 32:
+    reserve = ExtraBtnReserve
+  let vis = rectF(r.x + 1, r.y + 1, max(r.w - 2 - reserve, 20), r.h - 2).intersect(ins.viewport)
   if vis.isEmpty:
     if ins.fEditCombo != nil and ins.fEditCombo.droppedDown: ins.fEditCombo.closeUp()
     e.setBounds(-100, -100, 1, 1)
@@ -763,9 +809,68 @@ proc paletteIndex(c: Color): int =
     if p == c: return i
   -1
 
+proc openExtra*(ins: ObjectInspector, row: int): bool {.discardable.} =
+  ## Runs the "..." dialog editor for `row` (colour, font, string list, image,
+  ## image list, or collection). For colour and font rows, `onEditColor` /
+  ## `onEditFont` take precedence, then `onEditExtra` (used by `attachEditors`),
+  ## then the built-in `pickColor` / `pickFont` modal dialogs. Edits route
+  ## through `setValue` (validation, undo, multi-selection, change events).
+  if row < 0 or row >= ins.fRows.len or ins.fTargets.len == 0: return false
+  let r = ins.fRows[row]
+  if r.kind != rkProp or not hasExtraButton(r.info): return false
+  ins.cancelEdit(refocus = true)
+  ins.selectRow row
+  let target = ins.fTargets[0]
+  let prop = r.info.name
+  let title = (let n = objectName(target); (if n.len > 0: n & "." else: "") & prop)
+  case r.info.kind
+  of pkColor:
+    if ins.onEditColor != nil:
+      let (v, _) = ins.valueOf(r.info)
+      var col = if v.kind == pkColor: v.color else: clBlack
+      if ins.onEditColor(ins, target, prop, col):
+        return ins.setValue(prop, pvColor(col))
+      return false
+    if ins.onEditExtra != nil:
+      ins.onEditExtra(ins, target, prop)
+      return true
+    let (v, _) = ins.valueOf(r.info)
+    var col = if v.kind == pkColor: v.color else: clBlack
+    if pickColor(col, title):
+      return ins.setValue(prop, pvColor(col))
+    return false
+  of pkFont:
+    if ins.onEditFont != nil:
+      let (v, _) = ins.valueOf(r.info)
+      var spec = if v.kind == pkFont: v.font else: font()
+      if ins.onEditFont(ins, target, prop, spec):
+        return ins.setValue(prop, pvFont(spec))
+      return false
+    if ins.onEditExtra != nil:
+      ins.onEditExtra(ins, target, prop)
+      return true
+    let (v, _) = ins.valueOf(r.info)
+    var spec = if v.kind == pkFont: v.font else: font()
+    let customProj = ins.onGetFontFamilies != nil
+    let proj = if customProj: ins.onGetFontFamilies(ins, target) else: @[]
+    if pickFont(spec, title, proj, useRegistered = not customProj):
+      return ins.setValue(prop, pvFont(spec))
+    return false
+  of ExtraKinds:
+    if ins.onEditExtra != nil:
+      ins.onEditExtra(ins, target, prop)
+      return true
+    return false
+  else:
+    return false
+
+proc openExtra*(ins: ObjectInspector, name: string): bool {.discardable.} =
+  ## Runs the "..." dialog editor for property `name`.
+  ins.openExtra(ins.findRowByKey(name))
+
 proc beginEdit*(ins: ObjectInspector, row: int, openList = true): bool {.discardable.} =
   ## Starts editing the value of row `row` in place. Composite rows expand
-  ## instead, set elements toggle, lists and images call `onEditExtra`.
+  ## instead, set elements toggle, lists and images call `openExtra`.
   if row < 0 or row >= ins.fRows.len or ins.fTargets.len == 0: return false
   let r = ins.fRows[row]
   if r.kind != rkProp: return false
@@ -779,7 +884,7 @@ proc beginEdit*(ins: ObjectInspector, row: int, openList = true): bool {.discard
   if isSetElement(r.info):
     return ins.applyValue(r, pvBool(not (v.kind == pkBool and v.b)))
   if r.info.kind in ExtraKinds:
-    if ins.onEditExtra != nil: ins.onEditExtra(ins, ins.fTargets[0], r.info.name)
+    discard ins.openExtra(row)
     return false
   ins.fEditRow = row
   ins.scrollRowIntoView(row)
@@ -879,6 +984,13 @@ proc nextEditable(ins: ObjectInspector, from0, step: int): int =
 
 proc editorKey(ins: ObjectInspector, key: var Key, shift: ShiftState) =
   if ins.fEditKind == ekNone: return
+  if key == keyEnter and shift == {ssCtrl}:
+    let row = ins.fEditRow
+    if row in 0 ..< ins.fRows.len and hasExtraButton(ins.fRows[row].info):
+      key = Key(0)
+      ins.cancelEdit()
+      discard ins.openExtra(row)
+    return
   if key == keyEnter:
     key = Key(0)
     ins.commitEdit()
@@ -981,6 +1093,7 @@ method paint*(ins: ObjectInspector, c: Canvas) =
                  elif not enabled: t.textDisabled else: t.text, taLeft, vaCenter)
       # value cell
       let vr = ins.valueRect(i)
+      let hasExtra = hasExtraButton(row.info)
       if not (ins.fEditKind != ekNone and ins.fEditRow == i):
         let rv = ins.rowValue(i)
         let v = rv.value
@@ -995,15 +1108,17 @@ method paint*(ins: ObjectInspector, c: Canvas) =
             drawCheckGlyph(c, rectF(tx, vr.y + (vr.h - CheckSize) / 2, CheckSize, CheckSize),
                            if v.b: cbChecked else: cbUnchecked, t, enabled)
             tx += CheckSize + 6
-          let extra = row.info.kind in ExtraKinds
           let txt = if isSetElement(row.info): (if v.b: "true" else: "false")
                     else: valueText(row.info, v)
-          c.textRect(txt, vf, rectF(tx, vr.y, max(vr.right - tx - (if extra: 28 else: 4), 0), vr.h),
+          c.textRect(txt, vf, rectF(tx, vr.y, max(vr.right - tx - (if hasExtra: ExtraBtnReserve else: 4), 0), vr.h),
                      if row.info.kind in ExtraKinds and txt.startsWith("("): t.textMuted
                      else: t.text, taLeft, vaCenter)
-        if row.info.kind in ExtraKinds:
-          let br = rectF(vr.right - 24, vr.y + 3, 20, vr.h - 6)
-          c.fillRoundRect(br, 3, t.hover)
+      if hasExtra:
+        let br = ins.extraButtonRect(i)
+        if not br.isEmpty:
+          let hotBtn = i == ins.fHot and ins.fHotExtra
+          c.fillRoundRect(br, 3, if hotBtn: t.pressed else: t.hover)
+          c.strokeRoundRect(br, 3, if hotBtn: t.borderStrong else: t.border, 1)
           c.textRect("...", fnt, br, t.text, taCenter, vaCenter)
     c.line(rr.x, rr.bottom - 0.5, rr.right, rr.bottom - 0.5, t.border, 1)
     if row.kind == rkProp:
@@ -1070,9 +1185,12 @@ method doMouseDown*(ins: ObjectInspector, button: MouseButton, shift: ShiftState
         elif r.expandable and x < ins.nameRect(i).x + 8 + float32(r.level) * 16 + IndentW + 2:
           ins.setExpanded(r.key, not r.expanded)
         elif x >= ins.fSplit:
-          let vr = ins.valueRect(i)
+          let br = ins.extraButtonRect(i)
+          let onExtraBtn = not br.isEmpty and x >= br.x - 4
           if r.info.kind in ExtraKinds:
-            if x >= vr.right - 28: ins.beginEdit(i)
+            if onExtraBtn: discard ins.openExtra(i)
+          elif r.info.kind in PickerKinds and onExtraBtn:
+            discard ins.openExtra(i)
           elif ssDouble in shift and r.info.kind in {pkBool, pkEnum, pkEvent}:
             ins.handleDouble(i)
           else:
@@ -1139,20 +1257,29 @@ method doMouseMove*(ins: ObjectInspector, shift: ShiftState, x, y: float32) =
     ins.layoutEditor()
   else:
     let h = ins.rowAt(y)
-    if h != ins.fHot:
+    let overExtra = h >= 0 and ins.extraButtonRect(h).contains(pointF(x, y))
+    if h != ins.fHot or overExtra != ins.fHotExtra:
       ins.fHot = h
+      ins.fHotExtra = overExtra
       ins.invalidate()
   procCall doMouseMove(Control(ins), shift, x, y)
 
 method doMouseLeave*(ins: ObjectInspector) =
-  if ins.fHot != -1:
+  if ins.fHot != -1 or ins.fHotExtra:
     ins.fHot = -1
+    ins.fHotExtra = false
     ins.invalidate()
   procCall doMouseLeave(Control(ins))
 
 method doKeyDown*(ins: ObjectInspector, key: var Key, shift: ShiftState) =
   procCall doKeyDown(Control(ins), key, shift)
   if key == Key(0) or ins.fEditKind != ekNone: return
+  if key == keyEnter and shift == {ssCtrl}:
+    if ins.fSel in 0 ..< ins.fRows.len and ins.fRows[ins.fSel].kind == rkProp and
+       hasExtraButton(ins.fRows[ins.fSel].info):
+      key = Key(0)
+      discard ins.openExtra(ins.fSel)
+    return
   if shift * {ssCtrl, ssAlt, ssSuper} != {}: return
   let n = ins.fRows.len
   var handled = true

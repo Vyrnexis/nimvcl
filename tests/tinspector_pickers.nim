@@ -1,0 +1,345 @@
+## ObjectInspector colour and font picker integration tests (headless SDL3).
+
+import std/unittest
+import nimvcl
+import nimvcl/controls/[inspector, propeditors]
+
+proc feed(f: Form, kind: EventKind, x = 0'f32, y = 0'f32, button = mbLeft,
+          clicks = 1, shift: ShiftState = {}) =
+  Application.dispatch(PlatformEvent(kind: kind, windowId: f.win.id, x: x, y: y,
+                                     button: button, clicks: clicks, shift: shift))
+
+proc click(f: Form, p: PointF, clicks = 1) =
+  f.feed(ekMouseDown, p.x, p.y, clicks = clicks,
+         shift = (if clicks > 1: {ssDouble} else: {}))
+  f.feed(ekMouseUp, p.x, p.y)
+
+proc tap(f: Form, k: Key, shift: ShiftState = {}) =
+  Application.dispatch(PlatformEvent(kind: ekKeyDown, windowId: f.win.id,
+                                     key: k, shift: shift))
+  Application.dispatch(PlatformEvent(kind: ekKeyUp, windowId: f.win.id,
+                                     key: k, shift: shift))
+
+template whileModal(body: untyped) =
+  Application.queue(proc() {.closure, gcsafe.} =
+    {.cast(gcsafe).}:
+      let dlg {.inject.} = modalForm()
+      body)
+
+type Rig = ref object
+  f: Form
+  ins: ObjectInspector
+  changes: seq[string]
+
+proc makeRig(): Rig =
+  new result
+  result.f = newForm(nil, 420, 640)
+  result.f.show()
+  result.ins = newObjectInspector(result.f, 10, 10, 340, 600)
+  let r = result
+  result.ins.onPropertyChanged = proc(s: Control, t: Obj, prop: string) =
+    r.changes.add objectName(t) & "." & prop
+  discard result.f.paintIfDirty()
+  result.f.layoutIfNeeded()
+
+proc extraPoint(r: Rig, prop: string): PointF =
+  check r.ins.selectProp(prop)
+  let i = r.ins.indexOfProp(prop)
+  let br = r.ins.extraButtonRect(i)
+  doAssert not br.isEmpty, "expected '...' button on " & prop
+  r.ins.clientToForm(pointF(br.x + br.w / 2, br.y + br.h / 2))
+
+proc valueLeftPoint(r: Rig, prop: string): PointF =
+  check r.ins.selectProp(prop)
+  let i = r.ins.indexOfProp(prop)
+  let vr = r.ins.valueRect(i)
+  r.ins.clientToForm(pointF(vr.x + 24, vr.y + vr.h / 2))
+
+suite "ObjectInspector color and font pickers":
+  setup:
+    Application.init()
+    Application.forceScale = 0
+    setTheme(themeLight())
+  teardown:
+    for f in openForms(): f.freeWindow()
+
+  test "color, font, and font.color expose discoverable '...' buttons while preserving inline editing and expansion":
+    let r = makeRig()
+    let b = newButton(r.f, "OK", 20, 420)
+    b.name = "okBtn"
+    r.ins.inspect(b)
+
+    let colorIdx = r.ins.indexOfProp("color")
+    let fontIdx = r.ins.indexOfProp("font")
+    let capIdx = r.ins.indexOfProp("caption")
+    check not r.ins.extraButtonRect(colorIdx).isEmpty
+    check not r.ins.extraButtonRect(fontIdx).isEmpty
+    check r.ins.extraButtonRect(capIdx).isEmpty
+
+    # Inline hex/palette editing on color still works when clicking left of '...'
+    r.f.click(r.valueLeftPoint("color"))
+    check r.ins.editing
+    check r.ins.editCombo.visible
+    r.ins.editCombo.text = "#14b8a6"
+    check r.ins.commitEdit()
+    check b.color == hex"#14b8a6"
+
+    # Clicking left of '...' on font still expands/collapses it
+    check not r.ins.isExpanded("font")
+    r.f.click(r.valueLeftPoint("font"))
+    check r.ins.isExpanded("font")
+    let fcIdx = r.ins.indexOfProp("font.color")
+    check fcIdx >= 0
+    check not r.ins.extraButtonRect(fcIdx).isEmpty
+
+    # Hovering '...' and rendering in light & dark themes works cleanly
+    let ep = r.extraPoint("color")
+    r.f.feed(ekMouseMove, ep.x, ep.y)
+    setTheme(themeDark())
+    r.f.invalidate()
+    check r.f.paintIfDirty()
+    setTheme(themeLight())
+    r.f.invalidate()
+    check r.f.paintIfDirty()
+
+  test "propeditors attachEditors wires ColorDialog and FontDialog with OK and Cancel":
+    let r = makeRig()
+    let b = newButton(r.f, "Hello", 20, 420)
+    b.name = "btn1"
+    b.color = rgba(0x10, 0x20, 0x30, 0x80)
+    b.font = FontSpec(family: "sans", size: 14, style: {}, color: hex"#2563eb")
+    r.ins.inspect(b)
+    r.ins.onGetFontFamilies = proc(s: Control, t: Obj): seq[string] =
+      @["ProjectDisplay"]
+
+    let host = newPropEditorHost()
+    attachEditors(r.ins, host)
+
+    # 1. Color '...' -> OK preserves alpha and updates once
+    var seenColorDlg = false
+    host.runModal = proc(d: Form): ModalResult =
+      let cd = ColorDialogForm(d)
+      seenColorDlg = true
+      check cd.chosenColor == rgba(0x10, 0x20, 0x30, 0x80)
+      cd.picker.rSpin.value = 0xee
+      d.freeWindow()
+      mrOk
+    r.f.click(r.extraPoint("color"))
+    check seenColorDlg
+    check b.color == rgba(0xee, 0x20, 0x30, 0x80)
+    check r.changes == @["btn1.color"]
+
+    # 2. Color '...' -> Cancel preserves current value and emits no change
+    let keptColor = b.color
+    host.runModal = proc(d: Form): ModalResult =
+      let cd = ColorDialogForm(d)
+      cd.picker.hexEdit.text = "#ff0000"
+      d.freeWindow()
+      mrCancel
+    r.f.click(r.extraPoint("color"))
+    check b.color == keptColor
+    check r.changes.len == 1
+
+    # 3. Font '...' -> OK uses project families from onGetFontFamilies and preserves font.color
+    var seenProjectFamily = false
+    host.runModal = proc(d: Form): ModalResult =
+      let fd = FontDialogForm(d)
+      seenProjectFamily = "ProjectDisplay" in fd.visibleFamilies
+      check fd.selectFamily("ProjectDisplay")
+      fd.sizeSpin.value = 20
+      fd.boldCheck.checked = true
+      fd.underlineCheck.checked = true
+      d.freeWindow()
+      mrOk
+    let wasExpanded = r.ins.isExpanded("font")
+    r.f.click(r.extraPoint("font"))
+    check seenProjectFamily
+    check r.ins.isExpanded("font") == wasExpanded # clicking '...' does not toggle expand
+    check b.font.family == "ProjectDisplay"
+    check b.font.size == 20'f32
+    check b.font.style == {fsBold, fsUnderline}
+    check b.font.color == hex"#2563eb"
+    check r.changes == @["btn1.color", "btn1.font"]
+
+    # 4. Font '...' -> Cancel preserves font
+    let keptFont = b.font
+    host.runModal = proc(d: Form): ModalResult =
+      let fd = FontDialogForm(d)
+      check fd.selectFamily("mono")
+      fd.sizeSpin.value = 32
+      d.freeWindow()
+      mrCancel
+    r.f.click(r.extraPoint("font"))
+    check b.font == keptFont
+    check r.changes.len == 2
+
+    # 5. Expanded font.color '...' -> OK updates font.color via sub-property
+    r.ins.setExpanded("font", true)
+    host.runModal = proc(d: Form): ModalResult =
+      let cd = ColorDialogForm(d)
+      cd.picker.hexEdit.text = "#ef4444"
+      d.freeWindow()
+      mrOk
+    r.f.click(r.extraPoint("font.color"))
+    check b.font.color == hex"#ef4444"
+    check r.changes == @["btn1.color", "btn1.font", "btn1.font.color"]
+
+  test "Ctrl+Enter opens color and font pickers from row selection and from inline color editor":
+    let r = makeRig()
+    let b = newButton(r.f, "Key", 20, 420)
+    b.name = "keyBtn"
+    r.ins.inspect(b)
+    r.ins.setFocus()
+
+    var colorCalls = 0
+    var fontCalls = 0
+    r.ins.onEditColor = proc(s: Control, t: Obj, prop: string, c: var Color): bool =
+      inc colorCalls
+      c = hex"#3b82f6"
+      true
+    r.ins.onEditFont = proc(s: Control, t: Obj, prop: string, sp: var FontSpec): bool =
+      inc fontCalls
+      sp.family = "mono"
+      sp.size = 16
+      true
+
+    # Ctrl+Enter on font row opens picker without expanding
+    check r.ins.selectProp("font")
+    check not r.ins.isExpanded("font")
+    r.f.tap(keyEnter, {ssCtrl})
+    check fontCalls == 1
+    check not r.ins.isExpanded("font")
+    check b.font.family == "mono" and b.font.size == 16'f32
+
+    # Plain Enter on font still expands
+    r.f.tap(keyEnter)
+    check r.ins.isExpanded("font")
+    check fontCalls == 1
+
+    # Ctrl+Enter on color row opens picker
+    check r.ins.selectProp("color")
+    r.f.tap(keyEnter, {ssCtrl})
+    check colorCalls == 1
+    check b.color == hex"#3b82f6"
+
+    # Plain Enter on color opens inline combo; Ctrl+Enter inside combo opens picker
+    r.f.tap(keyEnter)
+    check r.ins.editing
+    r.ins.onEditColor = proc(s: Control, t: Obj, prop: string, c: var Color): bool =
+      inc colorCalls
+      c = hex"#22c55e"
+      true
+    r.f.tap(keyEnter, {ssCtrl})
+    check colorCalls == 2
+    check not r.ins.editing
+    check b.color == hex"#22c55e"
+
+  test "validation veto, multi-selection, and FormDesigner single-step undo":
+    let r = makeRig()
+    let hostForm = newForm(nil, 300, 200)
+    let a = newButton(hostForm, "A", 10, 10, 80, 24)
+    a.name = "a"
+    a.color = hex"#111111"
+    a.font = font("sans", 12)
+    let b = newButton(hostForm, "B", 10, 50, 80, 24)
+    b.name = "b"
+    b.color = hex"#222222"
+    b.font = font("mono", 16)
+    let designer = newFormDesigner(hostForm, attachNow = false)
+    var modCount = 0
+    designer.onModified = proc(d: FormDesigner) = inc modCount
+    r.ins.designer = designer
+    r.ins.inspect([Obj(a), Obj(b)])
+
+    let peHost = newPropEditorHost()
+    attachEditors(r.ins, peHost)
+
+    # Multi-selection color OK applies to all targets in ONE undo step
+    peHost.runModal = proc(d: Form): ModalResult =
+      ColorDialogForm(d).picker.hexEdit.text = "#f97316"
+      d.freeWindow()
+      mrOk
+    r.f.click(r.extraPoint("color"))
+    check a.color == hex"#f97316" and b.color == hex"#f97316"
+    check modCount == 1
+    check r.changes == @["a.color", "b.color"]
+
+    # Single undo restores BOTH distinct original colors
+    check designer.undo()
+    check a.color == hex"#111111" and b.color == hex"#222222"
+    check not designer.undo()
+
+    # Multi-selection font Cancel leaves both untouched and records zero undo steps
+    peHost.runModal = proc(d: Form): ModalResult =
+      let fd = FontDialogForm(d)
+      fd.sizeSpin.value = 30
+      d.freeWindow()
+      mrCancel
+    r.f.click(r.extraPoint("font"))
+    check a.font == font("sans", 12) and b.font == font("mono", 16)
+    check not designer.canUndo
+
+    # Multi-selection font OK applies to both in ONE undo step
+    peHost.runModal = proc(d: Form): ModalResult =
+      let fd = FontDialogForm(d)
+      check fd.selectFamily("mono")
+      fd.sizeSpin.value = 22
+      fd.italicCheck.checked = true
+      d.freeWindow()
+      mrOk
+    r.f.click(r.extraPoint("font"))
+    check a.font.family == "mono" and a.font.size == 22'f32 and fsItalic in a.font.style
+    check b.font.family == "mono" and b.font.size == 22'f32 and fsItalic in b.font.style
+    check designer.undo()
+    check a.font == font("sans", 12) and b.font == font("mono", 16)
+
+    # onPropertyChanging veto blocks commit and shows lastError
+    r.ins.onPropertyChanging = proc(s: Control, t: Obj, prop: string, nv: PropValue,
+                                    accept: var bool, msg: var string) =
+      if prop == "color" and nv.kind == pkColor and nv.color == hex"#ef4444":
+        accept = false
+        msg = "red is forbidden"
+    peHost.runModal = proc(d: Form): ModalResult =
+      ColorDialogForm(d).picker.hexEdit.text = "#ef4444"
+      d.freeWindow()
+      mrOk
+    r.f.click(r.extraPoint("color"))
+    check a.color == hex"#111111" and b.color == hex"#222222"
+    check r.ins.lastError == "red is forbidden"
+    hostForm.freeWindow()
+
+  test "standalone inspector without attachEditors opens built-in modal pickers":
+    let r = makeRig()
+    let b = newButton(r.f, "Solo", 20, 420)
+    b.name = "solo"
+    b.color = hex"#112233"
+    b.font = font("sans", 14)
+    r.ins.inspect(b)
+
+    # Built-in color picker OK
+    whileModal:
+      let d = ColorDialogForm(dlg)
+      d.picker.hexEdit.text = "#a855f7"
+      dlg.tap(keyEnter)
+    r.f.click(r.extraPoint("color"))
+    check b.color == hex"#a855f7"
+
+    # Built-in font picker Esc cancels cleanly
+    whileModal:
+      let d = FontDialogForm(dlg)
+      d.sizeSpin.value = 28
+      dlg.tap(keyEscape)
+    r.f.click(r.extraPoint("font"))
+    check b.font == font("sans", 14)
+
+    # Built-in font picker OK commits once
+    whileModal:
+      let d = FontDialogForm(dlg)
+      check d.selectFamily("mono")
+      d.sizeSpin.value = 18
+      d.boldCheck.checked = true
+      dlg.tap(keyEnter)
+    r.f.click(r.extraPoint("font"))
+    check b.font.family == "mono"
+    check b.font.size == 18'f32
+    check b.font.style == {fsBold}

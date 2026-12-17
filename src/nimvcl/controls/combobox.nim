@@ -254,6 +254,9 @@ method doKeyDown*(p: DropPanel, key: var Key, shift: ShiftState) =
     key = Key(0)
     if c.fList.itemIndex >= 0: c.pickAndClose() else: c.closeUp()
     return
+  if key == keyEnter and shift == {ssCtrl} and c.onKeyDown != nil:
+    c.onKeyDown(c, key, shift)
+    if key == Key(0): return
   if key == keyF4 or (key in [keyUp, keyDown] and ssAlt in shift):
     key = Key(0)
     if c.fList.itemIndex >= 0: c.pickAndClose() else: c.closeUp()
