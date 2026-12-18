@@ -449,6 +449,32 @@ suite "codemodel undo":
     discard m.insert((0, 0), "z")
     check not m.canRedo
 
+  test "undoTopId and redoTopId identify exact steps and dropRedoTop discards rolled-back steps":
+    let m = mk("token")
+    check m.undoTopId == 0 and m.redoTopId == 0
+    discard m.replace((0, 0), (0, 5), "item")
+    let step1 = m.undoTopId
+    check step1 > 0 and m.redoTopId == 0
+    discard m.replace((0, 0), (0, 4), "token")
+    let step2 = m.undoTopId
+    check step2 > step1
+    discard m.replace((0, 0), (0, 5), "item")
+    let step3 = m.undoTopId
+    check step3 > step2
+    # Even when text matches step1's result ("item"), undoTopId distinguishes step3 from step1.
+    check m.text == "item" and m.undoTopId != step1
+    check m.undo()
+    check m.redoTopId == step3 and m.undoTopId == step2
+    check m.dropRedoTop()
+    check not m.canRedo and m.redoTopId == 0 and m.undoTopId == step2
+    check not m.dropRedoTop()
+    check m.undo()
+    check m.undoTopId == step1 and m.redoTopId == step2
+    check m.undo()
+    check m.undoTopId == 0 and m.redoTopId == step1
+    check m.redo()
+    check m.undoTopId == step1 and m.redoTopId == step2
+
   test "history is bounded by bytes too; trimming keeps undo and the saved state right":
     let m = mk("")
     m.maxUndoBytes = 1000

@@ -86,6 +86,7 @@ type
     removed, inserted: string
 
   UndoStep = object
+    id: int
     ops: seq[Op]
     selBefore, selAfter: seq[Selection]
 
@@ -103,6 +104,7 @@ type
     undoStack, redoStack: seq[UndoStep]
     undoStart: int            ## steps before this index were dropped (trimmed lazily)
     undoBytes: int            ## stored text of the live undo steps
+    nextStepId: int           ## monotonic id assigned to each new UndoStep
     groupDepth: int
     newStepPending: bool
     lastKind: EditKind
@@ -208,6 +210,12 @@ func version*(m: CodeModel): int = m.fVersion
 func modified*(m: CodeModel): bool = m.fModified
 func canUndo*(m: CodeModel): bool = m.undoStack.len > m.undoStart
 func canRedo*(m: CodeModel): bool = m.redoStack.len > 0
+func undoTopId*(m: CodeModel): int =
+  ## Unique id of the next step `undo` will revert, or 0 when `undo` cannot run.
+  if m.undoStack.len > m.undoStart: m.undoStack[^1].id else: 0
+func redoTopId*(m: CodeModel): int =
+  ## Unique id of the next step `redo` will reapply, or 0 when `redo` cannot run.
+  if m.redoStack.len > 0: m.redoStack[^1].id else: 0
 func selections*(m: CodeModel): seq[Selection] = m.sels
 func selection*(m: CodeModel): Selection = m.sels[0]
 func caret*(m: CodeModel): CodePos = m.sels[0].caret
@@ -434,7 +442,8 @@ proc resetUndo(m: CodeModel) =
 
 proc pushStep(m: CodeModel, op: Op) =
   m.discardRedo()
-  m.undoStack.add UndoStep(ops: @[op], selBefore: m.sels)
+  inc m.nextStepId
+  m.undoStack.add UndoStep(id: m.nextStepId, ops: @[op], selBefore: m.sels)
   m.undoBytes += opBytes(op)
   m.trimUndo()
 
@@ -600,6 +609,14 @@ proc clearHistory*(m: CodeModel) =
   m.resetUndo()
   m.breakGroup()
   if not m.fModified: m.savedStep = 0 else: m.savedStep = -1
+
+proc dropRedoTop*(m: CodeModel): bool {.discardable.} =
+  ## Discards the top step on the redo stack without changing text (for
+  ## rolling back an aborted multi-file transaction).
+  if m.redoStack.len == 0: return false
+  discard m.redoStack.pop
+  if m.savedStep > m.undoStack.len: m.savedStep = -1
+  true
 
 proc markSaved*(m: CodeModel) =
   ## Call after writing the file: `modified` becomes false, and returns to
