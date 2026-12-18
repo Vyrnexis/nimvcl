@@ -1671,6 +1671,10 @@ proc redo*(e: CodeEdit): bool {.discardable.} =
   e.fDesiredX = -1
   e.touched()
 
+func inChord*(e: CodeEdit): bool =
+  ## True while waiting for the second key of a Ctrl+K chord.
+  e.fChord
+
 # ------------------------------------------------------ multi-caret editing
 
 type CaretEdit = tuple[a, b: CodePos, text: string, caret: CodePos]
