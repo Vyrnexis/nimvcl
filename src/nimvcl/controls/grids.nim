@@ -433,9 +433,11 @@ proc endEdit*(g: DrawGrid, commit: bool, refocus = true) =
   let txt = g.fEd.edit.text
   let c = g.fEditCol
   let r = g.fEditRow
-  if commit and txt != g.fEditOrig: g.setCellText(c, r, txt)
-  g.fEd.hide(g, refocus)
-  g.invalidate()
+  try:
+    if commit and txt != g.fEditOrig: g.setCellText(c, r, txt)
+  finally:                  # the editor goes away even when onSetEditText raised
+    g.fEd.hide(g, refocus)
+    g.invalidate()
 
 proc moveCurrent*(g: DrawGrid, col, row: int, extend = false): bool {.discardable.}
 
@@ -520,8 +522,8 @@ proc moveCurrent*(g: DrawGrid, col, row: int, extend = false): bool {.discardabl
     return true
   if g.fEditing:
     g.fMoving = true
-    g.endEdit(true)
-    g.fMoving = false
+    try: g.endEdit(true)
+    finally: g.fMoving = false
   var ok = true
   if g.onSelectCell != nil: g.onSelectCell(g, nc, nr, ok)
   if not ok: return false

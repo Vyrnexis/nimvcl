@@ -1015,6 +1015,22 @@ suite "grids (review fixes)":
     check g.cells[2, 5] == "" and g.cells[49, 999_999] == "" and sets == 2
     check ms < (when defined(release): 300.0 else: 2000.0)
 
+  test "a raising onSetEditText leaves no editor and no moving flag behind":
+    let f = newShown()
+    let g = mkString(f, cols = 3, rows = 4)
+    f.settle()
+    f.activeControl = g
+    g.onSetEditText = proc(s: Control, c, r: int, v: string) =
+      raise newException(ValueError, "set boom")
+    check g.startEdit()
+    g.editor.text = "changed"
+    expect ValueError: g.moveCurrent(1, 2)
+    check not g.editing
+    check not g.editor.visible
+    g.onSetEditText = proc(s: Control, c, r: int, v: string) = discard
+    check g.startEdit()                      # editing works again
+    g.endEdit(false)
+
   test "compareCells: nan / inf are text, not numbers":
     check compareCells("nan", "5") > 0 and compareCells("5", "nan") < 0
     check compareCells("inf", "5") > 0 and compareCells("-inf", "5") > 0
