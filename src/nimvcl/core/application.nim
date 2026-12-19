@@ -95,7 +95,8 @@ var
   observers: seq[EventObserver]
   notifying = 0                 ## `notify` calls in progress
   shutdownHooks: seq[proc() {.nimcall.}]
-  pendingQuit = false           ## a quit request arrived while a modal state was active
+  pendingQuit = false           ## a quit request arrived while a modal state was active (or within one batch of events)
+  quitAsking = false            ## the main form's close query of a quit request is running
 
 initLock(queueLock)
 
@@ -304,6 +305,12 @@ proc notify(f: Form, pe: PlatformEvent) =
         if observers[i] == nil: observers.delete i
 
 proc requestQuit(a: TApplication) =
+  # one request at a time: more requests that arrive while the close query is
+  # running (a signal during its dialog) are the same request and are dropped
+  quitAsking = true
+  defer:
+    quitAsking = false
+    pendingQuit = false
   let m = mainForm()
   if m != nil and m.visible and m.acceptsInput:
     # Closes like the close box, so onCloseQuery can still veto and onClose can
@@ -324,7 +331,8 @@ proc dispatch*(a: TApplication, pe: PlatformEvent) =
     # While a modal form or native dialog blocks input the request is deferred
     # until the outermost modal state unwinds; then the main form's vetoable
     # close query runs (once), so unsaved work is never dropped silently.
-    if modalActive(): pendingQuit = true
+    if quitAsking: discard
+    elif modalActive(): pendingQuit = true
     else: a.requestQuit()
   of ekTimer: discard dispatchTimer(pe.timerId)
   of ekClipboardUpdate: a.checkClipboard()
@@ -378,6 +386,11 @@ proc paintForms*(a: TApplication) =
   paintPopupsGuarded(popupPaintFailed)
 
 proc safeDispatch(a: TApplication, pe: PlatformEvent) =
+  if pe.kind == ekQuit:
+    # the loop collects quit requests: however many arrive in one batch (or
+    # while a modal state is active), one close query runs once the batch is done
+    if not quitAsking: pendingQuit = true
+    return
   try: a.dispatch(pe)
   except Exception as e: a.handleError(e)
 
@@ -397,18 +410,27 @@ proc removeIdleHook*(a: TApplication, id: string) =
       a.idleHooks.delete(i)
       return
 
+proc runPendingQuit(a: TApplication): bool =
+  ## Runs the deferred quit request, once, when no modal state is active.
+  ## True when it ran.
+  if pendingQuit and not modalActive() and not quitAsking:
+    pendingQuit = false
+    result = true
+    try: a.requestQuit()
+    except Exception as e: a.handleError(e)
+
 proc pump(a: TApplication, timeoutMs: int) =
   ## Waits up to `timeoutMs` (-1 = forever) for one event, drains the pending
   ## ones, runs queued procs and the idle hook.
+  # a quit request that was left over (it arrived in a modal state that has
+  # unwound since, say from an idle hook) must not wait for another event
+  if a.runPendingQuit(): return     # the loop re-checks whether the app is over
   var pe: PlatformEvent
   if waitPlatformEvent(pe, timeoutMs):
     a.safeDispatch(pe)
     while pollPlatformEvent(pe): a.safeDispatch(pe)
   a.runQueued()
-  if pendingQuit and not modalActive():
-    pendingQuit = false
-    try: a.requestQuit()
-    except Exception as e: a.handleError(e)
+  discard a.runPendingQuit()
   let idle = a.onIdle           # copies: a hook may change `onIdle` or the hook list
   if idle != nil:
     try: idle()
