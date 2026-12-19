@@ -101,10 +101,11 @@ proc pushWake*() =
   {.cast(gcsafe).}:
     if not pushUser(evWake, 0): wakePending.store(false)
 
-proc pushTimerEvent*(id: int) =
-  ## Safe from any thread (used by the SDL timer callback).
+proc pushTimerEvent*(id: int): bool {.discardable.} =
+  ## Safe from any thread (used by the SDL timer callback). False when the
+  ## event could not be queued.
   {.cast(gcsafe).}:
-    discard pushUser(evTimer, id)
+    result = pushUser(evTimer, id)
 
 # ---------------------------------------------------------------- translate
 
