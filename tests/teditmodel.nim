@@ -428,3 +428,11 @@ suite "textutil":
     check wordRightIn("foo  bar", 0) == 5
     check wordRangeIn("foo  bar", 4) == (3, 5)
     check identRangeIn("a.foo_1", 4) == (2, 7)
+
+  test "firstInvalidUtf8 clamps its range to the string":
+    check firstInvalidUtf8("a", 0, 8) == -1
+    check firstInvalidUtf8("abcdefghij", 0, 100) == -1
+    check firstInvalidUtf8("abc\xFFdefghijkl", -5, 1000) == 3
+    check firstInvalidUtf8("", 0, 8) == -1
+    check firstInvalidUtf8("abc", 5, 8) == -1
+    check firstInvalidUtf8("ab\xFF", 1) == 2
