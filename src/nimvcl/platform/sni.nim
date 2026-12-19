@@ -128,10 +128,16 @@ type
     children*: seq[SniMenuItem]
     iconPng*: seq[byte]      ## PNG file bytes sent as `icon-data`; empty: no icon
 
+  SniConn = object
+    ## Owns the libdbus connection. Its own `=destroy` runs when `SniObj` is
+    ## collected: a custom destructor on `SniObj` itself would skip the other
+    ## (managed) fields.
+    p: DBusConnection
+
   SniObj = object
     onActivate*: proc ()                    ## left click on the icon
     onMenuItemClick*: proc (id: int32)
-    conn: DBusConnection
+    conn: SniConn
     fBusName: string
     fId, fTitle: string
     pixmaps: seq[SniPixmap]
@@ -575,7 +581,7 @@ func introspection(path: string): string =
 
 proc sendAndUnref(s: Sni, msg: DBusMessage) =
   if msg == nil: return
-  discard api.send(s.conn, msg, nil)
+  discard api.send(s.conn.p, msg, nil)
   api.messageUnref(msg)
 
 template reply(s: Sni, call: DBusMessage, it, body: untyped) =
@@ -760,20 +766,20 @@ func busName*(s: Sni): string =
 
 proc close*(s: Sni) =
   ## Drops the connection, which removes the item from the tray. Idempotent.
-  if s == nil or s.conn == nil: return
-  api.flush(s.conn)
-  api.connectionClose(s.conn)
-  api.connectionUnref(s.conn)
-  s.conn = nil
+  if s == nil or s.conn.p == nil: return
+  api.flush(s.conn.p)
+  api.connectionClose(s.conn.p)
+  api.connectionUnref(s.conn.p)
+  s.conn.p = nil
 
-proc `=destroy`(x: SniObj) =
+proc `=destroy`(x: SniConn) =
   ## Drops a connection the owner forgot to `close`.
-  if x.conn != nil:
-    api.flush(x.conn)
-    api.connectionClose(x.conn)
-    api.connectionUnref(x.conn)
+  if x.p != nil:
+    api.flush(x.p)
+    api.connectionClose(x.p)
+    api.connectionUnref(x.p)
 
-proc `=copy`(a: var SniObj, b: SniObj) {.error.}
+proc `=copy`(a: var SniConn, b: SniConn) {.error.}
 
 proc hostMissing(s: Sni): bool =
   ## True only when the watcher answers that no host displays tray items.
@@ -786,7 +792,7 @@ proc hostMissing(s: Sni): bool =
   it.addStr("IsStatusNotifierHostRegistered")
   var err: DBusError
   api.errorInit(addr err)
-  let answer = api.sendWithReplyAndBlock(s.conn, msg, CallTimeoutMs, addr err)
+  let answer = api.sendWithReplyAndBlock(s.conn.p, msg, CallTimeoutMs, addr err)
   api.errorFree(addr err)
   if answer == nil: return false
   defer: api.messageUnref(answer)
@@ -803,22 +809,22 @@ proc connect(s: Sni): bool =
   var err: DBusError
   api.errorInit(addr err)
   defer: api.errorFree(addr err)
-  s.conn = api.busGetPrivate(0.cint, addr err)      # DBUS_BUS_SESSION
-  if s.conn == nil: return false
-  api.setExitOnDisconnect(s.conn, 0)
+  s.conn.p = api.busGetPrivate(0.cint, addr err)      # DBUS_BUS_SESSION
+  if s.conn.p == nil: return false
+  api.setExitOnDisconnect(s.conn.p, 0)
   if s.hostMissing(): return false
 
   inc nextSeq
   s.fBusName = ItemIface & "-" & $getCurrentProcessId() & "-" & $nextSeq
   # 4 = DBUS_NAME_FLAG_DO_NOT_QUEUE, result 1 = primary owner.
-  if api.busRequestName(s.conn, s.fBusName.cstring, 4, addr err) != 1:
+  if api.busRequestName(s.conn.p, s.fBusName.cstring, 4, addr err) != 1:
     return false
-  api.busAddMatch(s.conn, WatcherMatch, nil)
+  api.busAddMatch(s.conn.p, WatcherMatch, nil)
 
   let msg = s.registerCall()
   if msg == nil: return false
   defer: api.messageUnref(msg)
-  let answer = api.sendWithReplyAndBlock(s.conn, msg, CallTimeoutMs, addr err)
+  let answer = api.sendWithReplyAndBlock(s.conn.p, msg, CallTimeoutMs, addr err)
   if answer == nil: return false
   api.messageUnref(answer)
   true
@@ -838,17 +844,17 @@ proc newSni*(id, title: string, pixmaps: seq[SniPixmap] = @[],
 
 proc setTitle*(s: Sni, title: string) =
   ## Updates the title and tooltip.
-  if s == nil or s.conn == nil or s.fTitle == title: return
+  if s == nil or s.conn.p == nil or s.fTitle == title: return
   s.fTitle = title
   s.emit(ItemPath, ItemIface, "NewTitle")
   s.emit(ItemPath, ItemIface, "NewToolTip")
-  api.flush(s.conn)
+  api.flush(s.conn.p)
 
 proc setPixmaps*(s: Sni, pixmaps: seq[SniPixmap]) =
-  if s == nil or s.conn == nil: return
+  if s == nil or s.conn.p == nil: return
   s.pixmaps = pixmaps
   s.emit(ItemPath, ItemIface, "NewIcon")
-  api.flush(s.conn)
+  api.flush(s.conn.p)
 
 proc emitLayoutUpdated(s: Sni, parent: int32) =
   let msg = api.newSignal(MenuPath, MenuIface, "LayoutUpdated")
@@ -871,38 +877,38 @@ func changedSubmenus(previous, current: seq[SniMenuItem]): seq[int32] =
 proc setItems*(s: Sni, items: seq[SniMenuItem]) =
   ## Replaces the menu; emits `LayoutUpdated` only when something changed, for
   ## the root and for each submenu whose children differ.
-  if s == nil or s.conn == nil or s.items == items: return
+  if s == nil or s.conn.p == nil or s.items == items: return
   let changed = changedSubmenus(s.items, items)
   s.items = items
   inc s.revision
   s.emitLayoutUpdated(0)
   for id in changed:        # some hosts only reload the submenu that is named
     s.emitLayoutUpdated(id)
-  api.flush(s.conn)
+  api.flush(s.conn.p)
 
 proc poll*(s: Sni) =
   ## Answers all pending requests without blocking and runs `onActivate` /
   ## `onMenuItemClick`. A callback may call `close`, or `poll` again (from a
   ## modal loop).
-  if s == nil or s.conn == nil: return
+  if s == nil or s.conn.p == nil: return
   GC_ref(s)                     # a callback may drop the caller's last reference
   defer: GC_unref(s)            # (TrayIcon.hide), so keep `s` alive until we return
-  discard api.readWrite(s.conn, 0)              # fill the queue once
+  discard api.readWrite(s.conn.p, 0)              # fill the queue once
   for _ in 1 .. MaxMessagesPerPoll:
-    if s.conn == nil: return                    # a callback closed the item
-    let msg = api.popMessage(s.conn)
+    if s.conn.p == nil: return                    # a callback closed the item
+    let msg = api.popMessage(s.conn.p)
     if msg == nil: break
     var pending: Pending
     try:
       s.handleMessage(msg, pending)
     finally:
       api.messageUnref(msg)
-    if s.conn != nil:
-      api.flush(s.conn)
+    if s.conn.p != nil:
+      api.flush(s.conn.p)
     if pending.activate:
       let cb = s.onActivate
       if cb != nil: cb()
     for id in pending.clicks:
-      if s.conn == nil: return                  # a callback closed the item
+      if s.conn.p == nil: return                  # a callback closed the item
       let cb = s.onMenuItemClick
       if cb != nil: cb(id)
