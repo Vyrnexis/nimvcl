@@ -640,14 +640,16 @@ proc reportError*(ins: ObjectInspector, msg: string) =
 proc setValue*(ins: ObjectInspector, name: string, v: PropValue): bool {.discardable.} =
   ## Sets a property of all targets as if edited by the user (also one the
   ## inspector does not list, such as a hidden or an events-tab property).
-  ins.fExtraAccepted = true
+  ins.fExtraAccepted = false
   let i = ins.findRowByKey(name)
   if i >= 0 and ins.fRows[i].kind == rkProp:
-    return ins.applyValue(ins.fRows[i], v)
-  # not listed (a hidden property, another tab): still a property of the targets
-  let info = if ins.fTargets.len > 0: infoFor(ins.fTargets[0], name) else: nil
-  if info == nil: return false
-  ins.applyValue(Row(kind: rkProp, info: info, key: name), v)
+    result = ins.applyValue(ins.fRows[i], v)
+  else:
+    # not listed (a hidden property, another tab): still a property of the targets
+    let info = if ins.fTargets.len > 0: infoFor(ins.fTargets[0], name) else: nil
+    if info == nil: return false
+    result = ins.applyValue(Row(kind: rkProp, info: info, key: name), v)
+  ins.fExtraAccepted = result
 
 proc setFontValue*(ins: ObjectInspector, name: string, spec: FontSpec,
                    preserveColor = true): bool {.discardable.} =
@@ -655,14 +657,15 @@ proc setFontValue*(ins: ObjectInspector, name: string, spec: FontSpec,
   ## `preserveColor` is true, each target keeps its own `font.color` within one
   ## validated undo group so dialogs that cannot edit colour never overwrite
   ## colours in a multi-selection.
-  ins.fExtraAccepted = true
+  ins.fExtraAccepted = false
   let i = ins.findRowByKey(name)
   let info =
     if i >= 0 and ins.fRows[i].kind == rkProp: ins.fRows[i].info
     elif ins.fTargets.len > 0: infoFor(ins.fTargets[0], name)
     else: nil
   if info == nil or info.kind != pkFont: return false
-  ins.applyValues(info.name, pvFont(spec), preserveFontColor = preserveColor)
+  result = ins.applyValues(info.name, pvFont(spec), preserveFontColor = preserveColor)
+  ins.fExtraAccepted = result
 
 proc parseText(info: PropInfo, text: string, v: var PropValue): string =
   ## Parses edited text; returns an error message ("" when fine).
@@ -722,7 +725,7 @@ proc layoutEditor(ins: ObjectInspector) =
   var reserve = 0'f32
   if ins.fEditRow in 0 ..< ins.fRows.len and
      ins.fRows[ins.fEditRow].info.kind == pkColor and
-     r.w >= ExtraBtnReserve + 32:
+     ins.extraButtonRect(ins.fEditRow).w > 0:
     reserve = ExtraBtnReserve
   let vis = rectF(r.x + 1, r.y + 1, max(r.w - 2 - reserve, 20), r.h - 2).intersect(ins.viewport)
   if vis.isEmpty:
@@ -950,8 +953,9 @@ proc openExtra*(ins: ObjectInspector, row: int): bool {.discardable.} =
     return false
   of ExtraKinds:
     if ins.onEditExtra != nil:
+      ins.fExtraAccepted = false
       ins.onEditExtra(ins, target, prop)
-      return true
+      return ins.fExtraAccepted
     return false
   else:
     return false
@@ -1081,7 +1085,8 @@ proc editorKey(ins: ObjectInspector, key: var Key, shift: ShiftState) =
     if row in 0 ..< ins.fRows.len and hasExtraButton(ins.fRows[row].info):
       key = Key(0)
       discard ins.openExtra(row)
-    return
+      return
+    # a row without a "..." button: Ctrl+Enter commits like Enter
   if key == keyEnter:
     key = Key(0)
     ins.commitEdit()
