@@ -291,16 +291,28 @@ type
 
 var
   pending: Table[int, FileDialogDoneProc]   # UI thread only
+  pendingOwner: Table[int, FileDialogBase]  # the dialog behind each pending token
   nextToken = 1
 
 proc deliver(msg: DoneMsg) {.nimcall.} =
   ## UI thread: hands a result to its waiting callback.
   var cb: FileDialogDoneProc
+  pendingOwner.del msg.token
   if pending.pop(msg.token, cb) and cb != nil: cb(msg.ok, msg.files)
 
 proc platformDone(token: int, ok: bool, files: seq[string]) {.nimcall, gcsafe.} =
   ## Called by the platform layer from ANY thread.
   runOnUi(DoneMsg(token: token, ok: ok, files: files), deliver)
+
+proc retirePending() =
+  ## Application shutdown: the queued replies are dropped with the UI queue, so
+  ## forget every outstanding token (a late or re-initialised reply finds none),
+  ## release the callbacks and let the dialogs run again.
+  for _, d in pendingOwner.pairs: d.running = false
+  pendingOwner.clear()
+  pending.clear()
+
+addShutdownHook(retirePending)
 
 func fileName*(d: FileDialogBase): string =
   if d.files.len > 0: d.files[0] else: ""
@@ -318,6 +330,7 @@ proc start(d: FileDialogBase, kind: FileDialogKind, onDone: FileDialogDoneProc) 
   d.running = true
   let token = nextToken
   inc nextToken
+  pendingOwner[token] = d
   pending[token] = proc(ok: bool, files: seq[string]) =
     d.running = false
     if ok: d.files = files
@@ -327,6 +340,7 @@ proc start(d: FileDialogBase, kind: FileDialogKind, onDone: FileDialogDoneProc) 
   except Exception:
     # the platform never took the request: no callback will come
     pending.del token
+    pendingOwner.del token
     d.running = false
     raise
 
@@ -353,6 +367,7 @@ proc executeModal*(d: FileDialogBase): bool =
   finally:
     if not finished:                   # the application ended (or the loop raised) first
       pending.del token                # a late answer must not reach this call
+      pendingOwner.del token
       d.running = false
   result = accepted
 

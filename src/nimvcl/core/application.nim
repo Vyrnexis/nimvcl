@@ -92,6 +92,7 @@ var
   queued: Deque[Job]
   observers: seq[EventObserver]
   notifying = 0                 ## `notify` calls in progress
+  shutdownHooks: seq[proc() {.nimcall.}]
   pendingQuit = false           ## a quit request arrived while a modal state was active
 
 initLock(queueLock)
@@ -420,6 +421,12 @@ proc processMessages*(a: TApplication, timeoutMs = 0) =
 
 # ------------------------------------------------------------ run / modal
 
+proc addShutdownHook*(hook: proc() {.nimcall.}) =
+  ## Registers a module-level cleanup that `Application.shutdown` runs (after
+  ## the forms are freed). For state that must not outlive one init/shutdown
+  ## cycle, such as the pending native dialog replies.
+  shutdownHooks.add hook
+
 proc shutdown*(a: TApplication) =
   ## Frees every form (renderer-bound resources first), stops timers, quits
   ## SDL_ttf and SDL. A later `init` starts them again.
@@ -431,6 +438,7 @@ proc shutdown*(a: TApplication) =
   resetModalState()
   pendingQuit = false
   dropQueued()
+  for h in shutdownHooks: h()
   quitPlatform()
 
 proc run*(a: TApplication, mainForm: Form = nil) =
