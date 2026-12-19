@@ -478,6 +478,7 @@ proc recordOp(m: CodeModel, op: Op, kind: EditKind, a: CodePos, cls: CharClass) 
     if ok:
       m.undoStack[^1].ops.add op
       m.undoBytes += opBytes(op)
+      m.trimUndo()
       merged = true
   if not merged: m.pushStep op
   if kind != ekOther and m.groupDepth == 0:

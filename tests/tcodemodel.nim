@@ -497,6 +497,16 @@ suite "codemodel undo":
     m.maxUndoSteps = 0
     check m.maxUndoSteps == 1
 
+  test "coalesced typing enforces the byte limit":
+    let m = mk("")
+    m.maxUndoBytes = 100
+    discard m.insert((0, 0), repeat('p', 60))          # step 1: 60 bytes
+    for i in 1 .. 60: discard m.typeText("a")          # step 2 grows by coalescing
+    var n = 0
+    while m.undo(): inc n
+    check n == 1                                       # step 1 was trimmed away
+    check m.text == repeat('p', 60)
+
   test "history is bounded by bytes too; trimming keeps undo and the saved state right":
     let m = mk("")
     m.maxUndoBytes = 1000
