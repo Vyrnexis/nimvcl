@@ -630,6 +630,24 @@ suite "run-time loader hardening":
     check loadErr("(width 0o17)") == ""
     check loadErr("(width 0b101)") == ""
 
+  test "handler names are validated before they are stored or bound":
+    var bound: seq[string]
+    let opt = newNfmOptions(true, proc (name, typeName: string): ref RootObj =
+      bound.add name
+      nil)
+    for bad in ["true", "false", "a\\2Eb"]:
+      try:
+        discard loadNfm("(form :A Form\n  (object :b Button (onClick " & bad & ")))", nil, opt, "r.nif")
+        check false
+      except NfmError as e:
+        check "expects a handler name" in e.msg
+    check bound.len == 0
+    # not strict: warned about, not stored
+    let lax = newNfmOptions(false)
+    let f = loadNfm("(form :A Form\n  (object :b Button (onClick true)))", nil, lax, "r.nif")
+    check lax.warnings.len == 1
+    check "(onClick" notin formToNfm(f)
+
   test "a too long ancestor chain is 'too deep', a loop is a loop":
     let dir = getTempDir() / ("nifform_deep_" & $getCurrentProcessId())
     createDir dir

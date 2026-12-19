@@ -332,10 +332,8 @@ proc applyProps(b: Built, file: string, opt: NfmOptions,
       continue
     try:
       if info.kind == pkEvent:
-        if p.value.kind != nvIdent:
-          raise nfmError(file, p.value.line, p.value.col,
-                         "`" & p.name & "` expects a handler name")
-        info.set(b.obj, pvEvent(p.value.text))
+        # the same check as every other value: a handler name is a plain name
+        info.set(b.obj, convertValue(info, p.value, file, byName, opt, baseDir))
         if b.node.inherited and b.obj of Component and
            p.name notin Component(b.obj).handlerOverrides:
           Component(b.obj).handlerOverrides.add p.name
