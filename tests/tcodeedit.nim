@@ -1377,6 +1377,19 @@ suite "codeedit":
     e.setExtraCarets([])
     check e.extraCaretCount == 0
 
+  test "freeing the editor stops it listening to a model the client still holds":
+    let f = newShown()
+    let e = f.mk("a\nb\nc", "nim")
+    let m = e.model
+    e.addMarker(1)
+    e.free()
+    e.fSpliced = false
+    discard m.insert((0, 0), "x\n")
+    discard m.undo()
+    check not e.fSpliced
+    check m.onSelection == nil and m.onSplice == nil
+    check e.markers == @[Marker(line: 1, kind: mkBookmark)]    # not shifted by the edit
+
   test "multi-cursor: typing, Enter, Tab, Backspace and Delete act on every caret; one undo":
     let f = newShown()
     let e = f.mk("foo\nfoo\nfoo")

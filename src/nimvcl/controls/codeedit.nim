@@ -246,6 +246,7 @@ type
     fCountKey: tuple[version, gen: int]
     findTimer: Timer              ## recounts the matches shortly after typing stops
     fChord: bool
+    fModelListener: int              ## the id of our change listener on the model
     fGutterHot: bool
     fStickyScroll: bool
     fStickyMax: int
@@ -2604,6 +2605,15 @@ method releaseResources*(e: CodeEdit) =
   e.fHover.shown = false
   for t in [e.hoverTimer, e.blink, e.dragTimer, e.warmTimer, e.findTimer]:
     if t != nil: t.free()
+  # a client may keep `model` after the editor is freed: it must not keep the
+  # editor (or its highlighter and fold map) alive or call into it
+  if e.fModelListener != 0:
+    e.fModel.removeChangeListener(e.fModelListener)
+    e.fModelListener = 0
+  e.fModel.onSelection = nil
+  e.fModel.onSplice = nil
+  if e.fHl != nil: e.fHl.detach()
+  if e.fFold != nil: e.fFold.detach()
   procCall releaseResources(ScrollingControl(e))
 
 proc ctrlTarget(e: CodeEdit, shift: ShiftState, x, y: float32,
@@ -3636,7 +3646,7 @@ proc initCodeEdit*(e: CodeEdit, owner: Component = nil) =
   e.setBounds(0, 0, 480, 320)
   e.rebuildFold()
   let ed = e
-  discard e.fModel.addChangeListener(proc(first, oldN, newN: int) =
+  e.fModelListener = e.fModel.addChangeListener(proc(first, oldN, newN: int) =
     ed.modelChanged(first, oldN, newN))
   e.fModel.onSelection = proc() = ed.selectionChanged()
   e.fModel.onSplice = proc(a, b: CodePos, repl: string) =
