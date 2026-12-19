@@ -159,24 +159,25 @@ proc parseNfmInt(s: string): int =
   if s[0] == '-': neg = true; i = 1
   elif s[0] == '+': i = 1
   if i + 2 <= s.len and s[i] == '0' and s[i + 1] in {'x', 'X', 'o', 'O', 'b', 'B'}:
-    let rest = s[i .. ^1]
+    let radix = case s[i + 1]
+      of 'x', 'X': 16'u64
+      of 'o', 'O': 8'u64
+      else: 2'u64
+    var u = 0'u64
     var digits = 0
-    var leading = true
-    for ch in rest[2 .. ^1]:
+    for ch in s[i + 2 .. ^1]:
       if ch == '_': continue
-      if leading and ch == '0': continue
-      leading = false
+      let d = case ch
+        of '0'..'9': uint64(ord(ch) - ord('0'))
+        of 'a'..'f': uint64(ord(ch) - ord('a') + 10)
+        of 'A'..'F': uint64(ord(ch) - ord('A') + 10)
+        else: 99'u64
+      if d >= radix: raise newException(ValueError, "invalid digit `" & ch & "`")
+      # checked accumulation: `u * radix + d` must fit 64 bits, for every radix
+      if u > (high(uint64) - d) div radix: raise newException(ValueError, "integer overflow")
+      u = u * radix + d
       inc digits
-    let bitsPer = case s[i + 1]
-      of 'x', 'X': 4
-      of 'o', 'O': 3
-      else: 1
-    if digits * bitsPer > 64 + (if bitsPer == 3: 2 else: 0):
-      raise newException(ValueError, "integer overflow")
-    let u = case s[i + 1]
-      of 'x', 'X': fromHex[uint64](rest)
-      of 'o', 'O': fromOct[uint64](rest)
-      else: fromBin[uint64](rest)
+    if digits == 0: raise newException(ValueError, "no digits")
     if neg:
       if u > uint64(high(int)) + 1'u64: raise newException(ValueError, "integer overflow")
       if u == uint64(high(int)) + 1'u64: return low(int)

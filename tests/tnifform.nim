@@ -621,6 +621,15 @@ suite "run-time loader hardening":
     check loadErr("(width 0x0000000000000000000000000001)") == ""
     check loadErr("(width 0x64)") == ""
 
+  test "octal and binary integers past 64 bits are refused, not wrapped":
+    check loadErr("(width 0o2000000000000000000001)") != ""
+    check loadErr("(width 0o2000000000000000000000)") != ""
+    check loadErr("(width 0b1" & "0".repeat(64) & ")") != ""
+    check loadErr("(width 0b" & "0".repeat(70) & "1)") == ""
+    check loadErr("(width 0o" & "0".repeat(30) & "17)") == ""
+    check loadErr("(width 0o17)") == ""
+    check loadErr("(width 0b101)") == ""
+
   test "a too long ancestor chain is 'too deep', a loop is a loop":
     let dir = getTempDir() / ("nifform_deep_" & $getCurrentProcessId())
     createDir dir
