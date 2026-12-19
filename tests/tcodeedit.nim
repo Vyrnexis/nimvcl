@@ -1346,6 +1346,14 @@ suite "codeedit":
     f.ctrl('d')
     check e.extraCarets == @[ExtraCaret(anchor: (2, 2), pos: (3, 1))]
 
+  test "cancelChord clears a pending Ctrl+K chord":
+    let f = newShown()
+    let e = f.mk("abc")
+    f.ctrl('k')
+    check e.inChord
+    e.cancelChord()
+    check not e.inChord
+
   test "multi-cursor: typing, Enter, Tab, Backspace and Delete act on every caret; one undo":
     let f = newShown()
     let e = f.mk("foo\nfoo\nfoo")

@@ -1729,6 +1729,12 @@ func inChord*(e: CodeEdit): bool =
   ## True while waiting for the second key of a Ctrl+K chord.
   e.fChord
 
+proc cancelChord*(e: CodeEdit) =
+  ## Forgets a pending Ctrl+K chord. A host that consumes the second key itself
+  ## (so `doKeyDown` never sees it) calls this, or the next Ctrl+key would be
+  ## taken as the chord's second key.
+  e.fChord = false
+
 # ------------------------------------------------------ multi-caret editing
 
 type CaretEdit = tuple[a, b: CodePos, text: string, caret: CodePos]
