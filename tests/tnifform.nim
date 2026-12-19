@@ -580,6 +580,14 @@ suite "hostile NIF input":
     # plain identifiers (and `nil`) still read
     check errOf("(form :A Form\n  (parent nil) (onClick okClick) (anchors (set akLeft)))") == ""
 
+  test "property names are identifiers, every segment":
+    for bad in ["x\\29\\0A\\20echo", "a\\20b", "a\\22b", "9x", "a\\2E\\2Eb", "a\\2E"]:
+      check "h.nif:2:" in errOf("(form :A Form\n  (" & bad & " 1))")
+      check "h.nif:2:" in errOf("(form :A Form\n  (font (" & bad & " 1)))")
+      check "h.nif:3:" in errOf("(form :A Form\n  (object :b Panel\n  (" & bad & " 1)))")
+    check errOf("(form :A Form\n  (font\\2Esize 1) (font (size 2)))") == ""
+    check "h.nif:2:" in errOf("(form :A Form\n  (font (size\\20x 2)))")
+
   test "deep nesting fails cleanly":
     let n = 5000
     let deep = "(form :A Form " & "(a ".repeat(n) & "1" & ")".repeat(n) & ")"

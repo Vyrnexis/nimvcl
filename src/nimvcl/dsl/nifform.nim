@@ -399,6 +399,11 @@ proc toValue(c: var NifCtx, s: Sx): NfmValue =
 proc readProp(c: var NifCtx, s: Sx, prefix: string, props: var seq[NfmProp]) =
   ## `s` is `(name value)` or a group `(name (sub value) ...)`.
   let name = prefix & s.text
+  # a flat property written for an ambiguous group is `(font\2Ecolor ...)`: the
+  # name is a path of identifiers, every segment is pasted into generated code
+  if not isDottedIdent(s.text):
+    c.fail(s.pos, "`" & s.text.escape & "` is not a valid property name (use letters, " &
+           "digits and `_`, not starting with a digit)")
   if s.kids.len == 0:
     c.fail(s.pos, "the property `" & name & "` has no value")
   if s.kids.len == 1:
@@ -686,6 +691,9 @@ proc writeNifForm*(root: NfmNode): string =
   ## docs/guide/form-files.md).
   proc checkNames(n: NfmNode) =
     for p in n.props:
+      if not isDottedIdent(p.name):
+        raise newException(NfmError, "`" & p.name & "` cannot be written as a property " &
+                           "name (use letters, digits and `_`, not starting with a digit)")
       let top = p.name.split('.')[0]
       if top in ["object", "inherited", "form"]:
         raise newException(NfmError, "a property called `" & top & "` cannot be written " &
