@@ -83,12 +83,18 @@ type
   NotifyActionCallback* = proc(notificationId: uint32, actionKey: string)
   NotifyClosedCallback* = proc(notificationId: uint32, reason: uint32)
 
+  NotifConn = object
+    ## Owns the libdbus connection. Its own `=destroy` runs when the `Notifier`
+    ## is collected: a custom destructor on `NotifierObj` itself would skip the
+    ## other (managed) fields.
+    p: DBusConnection
+
   NotifierObj = object
     appName*: string
     appIcon*: string
     onAction*: NotifyActionCallback
     onClosed*: NotifyClosedCallback
-    conn: DBusConnection
+    conn: NotifConn
     closed: bool
 
   Notifier* = ref NotifierObj
@@ -166,9 +172,11 @@ proc openSessionConn(): DBusConnection =
   api.setExitOnDisconnect(conn, 0)
   conn
 
-proc `=destroy`(x: NotifierObj) =
-  var c = x.conn
+proc `=destroy`(x: NotifConn) =
+  var c = x.p
   closeConn(c)
+
+proc `=copy`(a: var NotifConn, b: NotifConn) {.error.}
 
 proc dbusAvailable*(): bool =
   ## Returns true when `libdbus-1` loads and a session bus connection can be
@@ -191,7 +199,7 @@ proc newNotifier*(appName: string, appIcon = ""): Notifier =
     api.errorInit(addr err)
     api.busAddMatch(conn, NotifMatchRule.cstring, addr err)
     api.errorFree(addr err)
-    result.conn = conn
+    result.conn.p = conn
 
 proc appendString(iter: ptr DBusMessageIter, s: string): bool =
   var cs = s.cstring
@@ -211,7 +219,7 @@ proc notify*(n: Notifier, summary, body: string,
   ## Calls `org.freedesktop.Notifications.Notify` on the session bus and
   ## returns the notification id, or `0` if D-Bus is unavailable or the call
   ## fails.
-  if n == nil or n.closed or n.conn == nil or not api.available:
+  if n == nil or n.closed or n.conn.p == nil or not api.available:
     return 0'u32
 
   let msg = api.newMethodCall(NotifBusName.cstring, NotifObjectPath.cstring,
@@ -250,7 +258,7 @@ proc notify*(n: Notifier, summary, body: string,
 
   var err: DBusError
   api.errorInit(addr err)
-  let reply = api.sendWithReplyAndBlock(n.conn, msg, 1000.cint, addr err)
+  let reply = api.sendWithReplyAndBlock(n.conn.p, msg, 1000.cint, addr err)
   let failed = api.errorIsSet(addr err) != 0
   api.errorFree(addr err)
   if failed or reply == nil:
@@ -271,14 +279,14 @@ proc notify*(n: Notifier, summary, body: string,
 proc poll*(n: Notifier) =
   ## Non-blocking dispatch of pending `ActionInvoked` and `NotificationClosed`
   ## signals. Safe to hook into `Application.onIdle` or a `Timer`.
-  if n == nil or n.closed or n.conn == nil or not api.available:
+  if n == nil or n.closed or n.conn.p == nil or not api.available:
     return
   GC_ref(n)                     # a callback may close `n` and drop the caller's
   defer: GC_unref(n)            # last reference to it
 
-  discard api.readWrite(n.conn, 0.cint)
-  while not n.closed and n.conn != nil:
-    let msg = api.popMessage(n.conn)
+  discard api.readWrite(n.conn.p, 0.cint)
+  while not n.closed and n.conn.p != nil:
+    let msg = api.popMessage(n.conn.p)
     if msg == nil:
       break
 
@@ -323,4 +331,4 @@ proc close*(n: Notifier) =
   if n == nil:
     return
   n.closed = true
-  closeConn(n.conn)
+  closeConn(n.conn.p)
