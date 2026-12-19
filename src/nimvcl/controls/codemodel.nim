@@ -833,10 +833,11 @@ proc createTemp(path: string, tmp: var string): File =
       cut = i
       break
   let dir = path[0 .. cut]                  # "" or ending in the separator
-  let name = path[cut + 1 .. ^1]
   for attempt in 0 ..< 100:
     inc tmpSerial
-    tmp = dir & "." & name & "." & $getCurrentProcessId() & "-" & $tmpSerial & ".nimvcl-tmp"
+    # a name of its own and of bounded length: the target's name may already
+    # use the whole file name limit of the file system
+    tmp = dir & ".nimvcl-" & $getCurrentProcessId() & "-" & $tmpSerial & ".tmp"
     when defined(posix):
       let fd = posix.open(tmp.cstring, O_WRONLY or O_CREAT or O_EXCL or O_CLOEXEC,
                           Mode(0o600))

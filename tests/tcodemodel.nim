@@ -112,7 +112,7 @@ suite "codemodel load":
       writeFile(p, "old\n")
       writeFile(victim, "keep\n")
       setFilePermissions(p, {fpUserRead, fpUserWrite, fpGroupRead})
-      createSymlink(victim, p & ".nimvcl-tmp")       # the name an older version used
+      createSymlink(victim, p & ".nimvcl-tmp")       # a name an older version used
       let m = mk("new\n")
       m.saveFile(p)
       check readFile(p) == "new\n"
@@ -122,6 +122,19 @@ suite "codemodel load":
       var n = 0
       for f in walkDir(dir): inc n
       check n == 3
+      removeDir dir
+
+  when defined(posix):
+    test "saving a file whose name fills the file name limit works":
+      let dir = createTempDir("tcodemodel-long-", "")
+      let p = dir / repeat('n', 250)                 # NAME_MAX is 255 on common file systems
+      writeFile(p, "old\n")
+      let m = mk("new\n")
+      m.saveFile(p)
+      check readFile(p) == "new\n"
+      var n = 0
+      for f in walkDir(dir): inc n
+      check n == 1
       removeDir dir
 
   when defined(posix):
