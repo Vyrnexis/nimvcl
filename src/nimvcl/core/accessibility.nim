@@ -516,14 +516,29 @@ func findNode*(snap: A11ySnapshot, id: uint64): int =
 func isActionable*(n: A11yNode): bool =
   n.activatable and asEnabled in n.states and asSensitive in n.states
 
+proc acceptsInput*(snap: A11ySnapshot, id: uint64): bool =
+  ## False when node `id` belongs to a form that currently takes no input (a
+  ## modal form or a form-less modal state is active). Assistive technologies
+  ## must not reach around that gate. Unknown nodes are refused; so is any node
+  ## whose form cannot be determined while a modal state is active.
+  var i = snap.findNode(id)
+  if i < 0: return false
+  while i >= 0 and snap.nodes[i].control == nil:     # menu and virtual items
+    i = snap.findNode(snap.nodes[i].parentId)
+  if i >= 0:
+    let r = snap.nodes[i].control.root
+    if r of Form: return Form(r).acceptsInput
+  not modalActive()
+
 proc activateNode*(snap: A11ySnapshot, id: uint64): bool =
   ## Runs the default action of node `id` ("click"). Refused (false) for an
-  ## unknown, non-activatable, disabled or insensitive node, and when the
-  ## control has since been disabled or hidden.
+  ## unknown, non-activatable, disabled or insensitive node, when the owning
+  ## form is gated by a modal form, and when the control has since been
+  ## disabled or hidden.
   let i = snap.findNode(id)
   if i < 0: return false
   let n = snap.nodes[i]
-  if not n.isActionable: return false
+  if not n.isActionable or not snap.acceptsInput(id): return false
   if n.action != nil:
     n.action()
     return true
@@ -538,7 +553,7 @@ proc focusNode*(snap: A11ySnapshot, id: uint64): bool =
   let i = snap.findNode(id)
   if i < 0: return false
   let c = snap.nodes[i].control
-  if c == nil: return false
+  if c == nil or not snap.acceptsInput(id): return false
   let t = c.focusTarget
   if t == nil or t.host == nil or not canTakeFocus(t): return false
   setFocus(t)

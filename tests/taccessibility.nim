@@ -237,6 +237,25 @@ suite "activation":
     check not s.activateNode(s.nodeOf(fx.ok).id)
     check fx.clicks == 1
 
+  test "activation and focus respect the modal input gate":
+    let fx = makeFixture()
+    let s = buildA11ySnapshot(fx.f)
+    let okId = s.nodeOf(fx.ok).id
+    check s.acceptsInput(okId)
+    beginModalState()               # no nested loop: cannot block
+    try:
+      check not s.acceptsInput(okId)
+      check not s.activateNode(okId)
+      check fx.clicks == 0
+      check not s.focusNode(okId)
+      check not fx.ok.focused
+    finally:
+      endModalState()
+    check s.acceptsInput(okId)
+    check s.activateNode(okId)
+    check fx.clicks == 1
+    check s.focusNode(okId)
+
   test "insensitive nodes are refused":
     let fx = makeFixture()
     let b = newA11yBuilder()

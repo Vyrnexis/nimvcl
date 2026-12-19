@@ -478,6 +478,8 @@ proc update*(b: AtspiBridge, snap: sink A11ySnapshot) =
   b.snapshot = snap
 
 proc doActivate(b: AtspiBridge, id: uint64): bool =
+  # A custom `onActivate` must not reach around a modal gate either.
+  if not b.snapshot.acceptsInput(id): return false
   let cb = b.onActivate
   if cb != nil: cb(b.snapshot, id)
   else: activateNode(b.snapshot, id)
