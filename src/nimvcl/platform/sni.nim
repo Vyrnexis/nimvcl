@@ -357,6 +357,11 @@ func findItem(items: seq[SniMenuItem], id: int32,
       return true
   false
 
+func layoutDepth*(requested: int32): int32 =
+  ## Normalises the `GetLayout` depth argument: any negative value means
+  ## unlimited and becomes -1, so no later arithmetic can overflow.
+  if requested < 0: -1'i32 else: requested
+
 func hasItem(s: Sni, id: int32): bool =
   var item: SniMenuItem
   findItem(s.items, id, item)
@@ -424,11 +429,13 @@ proc addLayout(it: var Iter, s: Sni, id: int32, depth: int32,
     node.addMenuProps(s, id, wanted)
     container(node, TArray, "v", children):
       if depth != 0:
+        # Unlimited (< 0) stays unlimited; only a positive depth counts down.
+        let childDepth = if depth > 0: depth - 1 else: -1
         var item = SniMenuItem(children: (if id == 0: s.items else: @[]))
         if id != 0: discard findItem(s.items, id, item)
         for child in item.children:
           variant(children, "(ia{sv}av)", v):
-            v.addLayout(s, child.id, depth - 1, wanted)
+            v.addLayout(s, child.id, childDepth, wanted)
 
 # ------------------------------------------------------------------ reading
 
@@ -606,7 +613,7 @@ proc handleMenu(s: Sni, msg: DBusMessage, member: string, args: var Iter,
   case member
   of "GetLayout":
     let parent = args.readI32()
-    let depth = args.readI32()
+    let depth = layoutDepth(args.readI32())
     let wanted = args.readStrArray()
     if parent != 0 and not s.hasItem(parent):
       s.replyError(msg, ErrInvalidArgs, "no such menu item")

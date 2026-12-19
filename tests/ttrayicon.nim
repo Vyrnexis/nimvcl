@@ -253,6 +253,13 @@ suite "TrayIcon":
     tray.destroy()
 
 suite "StatusNotifierItem helpers":
+  test "GetLayout depth: negative means unlimited, no overflow":
+    check layoutDepth(-1) == -1
+    check layoutDepth(low(int32)) == -1
+    check layoutDepth(0) == 0
+    check layoutDepth(3) == 3
+    check layoutDepth(high(int32)) == high(int32)
+
   test "ARGB byte order":
     check argbFromRgba([1'u8, 2, 3, 4, 5, 6, 7, 8]) == @[4'u8, 1, 2, 3, 8, 5, 6, 7]
 
