@@ -475,6 +475,20 @@ suite "codemodel undo":
     check m.redo()
     check m.undoTopId == step1 and m.redoTopId == step2
 
+  test "dropRedoTop clears dependent redo steps and an unreachable save point":
+    let m = mk("")
+    discard m.insert((0, 0), "\n")          # step 1 creates line 1
+    discard m.insert((1, 0), "x")           # step 2 edits line 1 (depends on step 1)
+    m.markSaved()
+    check m.undo() and m.undo()
+    check m.canRedo
+    check m.dropRedoTop()
+    check not m.canRedo and m.redoTopId == 0
+    check not m.redo()                      # no dependent step left to run
+    check m.text == "" and m.lineCount == 1
+    check m.modified                        # the save point was in the dropped redo
+    check not m.dropRedoTop()
+
   test "history is bounded by bytes too; trimming keeps undo and the saved state right":
     let m = mk("")
     m.maxUndoBytes = 1000

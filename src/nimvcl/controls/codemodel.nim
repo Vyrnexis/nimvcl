@@ -611,10 +611,14 @@ proc clearHistory*(m: CodeModel) =
   if not m.fModified: m.savedStep = 0 else: m.savedStep = -1
 
 proc dropRedoTop*(m: CodeModel): bool {.discardable.} =
-  ## Discards the top step on the redo stack without changing text (for
-  ## rolling back an aborted multi-file transaction).
+  ## Discards the redo history without changing text (for rolling back an
+  ## aborted multi-file transaction: undo the transaction's step, then drop
+  ## it). Redo steps below the top were recorded on top of it and cannot run
+  ## without it, so the whole redo stack goes, not just its top. A save point
+  ## inside the dropped steps becomes unreachable. Returns false when there
+  ## was nothing to drop.
   if m.redoStack.len == 0: return false
-  discard m.redoStack.pop
+  m.redoStack.setLen 0
   if m.savedStep > m.undoStack.len: m.savedStep = -1
   true
 
