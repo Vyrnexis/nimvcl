@@ -18,6 +18,8 @@ loadForm Pics, "nfm/pictures.nif"
 loadForm Lists, "nfm/listdata.nif"
 loadForm Refs, "nfm/refs.nif"
 
+var savedReraise: bool
+
 proc ctx(): string = getTempDir() / ("nvpic-" & $getCurrentProcessId())
 
 suite "picture property (registry)":
@@ -146,9 +148,12 @@ suite "picture dialog":
   Application.init()
 
   setup:
+    savedReraise = Application.reraiseDefects
+    Application.reraiseDefects = true     # a failed assertion in a dialog handler must fail the test
     removeDir ctx()
     createDir ctx() / "proj"
   teardown:
+    Application.reraiseDefects = savedReraise
     removeDir ctx()
 
   test "a file inside the base folder is stored relative":
@@ -222,9 +227,12 @@ suite "editors through the inspector":
   Application.init()
 
   setup:
+    savedReraise = Application.reraiseDefects
+    Application.reraiseDefects = true     # a failed assertion in a dialog handler must fail the test
     removeDir ctx()
     createDir ctx() / "proj"
   teardown:
+    Application.reraiseDefects = savedReraise
     removeDir ctx()
 
   test "the ... button of a picture opens the dialog; OK sets it, Cancel does not":
@@ -382,6 +390,12 @@ proc actionKids2(l: ActionList): seq[Obj] =
 suite "collection editor":
   Application.init()
 
+  setup:
+    savedReraise = Application.reraiseDefects
+    Application.reraiseDefects = true     # a failed assertion in a dialog handler must fail the test
+  teardown:
+    Application.reraiseDefects = savedReraise
+
   test "ListView columns: add, rename through the inspector, move, delete":
     let f = newForm(nil, 400, 300)
     let lv = newListView(f)
@@ -489,6 +503,12 @@ suite "collection editor":
 
 suite "list and tree data as text":
   Application.init()
+
+  setup:
+    savedReraise = Application.reraiseDefects
+    Application.reraiseDefects = true     # a failed assertion in a dialog handler must fail the test
+  teardown:
+    Application.reraiseDefects = savedReraise
 
   test "TreeView items are an outline, ListView items tab-separated cells":
     let f = newForm(nil, 300, 300)
@@ -680,6 +700,12 @@ suite "design-time data in form files":
 
 suite "design-time data: editors":
   Application.init()
+
+  setup:
+    savedReraise = Application.reraiseDefects
+    Application.reraiseDefects = true     # a failed assertion in a dialog handler must fail the test
+  teardown:
+    Application.reraiseDefects = savedReraise
 
   test "StringGrid cells: the dialog edits a copy, OK applies counts and cells":
     let f = newForm(nil, 400, 300)

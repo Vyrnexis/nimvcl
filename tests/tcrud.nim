@@ -182,12 +182,17 @@ suite "customers: model":
     check formatDate(19782) == "2024-02-29"
     check thousands(100000) == "100,000" and thousands(999) == "999"
 
+var savedReraise: bool
+
 suite "customers app":
   setup:
     Application.init()
     Application.forceScale = 0
     Application.theme = themeLight()
+    savedReraise = Application.reraiseDefects
+    Application.reraiseDefects = true     # a failed assertion in a dialog handler must fail the test
   teardown:
+    Application.reraiseDefects = savedReraise
     for f in openForms(): f.freeWindow()
 
   test "starts with 100,000 virtual rows, sorted by id, status filled in":

@@ -111,12 +111,17 @@ func near(a: tuple[r, g, b: int], c: Color, tol = 6): bool =
 
 proc visibleStops(f: SettingsForm): seq[Control] = tabStops(f)
 
+var savedReraise: bool
+
 suite "settings demo":
   setup:
     Application.init()
     Application.forceScale = 0
     Application.theme = themeLight()
+    savedReraise = Application.reraiseDefects
+    Application.reraiseDefects = true     # a failed assertion in a dialog handler must fail the test
   teardown:
+    Application.reraiseDefects = savedReraise
     for f in openForms(): f.freeWindow()
     Application.theme = themeLight()
 
