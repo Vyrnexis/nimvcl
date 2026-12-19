@@ -422,7 +422,16 @@ macro loadForm*(name: untyped, path: static[string], body: untyped = nil): untyp
   checkInheritedNesting(root)
 
   var names = initHashSet[string]()
-  for k in anc.classes.keys: names.incl k
+  # Nim fields are style-insensitive (`button_1` is `button1`): the clash is
+  # reported here, at the .nif position, not as a redefinition at `loadForm`
+  var norm = initHashSet[string]()
+  proc nimStyleKey(s: string): string =
+    result = s.substr(0, 0)
+    for ch in s.toOpenArray(1, s.high):
+      if ch != '_': result.add toLowerAscii(ch)
+  for k in anc.classes.keys:
+    names.incl k
+    norm.incl nimStyleKey(k)
   for n in walk(root):
     if n.name.len == 0: continue
     if n.inherited and n != root:
@@ -442,10 +451,11 @@ macro loadForm*(name: untyped, path: static[string], body: untyped = nil): untyp
       warning("loadForm: " & nfmPos(file, n.line, n.col) & ": `" & n.name &
               "` in `" & formName & "` shadows a member of Component/Control/Form; " &
               "consider another name", site)
-    if n.name in names and n != root:
+    if n != root and (n.name in names or nimStyleKey(n.name) in norm):
       error("loadForm: " & nfmPos(file, n.line, n.col) & ": duplicate object name `" &
-            n.name & "`", site)
+            n.name & "`" & (if n.name in names: "" else: " (names are style-insensitive)"), site)
     names.incl n.name
+    norm.incl nimStyleKey(n.name)
 
   var fields, creates, assigns, decls, classChecks, rebinds: seq[string]
   var counter = 0
