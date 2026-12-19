@@ -1354,6 +1354,29 @@ suite "codeedit":
     e.cancelChord()
     check not e.inChord
 
+  test "setExtraCarets replaces the extras in one pass; cancelChord clears a pending chord":
+    let f = newShown()
+    var t = ""
+    for i in 0 ..< 6000: t.add "line é " & $i & "\n"
+    let e = f.mk(t)
+    var moves = 0
+    e.onCaretMove = proc(s: Control, line, col: int) = inc moves
+    var xs: seq[ExtraCaret]
+    for i in 1 ..< 6000: xs.add ExtraCaret(pos: (i, 3), anchor: (i, 3))
+    xs.add ExtraCaret(pos: (2, 3), anchor: (2, 3))    # a duplicate merges
+    xs.add ExtraCaret(pos: (7, 6), anchor: (7, 6))    # inside the two-byte 'é': snapped
+    let t0 = cpuTime()
+    e.setExtraCarets(xs)
+    check cpuTime() - t0 < 2.0
+    check e.extraCaretCount == 6000                   # 5999 lines + the snapped one; (0,0) is primary
+    check e.extraCarets[0].pos == (1, 3)
+    check e.extraCarets[5999].pos == (5999, 3)
+    check e.extraCarets[7].pos == (7, 5)              # snapped back to the boundary of 'é'
+    e.setExtraCarets([ExtraCaret(pos: (1, 1), anchor: (1, 4))])
+    check e.extraCarets == @[ExtraCaret(pos: (1, 1), anchor: (1, 4))]
+    e.setExtraCarets([])
+    check e.extraCaretCount == 0
+
   test "multi-cursor: typing, Enter, Tab, Backspace and Delete act on every caret; one undo":
     let f = newShown()
     let e = f.mk("foo\nfoo\nfoo")

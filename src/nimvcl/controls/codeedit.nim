@@ -1541,6 +1541,30 @@ proc addCaret*(e: CodeEdit, pos: CodePos, anchor = pos) =
   e.applyCarets(l, 0)
   e.touched(follow = false)
 
+proc setExtraCarets*(e: CodeEdit, carets: openArray[ExtraCaret]) =
+  ## Replaces all secondary carets by `carets` (the primary caret stays). The
+  ## positions are snapped to the document and the carets that overlap each
+  ## other or the primary one merge; this is done once for the whole list and
+  ## the selection is announced once, so restoring thousands of selections costs
+  ## one pass, not one per caret as with `addCaret`. An empty list is
+  ## `clearExtraCarets`.
+  if carets.len == 0:
+    e.clearExtraCarets()
+    return
+  let m = e.fModel
+  var l = newSeqOfCap[Selection](carets.len + 1)
+  l.add m.selection
+  var lastExpanded = -1
+  for c in carets:
+    let p = m.snapPos(c.pos)
+    if e.fFold != nil and p.line != lastExpanded:
+      e.fFold.expandTo(p.line)
+      lastExpanded = p.line
+    l.add sel(m.snapPos(c.anchor), p)
+  e.fDesiredX = -1
+  e.applyCarets(l, 0)
+  e.touched(follow = false)
+
 proc selectNextOccurrence*(e: CodeEdit): bool {.discardable.} =
   ## Ctrl+D. Without a selection it selects the word under the caret; with
   ## one it adds the next occurrence of the selected text (searching on
