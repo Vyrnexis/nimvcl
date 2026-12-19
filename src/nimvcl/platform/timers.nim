@@ -27,7 +27,7 @@ proc timerCallback(userdata: pointer, id: TimerID, interval: uint32): uint32 {.c
   let tid = slot.id.load(moAcquire)
   if tid == 0: return 0'u32            # stopped: do not post or reschedule
   if not slot.pending.exchange(true, moAcquireRelease):   # no GC memory touched
-    if not pushTimerEvent(tid):
+    if not tryPushTimerEvent(tid):
       slot.pending.store(false, moRelease)   # never queued: do not silence the timer
   interval                              # repeat
 
