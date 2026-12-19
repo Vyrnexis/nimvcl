@@ -160,6 +160,19 @@ proc parseNfmInt(s: string): int =
   elif s[0] == '+': i = 1
   if i + 2 <= s.len and s[i] == '0' and s[i + 1] in {'x', 'X', 'o', 'O', 'b', 'B'}:
     let rest = s[i .. ^1]
+    var digits = 0
+    var leading = true
+    for ch in rest[2 .. ^1]:
+      if ch == '_': continue
+      if leading and ch == '0': continue
+      leading = false
+      inc digits
+    let bitsPer = case s[i + 1]
+      of 'x', 'X': 4
+      of 'o', 'O': 3
+      else: 1
+    if digits * bitsPer > 64 + (if bitsPer == 3: 2 else: 0):
+      raise newException(ValueError, "integer overflow")
     let u = case s[i + 1]
       of 'x', 'X': fromHex[uint64](rest)
       of 'o', 'O': fromOct[uint64](rest)
@@ -233,7 +246,8 @@ proc convertValue(info: PropInfo, v: NfmValue, file: string,
     elif byName.hasKey(v.text): pvObject(byName[v.text], v.text)
     else: bad("`" & v.text & "` (value of `" & info.name & "`) is not an object of this form")
   of pkEvent:
-    if v.kind != nvIdent: bad("`" & info.name & "` expects a handler name")
+    if v.kind != nvIdent or not validNfmName(v.text):
+      bad("`" & info.name & "` expects a handler name (letters, digits and `_`)")
     pvEvent(v.text)
   of pkImage:
     if v.kind != nvString: bad("`" & info.name & "` expects the path of an image file, like 'images/logo.png'")
@@ -389,9 +403,12 @@ proc buildNfmImpl(root: NfmNode, owner: Component, opt: NfmOptions,
               elif dir.len > 0: dir / root.ancestor
               else: root.ancestor
   let key = absolutePath(apath)
-  if key in chain or chain.len > 16:
+  if key in chain:
     raise nfmError(fileName, root.line, root.col,
                    "the ancestor chain of `" & root.name & "` loops back to `" & root.ancestor & "`")
+  if chain.len > 16:
+    raise nfmError(fileName, root.line, root.col,
+                   "the ancestor chain of `" & root.name & "` is too deep (more than 16 ancestors)")
   if isNfmFile(root.ancestor):
     raise nfmError(fileName, root.line, root.col, root.ancestor & ": " & nfmRetiredMsg)
   if not fileExists(apath):
