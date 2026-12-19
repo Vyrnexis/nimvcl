@@ -565,6 +565,14 @@ suite "hostile NIF input":
     let deepObj = "(form :A Form " & "(object :b Panel ".repeat(n) & ")".repeat(n) & ")"
     check "nested too deeply" in errOf(deepObj)
 
+  test "exactly 256 levels are allowed, 257 are not":
+    # the form is level 1
+    for (extra, ok) in [(255, true), (256, false)]:
+      let t = "(form :A Form " & "(a ".repeat(extra) & "1" & ")".repeat(extra) & ")"
+      check (errOf(t) == "") == ok
+      let o = "(form :A Form " & "(object :b Panel ".repeat(extra) & ")".repeat(extra) & ")"
+      check (errOf(o) == "") == ok
+
   test "the writer refuses top-level properties the reader takes for objects":
     for nm in ["object", "inherited", "form", "object.x"]:
       let root = NfmNode(name: "A", className: "Form",

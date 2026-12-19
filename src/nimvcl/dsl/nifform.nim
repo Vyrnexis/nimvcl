@@ -188,7 +188,7 @@ proc readTree(c: var NifCtx, r: var Reader): Sx =
       let n = Sx(kind: sxTag, text: unescape($tok.data), pos: start)
       add n
       stack.add n
-      if stack.len > maxNifDepth:
+      if stack.len - 1 > maxNifDepth:    # `stack[0]` is the synthetic top node
         c.fail(start, "the form is nested too deeply (more than " & $maxNifDepth & " levels)")
     of ParRi:
       if stack.len <= 1: c.fail(start, "unexpected `)`")
