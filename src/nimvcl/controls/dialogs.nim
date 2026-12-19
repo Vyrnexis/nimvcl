@@ -29,6 +29,11 @@
 ## * `executeModal(): bool`: runs a nested modal loop (`runModalLoop`: the
 ##   input of the application's forms is gated) until the dialog reports, then
 ##   returns ok.
+##
+## Errors inside the handlers of a modal dialog follow `Application.onException`
+## and `Application.reraiseDefects`: by default a Defect (e.g. a failed
+## assertion) is logged and the dialog carries on, so tests that drive dialogs
+## should set `Application.reraiseDefects = true` (and restore it).
 
 import std/tables
 import ../core/[form, application]

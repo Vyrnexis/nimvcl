@@ -534,7 +534,10 @@ proc close*(f: Form) =
 proc showModal*(f: Form): ModalResult =
   ## Shows the form modally: other forms ignore input and a nested event loop
   ## runs until `modalResult` is set to something other than `mrNone` (or the
-  ## form is closed, giving `mrCancel`). Returns the result.
+  ## form is closed, giving `mrCancel`). Returns the result. Handler errors in
+  ## the nested loop go through `Application.onException`; by default a Defect
+  ## (such as a failed assertion) is only logged, so tests that drive modal
+  ## dialogs should set `Application.reraiseDefects = true`.
   if f.fModal: return f.fModalResult
   f.fModalResult = mrNone
   f.ensureWindow()

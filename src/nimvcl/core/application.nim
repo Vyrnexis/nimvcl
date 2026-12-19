@@ -57,7 +57,9 @@ type
     onIdle*: proc()                       ## after each batch of events, before blocking
     onException*: proc(e: ref Exception)  ## handler errors; default re-raises
                                           ## exceptions, logs Defects (see `reraiseDefects`)
-    reraiseDefects*: bool                 ## default handler: re-raise Defects too (ends the loop)
+    reraiseDefects*: bool                 ## default handler: re-raise Defects too (ends the loop).
+                                          ## An installed `onException` takes precedence: it must
+                                          ## rethrow Defects itself if tests want them to fail.
     onClipboardChange*: proc(text: string)
       ## the clipboard text changed (set here or by another app). Gets the new
       ## non-empty text, only when it differs from the last text seen. The
@@ -366,7 +368,10 @@ proc popupPaintFailed(e: ref Exception) =
 
 proc paintForms*(a: TApplication) =
   ## Paints the dirty forms and popups. A failure in layout or paint goes to
-  ## `onException` like an event handler error (re-raised by default).
+  ## `onException` like an event handler error. Without a handler an ordinary
+  ## exception is re-raised, but a Defect (a failed assertion, an index error)
+  ## is only logged to stderr and the loop continues unless `reraiseDefects`
+  ## is set (see `handleError`).
   for f in openForms():
     try: discard f.paintIfDirty()
     except Exception as e: a.handleError(e)
@@ -479,7 +484,10 @@ stayAliveProc = proc(): bool = Application.stayAliveWhenHidden
 proc runModalLoop*(until: proc(): bool) =
   ## Runs a nested event loop (painting, dispatching, queued procs) until
   ## `until()` returns true or the application terminates. Input of every form
-  ## is gated meanwhile (`beginModalState`); popups close. Use it to wait for
+  ## is gated meanwhile (`beginModalState`); popups close. Errors in handlers
+  ## run by this loop follow `onException` / `reraiseDefects`: by default a
+  ## Defect (e.g. a failed assertion) is logged and the loop goes on, so tests
+  ## that drive dialogs should set `Application.reraiseDefects = true`. Use it to wait for
   ## something that has no form of its own, such as a native file dialog.
   ## `until` is checked after every batch of events; something must wake the
   ## loop (an event or `runOnUi`/`queue`) when it becomes true.
