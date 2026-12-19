@@ -18,7 +18,29 @@ between minor versions.
 
 - **Side-by-side comparison.** `DiffView` shows two read-only texts with shared scrolling, syntax colours, line numbers and highlighted word changes. Use the buttons or F7 and Shift+F7 to move between changes. The pure `lineDiff` API also works without SDL.
 
+- **Editor APIs for hosts (`nimvcl/controls/codeedit`, `codemodel`, `search`, `minire`):** `cancelChord` clears a pending key chord; `setExtraCarets` sets many secondary carets in one pass; `DefaultMaxUndo` and the `maxUndoSteps` getter expose the undo step limit; `RegexMatch.aborted`, `Searcher.aborted` and `CodeEdit.searchAborted` report a regex run that gave up on a very long line, and Replace All makes no edit when one did; while `onSplice` runs, `spliceKind`, `spliceStepId`, `spliceOpIndex` and `isLiveStep` say which history operation causes the change.
+- **Smaller additions:** `retireA11yForm` (`core/accessibility`), `tryPushTimerEvent` (`platform/events`), `addShutdownHook` and `modalActive` (`core/application`, `core/form`).
+
 - **Sticky scroll (`nimvcl/controls/codeedit`):** with `stickyScroll` the header lines of the blocks enclosing the top of the view stay pinned there (nested ones stacked, at most `stickyMaxLines`, default 5); clicking one goes to it, and a followed caret is scrolled clear of them. `stickyHeaders` returns the pinned lines. It is built on the fold regions (`FoldMap.revision` is new), so it needs `folding`. The pinned rows are tinted toward the text colour and cast a short shadow, so they stand apart from the code under them.
+
+### Fixed
+
+These come from the full pre-release review of nimvcl.
+
+- **Security and untrusted input:**
+  - `.nif` form files: object, class, property, value, set-item and handler names must be valid Nim identifiers (Unicode letters allowed), so an escaped name can no longer inject code into the source `loadForm` generates. Nesting is limited to 256 levels instead of overflowing the stack, and `0x`/`0o`/`0b` integers that do not fit 64 bits are rejected instead of wrapping. Reader and writer accept the same names, and every form written by earlier releases still loads.
+  - D-Bus: the tray menu bounds and deduplicates `GetGroupProperties` requests and handles any negative `GetLayout` depth; notification signals are accepted only from the current owner of `org.freedesktop.Notifications` (tracked through `NameOwnerChanged`); AT-SPI checks exact call signatures and argument ranges before replying.
+- **Data integrity:**
+  - Saving: a short temporary name lets files with very long names save; on POSIX an unexpected `stat` error fails the save instead of resetting permissions, set-ID bits are dropped, the group is kept and `fchmod` is checked; on Windows `_commit` is checked and the CRT descriptor closed correctly.
+  - Undo: `dropRedoTop` also discards the redo steps that depend on the dropped one; coalesced typing enforces the undo byte limit.
+  - Breakpoints and other markers are restored from the history operation actually undone or redone, not inferred from the text, and are no longer limited to 64 snapshots.
+  - `ListView` keeps subitems beyond the visible columns when a column moves; restoring a dock layout rejects non-finite or out-of-range sizes first.
+- **Memory and lifetimes:** `RenderContext`, `Image`, the tray and the notifier freed their native handle but leaked their other fields (a custom `=destroy` stops Nim from destroying the rest of the object); a freed `CodeEdit` stayed reachable through its model's listeners; closed forms stayed in the accessibility id tables.
+- **Quit and modal state:** a quit request while a modal form or native dialog is open waits until it closes and then runs the main form's close query once, instead of shutting down without asking. Several quit requests produce one query.
+- **Exception safety:** a raising handler no longer leaves the modal input gate closed, a popup window alive, a `TreeView` batch update open or a `StringGrid` editor half-shown; shutdown retires pending native dialog replies.
+- **Bounds:** `findAt` rejects offsets outside the string or inside a character, and `firstInvalidUtf8` clamps its range.
+- **Accessibility:** assistive technology can no longer activate or focus controls of a form blocked by a modal dialog; `ListBox` reports its real multi-selection.
+- **Smaller fixes:** in the Object Inspector, Ctrl+Enter commits rows without a picker button again, and `openExtra` reports whether the dialog was accepted. The colour dialog scrolls palettes larger than its grid. The font dialog keeps the initial size and presets within custom limits. Inserting a menu item below itself or a descendant raises an error. A timer no longer goes silent when its event cannot be queued. A failed texture upload is retried. Duplicate object names are compared the way Nim compares identifiers.
 
 ## [0.8.5] - 2026-12-17
 
