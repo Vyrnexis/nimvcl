@@ -546,6 +546,28 @@ suite "application":
     check m.showModal() == mrOk
     check vetoes == 2
 
+  test "a quit request during a modal state waits, then runs the close query once":
+    let f = newShown()
+    Application.mainForm = f
+    defer: Application.mainForm = nil
+    var queries = 0
+    f.onCloseQuery = proc(s: Form, can: var bool) =
+      inc queries
+      can = false
+    beginModalState()
+    Application.dispatch(PlatformEvent(kind: ekQuit))
+    check queries == 0
+    check not Application.terminated
+    Application.processMessages(0)        # still modal: nothing happens
+    check queries == 0
+    endModalState()
+    Application.processMessages(0)
+    check queries == 1                    # vetoed: app keeps running
+    check f.visible
+    check not Application.terminated
+    Application.processMessages(0)
+    check queries == 1                    # asked once only
+
   test "queue from another thread runs on the UI thread":
     var ran = 0
     var ranOn = 0
