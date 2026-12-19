@@ -122,7 +122,7 @@ type
       ## and redo), so a view can move what is attached to lines (markers).
 
 const
-  DefaultMaxUndo = 10_000
+  DefaultMaxUndo* = 10_000    ## undo steps a new model keeps (see `maxUndoSteps`)
 
 # ------------------------------------------------------------------ helpers
 
@@ -223,6 +223,8 @@ func anchor*(m: CodeModel): CodePos = m.sels[0].anchor
 func hasSelection*(m: CodeModel): bool = not m.sels[0].isEmpty
 func trailingNewline*(m: CodeModel): bool = m.lines.len > 1 and m.lines[m.lines.high].len == 0
 proc `readOnly=`*(m: CodeModel, v: bool) = m.fReadOnly = v
+func maxUndoSteps*(m: CodeModel): int = m.maxUndo
+  ## The current cap on the undo steps kept (default `DefaultMaxUndo`).
 proc `maxUndoSteps=`*(m: CodeModel, v: int) = m.maxUndo = max(v, 1)
 proc `maxUndoBytes=`*(m: CodeModel, v: int) =
   ## Cap on the text kept in the undo history (default 64 MB); the oldest steps go first.

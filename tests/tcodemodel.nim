@@ -489,6 +489,14 @@ suite "codemodel undo":
     check m.modified                        # the save point was in the dropped redo
     check not m.dropRedoTop()
 
+  test "maxUndoSteps reads back the limit":
+    let m = mk("")
+    check m.maxUndoSteps == DefaultMaxUndo
+    m.maxUndoSteps = 7
+    check m.maxUndoSteps == 7
+    m.maxUndoSteps = 0
+    check m.maxUndoSteps == 1
+
   test "history is bounded by bytes too; trimming keeps undo and the saved state right":
     let m = mk("")
     m.maxUndoBytes = 1000
