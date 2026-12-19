@@ -132,11 +132,13 @@ type
     kind*: MarkerKind
 
   MarkerStash = object
-    ## What one edit did to the markers of the lines it touched (lines
-    ## relative to `pos.line`), to put them back when it is undone or redone.
-    pos: CodePos
-    removed, inserted: string
-    before, after: seq[Marker]
+    ## The markers of the lines one history operation (`step`, `op`: see
+    ## `CodeModel.spliceStepId`) touched, lines relative to the first touched
+    ## line, to put back when that operation is undone (`undoTo`) or redone
+    ## (`redoTo`). It lives as long as its step stays in the undo history.
+    step, op: int
+    hasUndo, hasRedo: bool
+    undoTo, redoTo: seq[Marker]
 
   MarkerPainter* = proc(c: Canvas, r: RectF, kind: MarkerKind): bool {.closure.}
     ## Draws the icon of `kind` inside `r` (the marker cell of one row) and
@@ -192,7 +194,8 @@ type
     fCompShown: string               ## the line being composed, as drawn
     fVisKey: tuple[version, first, last, gen: int]   ## `fVisMatches` is for this
     fVisMatches: seq[Match]
-    fMarkerStash: seq[MarkerStash]   ## markers an edit dropped, for undo / redo
+    fMarkerStash: seq[MarkerStash]   ## markers an edit dropped, for undo / redo (sorted by step, op)
+    fStashPrune: int                 ## stash size that triggers the next pruning
     fSpliced: bool                   ## the markers were moved by `markersSplice`
     fMove: tuple[active: bool, first, last, nbFirst, nbLast: int, up: bool]
     fMarkerPainter: MarkerPainter
@@ -844,11 +847,39 @@ proc spliceMarkerLine(e: CodeEdit, i: int, a, b: CodePos, repl: string, k: int):
   elif i == span: (if k >= span: k else: -1)
   else: (if i <= k: i else: -1)
 
+proc stashIndex(e: CodeEdit, step, op: int): int =
+  ## Index of the first stash entry not before (`step`, `op`).
+  var lo = 0
+  var hi = e.fMarkerStash.len
+  while lo < hi:
+    let mid = (lo + hi) div 2
+    let st = e.fMarkerStash[mid]
+    if st.step < step or (st.step == step and st.op < op): lo = mid + 1
+    else: hi = mid
+  lo
+
+proc pruneStash(e: CodeEdit) =
+  ## Forgets the entries of history steps that were trimmed or discarded.
+  var j = 0
+  for i in 0 ..< e.fMarkerStash.len:
+    if e.fModel.isLiveStep(e.fMarkerStash[i].step):
+      if j != i: e.fMarkerStash[j] = move e.fMarkerStash[i]
+      inc j
+  e.fMarkerStash.setLen j
+
+proc setMarkerList(e: CodeEdit, res: var seq[Marker]) =
+  res.sort(markerLess)
+  e.fMarkers.setLen 0
+  for mk in res:
+    if e.fMarkers.len == 0 or markerLess(e.fMarkers[^1], mk) != 0: e.fMarkers.add mk
+
 proc markersSplice(e: CodeEdit, a, b: CodePos, repl: string) =
   ## Called before the text between `a` and `b` is replaced by `repl`: moves
   ## the markers with their lines. Markers of lines deleted as a whole are
   ## dropped, a line joined into the previous one loses its markers, and the
-  ## markers an edit dropped come back when it is undone (see `MarkerStash`).
+  ## markers an edit dropped come back when exactly that history operation is
+  ## undone or redone (see `MarkerStash`): a new edit never restores anything,
+  ## however much it looks like an earlier one.
   e.fSpliced = true
   if e.fMarkers.len == 0 and e.fMarkerStash.len == 0: return
   let la = a.line
@@ -858,45 +889,62 @@ proc markersSplice(e: CodeEdit, a, b: CodePos, repl: string) =
     if c == '\n': inc k
   if la == lb and k == 0: return
   let delta = k - (lb - la)
-  # an undo or redo of an edit that dropped markers: put them back
-  if e.fMarkerStash.len > 0:
-    let now = e.fModel.textBetween(a, b)
-    for j in countdown(e.fMarkerStash.high, 0):
-      let st = e.fMarkerStash[j]
-      if st.pos != a: continue
-      let set = if st.inserted == now and st.removed == repl: st.before
-                elif st.removed == now and st.inserted == repl: st.after
-                else: continue
-      var res: seq[Marker]
-      for m in e.fMarkers:
-        if m.line < la: res.add m
-        elif m.line > lb: res.add Marker(line: m.line + delta, kind: m.kind)
-      for m in set: res.add Marker(line: la + m.line, kind: m.kind)
-      res.sort(markerLess)
-      e.fMarkers.setLen 0
-      for mk in res:
-        if e.fMarkers.len == 0 or markerLess(e.fMarkers[^1], mk) != 0: e.fMarkers.add mk
-      return
+  let m = e.fModel
+  let kind = m.spliceKind
+  let step = m.spliceStepId
+  let op = m.spliceOpIndex
+  var si = -1                         # the stash entry of this operation, if any
+  var snap: seq[Marker]               # the snapshot to restore, if there is one
+  var restore = false
+  if kind != skEdit and step > 0:
+    let i = e.stashIndex(step, op)
+    if i < e.fMarkerStash.len and e.fMarkerStash[i].step == step and e.fMarkerStash[i].op == op:
+      si = i
+      if kind == skUndo and e.fMarkerStash[i].hasUndo:
+        snap = e.fMarkerStash[i].undoTo
+        restore = true
+      elif kind == skRedo and e.fMarkerStash[i].hasRedo:
+        snap = e.fMarkerStash[i].redoTo
+        restore = true
   var res: seq[Marker]
   var before, after: seq[Marker]
-  for m in e.fMarkers:
-    if m.line < la: res.add m
-    elif m.line > lb: res.add Marker(line: m.line + delta, kind: m.kind)
+  for mk in e.fMarkers:
+    if mk.line < la: res.add mk
+    elif mk.line > lb: res.add Marker(line: mk.line + delta, kind: mk.kind)
     else:
-      before.add Marker(line: m.line - la, kind: m.kind)
-      let r = e.spliceMarkerLine(m.line - la, a, b, repl, k)
-      if r >= 0:
-        res.add Marker(line: la + r, kind: m.kind)
-        after.add Marker(line: r, kind: m.kind)
+      before.add Marker(line: mk.line - la, kind: mk.kind)
+      if not restore:
+        let r = e.spliceMarkerLine(mk.line - la, a, b, repl, k)
+        if r >= 0:
+          res.add Marker(line: la + r, kind: mk.kind)
+          after.add Marker(line: r, kind: mk.kind)
+  if restore:
+    for mk in snap:
+      res.add Marker(line: la + mk.line, kind: mk.kind)
+      after.add mk
   res.sort(markerLess)
   after.sort(markerLess)
-  if before.len > 0 and before != after:
-    e.fMarkerStash.add MarkerStash(pos: a, removed: e.fModel.textBetween(a, b),
-                                   inserted: repl, before: before, after: after)
-    if e.fMarkerStash.len > 64: e.fMarkerStash.delete 0
-  e.fMarkers.setLen 0
-  for mk in res:
-    if e.fMarkers.len == 0 or markerLess(e.fMarkers[^1], mk) != 0: e.fMarkers.add mk
+  if before.len > 0 and before != after and step > 0:
+    # remember the other direction: `before` is what it must bring back
+    if si < 0:
+      si = e.stashIndex(step, op)
+      e.fMarkerStash.insert(MarkerStash(step: step, op: op), si)
+    case kind
+    of skEdit:
+      e.fMarkerStash[si].undoTo = before
+      e.fMarkerStash[si].hasUndo = true
+      e.fMarkerStash[si].redoTo = after
+      e.fMarkerStash[si].hasRedo = true
+    of skUndo:
+      e.fMarkerStash[si].redoTo = before
+      e.fMarkerStash[si].hasRedo = true
+    of skRedo:
+      e.fMarkerStash[si].undoTo = before
+      e.fMarkerStash[si].hasUndo = true
+    if kind == skEdit and e.fMarkerStash.len >= max(e.fStashPrune, 64):
+      e.pruneStash()                  # the new step is on the stack: only dead ones go
+      e.fStashPrune = e.fMarkerStash.len * 2
+  e.setMarkerList(res)
 
 proc hasMarker*(e: CodeEdit, line: int, kind: MarkerKind): bool =
   for m in e.fMarkers:

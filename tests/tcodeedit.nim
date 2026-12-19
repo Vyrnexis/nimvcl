@@ -949,6 +949,48 @@ suite "codeedit":
     f.ctrl('z')
     check e.markerLines(mkBreakpoint) == @[3] and e.markerLines(mkError) == @[2]
 
+  test "markers: an identical manual edit never restores a stale snapshot":
+    let f = newShown()
+    let e = f.mk("a\nb\nc\nd")
+    e.addMarker(1, mkBookmark)
+    e.select((1, 0), (2, 0))
+    f.key(keyDelete)
+    check e.markers.len == 0
+    f.ctrl('z')
+    check e.markerLines(mkBookmark) == @[1]
+    e.removeMarker(1, mkBookmark)                   # the user changes the markers ...
+    e.addMarker(2, mkInfo)
+    e.select((1, 0), (2, 0))                        # ... and repeats the same deletion
+    f.key(keyDelete)
+    check e.markers == @[Marker(line: 1, kind: mkInfo)]
+    f.ctrl('z')                                     # undoing the new edit restores its own state
+    check e.markers == @[Marker(line: 2, kind: mkInfo)]
+
+  test "markers: every undoable marked deletion keeps its snapshot, dead history frees them":
+    let f = newShown()
+    var t = ""
+    for i in 0 ..< 200: t.add "l" & $i & "\n"
+    let e = f.mk(t)
+    for i in 0 ..< 100: e.addMarker(i, mkBookmark)
+    for i in 0 ..< 100:                             # 100 distinct deletions of a marked first line
+      e.select((0, 0), (1, 0))
+      f.key(keyDelete)
+    check e.markers.len == 0
+    for i in 0 ..< 100: f.ctrl('z')
+    check e.markerLines(mkBookmark) == toSeq(0 ..< 100)
+    for i in 0 ..< 100: f.ctrl('y')                 # redo drops them again
+    check e.markers.len == 0
+    for i in 0 ..< 100: f.ctrl('z')
+    check e.markerLines(mkBookmark) == toSeq(0 ..< 100)
+    # a bounded history forgets the snapshots of the steps it dropped
+    let g = f.mk(t)
+    g.model.maxUndoSteps = 10
+    for i in 0 ..< 100: g.addMarker(i, mkBookmark)
+    for i in 0 ..< 100:
+      g.select((0, 0), (1, 0))
+      f.key(keyDelete)
+    check g.fMarkerStash.len < 80
+
   test "find bar: Ctrl+F, typing, Enter, Shift+Enter, options, Esc":
     let f = newShown()
     let e = f.mk(Sample, "nim")
