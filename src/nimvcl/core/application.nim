@@ -57,7 +57,9 @@ type
     onIdle*: proc()                       ## after each batch of events, before blocking
     onException*: proc(e: ref Exception)  ## handler errors; default re-raises
                                           ## exceptions, logs Defects (see `reraiseDefects`)
-    reraiseDefects*: bool                 ## default handler: re-raise Defects too (ends the loop)
+    reraiseDefects*: bool                 ## default handler: re-raise Defects too (ends the loop).
+                                          ## An installed `onException` takes precedence: it must
+                                          ## rethrow Defects itself if tests want them to fail.
     onClipboardChange*: proc(text: string)
       ## the clipboard text changed (set here or by another app). Gets the new
       ## non-empty text, only when it differs from the last text seen. The
@@ -92,6 +94,9 @@ var
   queued: Deque[Job]
   observers: seq[EventObserver]
   notifying = 0                 ## `notify` calls in progress
+  shutdownHooks: seq[proc() {.nimcall.}]
+  pendingQuit = false           ## a quit request arrived while a modal state was active (or within one batch of events)
+  quitAsking = false            ## the main form's close query of a quit request is running
 
 initLock(queueLock)
 
@@ -299,22 +304,36 @@ proc notify(f: Form, pe: PlatformEvent) =
       for i in countdown(observers.high, 0):
         if observers[i] == nil: observers.delete i
 
+proc requestQuit(a: TApplication) =
+  # one request at a time: more requests that arrive while the close query is
+  # running (a signal during its dialog) are the same request and are dropped
+  quitAsking = true
+  defer:
+    quitAsking = false
+    pendingQuit = false
+  let m = mainForm()
+  if m != nil and m.visible and m.acceptsInput:
+    # Closes like the close box, so onCloseQuery can still veto and onClose can
+    # save, but a hide that stayAliveWhenHidden would keep running still ends the app.
+    let prevStay = a.stayAliveWhenHidden
+    a.stayAliveWhenHidden = false
+    try: m.close()
+    finally:
+      if not a.terminated:
+        a.stayAliveWhenHidden = prevStay
+  else: a.terminate()
+
 proc dispatch*(a: TApplication, pe: PlatformEvent) =
   ## Routes one translated event to its form (the loop's single entry point).
   case pe.kind
   of ekNone, ekWake: discard
   of ekQuit:                    # SIGINT/SIGTERM: quit cleanly, never just hide to the tray
-    let m = mainForm()
-    if m != nil and m.visible and m.acceptsInput:
-      # Closes like the close box, so onCloseQuery can still veto and onClose can
-      # save, but a hide that stayAliveWhenHidden would keep running still ends the app.
-      let prevStay = a.stayAliveWhenHidden
-      a.stayAliveWhenHidden = false
-      try: m.close()
-      finally:
-        if not a.terminated:
-          a.stayAliveWhenHidden = prevStay
-    else: a.terminate()
+    # While a modal form or native dialog blocks input the request is deferred
+    # until the outermost modal state unwinds; then the main form's vetoable
+    # close query runs (once), so unsaved work is never dropped silently.
+    if quitAsking: discard
+    elif modalActive(): pendingQuit = true
+    else: a.requestQuit()
   of ekTimer: discard dispatchTimer(pe.timerId)
   of ekClipboardUpdate: a.checkClipboard()
   of ekRenderReset:
@@ -357,13 +376,21 @@ proc popupPaintFailed(e: ref Exception) =
 
 proc paintForms*(a: TApplication) =
   ## Paints the dirty forms and popups. A failure in layout or paint goes to
-  ## `onException` like an event handler error (re-raised by default).
+  ## `onException` like an event handler error. Without a handler an ordinary
+  ## exception is re-raised, but a Defect (a failed assertion, an index error)
+  ## is only logged to stderr and the loop continues unless `reraiseDefects`
+  ## is set (see `handleError`).
   for f in openForms():
     try: discard f.paintIfDirty()
     except Exception as e: a.handleError(e)
   paintPopupsGuarded(popupPaintFailed)
 
 proc safeDispatch(a: TApplication, pe: PlatformEvent) =
+  if pe.kind == ekQuit:
+    # the loop collects quit requests: however many arrive in one batch (or
+    # while a modal state is active), one close query runs once the batch is done
+    if not quitAsking: pendingQuit = true
+    return
   try: a.dispatch(pe)
   except Exception as e: a.handleError(e)
 
@@ -383,14 +410,33 @@ proc removeIdleHook*(a: TApplication, id: string) =
       a.idleHooks.delete(i)
       return
 
+proc runPendingQuit(a: TApplication): bool =
+  ## Runs the deferred quit request, once, when no modal state is active.
+  ## True when it ran.
+  if pendingQuit and not modalActive() and not quitAsking:
+    # a quit that is already queued is the same request: drain the pending
+    # events without blocking (quits coalesce into the one request) so a veto
+    # of this close query is not followed by a second one for the queued quit
+    var pe: PlatformEvent
+    while pollPlatformEvent(pe): a.safeDispatch(pe)
+    if modalActive() or quitAsking: return   # an event started a modal state: stay deferred
+    pendingQuit = false
+    result = true
+    try: a.requestQuit()
+    except Exception as e: a.handleError(e)
+
 proc pump(a: TApplication, timeoutMs: int) =
   ## Waits up to `timeoutMs` (-1 = forever) for one event, drains the pending
   ## ones, runs queued procs and the idle hook.
+  # a quit request that was left over (it arrived in a modal state that has
+  # unwound since, say from an idle hook) must not wait for another event
+  if a.runPendingQuit(): return     # the loop re-checks whether the app is over
   var pe: PlatformEvent
   if waitPlatformEvent(pe, timeoutMs):
     a.safeDispatch(pe)
     while pollPlatformEvent(pe): a.safeDispatch(pe)
   a.runQueued()
+  discard a.runPendingQuit()
   let idle = a.onIdle           # copies: a hook may change `onIdle` or the hook list
   if idle != nil:
     try: idle()
@@ -408,6 +454,12 @@ proc processMessages*(a: TApplication, timeoutMs = 0) =
 
 # ------------------------------------------------------------ run / modal
 
+proc addShutdownHook*(hook: proc() {.nimcall.}) =
+  ## Registers a module-level cleanup that `Application.shutdown` runs (after
+  ## the forms are freed). For state that must not outlive one init/shutdown
+  ## cycle, such as the pending native dialog replies.
+  shutdownHooks.add hook
+
 proc shutdown*(a: TApplication) =
   ## Frees every form (renderer-bound resources first), stops timers, quits
   ## SDL_ttf and SDL. A later `init` starts them again.
@@ -417,7 +469,9 @@ proc shutdown*(a: TApplication) =
   freeCursors()
   setMainForm(nil)
   resetModalState()
+  pendingQuit = false
   dropQueued()
+  for h in shutdownHooks: h()
   quitPlatform()
 
 proc run*(a: TApplication, mainForm: Form = nil) =
@@ -458,7 +512,10 @@ stayAliveProc = proc(): bool = Application.stayAliveWhenHidden
 proc runModalLoop*(until: proc(): bool) =
   ## Runs a nested event loop (painting, dispatching, queued procs) until
   ## `until()` returns true or the application terminates. Input of every form
-  ## is gated meanwhile (`beginModalState`); popups close. Use it to wait for
+  ## is gated meanwhile (`beginModalState`); popups close. Errors in handlers
+  ## run by this loop follow `onException` / `reraiseDefects`: by default a
+  ## Defect (e.g. a failed assertion) is logged and the loop goes on, so tests
+  ## that drive dialogs should set `Application.reraiseDefects = true`. Use it to wait for
   ## something that has no form of its own, such as a native file dialog.
   ## `until` is checked after every batch of events; something must wake the
   ## loop (an event or `runOnUi`/`queue`) when it becomes true.

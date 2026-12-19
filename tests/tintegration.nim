@@ -33,10 +33,15 @@ proc newShown(w = 500'f32, h = 300'f32): Form =
   result = newForm(nil, w, h)
   result.show()
 
+var savedReraise: bool
+
 suite "phase 5 round 2":
   setup:
     Application.init()
+    savedReraise = Application.reraiseDefects
+    Application.reraiseDefects = true     # a failed assertion in a dialog handler must fail the test
   teardown:
+    Application.reraiseDefects = savedReraise
     Application.shutdown()
 
   # ------------------------------------------------------------ key chain

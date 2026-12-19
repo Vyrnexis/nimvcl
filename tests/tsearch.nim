@@ -261,6 +261,51 @@ suite "minire: runaway patterns and empty loops":
   test "oversized repeats are refused before they are built":
     expect RegexError: discard rx("((ab){1000}){1000}")
 
+suite "minire: bounds and aborts":
+  test "findAt rejects offsets outside the string and inside a character":
+    var m: RegexMatch
+    check not rx(".").findAt("", -1, m)
+    check not rx(".").findAt("", 1, m)
+    check not rx(".").findAt("abc", -5, m)
+    check not rx("x*").findAt("abc", 4, m)
+    check not rx(".").findAt("\xC3\xA9", 1, m)         # continuation byte of 'é'
+    check rx(".").findAt("\xC3\xA9", 0, m) and m.b == 2
+    check rx("x*").findAt("abc", 3, m) and m.a == 3 and m.b == 3
+    check rx("x*").findAt("", 0, m)
+
+  test "a search that runs out of limits says so, a miss does not":
+    var m: RegexMatch
+    # 2.1M backtrack entries exceed the stack limit: not "no match" but "unknown"
+    check not rx("(a|aa)+$").findAt('a'.repeat(2_100_000), 0, m)
+    check m.aborted
+    check not rx("b").findAt("aaa", 0, m)
+    check not m.aborted
+    check rx("a").findAt("aaa", 0, m)
+    check not m.aborted
+
+suite "search: aborted regex":
+  let hard = SearchOptions(regex: true)
+  let huge = 'a'.repeat(2_100_000)             # "(a|aa)+$" gives up on this line
+
+  test "replaceAll makes no partial edit when a line aborts":
+    let m = mk("foo\n" & huge & "\nfoo")
+    let before = m.version
+    let s = newSearcher("foo|(a|aa)+$", hard)
+    check s.replaceAll(m, "bar") == 0 and s.aborted
+    check m.version == before and m.line(0) == "foo"
+    let t = newSearcher("foo", hard)
+    check t.replaceAll(m, "bar") == 2 and not t.aborted
+
+  test "matches, findNext and countAll report the abort":
+    let m = mk("a\n" & huge & "\na")
+    let s = newSearcher("(a|aa)+$", hard)
+    check s.countAll(m) == 2 and s.aborted         # the long line was skipped
+    var f: Match
+    check s.findNext(m, (1, 0), f, wrap = false) and f.a == (2, 0)
+    check s.aborted
+    let ok = newSearcher("a$", hard)
+    check ok.countAll(m) == 3 and not ok.aborted
+
 suite "search: whole word, empty matches, replace all":
   test "regex whole word leaves punctuation edges alone":
     let m = mk("foo(x foo() food")

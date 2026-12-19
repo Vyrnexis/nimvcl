@@ -7,6 +7,7 @@ import nimvcl/platform/[events, window, dialogs]
 import nimvcl/controls/[common, button, edit, dialogs]
 
 var onMainThread {.threadvar.}: bool
+var savedReraise: bool
 
 proc key(f: Form, k: Key, shift: ShiftState = {}) =
   Application.dispatch(PlatformEvent(kind: ekKeyDown, windowId: f.win.id, key: k,
@@ -38,8 +39,11 @@ suite "message dialogs":
   setup:
     Application.init()
     Application.forceScale = 0
+    savedReraise = Application.reraiseDefects
+    Application.reraiseDefects = true     # a failed assertion in a dialog handler must fail the test
     onMainThread = true
   teardown:
+    Application.reraiseDefects = savedReraise
     for f in openForms(): f.freeWindow()
 
   test "showMessage closes with Enter":
@@ -137,7 +141,10 @@ suite "input box":
   setup:
     Application.init()
     Application.forceScale = 0
+    savedReraise = Application.reraiseDefects
+    Application.reraiseDefects = true     # a failed assertion in a dialog handler must fail the test
   teardown:
+    Application.reraiseDefects = savedReraise
     for f in openForms(): f.freeWindow()
 
   test "inputBox returns the text or the default":
@@ -178,6 +185,8 @@ suite "file dialogs":
   setup:
     Application.init()
     Application.forceScale = 0
+    savedReraise = Application.reraiseDefects
+    Application.reraiseDefects = true     # a failed assertion in a dialog handler must fail the test
     onMainThread = true
     realImpl = showFileDialogImpl
     showFileDialogImpl = fakeImpl
@@ -187,6 +196,7 @@ suite "file dialogs":
     for t in fakeThreads.mitems: joinThread(t)
     fakeThreads.setLen 0
     showFileDialogImpl = realImpl
+    Application.reraiseDefects = savedReraise
     for f in openForms(): f.freeWindow()
 
   test "execute: the callback arrives on the UI thread":
@@ -263,6 +273,25 @@ suite "file dialogs":
       {.cast(gcsafe).}: Application.terminate())
     check not d.executeModal()
     check not d.isRunning
+
+  test "shutdown retires pending dialogs and ignores their late replies":
+    let d = newOpenDialog()
+    var doneProc: FileDialogDone
+    var tok = 0
+    showFileDialogImpl = proc(req: FileDialogRequest, token: int, done: FileDialogDone) =
+      tok = token
+      doneProc = done
+    defer: showFileDialogImpl = fakeImpl
+    var called = 0
+    d.execute(proc(ok: bool, files: seq[string]) = inc called)
+    check d.isRunning
+    Application.shutdown()
+    check not d.isRunning
+    Application.init()
+    doneProc(tok, true, @["/late"])               # the reply arrives after the restart
+    Application.processMessages(20)
+    check called == 0
+    check d.files.len == 0
 
   test "the parent window is the active form's":
     let f = newForm(nil, 200, 100)

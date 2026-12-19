@@ -87,9 +87,10 @@ func utf8SeqLen*(s: string, i: int): int =
   0
 
 proc firstInvalidUtf8*(s: string, start = 0, stop = -1): int =
-  ## Index of the first invalid byte in `s[start ..< stop]`, or -1.
-  let n = if stop < 0: s.len else: stop
-  var i = start
+  ## Index of the first invalid byte in `s[start ..< stop]`, or -1. `stop < 0`
+  ## means the end; both bounds are clamped to `0 .. s.len`.
+  let n = if stop < 0: s.len else: min(stop, s.len)
+  var i = max(start, 0)
   while i < n:
     if i + 8 <= n:
       var w: uint64

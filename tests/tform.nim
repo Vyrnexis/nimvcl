@@ -546,6 +546,114 @@ suite "application":
     check m.showModal() == mrOk
     check vetoes == 2
 
+  test "a quit request during a modal state waits, then runs the close query once":
+    let f = newShown()
+    Application.mainForm = f
+    defer: Application.mainForm = nil
+    var queries = 0
+    f.onCloseQuery = proc(s: Form, can: var bool) =
+      inc queries
+      can = false
+    beginModalState()
+    Application.dispatch(PlatformEvent(kind: ekQuit))
+    check queries == 0
+    check not Application.terminated
+    Application.processMessages(0)        # still modal: nothing happens
+    check queries == 0
+    endModalState()
+    Application.processMessages(0)
+    check queries == 1                    # vetoed: app keeps running
+    check f.visible
+    check not Application.terminated
+    Application.processMessages(0)
+    check queries == 1                    # asked once only
+
+  test "a quit request left over from a modal state runs before the loop waits":
+    # e.g. a modal dialog opened from an idle hook receives SIGTERM and unwinds
+    # inside that hook: the next pump must not sleep until some other event
+    let f = newShown()
+    Application.mainForm = f
+    defer: Application.mainForm = nil
+    var queries = 0
+    f.onCloseQuery = proc(s: Form, can: var bool) =
+      inc queries
+      can = false
+    # a stray event left by earlier tests (timer, expose) would end a wait
+    # early; wait until the queue is quiet, then the wait below can only end
+    # early when the quit is run first
+    var quiet = false
+    for attempt in 0 ..< 20:
+      var pe: PlatformEvent
+      while pollPlatformEvent(pe): discard
+      if not waitPlatformEvent(pe, 100):
+        quiet = true
+        break
+    beginModalState()
+    Application.dispatch(PlatformEvent(kind: ekQuit))
+    endModalState()
+    check queries == 0
+    let t0 = getMonoTime()
+    Application.processMessages(3000)
+    check queries == 1
+    if quiet: check (getMonoTime() - t0).inMilliseconds < 1500
+    Application.processMessages(0)
+    check queries == 1
+
+  test "quit requests that arrive together run one close query":
+    let f = newShown()
+    Application.mainForm = f
+    defer: Application.mainForm = nil
+    var queries = 0
+    f.onCloseQuery = proc(s: Form, can: var bool) =
+      inc queries
+      can = false
+    for _ in 0 ..< 3:
+      var ev: Event
+      ev.quit = QuitEvent(`type`: EVENT_QUIT)
+      check pushEvent(ev)
+    Application.processMessages(200)
+    check queries == 1
+    Application.processMessages(0)
+    check queries == 1
+    check not Application.terminated
+
+  test "a deferred quit and a quit already queued run one close query":
+    let f = newShown()
+    Application.mainForm = f
+    defer: Application.mainForm = nil
+    var queries = 0
+    f.onCloseQuery = proc(s: Form, can: var bool) =
+      inc queries
+      can = false
+    var pe: PlatformEvent
+    while pollPlatformEvent(pe): discard      # start from a quiet queue
+    beginModalState()
+    Application.dispatch(PlatformEvent(kind: ekQuit))   # deferred
+    endModalState()
+    var ev: Event
+    ev.quit = QuitEvent(`type`: EVENT_QUIT)
+    check pushEvent(ev)                       # another quit is already queued
+    Application.processMessages(0)
+    check queries == 1
+    Application.processMessages(200)
+    check queries == 1
+    check not Application.terminated
+
+  test "a quit request during the close query is the same request":
+    let f = newShown()
+    Application.mainForm = f
+    defer: Application.mainForm = nil
+    var queries = 0
+    f.onCloseQuery = proc(s: Form, can: var bool) =
+      inc queries
+      can = false
+      # the signal arrives again while the query (a dialog, say) is open
+      Application.dispatch(PlatformEvent(kind: ekQuit))
+    Application.dispatch(PlatformEvent(kind: ekQuit))
+    check queries == 1
+    Application.processMessages(0)
+    check queries == 1
+
   test "queue from another thread runs on the UI thread":
     var ran = 0
     var ranOn = 0

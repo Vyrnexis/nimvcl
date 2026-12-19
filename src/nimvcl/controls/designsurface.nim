@@ -661,8 +661,12 @@ proc samePropValue(a, b: PropValue): bool =
   false
 
 proc unchangedProp*(q: PropInfo, t: Obj, old, value: PropValue): bool =
-  ## Shared by the inspector and designer. Even an identical assignment can
-  ## turn an inherited colour or font into an explicit override.
+  ## Whether assigning `value` to property `q` of `t` (whose current value is
+  ## `old`) would change nothing, so the edit can be skipped and need not be
+  ## recorded for undo. Shared by the inspector and the designer. It is false
+  ## for an identical assignment that still matters: one that would turn an
+  ## inherited colour or font into an explicit override, or that clears an event
+  ## bound from code (an empty handler name on a property that `isAssigned`).
   if not samePropValue(old, value): return false
   # An event bound from code (no handler name) still needs `""` to clear it.
   if q.kind == pkEvent and value.handler.len == 0 and q.isAssigned != nil and q.isAssigned(t):

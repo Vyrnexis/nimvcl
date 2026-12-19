@@ -6,7 +6,8 @@
 ##  * The context borrows the `Renderer` and owns the TTF text engine plus
 ##    caches of fonts, texts and textures. It is created and closed on the UI
 ##    thread, and `close` MUST run before the renderer is destroyed.
-##  * `=destroy` frees nothing; in debug builds it asserts that `close` ran.
+##  * Destruction frees no SDL handle; in debug builds a guard field asserts
+##    that `close` ran (the managed fields are freed normally).
 ##
 ## Cache entries record the frame they were last used in; `endFrame` (through
 ## `sweep`) destroys the ones idle for more than `maxIdleFrames` frames.
@@ -58,7 +59,14 @@ type
     generation: uint32
     lastUsed: int
 
+  CloseGuard = object
+    ## Scalar-only debug guard with its own `=destroy`, so that the enclosing
+    ## object keeps its generated destructor (a custom `=destroy` on an object
+    ## replaces the destruction of its managed fields: tables, strings, seqs).
+    live: bool                    # a renderer is attached and `close` not yet run
+
   RenderContextObj = object
+    guard: CloseGuard
     renderer: Renderer
     engine: TextEngine
     scale: float32
@@ -82,12 +90,13 @@ type
     ## Logical pixels.
     ascent*, descent*, lineHeight*: float32
 
-proc `=destroy`(c: RenderContextObj) =
+proc `=destroy`(g: CloseGuard) =
   when not defined(release) and not defined(danger):
-    doAssert c.closed or c.renderer == nil,
+    doAssert not g.live,
       "RenderContext was not closed before being freed: call close() on the UI thread"
 
-proc `=copy`(a: var RenderContextObj, b: RenderContextObj) {.error.}
+proc `=copy`(a: var CloseGuard, b: CloseGuard) {.error.}
+proc `=dup`(b: CloseGuard): CloseGuard {.error.}
 
 func quantiseScale(s: float32): float32 =
   ## Scales are kept in steps of 1/64 (the font cache key resolution), so tiny
@@ -101,7 +110,7 @@ proc newRenderContext*(renderer: Renderer, scale: float32 = 1): RenderContext =
   if eng == nil:
     raise newException(IOError, "createRendererTextEngine: " & $getError())
   let epoch = fontRegistryEpoch()
-  RenderContext(renderer: renderer, engine: eng, scale: quantiseScale(scale),
+  RenderContext(guard: CloseGuard(live: renderer != nil), renderer: renderer, engine: eng, scale: quantiseScale(scale),
                 maxIdleFrames: DefaultMaxIdleFrames,
                 textCacheCap: DefaultTextCacheCap, epoch: epoch,
                 fontClient: registerFontClient(epoch))
@@ -164,6 +173,7 @@ proc close*(ctx: RenderContext) =
   ctx.destroyTextures()
   dropFontClient(ctx.fontClient)
   ctx.closed = true
+  ctx.guard.live = false
 
 proc destroy*(ctx: RenderContext) = ctx.close()
 
@@ -389,8 +399,9 @@ proc textureFor*(ctx: RenderContext, img: Image): Texture =
   let surf = img.surface
   ctx.textures.withValue(img.id, e):
     if e.generation != img.generation:
-      discard updateTexture(e.tex, nil, cast[ptr uint8](surf.pixels), surf.pitch)
-      e.generation = img.generation
+      # advance the generation only on success: a failed upload is retried
+      if updateTexture(e.tex, nil, cast[ptr uint8](surf.pixels), surf.pitch):
+        e.generation = img.generation
     e.lastUsed = ctx.frame
     return e.tex
   let t = createTextureFromSurface(ctx.renderer, surf)

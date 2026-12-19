@@ -310,6 +310,28 @@ suite "ObjectInspector":
     r.ins.refresh()
     check r.ins.valueTextOf("items") == "(2 lines)"
 
+  test "openExtra reports whether the dialog changed anything":
+    let r = rig()
+    let cb = newComboBox(r.f, csDropDown, 20, 440)
+    cb.name = "roles"
+    r.ins.inspect(cb)
+    r.ins.onEditExtra = proc(s: Control, t: Obj, prop: string) = discard   # cancelled
+    check not r.ins.openExtra("items")
+    r.ins.onEditExtra = proc(s: Control, t: Obj, prop: string) =
+      r.ins.setValue(prop, pvStrings(@["x", "y"]))
+    check r.ins.openExtra("items")
+    check cb.items.len == 2
+
+  test "Ctrl+Enter commits a row without a picker button":
+    let r = rig()
+    let b = r.mkButton("a")
+    r.ins.inspect(b)
+    r.ins.beginEdit("caption")
+    r.f.typeText("ctrl")
+    r.f.tap(keyEnter, {ssCtrl})
+    check not r.ins.editing
+    check b.caption == "ctrl"
+
   test "several objects: common properties, one edit applies to all":
     let r = rig()
     let a = r.mkButton("a")

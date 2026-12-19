@@ -141,16 +141,24 @@ proc closePopup*(p: PopupWindow) =
   let i = gPopups.find(p)
   if i >= 0: gPopups.delete(i)
   let ui = p.ui
-  ui.cancelInteraction()
-  ui.focusControl(nil)
-  ui.closeContext()
-  if ui.win != nil:
-    ui.win.destroy()
-    ui.win = nil
-  if p.content != nil:
-    p.content.host = nil    # reusing `content` must not reach the dead UiRoot
-  let h = p.onClosed        # copy: the handler may clear or replace itself
-  if h != nil: h(p)
+  try:
+    ui.cancelInteraction()      # captureLost / focus-exit handlers may raise
+    ui.focusControl(nil)
+  finally:
+    # the resources go and the host is detached even when a handler raised; the
+    # original exception wins over one from `onClosed`
+    ui.closeContext()
+    if ui.win != nil:
+      ui.win.destroy()
+      ui.win = nil
+    if p.content != nil:
+      p.content.host = nil    # reusing `content` must not reach the dead UiRoot
+    let h = p.onClosed        # copy: the handler may clear or replace itself
+    if h != nil:
+      if getCurrentException() == nil: h(p)
+      else:
+        try: h(p)
+        except CatchableError: discard
 
 proc closeAllPopups*(owner: Form) =
   ## Closes every popup of `owner` (nil: of every form), tooltips included.

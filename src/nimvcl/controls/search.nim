@@ -11,9 +11,13 @@
 ##   `RegexError` from `newSearcher`).
 ## * `findNext` / `findPrev` search forward / backward from a position, with
 ##   optional wrap-around; `findAll` lists matches; `replaceAll` replaces
-##   everything (or a range) as ONE undo step; `replaceText` computes the
-##   replacement of one match (regex groups `$1` / `\1` expanded) for a find
-##   bar's "Replace" button.
+##   everything (or a range) as ONE undo step; `replacementFor` computes the
+##   replacement of one match (regex groups `$1` / `\1` expanded) and
+##   `replaceMatch` applies it for a find bar's "Replace" button.
+## * A regex can run out of its step budget (a pathological pattern): that
+##   line is then treated as having no match. `aborted` tells whether any
+##   search call since the last one started met such a line, so a caller can
+##   say the result is incomplete; `replaceAll` makes no edit in that case.
 ## * Positions are `CodePos` with byte columns, always on codepoint
 ##   boundaries.
 
@@ -33,6 +37,7 @@ type
     lowered: string
     re: Regex
     checkLeft, checkRight: bool
+    fAborted: bool
 
   LineMatch = object
     a, b: int
@@ -64,6 +69,13 @@ func pattern*(s: Searcher): string = s.pattern
 func options*(s: Searcher): SearchOptions = s.opts
 
 func isEmpty*(s: Searcher): bool = s.pattern.len == 0
+
+func aborted*(s: Searcher): bool = s.fAborted
+  ## True when the most recent `findNext` / `findPrev` / `matches` / `findAll` /
+  ## `countAll` / `replaceAll` / `replaceMatch` call met a line where the
+  ## regex gave up (step budget or stack limit), so that line counted as "no
+  ## match" without being searched to the end. The flag is reset by the next
+  ## call. Plain searches never abort.
 
 proc plainFind(s: Searcher, line: string, start: int): int =
   let pat = s.lowered
@@ -106,6 +118,7 @@ proc matchInLine(s: Searcher, line: string, start: int, lm: var LineMatch): bool
       lm.b = rm.b
       lm.rm = rm
       return true
+    if rm.aborted: s.fAborted = true
     return false
   while true:
     let p = s.plainFind(line, i)
@@ -138,6 +151,7 @@ proc findNext*(s: Searcher, m: CodeModel, from0: CodePos, found: var Match,
   ## The first match starting at or after `from0`; with `wrap`, a search that
   ## runs off the end continues from the top and may return a match before
   ## `from0` (never the same one twice).
+  s.fAborted = false
   if s.pattern.len == 0: return false
   let p = m.snapPos(from0)
   var lm: LineMatch
@@ -158,6 +172,7 @@ proc findPrev*(s: Searcher, m: CodeModel, before: CodePos, found: var Match,
                wrap = true): bool =
   ## The last match starting before `before`; with `wrap` it continues from
   ## the bottom.
+  s.fAborted = false
   if s.pattern.len == 0: return false
   let p = m.snapPos(before)
   var lm: LineMatch
@@ -181,6 +196,7 @@ iterator matches*(s: Searcher, m: CodeModel, a: CodePos = (0, 0),
   ## Zero-length regex matches are included (and never loop).
   let e = if b.line < 0: m.docEnd else: m.snapPos(b)
   let st = m.snapPos(a)
+  s.fAborted = false
   if s.pattern.len > 0:
     var lm: LineMatch
     for l in st.line .. e.line:
@@ -209,11 +225,17 @@ proc replacementFor*(s: Searcher, m: CodeModel, mt: Match, replacement: string):
   var rm: RegexMatch
   if s.re.findAt(ln, mt.a.col, rm) and rm.a == mt.a.col:
     return expandReplacement(rm, ln, replacement)
+  if rm.aborted: s.fAborted = true
   replacement
 
 proc replaceMatch*(s: Searcher, m: CodeModel, mt: Match, replacement: string): bool =
-  ## Replaces one match (one undo step) and selects the inserted text.
+  ## Replaces one match as one undo step. The caret is left after the
+  ## inserted text (`CodeModel.replace`), the selection is empty. Returns false
+  ## when nothing changed: read-only, the replacement equals the match, or a
+  ## regex that gave up while expanding the groups (`aborted`).
+  s.fAborted = false
   let r = s.replacementFor(m, mt, replacement)
+  if s.fAborted: return false
   m.replace(mt.a, mt.b, r)
 
 proc replaceAll*(s: Searcher, m: CodeModel, replacement: string,
@@ -225,7 +247,9 @@ proc replaceAll*(s: Searcher, m: CodeModel, replacement: string,
   ## replacement (thousands of lines, or many line-adding edits in a big
   ## document) is made as one edit from the first to the last match instead.
   ## Nothing happens when the model is read-only. The selection is left where
-  ## it was.
+  ## it was. When a regex gave up on some line (`aborted`) nothing is replaced
+  ## and 0 is returned: a partial replace would silently skip that line.
+  s.fAborted = false
   if s.pattern.len == 0 or m.readOnly: return 0
   let e = if b.line < 0: m.docEnd else: m.snapPos(b)
   let st = m.snapPos(a)
@@ -251,6 +275,7 @@ proc replaceAll*(s: Searcher, m: CodeModel, replacement: string,
     if first >= 0:
       if not lineAdding and outText.find('\n') >= 0: lineAdding = true
       edits.add (a: (l, first), b: (l, lastEnd), text: outText)
+  if s.fAborted: return 0
   if edits.len == 0: return
   if edits.len > 5000 or (lineAdding and edits.len.int64 * m.lineCount > 20_000_000):
     var outText = ""                    # too many edits: one span (each edit moves the lines below)

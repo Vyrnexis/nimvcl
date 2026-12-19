@@ -55,12 +55,17 @@ proc valueLeftPoint(r: Rig, prop: string): PointF =
   let vr = r.ins.valueRect(i)
   r.ins.clientToForm(pointF(vr.x + 24, vr.y + vr.h / 2))
 
+var savedReraise: bool
+
 suite "ObjectInspector color and font pickers":
   setup:
     Application.init()
     Application.forceScale = 0
     setTheme(themeLight())
+    savedReraise = Application.reraiseDefects
+    Application.reraiseDefects = true     # a failed assertion in a dialog handler must fail the test
   teardown:
+    Application.reraiseDefects = savedReraise
     for f in openForms(): f.freeWindow()
 
   test "color, font, and font.color expose discoverable '...' buttons while preserving inline editing and expansion":

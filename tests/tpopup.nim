@@ -21,6 +21,9 @@ method doMouseUp(p: Probe, b: MouseButton, s: ShiftState, x, y: float32) =
   p.log.add "up"
   procCall doMouseUp(Container(p), b, s, x, y)
 
+type Raiser = ref object of Container
+method captureLost(c: Raiser) = raise newException(ValueError, "capture boom")
+
 proc newProbe(w = 100'f32, h = 60'f32): Probe =
   new result
   result.initContainer()
@@ -91,6 +94,25 @@ suite "popup windows":
     closePopup(p)
     check not p.isOpen and closed == 1 and ctx.isClosed
     closePopup(p)                       # idempotent
+    check closed == 1
+
+  test "a raising captureLost still destroys the popup window and detaches the host":
+    let f = newShown()
+    let c = Raiser()
+    c.initContainer()
+    c.setBounds(0, 0, 100, 60)
+    let p = showPopup(f, c, rectF(50, 60, 0, 0))
+    var closed = 0
+    p.onClosed = proc(q: PopupWindow) =
+      inc closed
+      raise newException(KeyError, "onClosed boom")   # must not mask the first error
+    Application.dispatch(ev(p.ui.win, ekMouseDown, 10, 20))   # captures the press
+    check p.ui.captured == c
+    let ctx = p.ui.ctx
+    expect ValueError: closePopup(p)
+    check not p.isOpen
+    check ctx.isClosed and p.ui.win == nil
+    check c.host == nil
     check closed == 1
 
   test "showPopup needs a shown owner":

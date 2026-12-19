@@ -112,7 +112,7 @@ suite "codemodel load":
       writeFile(p, "old\n")
       writeFile(victim, "keep\n")
       setFilePermissions(p, {fpUserRead, fpUserWrite, fpGroupRead})
-      createSymlink(victim, p & ".nimvcl-tmp")       # the name an older version used
+      createSymlink(victim, p & ".nimvcl-tmp")       # a name an older version used
       let m = mk("new\n")
       m.saveFile(p)
       check readFile(p) == "new\n"
@@ -122,6 +122,56 @@ suite "codemodel load":
       var n = 0
       for f in walkDir(dir): inc n
       check n == 3
+      removeDir dir
+
+  when defined(posix):
+    test "saving a file whose name fills the file name limit works":
+      let dir = createTempDir("tcodemodel-long-", "")
+      let p = dir / repeat('n', 250)                 # NAME_MAX is 255 on common file systems
+      writeFile(p, "old\n")
+      let m = mk("new\n")
+      m.saveFile(p)
+      check readFile(p) == "new\n"
+      var n = 0
+      for f in walkDir(dir): inc n
+      check n == 1
+      removeDir dir
+
+    test "set-ID bits are not carried over, the group and permissions are kept":
+      let dir = createTempDir("tcodemodel-mode-", "")
+      let p = dir / "a.txt"
+      writeFile(p, "old\n")
+      check chmod(p.cstring, Mode(0o2640)) == 0
+      let me = getegid()
+      var other = me                                 # a second group of this user, if any
+      var gs: array[256, Gid]
+      let ng = getgroups(256, addr gs)
+      for i in 0 ..< max(ng, 0):
+        if gs[i] != me:
+          other = gs[i]
+          break
+      if other != me: check chown(p.cstring, Uid(high(uint32)), other) == 0
+      let m = mk("new\n")
+      m.saveFile(p)
+      check readFile(p) == "new\n"
+      var st: Stat
+      check stat(p.cstring, st) == 0
+      check (st.st_mode.int and 0o7777) == 0o640     # no set-group-ID
+      check st.st_gid == other
+      removeDir dir
+
+    test "a stat error other than a missing file fails the save and leaves nothing":
+      let dir = createTempDir("tcodemodel-loop-", "")
+      let p = dir / "loop"
+      createSymlink("loop", p)                       # stat: ELOOP
+      let m = mk("new\n")
+      expect IOError: m.saveCopy(p)
+      var n = 0
+      for f in walkDir(dir): inc n
+      check n == 1 and symlinkExists(p)
+      let q = dir / "fresh.txt"                      # a missing file is just a new file
+      m.saveCopy(q)
+      check readFile(q) == "new\n"
       removeDir dir
 
   when defined(posix):
@@ -474,6 +524,64 @@ suite "codemodel undo":
     check m.undoTopId == 0 and m.redoTopId == step1
     check m.redo()
     check m.undoTopId == step1 and m.redoTopId == step2
+
+  test "dropRedoTop clears dependent redo steps and an unreachable save point":
+    let m = mk("")
+    discard m.insert((0, 0), "\n")          # step 1 creates line 1
+    discard m.insert((1, 0), "x")           # step 2 edits line 1 (depends on step 1)
+    m.markSaved()
+    check m.undo() and m.undo()
+    check m.canRedo
+    check m.dropRedoTop()
+    check not m.canRedo and m.redoTopId == 0
+    check not m.redo()                      # no dependent step left to run
+    check m.text == "" and m.lineCount == 1
+    check m.modified                        # the save point was in the dropped redo
+    check not m.dropRedoTop()
+
+  test "onSplice says which history operation causes a replacement; isLiveStep tracks the history":
+    let m = mk("abc")
+    var seen: seq[(SpliceKind, int, int)]
+    m.onSplice = proc(a, b: CodePos, repl: string) =
+      seen.add (m.spliceKind, m.spliceStepId, m.spliceOpIndex)
+    discard m.replace((0, 0), (0, 1), "X")
+    let s1 = m.undoTopId
+    m.beginGroup()
+    discard m.replaceInGroup((0, 1), (0, 2), "Y")
+    discard m.replaceInGroup((0, 2), (0, 3), "Z")
+    m.endGroup()
+    let s2 = m.undoTopId
+    check seen == @[(skEdit, s1, 0), (skEdit, s2, 0), (skEdit, s2, 1)]
+    seen.setLen 0
+    check m.undo()
+    check seen == @[(skUndo, s2, 1), (skUndo, s2, 0)]
+    check m.isLiveStep(s1) and m.isLiveStep(s2)     # s2 is on the redo stack
+    seen.setLen 0
+    check m.redo()
+    check seen == @[(skRedo, s2, 0), (skRedo, s2, 1)]
+    check m.spliceStepId == 0 and m.spliceKind == skEdit
+    check m.undo() and m.undo()
+    discard m.insert((0, 0), "q")                   # a new edit discards both redo steps
+    check not m.isLiveStep(s1) and not m.isLiveStep(s2)
+    check m.isLiveStep(m.undoTopId) and not m.isLiveStep(0)
+
+  test "maxUndoSteps reads back the limit":
+    let m = mk("")
+    check m.maxUndoSteps == DefaultMaxUndo
+    m.maxUndoSteps = 7
+    check m.maxUndoSteps == 7
+    m.maxUndoSteps = 0
+    check m.maxUndoSteps == 1
+
+  test "coalesced typing enforces the byte limit":
+    let m = mk("")
+    m.maxUndoBytes = 100
+    discard m.insert((0, 0), repeat('p', 60))          # step 1: 60 bytes
+    for i in 1 .. 60: discard m.typeText("a")          # step 2 grows by coalescing
+    var n = 0
+    while m.undo(): inc n
+    check n == 1                                       # step 1 was trimmed away
+    check m.text == repeat('p', 60)
 
   test "history is bounded by bytes too; trimming keeps undo and the saved state right":
     let m = mk("")

@@ -142,6 +142,15 @@ suite "core fixes":
     check not Application.terminated
     check Application.stayAliveWhenHidden
 
+  test "beginModalState rolls the input gate back when its setup raises":
+    let f = newShown()
+    let saved = closePopupsProc
+    closePopupsProc = proc(f: Form) = raise newException(ValueError, "boom")
+    defer: closePopupsProc = saved
+    expect ValueError: beginModalState()
+    check f.acceptsInput
+    check not modalActive()
+
   test "Form.bringToFront shows hidden form and restores XDG_ACTIVATION_TOKEN":
     let f = newForm(nil, 200, 120)
     check not f.visible

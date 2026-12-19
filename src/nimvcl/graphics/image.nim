@@ -27,6 +27,7 @@ var nextImageId: Atomic[uint64]   # images may be loaded on worker threads
 
 proc `=destroy`(x: ImageObj) =
   if x.surface != nil: destroySurface(x.surface)
+  `=destroy`(x.fSource)       # a custom `=destroy` replaces the generated field cleanup
 
 proc `=copy`(a: var ImageObj, b: ImageObj) {.error.}
 

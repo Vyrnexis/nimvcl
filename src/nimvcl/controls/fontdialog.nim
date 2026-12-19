@@ -146,6 +146,7 @@ form FontDialogForm:
   var fPreviewText = DefaultPreviewText
   var fSyncing = false
   var fSizeEdited = false
+  var fSizes: seq[int]          ## the presets inside the size limits (what `sizeList` shows)
 
   Label familyLbl:
     caption = "&Family:"
@@ -249,7 +250,7 @@ proc refreshPreview(d: FontDialogForm) =
 proc syncSizeList(d: FontDialogForm) =
   let curSz = int(round(d.fSelectedFont.size))
   var idx = -1
-  for i, s in DefaultFontSizes:
+  for i, s in d.fSizes:
     if s == curSz:
       idx = i
       break
@@ -257,6 +258,12 @@ proc syncSizeList(d: FontDialogForm) =
 
 proc syncFromFont(d: FontDialogForm) =
   d.fSyncing = true
+  # a size outside the limits is brought inside (the spin box shows it that way,
+  # so OK must return the same); in-range fractions are kept
+  let lo = float32(d.sizeSpin.minValue)
+  let hi = float32(d.sizeSpin.maxValue)
+  if d.fSelectedFont.size < lo: d.fSelectedFont.size = lo
+  elif d.fSelectedFont.size > hi: d.fSelectedFont.size = hi
   let idx = findFamilyIndex(d.fVisibleFamilies, d.fSelectedFont.family)
   d.familyList.itemIndex = idx
   d.fLastFamilyIdx = idx
@@ -381,7 +388,10 @@ proc newFontDlg*(initial: FontSpec, title = "Choose Font",
   d.familyList.items = d.fVisibleFamilies
 
   var sizeStrs: seq[string]
-  for s in DefaultFontSizes: sizeStrs.add $s
+  for s in DefaultFontSizes:
+    if s >= d.sizeSpin.minValue and s <= d.sizeSpin.maxValue:
+      d.fSizes.add s
+      sizeStrs.add $s
   d.sizeList.items = sizeStrs
 
   d.familyList.onDrawItem = proc(s: Control, cv: Canvas, index: int, rect: RectF,
@@ -455,8 +465,8 @@ proc newFontDlg*(initial: FontSpec, title = "Choose Font",
   d.sizeList.onChange = proc(s: Control) =
     if d.fSyncing: return
     let idx = d.sizeList.itemIndex
-    if idx notin 0 ..< DefaultFontSizes.len: return
-    let sz = clamp(DefaultFontSizes[idx], d.sizeSpin.minValue, d.sizeSpin.maxValue)
+    if idx notin 0 ..< d.fSizes.len: return
+    let sz = d.fSizes[idx]
     d.fSelectedFont.size = float32(sz)
     d.fSyncing = true
     d.sizeSpin.value = sz

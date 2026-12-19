@@ -107,13 +107,23 @@ proc acceptsInput*(f: Form): bool =
   ## (`beginModalState`) is active.
   gGates == 0 and (gModals.len == 0 or gModals[^1] == f)
 
+proc modalActive*(): bool =
+  ## True while any modal form or form-less modal state (`beginModalState`) is
+  ## active.
+  gGates > 0 or gModals.len > 0
+
 proc beginModalState*() =
   ## Gates the input of every form (a nested loop with no form of its own, e.g.
   ## waiting for a native file dialog). Pair with `endModalState`; prefer
-  ## `runModalLoop` (application.nim), which does both.
+  ## `runModalLoop` (application.nim), which does both. If the setup raises
+  ## (a popup's close handler), the gate is rolled back.
   inc gGates
-  if closePopupsProc != nil: closePopupsProc(nil)
-  for f in openForms(): f.fUi.cancelInteraction()   # their button release will not arrive
+  try:
+    if closePopupsProc != nil: closePopupsProc(nil)
+    for f in openForms(): f.fUi.cancelInteraction()   # their button release will not arrive
+  except CatchableError, Defect:
+    if gGates > 0: dec gGates
+    raise
 
 proc endModalState*() =
   if gGates > 0: dec gGates
@@ -524,7 +534,10 @@ proc close*(f: Form) =
 proc showModal*(f: Form): ModalResult =
   ## Shows the form modally: other forms ignore input and a nested event loop
   ## runs until `modalResult` is set to something other than `mrNone` (or the
-  ## form is closed, giving `mrCancel`). Returns the result.
+  ## form is closed, giving `mrCancel`). Returns the result. Handler errors in
+  ## the nested loop go through `Application.onException`; by default a Defect
+  ## (such as a failed assertion) is only logged, so tests that drive modal
+  ## dialogs should set `Application.reraiseDefects = true`.
   if f.fModal: return f.fModalResult
   f.fModalResult = mrNone
   f.ensureWindow()

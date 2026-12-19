@@ -103,12 +103,36 @@ type
     fFocusedIndex: int
     fHoverIndex: int
     fPressedIndex: int
+    fScrollRow: int              ## first visible row (rows beyond the height scroll)
     onPick*: ColorPickEvent
 
 const
   SwatchPad = 3'f32
   SwatchGap = 6'f32
   SwatchRowH = 26'f32
+  MaxSwatchRows = 4
+
+func rowCount*(g: ColorSwatchGrid): int =
+  ## Rows needed for all the presets at the current column count.
+  (g.fPresets.len + max(g.fColumns, 1) - 1) div max(g.fColumns, 1)
+
+func visibleRows*(g: ColorSwatchGrid): int =
+  ## Rows that fit in the control's height (at least 1).
+  max(int((g.height - 2 * SwatchPad + SwatchGap) / (SwatchRowH + SwatchGap)), 1)
+
+func firstRow*(g: ColorSwatchGrid): int = g.fScrollRow
+  ## The first row that is shown (rows beyond `visibleRows` scroll).
+
+proc clampScroll(g: ColorSwatchGrid) =
+  g.fScrollRow = clamp(g.fScrollRow, 0, max(g.rowCount - g.visibleRows, 0))
+
+proc revealIndex(g: ColorSwatchGrid, index: int) =
+  ## Scrolls so the row of swatch `index` is visible.
+  if index < 0 or index >= g.fPresets.len: return
+  let row = index div max(g.fColumns, 1)
+  if row < g.fScrollRow: g.fScrollRow = row
+  elif row >= g.fScrollRow + g.visibleRows: g.fScrollRow = row - g.visibleRows + 1
+  g.clampScroll()
 
 func presets*(g: ColorSwatchGrid): seq[Color] = g.fPresets
 proc `presets=`*(g: ColorSwatchGrid, v: seq[Color]) =
@@ -119,6 +143,8 @@ proc `presets=`*(g: ColorSwatchGrid, v: seq[Color]) =
     g.fFocusedIndex = clamp(g.fFocusedIndex, 0, g.fPresets.high)
   g.fHoverIndex = -1
   g.fPressedIndex = -1
+  g.clampScroll()
+  g.revealIndex(g.fFocusedIndex)
   g.invalidate()
 
 func columns*(g: ColorSwatchGrid): int = g.fColumns
@@ -126,6 +152,8 @@ proc `columns=`*(g: ColorSwatchGrid, v: int) =
   let c = max(v, 1)
   if c == g.fColumns: return
   g.fColumns = c
+  g.clampScroll()
+  g.revealIndex(g.fFocusedIndex)
   g.invalidate()
 
 func focusedIndex*(g: ColorSwatchGrid): int = g.fFocusedIndex
@@ -133,6 +161,7 @@ proc `focusedIndex=`*(g: ColorSwatchGrid, v: int) =
   let next = if g.fPresets.len == 0: -1 else: clamp(v, 0, g.fPresets.high)
   if next == g.fFocusedIndex: return
   g.fFocusedIndex = next
+  g.revealIndex(next)
   g.invalidate()
 
 proc setCurrentColor*(g: ColorSwatchGrid, c: Color) =
@@ -147,7 +176,8 @@ func swatchRect*(g: ColorSwatchGrid, index: int): RectF =
   let innerW = max(g.width - 2 * SwatchPad, 1'f32)
   let cellW = max((innerW - SwatchGap * float32(cols - 1)) / float32(cols), 8'f32)
   let col = index mod cols
-  let row = index div cols
+  let row = index div cols - g.fScrollRow
+  if row < 0 or row >= g.visibleRows: return rectF(0, 0, 0, 0)   # scrolled out
   rectF(SwatchPad + float32(col) * (cellW + SwatchGap),
         SwatchPad + float32(row) * (SwatchRowH + SwatchGap),
         cellW, SwatchRowH)
@@ -161,6 +191,7 @@ func swatchAt*(g: ColorSwatchGrid, x, y: float32): int =
 proc pickIndex*(g: ColorSwatchGrid, index: int) =
   if index notin 0 ..< g.fPresets.len: return
   g.fFocusedIndex = index
+  g.revealIndex(index)
   g.invalidate()
   let h = g.onPick
   if h != nil: h(g, g.fPresets[index])
@@ -202,6 +233,19 @@ method doMouseUp*(g: ColorSwatchGrid, button: MouseButton, shift: ShiftState,
       g.pickIndex(idx)
     g.invalidate()
   procCall doMouseUp(Control(g), button, shift, x, y)
+
+method doMouseWheel*(g: ColorSwatchGrid, shift: ShiftState, dx, dy: float32,
+                     handled: var bool) =
+  let maxRow = max(g.rowCount - g.visibleRows, 0)
+  if maxRow > 0 and dy != 0:
+    let next = clamp(g.fScrollRow + (if dy > 0: -1 else: 1), 0, maxRow)
+    if next != g.fScrollRow:
+      g.fScrollRow = next
+      g.fHoverIndex = -1
+      g.invalidate()
+    handled = true
+  else:
+    procCall doMouseWheel(Control(g), shift, dx, dy, handled)
 
 method captureLost*(g: ColorSwatchGrid) =
   if g.fPressedIndex != -1:
@@ -363,7 +407,18 @@ proc `showComparison=`*(p: ColorPicker, v: bool) =
   p.preview.invalidate()
 
 proc `presets=`*(p: ColorPicker, v: openArray[Color]) =
+  ## Sets the presets. The grid grows by a row per `columns` presets up to
+  ## `MaxSwatchRows` rows (the picker grows with it); more scroll.
   p.swatches.presets = @v
+  let rows = clamp(p.swatches.rowCount, 2, MaxSwatchRows)
+  let h = SwatchPad * 2 + float32(rows) * SwatchRowH + float32(rows - 1) * SwatchGap
+  let gridH = max(h, 66'f32)
+  p.swatches.setBounds(p.swatches.left, p.swatches.top, p.swatches.width, gridH)
+  p.setBounds(p.left, p.top, p.width, PickerH + (gridH - 66'f32))
+  # the visible row count changed with the height: keep the scroll in range
+  p.swatches.clampScroll()
+  p.swatches.revealIndex(p.swatches.focusedIndex)
+  p.swatches.invalidate()
 
 proc resetColor*(p: ColorPicker) =
   ## Restores `initialColor`.
@@ -515,9 +570,9 @@ form ColorDialogForm:
     modalResult = mrCancel
   proc fit(self: ColorDialogForm) =
     let w = PickerW + 2 * DlgPad
-    let by = DlgPad + PickerH + 10'f32
+    let by = DlgPad + self.picker.height + 10'f32
     let h = by + BtnH + DlgPad
-    self.picker.setBounds(DlgPad, DlgPad, PickerW, PickerH)
+    self.picker.setBounds(DlgPad, DlgPad, PickerW, self.picker.height)
     self.cancelBtn.setBounds(w - DlgPad - BtnW, by, BtnW, BtnH)
     self.okBtn.setBounds(w - DlgPad - 2 * BtnW - BtnGap, by, BtnW, BtnH)
     self.setBounds(self.left, self.top, w, h)

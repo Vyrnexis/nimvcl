@@ -1167,6 +1167,16 @@ proc buildNode(ps: DockSite, j: JsonNode, placed: var seq[DockPanel]): Control =
 
 proc cancelDrag()
 
+const
+  MaxLayoutWeight = 1e6        ## weights and geometry beyond this are not a real layout
+  MaxLayoutExtent = 1e6
+
+proc numberOk(j: JsonNode, limit: float): bool =
+  ## A JSON number that is finite and within `limit` (float32 range safe).
+  if j.kind notin {JInt, JFloat}: return false
+  let v = j.getFloat
+  v.classify notin {fcNan, fcInf, fcNegInf} and abs(v) <= limit
+
 proc nodeShapeOk(j: JsonNode, names: var seq[string]): bool =
   ## Whether `j` is a tree of `tabs` / `split` objects of the right types;
   ## collects the panel names it mentions.
@@ -1184,7 +1194,7 @@ proc nodeShapeOk(j: JsonNode, names: var seq[string]): bool =
     if j{"weights"} != nil:
       if j["weights"].kind != JArray: return false
       for w in j["weights"]:
-        if w.kind notin {JInt, JFloat}: return false
+        if not numberOk(w, MaxLayoutWeight): return false
     for c in j["children"]:
       if not nodeShapeOk(c, names): return false
     return true
@@ -1207,11 +1217,13 @@ proc layoutProblem(ps: DockSite, j: JsonNode): string =
     for f in j["floats"]:
       if f.kind != JObject or not nodeShapeOk(f{"root"}, names): return bad
       for k in ["x", "y", "w", "h"]:
-        if f.hasKey(k) and f[k].kind notin {JInt, JFloat}: return bad
+        if f.hasKey(k) and not numberOk(f[k], MaxLayoutExtent): return bad
   if j.hasKey("hidden"):
     if j["hidden"].kind != JArray: return bad
     for h in j["hidden"]:
       if h.kind != JObject or h{"name"} == nil or h["name"].kind != JString: return bad
+      for k in ["x", "y", "w", "h"]:
+        if h.hasKey(k) and not numberOk(h[k], MaxLayoutExtent): return bad
       names.add h["name"].getStr
       for k in ["x", "y", "w", "h"]:
         if h.hasKey(k) and h[k].kind notin {JInt, JFloat}: return bad

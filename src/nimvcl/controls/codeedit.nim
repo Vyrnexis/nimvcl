@@ -132,11 +132,13 @@ type
     kind*: MarkerKind
 
   MarkerStash = object
-    ## What one edit did to the markers of the lines it touched (lines
-    ## relative to `pos.line`), to put them back when it is undone or redone.
-    pos: CodePos
-    removed, inserted: string
-    before, after: seq[Marker]
+    ## The markers of the lines one history operation (`step`, `op`: see
+    ## `CodeModel.spliceStepId`) touched, lines relative to the first touched
+    ## line, to put back when that operation is undone (`undoTo`) or redone
+    ## (`redoTo`). It lives as long as its step stays in the undo history.
+    step, op: int
+    hasUndo, hasRedo: bool
+    undoTo, redoTo: seq[Marker]
 
   MarkerPainter* = proc(c: Canvas, r: RectF, kind: MarkerKind): bool {.closure.}
     ## Draws the icon of `kind` inside `r` (the marker cell of one row) and
@@ -192,7 +194,8 @@ type
     fCompShown: string               ## the line being composed, as drawn
     fVisKey: tuple[version, first, last, gen: int]   ## `fVisMatches` is for this
     fVisMatches: seq[Match]
-    fMarkerStash: seq[MarkerStash]   ## markers an edit dropped, for undo / redo
+    fMarkerStash: seq[MarkerStash]   ## markers an edit dropped, for undo / redo (sorted by step, op)
+    fStashPrune: int                 ## stash size that triggers the next pruning
     fSpliced: bool                   ## the markers were moved by `markersSplice`
     fMove: tuple[active: bool, first, last, nbFirst, nbLast: int, up: bool]
     fMarkerPainter: MarkerPainter
@@ -243,6 +246,7 @@ type
     fCountKey: tuple[version, gen: int]
     findTimer: Timer              ## recounts the matches shortly after typing stops
     fChord: bool
+    fModelListener: int              ## the id of our change listener on the model
     fGutterHot: bool
     fStickyScroll: bool
     fStickyMax: int
@@ -686,6 +690,12 @@ proc ensureSearcher(e: CodeEdit): Searcher =
 
 proc findBarVisible*(e: CodeEdit): bool = e.fBar != nil and e.fBar.visible
 
+proc searchAborted*(e: CodeEdit): bool =
+  ## The last search, count or replace on this editor met a line where the
+  ## regex gave up (step budget), so its result may be incomplete; see
+  ## `Searcher.aborted`.
+  e.fSearcher != nil and e.fSearcher.aborted
+
 proc updateFindStatus(e: CodeEdit, force = false) =
   ## `force`: a find action or the debounce timer; otherwise (a model change
   ## while the bar is open) a big document is recounted later, not per keystroke.
@@ -838,11 +848,39 @@ proc spliceMarkerLine(e: CodeEdit, i: int, a, b: CodePos, repl: string, k: int):
   elif i == span: (if k >= span: k else: -1)
   else: (if i <= k: i else: -1)
 
+proc stashIndex(e: CodeEdit, step, op: int): int =
+  ## Index of the first stash entry not before (`step`, `op`).
+  var lo = 0
+  var hi = e.fMarkerStash.len
+  while lo < hi:
+    let mid = (lo + hi) div 2
+    let st = e.fMarkerStash[mid]
+    if st.step < step or (st.step == step and st.op < op): lo = mid + 1
+    else: hi = mid
+  lo
+
+proc pruneStash(e: CodeEdit) =
+  ## Forgets the entries of history steps that were trimmed or discarded.
+  var j = 0
+  for i in 0 ..< e.fMarkerStash.len:
+    if e.fModel.isLiveStep(e.fMarkerStash[i].step):
+      if j != i: e.fMarkerStash[j] = move e.fMarkerStash[i]
+      inc j
+  e.fMarkerStash.setLen j
+
+proc setMarkerList(e: CodeEdit, res: var seq[Marker]) =
+  res.sort(markerLess)
+  e.fMarkers.setLen 0
+  for mk in res:
+    if e.fMarkers.len == 0 or markerLess(e.fMarkers[^1], mk) != 0: e.fMarkers.add mk
+
 proc markersSplice(e: CodeEdit, a, b: CodePos, repl: string) =
   ## Called before the text between `a` and `b` is replaced by `repl`: moves
   ## the markers with their lines. Markers of lines deleted as a whole are
   ## dropped, a line joined into the previous one loses its markers, and the
-  ## markers an edit dropped come back when it is undone (see `MarkerStash`).
+  ## markers an edit dropped come back when exactly that history operation is
+  ## undone or redone (see `MarkerStash`): a new edit never restores anything,
+  ## however much it looks like an earlier one.
   e.fSpliced = true
   if e.fMarkers.len == 0 and e.fMarkerStash.len == 0: return
   let la = a.line
@@ -852,45 +890,66 @@ proc markersSplice(e: CodeEdit, a, b: CodePos, repl: string) =
     if c == '\n': inc k
   if la == lb and k == 0: return
   let delta = k - (lb - la)
-  # an undo or redo of an edit that dropped markers: put them back
-  if e.fMarkerStash.len > 0:
-    let now = e.fModel.textBetween(a, b)
-    for j in countdown(e.fMarkerStash.high, 0):
-      let st = e.fMarkerStash[j]
-      if st.pos != a: continue
-      let set = if st.inserted == now and st.removed == repl: st.before
-                elif st.removed == now and st.inserted == repl: st.after
-                else: continue
-      var res: seq[Marker]
-      for m in e.fMarkers:
-        if m.line < la: res.add m
-        elif m.line > lb: res.add Marker(line: m.line + delta, kind: m.kind)
-      for m in set: res.add Marker(line: la + m.line, kind: m.kind)
-      res.sort(markerLess)
-      e.fMarkers.setLen 0
-      for mk in res:
-        if e.fMarkers.len == 0 or markerLess(e.fMarkers[^1], mk) != 0: e.fMarkers.add mk
-      return
+  let m = e.fModel
+  let kind = m.spliceKind
+  let step = m.spliceStepId
+  let op = m.spliceOpIndex
+  var si = -1                         # the stash entry of this operation, if any
+  var snap: seq[Marker]               # the snapshot to restore, if there is one
+  var restore = false
+  if kind != skEdit and step > 0:
+    let i = e.stashIndex(step, op)
+    if i < e.fMarkerStash.len and e.fMarkerStash[i].step == step and e.fMarkerStash[i].op == op:
+      si = i
+      if kind == skUndo and e.fMarkerStash[i].hasUndo:
+        snap = e.fMarkerStash[i].undoTo
+        restore = true
+      elif kind == skRedo and e.fMarkerStash[i].hasRedo:
+        snap = e.fMarkerStash[i].redoTo
+        restore = true
   var res: seq[Marker]
   var before, after: seq[Marker]
-  for m in e.fMarkers:
-    if m.line < la: res.add m
-    elif m.line > lb: res.add Marker(line: m.line + delta, kind: m.kind)
+  for mk in e.fMarkers:
+    if mk.line < la: res.add mk
+    elif mk.line > lb: res.add Marker(line: mk.line + delta, kind: mk.kind)
     else:
-      before.add Marker(line: m.line - la, kind: m.kind)
-      let r = e.spliceMarkerLine(m.line - la, a, b, repl, k)
-      if r >= 0:
-        res.add Marker(line: la + r, kind: m.kind)
-        after.add Marker(line: r, kind: m.kind)
+      before.add Marker(line: mk.line - la, kind: mk.kind)
+      if not restore:
+        let r = e.spliceMarkerLine(mk.line - la, a, b, repl, k)
+        if r >= 0:
+          res.add Marker(line: la + r, kind: mk.kind)
+          after.add Marker(line: r, kind: mk.kind)
+  if restore:
+    for mk in snap:
+      res.add Marker(line: la + mk.line, kind: mk.kind)
+      after.add mk
   res.sort(markerLess)
   after.sort(markerLess)
-  if before.len > 0 and before != after:
-    e.fMarkerStash.add MarkerStash(pos: a, removed: e.fModel.textBetween(a, b),
-                                   inserted: repl, before: before, after: after)
-    if e.fMarkerStash.len > 64: e.fMarkerStash.delete 0
-  e.fMarkers.setLen 0
-  for mk in res:
-    if e.fMarkers.len == 0 or markerLess(e.fMarkers[^1], mk) != 0: e.fMarkers.add mk
+  # an undo or redo of an operation that has a stash entry records what it
+  # replaced even when that is nothing (the user cleared the markers meanwhile):
+  # the opposite direction must bring back exactly that, not an older snapshot
+  let changed = before.len > 0 and before != after
+  if step > 0 and (changed or (kind != skEdit and si >= 0)):
+    # remember the other direction: `before` is what it must bring back
+    if si < 0:
+      si = e.stashIndex(step, op)
+      e.fMarkerStash.insert(MarkerStash(step: step, op: op), si)
+    case kind
+    of skEdit:
+      e.fMarkerStash[si].undoTo = before
+      e.fMarkerStash[si].hasUndo = true
+      e.fMarkerStash[si].redoTo = after
+      e.fMarkerStash[si].hasRedo = true
+    of skUndo:
+      e.fMarkerStash[si].redoTo = before
+      e.fMarkerStash[si].hasRedo = true
+    of skRedo:
+      e.fMarkerStash[si].undoTo = before
+      e.fMarkerStash[si].hasUndo = true
+    if kind == skEdit and e.fMarkerStash.len >= max(e.fStashPrune, 64):
+      e.pruneStash()                  # the new step is on the stack: only dead ones go
+      e.fStashPrune = e.fMarkerStash.len * 2
+  e.setMarkerList(res)
 
 proc hasMarker*(e: CodeEdit, line: int, kind: MarkerKind): bool =
   for m in e.fMarkers:
@@ -1487,6 +1546,30 @@ proc addCaret*(e: CodeEdit, pos: CodePos, anchor = pos) =
   e.applyCarets(l, 0)
   e.touched(follow = false)
 
+proc setExtraCarets*(e: CodeEdit, carets: openArray[ExtraCaret]) =
+  ## Replaces all secondary carets by `carets` (the primary caret stays). The
+  ## positions are snapped to the document and the carets that overlap each
+  ## other or the primary one merge; this is done once for the whole list and
+  ## the selection is announced once, so restoring thousands of selections costs
+  ## one pass, not one per caret as with `addCaret`. An empty list is
+  ## `clearExtraCarets`.
+  if carets.len == 0:
+    e.clearExtraCarets()
+    return
+  let m = e.fModel
+  var l = newSeqOfCap[Selection](carets.len + 1)
+  l.add m.selection
+  var lastExpanded = -1
+  for c in carets:
+    let p = m.snapPos(c.pos)
+    if e.fFold != nil and p.line != lastExpanded:
+      e.fFold.expandTo(p.line)
+      lastExpanded = p.line
+    l.add sel(m.snapPos(c.anchor), p)
+  e.fDesiredX = -1
+  e.applyCarets(l, 0)
+  e.touched(follow = false)
+
 proc selectNextOccurrence*(e: CodeEdit): bool {.discardable.} =
   ## Ctrl+D. Without a selection it selects the word under the caret; with
   ## one it adds the next occurrence of the selected text (searching on
@@ -1674,6 +1757,12 @@ proc redo*(e: CodeEdit): bool {.discardable.} =
 func inChord*(e: CodeEdit): bool =
   ## True while waiting for the second key of a Ctrl+K chord.
   e.fChord
+
+proc cancelChord*(e: CodeEdit) =
+  ## Forgets a pending Ctrl+K chord. A host that consumes the second key itself
+  ## (so `doKeyDown` never sees it) calls this, or the next Ctrl+key would be
+  ## taken as the chord's second key.
+  e.fChord = false
 
 # ------------------------------------------------------ multi-caret editing
 
@@ -2071,7 +2160,8 @@ proc replaceCurrent*(e: CodeEdit, replacement: string): bool {.discardable.} =
 
 proc replaceAll*(e: CodeEdit, pattern, replacement: string,
                  opts = SearchOptions()): int {.discardable.} =
-  ## Replaces every match as ONE undo step; returns how many.
+  ## Replaces every match as ONE undo step; returns how many. Returns 0 and
+  ## changes nothing when the regex gave up on a line (`searchAborted`).
   if e.readOnly: return 0
   e.setSearch(pattern, opts)
   let s = e.ensureSearcher()
@@ -2117,7 +2207,8 @@ proc ensureBar(e: CodeEdit) =
   bar.onReplace = proc(s: Control) = ed.replaceCurrent(ed.fBar.replaceText)
   bar.onReplaceAll = proc(s: Control) =
     let n = ed.replaceAll(ed.fFindText, ed.fBar.replaceText, ed.fFindOpts)
-    ed.fBar.setStatus($n & " replaced", false)
+    if ed.searchAborted: ed.fBar.setStatus("Pattern too complex: nothing replaced", true)
+    else: ed.fBar.setStatus($n & " replaced", false)
   if e.fFindText.len > 0: bar.setFindText(e.fFindText)
 
 proc showFindBar*(e: CodeEdit, replace = false) =
@@ -2518,6 +2609,15 @@ method releaseResources*(e: CodeEdit) =
   e.fHover.shown = false
   for t in [e.hoverTimer, e.blink, e.dragTimer, e.warmTimer, e.findTimer]:
     if t != nil: t.free()
+  # a client may keep `model` after the editor is freed: it must not keep the
+  # editor (or its highlighter and fold map) alive or call into it
+  if e.fModelListener != 0:
+    e.fModel.removeChangeListener(e.fModelListener)
+    e.fModelListener = 0
+  e.fModel.onSelection = nil
+  e.fModel.onSplice = nil
+  if e.fHl != nil: e.fHl.detach()
+  if e.fFold != nil: e.fFold.detach()
   procCall releaseResources(ScrollingControl(e))
 
 proc ctrlTarget(e: CodeEdit, shift: ShiftState, x, y: float32,
@@ -3550,7 +3650,7 @@ proc initCodeEdit*(e: CodeEdit, owner: Component = nil) =
   e.setBounds(0, 0, 480, 320)
   e.rebuildFold()
   let ed = e
-  discard e.fModel.addChangeListener(proc(first, oldN, newN: int) =
+  e.fModelListener = e.fModel.addChangeListener(proc(first, oldN, newN: int) =
     ed.modelChanged(first, oldN, newN))
   e.fModel.onSelection = proc() = ed.selectionChanged()
   e.fModel.onSplice = proc(a, b: CodePos, repl: string) =

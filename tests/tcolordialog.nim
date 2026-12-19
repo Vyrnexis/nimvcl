@@ -21,12 +21,17 @@ template whileModal(body: untyped) =
       let dlg {.inject.} = modalForm()
       body)
 
+var savedReraise: bool
+
 suite "ColorPicker":
   setup:
     Application.init()
     Application.forceScale = 0
     setTheme(themeLight())
+    savedReraise = Application.reraiseDefects
+    Application.reraiseDefects = true     # a failed assertion in a dialog handler must fail the test
   teardown:
+    Application.reraiseDefects = savedReraise
     for f in openForms(): f.freeWindow()
 
   test "initialises hex, RGBA channels, and preserves alpha":
@@ -165,6 +170,70 @@ suite "ColorPicker":
     f.click(p.preview, p.preview.width / 2, p.preview.height - 6)
     check p.selectedColor == orig
 
+  test "many presets: the grid grows to a limit, then scrolls and reveals the focus":
+    let f = newForm(nil, 420, 400)
+    let p = newColorPicker(f, clBlack, 10, 10)
+    var many: seq[Color]
+    for i in 0 ..< 48: many.add rgb(i * 5, 255 - i * 5, 40)
+    p.presets = many
+    f.show()
+    discard f.paintIfDirty()
+    check p.swatches.rowCount == 6
+    check p.swatches.visibleRows == 4           # grown to the limit, not beyond
+    check p.height > 220
+    p.swatches.setFocus()
+    f.key(keyEnd)                               # preset 47, on the 6th row
+    check p.swatches.focusedIndex == 47
+    check p.swatches.firstRow == 2
+    check p.swatches.swatchRect(47).w > 0       # on screen
+    f.click(p.swatches, p.swatches.swatchRect(47).x + 2, p.swatches.swatchRect(47).y + 2)
+    check p.selectedColor == many[47]
+    f.key(keyHome)
+    check p.swatches.firstRow == 0
+
+  test "fewer presets after scrolling keep the scroll in range and the focus visible":
+    let f = newForm(nil, 420, 400)
+    let p = newColorPicker(f, clBlack, 10, 10)
+    var many: seq[Color]
+    for i in 0 ..< 48: many.add rgb(i * 5, 255 - i * 5, 40)
+    p.presets = many
+    f.show()
+    discard f.paintIfDirty()
+    p.swatches.setFocus()
+    f.key(keyEnd)
+    check p.swatches.firstRow == 2
+    p.presets = many[0 ..< 5]                   # one row: nothing to scroll
+    check p.swatches.firstRow == 0
+    check p.swatches.focusedIndex == 4
+    check p.swatches.swatchRect(4).w > 0
+    p.presets = many[0 ..< 30]                  # shrinks the grid again, then regrows
+    check p.swatches.firstRow + p.swatches.visibleRows <= max(p.swatches.rowCount, p.swatches.visibleRows)
+    check p.swatches.swatchRect(p.swatches.focusedIndex).w > 0
+
+  test "a 2-row grid reaches preset 17 by keyboard and mouse wheel":
+    let f = newForm(nil, 420, 300)
+    let g = newColorSwatchGrid(f, 10, 10, 360, 66)
+    var many: seq[Color]
+    for i in 0 ..< 24: many.add rgb(i * 9, 0, 0)
+    g.presets = many
+    f.show()
+    discard f.paintIfDirty()
+    check g.visibleRows == 2
+    check g.swatchRect(16).w == 0               # row 3 starts hidden
+    var picked = -1
+    g.onPick = proc(s: Control, c: Color) = picked = int(c.r) div 9
+    g.setFocus()
+    for _ in 0 ..< 16: f.key(keyRight)
+    check g.focusedIndex == 16
+    check g.swatchRect(16).w > 0
+    f.key(keySpace)
+    check picked == 16
+    f.key(keyHome)
+    check g.firstRow == 0
+    Application.dispatch(PlatformEvent(kind: ekMouseWheel, windowId: f.win.id,
+                                       x: 100, y: 40, dx: 0, dy: -1))
+    check g.firstRow == 1
+
   test "paints cleanly in light and dark themes":
     let f = newForm(nil, 420, 300)
     let p = newColorPicker(f, rgba(0x3b, 0x82, 0xf6, 0x80), 10, 10)
@@ -182,7 +251,10 @@ suite "ColorDialog modal API":
     Application.init()
     Application.forceScale = 0
     setTheme(themeLight())
+    savedReraise = Application.reraiseDefects
+    Application.reraiseDefects = true
   teardown:
+    Application.reraiseDefects = savedReraise
     for f in openForms(): f.freeWindow()
 
   test "pickColor commits once on OK and preserves alpha":

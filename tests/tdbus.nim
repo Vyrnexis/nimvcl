@@ -67,3 +67,31 @@ suite "D-Bus Notifier":
     check n.notify("Hello", "World", @[NotifyAction(id: "a", label: "A")]) == 0'u32
     n.poll()
     n.close()
+
+  test "notification signals are trusted only from the service owner":
+    check isFromOwner(":1.42", ":1.42")
+    check not isFromOwner(":1.99", ":1.42")
+    check not isFromOwner(":1.42", "")
+    check not isFromOwner("", "")
+
+  test "the notification owner follows NameOwnerChanged from the bus only":
+    const svc = "org.freedesktop.Notifications"
+    const bus = "org.freedesktop.DBus"
+    # the bus announces a new owner, a departure, and a restart
+    check ownerAfterChange("", bus, svc, ":1.42") == ":1.42"
+    check ownerAfterChange(":1.42", bus, svc, "") == ""
+    check ownerAfterChange(":1.42", bus, svc, ":1.77") == ":1.77"
+    # another client cannot move the owner, nor can the bus talk about other names
+    check ownerAfterChange(":1.42", ":1.99", svc, ":1.99") == ":1.42"
+    check ownerAfterChange(":1.42", bus, "org.example.Other", ":1.99") == ":1.42"
+    # a departed or unknown owner trusts no sender
+    check not isFromOwner(":1.42", "")
+    check isFromOwner(":1.77", ownerAfterChange(":1.42", bus, svc, ":1.77"))
+    check not isFromOwner(":1.42", ownerAfterChange(":1.42", bus, svc, ""))
+
+  test "signals are not trusted when the owner could not be tracked (fail closed)":
+    check signalTrusted(true, ":1.42", ":1.42")
+    check not signalTrusted(false, ":1.42", ":1.42")   # NameOwnerChanged subscription failed
+    check not signalTrusted(true, ":1.42", "")
+    check not signalTrusted(true, "", "")
+    check not signalTrusted(true, ":1.99", ":1.42")

@@ -513,6 +513,23 @@ suite "docking":
     check not site.loadLayout($j)
     check site.saveLayout() == s1
 
+  test "load refuses huge or nonfinite weights and geometry":
+    let ide = buildIde()
+    let site = ide.site
+    let s1 = site.saveLayout()
+    # weight 1e100 would become infinity as a float32
+    let huge = s1.replace("\"weights\":[", "\"weights\":[1e100,")
+    check huge != s1
+    check not site.loadLayout(huge)
+    check site.saveLayout() == s1
+    var j = parseJson(s1)
+    j["floats"] = %*[{"root": {"tabs": []}, "x": 1e300, "y": 0, "w": 300, "h": 200}]
+    check not site.loadLayout($j)
+    j["floats"] = %*[]
+    j["hidden"] = %*[{"name": "x", "w": -1e300}]
+    check not site.loadLayout($j)
+    check site.saveLayout() == s1
+
   test "load validates first: bad parts are refused and nothing changes (N9)":
     let ide = buildIde()
     let site = ide.site

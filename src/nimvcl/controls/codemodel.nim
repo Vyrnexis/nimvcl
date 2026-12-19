@@ -79,6 +79,11 @@ type
     ekDelBack     ## coalesces with Backspace runs
     ekDelFwd      ## coalesces with Delete runs
 
+  SpliceKind* = enum
+    skEdit        ## a new edit being recorded
+    skUndo        ## an operation of a step being reverted
+    skRedo        ## an operation of a step being reapplied
+
   ChangeHandler* = proc(firstLine, oldCount, newCount: int) {.closure.}
 
   Op = object
@@ -120,9 +125,13 @@ type
     onSplice*: proc(a, b: CodePos, repl: string)
       ## Called before every raw replacement of [a, b) by `repl` (edits, undo
       ## and redo), so a view can move what is attached to lines (markers).
+      ## While it runs, `spliceKind`, `spliceStepId` and `spliceOpIndex` say
+      ## which history operation causes the replacement.
+    spKind: SpliceKind
+    spStep, spOp: int
 
 const
-  DefaultMaxUndo = 10_000
+  DefaultMaxUndo* = 10_000    ## undo steps a new model keeps (see `maxUndoSteps`)
 
 # ------------------------------------------------------------------ helpers
 
@@ -208,6 +217,15 @@ proc `hasBom=`*(m: CodeModel, v: bool) = m.fBom = v
 func version*(m: CodeModel): int = m.fVersion
   ## Bumped by every change of the text.
 func modified*(m: CodeModel): bool = m.fModified
+func spliceKind*(m: CodeModel): SpliceKind = m.spKind
+  ## Inside `onSplice`: whether the replacement is a new edit or the undo /
+  ## redo of a recorded operation.
+func spliceStepId*(m: CodeModel): int = m.spStep
+  ## Inside `onSplice`: the unique id (see `undoTopId`) of the history step the
+  ## replacement belongs to. For a new edit that is the step it is recorded in
+  ## (a coalesced edit joins the previous step).
+func spliceOpIndex*(m: CodeModel): int = m.spOp
+  ## Inside `onSplice`: the index of the operation inside that step.
 func canUndo*(m: CodeModel): bool = m.undoStack.len > m.undoStart
 func canRedo*(m: CodeModel): bool = m.redoStack.len > 0
 func undoTopId*(m: CodeModel): int =
@@ -216,6 +234,27 @@ func undoTopId*(m: CodeModel): int =
 func redoTopId*(m: CodeModel): int =
   ## Unique id of the next step `redo` will reapply, or 0 when `redo` cannot run.
   if m.redoStack.len > 0: m.redoStack[^1].id else: 0
+func isLiveStep*(m: CodeModel, id: int): bool =
+  ## Whether the step with this id is still in the undo or redo history (it is
+  ## not once it was trimmed, discarded by a new edit or dropped). A view that
+  ## keeps data per history step uses it to forget the data of dead steps.
+  if id <= 0: return false
+  # ids grow with the stack index on the undo stack and shrink on the redo stack
+  var lo = m.undoStart
+  var hi = m.undoStack.high
+  while lo <= hi:
+    let mid = (lo + hi) div 2
+    let v = m.undoStack[mid].id
+    if v == id: return true
+    if v < id: lo = mid + 1 else: hi = mid - 1
+  lo = 0
+  hi = m.redoStack.high
+  while lo <= hi:
+    let mid = (lo + hi) div 2
+    let v = m.redoStack[mid].id
+    if v == id: return true
+    if v > id: lo = mid + 1 else: hi = mid - 1
+  false
 func selections*(m: CodeModel): seq[Selection] = m.sels
 func selection*(m: CodeModel): Selection = m.sels[0]
 func caret*(m: CodeModel): CodePos = m.sels[0].caret
@@ -223,6 +262,8 @@ func anchor*(m: CodeModel): CodePos = m.sels[0].anchor
 func hasSelection*(m: CodeModel): bool = not m.sels[0].isEmpty
 func trailingNewline*(m: CodeModel): bool = m.lines.len > 1 and m.lines[m.lines.high].len == 0
 proc `readOnly=`*(m: CodeModel, v: bool) = m.fReadOnly = v
+func maxUndoSteps*(m: CodeModel): int = m.maxUndo
+  ## The current cap on the undo steps kept (default `DefaultMaxUndo`).
 proc `maxUndoSteps=`*(m: CodeModel, v: int) = m.maxUndo = max(v, 1)
 proc `maxUndoBytes=`*(m: CodeModel, v: int) =
   ## Cap on the text kept in the undo history (default 64 MB); the oldest steps go first.
@@ -476,6 +517,7 @@ proc recordOp(m: CodeModel, op: Op, kind: EditKind, a: CodePos, cls: CharClass) 
     if ok:
       m.undoStack[^1].ops.add op
       m.undoBytes += opBytes(op)
+      m.trimUndo()
       merged = true
   if not merged: m.pushStep op
   if kind != ekOther and m.groupDepth == 0:
@@ -500,7 +542,11 @@ proc edit*(m: CodeModel, a, b: CodePos, s: string, kind: EditKind,
   if removed == ins: return false
   let cls = charClassOfText(ins, true)
   m.recordOp(Op(pos: a, removed: removed, inserted: ins), kind, a, cls)
-  discard m.spliceRaw(a, b, ins)
+  m.spKind = skEdit
+  m.spStep = m.undoStack[^1].id
+  m.spOp = m.undoStack[^1].ops.high
+  try: discard m.spliceRaw(a, b, ins)
+  finally: m.spStep = 0
   m.sels = @[m.snapSel(selAfter)]
   m.undoStack[^1].selAfter = m.sels
   m.flushChanged()
@@ -568,13 +614,21 @@ proc deleteForward*(m: CodeModel, word = false): bool =
   m.replace(c, b, "", if word: ekOther else: ekDelFwd)
 
 proc applyStep(m: CodeModel, st: UndoStep, undo: bool) =
-  if undo:
-    for i in countdown(st.ops.high, 0):
-      let op = st.ops[i]
-      discard m.spliceRaw(op.pos, endOfInsert(op.pos, op.inserted), op.removed)
-  else:
-    for op in st.ops:
-      discard m.spliceRaw(op.pos, endOfInsert(op.pos, op.removed), op.inserted)
+  m.spKind = if undo: skUndo else: skRedo
+  m.spStep = st.id
+  try:
+    if undo:
+      for i in countdown(st.ops.high, 0):
+        let op = st.ops[i]
+        m.spOp = i
+        discard m.spliceRaw(op.pos, endOfInsert(op.pos, op.inserted), op.removed)
+    else:
+      for i, op in st.ops:
+        m.spOp = i
+        discard m.spliceRaw(op.pos, endOfInsert(op.pos, op.removed), op.inserted)
+  finally:
+    m.spStep = 0
+    m.spKind = skEdit
 
 proc undo*(m: CodeModel): bool =
   if m.fReadOnly or m.undoStack.len <= m.undoStart: return false
@@ -611,10 +665,14 @@ proc clearHistory*(m: CodeModel) =
   if not m.fModified: m.savedStep = 0 else: m.savedStep = -1
 
 proc dropRedoTop*(m: CodeModel): bool {.discardable.} =
-  ## Discards the top step on the redo stack without changing text (for
-  ## rolling back an aborted multi-file transaction).
+  ## Discards the redo history without changing text (for rolling back an
+  ## aborted multi-file transaction: undo the transaction's step, then drop
+  ## it). Redo steps below the top were recorded on top of it and cannot run
+  ## without it, so the whole redo stack goes, not just its top. A save point
+  ## inside the dropped steps becomes unreachable. Returns false when there
+  ## was nothing to drop.
   if m.redoStack.len == 0: return false
-  discard m.redoStack.pop
+  m.redoStack.setLen 0
   if m.savedStep > m.undoStack.len: m.savedStep = -1
   true
 
@@ -759,6 +817,8 @@ when defined(posix):
 elif defined(windows):
   import std/winlean
   proc c_open_osfhandle(h: int, flags: cint): cint {.importc: "_open_osfhandle", header: "<io.h>".}
+  proc c_close(fd: cint): cint {.importc: "_close", header: "<io.h>".}
+  proc c_commit(fd: cint): cint {.importc: "_commit", header: "<io.h>".}
   const O_BINARY_WRONLY = 0x8001.cint     # _O_BINARY | _O_WRONLY
 
 var tmpSerial = 0
@@ -775,10 +835,11 @@ proc createTemp(path: string, tmp: var string): File =
       cut = i
       break
   let dir = path[0 .. cut]                  # "" or ending in the separator
-  let name = path[cut + 1 .. ^1]
   for attempt in 0 ..< 100:
     inc tmpSerial
-    tmp = dir & "." & name & "." & $getCurrentProcessId() & "-" & $tmpSerial & ".nimvcl-tmp"
+    # a name of its own and of bounded length: the target's name may already
+    # use the whole file name limit of the file system
+    tmp = dir & ".nimvcl-" & $getCurrentProcessId() & "-" & $tmpSerial & ".tmp"
     when defined(posix):
       let fd = posix.open(tmp.cstring, O_WRONLY or O_CREAT or O_EXCL or O_CLOEXEC,
                           Mode(0o600))
@@ -794,8 +855,11 @@ proc createTemp(path: string, tmp: var string): File =
                           FILE_ATTRIBUTE_NORMAL, 0)
       if h != INVALID_HANDLE_VALUE:
         let fd = c_open_osfhandle(h.int, O_BINARY_WRONLY)
-        if fd >= 0 and open(result, FileHandle(fd), fmWrite): return
-        discard closeHandle(h)
+        if fd < 0:
+          discard closeHandle(h)           # no descriptor took the handle over
+        else:
+          if open(result, FileHandle(fd), fmWrite): return
+          discard c_close(fd)              # the descriptor owns the handle: closes both
         discard tryRemoveFile(tmp)
         raise newException(IOError, "cannot open " & tmp)
       if getLastError() notin [ERROR_FILE_EXISTS.int32, 183'i32]:   # 183: ERROR_ALREADY_EXISTS
@@ -851,13 +915,30 @@ proc saveCopy*(m: CodeModel, path: string, ensureTrailingNewline = false) =
     if c_fflush(f) != 0 or c_ferror(f) != 0:
       raise newException(IOError, "cannot write " & tmp & ": " & osErrorMsg(osLastError()))
     when defined(posix):
-      # the permissions of the file it replaces (or a new file's), set on the
-      # open file before it gets the name: never wider in between
+      # the owner group and the permissions of the file it replaces (or a new
+      # file's), set on the open file before it gets the name: never wider in
+      # between. The set-user-ID / set-group-ID bits are not carried over; the
+      # owner cannot be (and ACLs are not) preserved.
       var st: Stat
-      let mode = if posix.stat(path.cstring, st) == 0: Mode(st.st_mode.int and 0o7777)
-                 else: newFileMode(tmp & ".mode")
-      discard fchmod(getFileHandle(f), mode)     # a file system without modes: as made
-      if c_fsync(getFileHandle(f)) != 0:
+      var mode: Mode
+      var haveOld = false
+      if posix.stat(path.cstring, st) == 0:
+        haveOld = true
+        mode = Mode(st.st_mode.int and 0o1777)
+      elif errno == ENOENT:
+        mode = newFileMode(tmp & ".mode")
+      else:
+        raise newException(IOError, "cannot stat " & path & ": " & osErrorMsg(osLastError()))
+      let fd = getFileHandle(f)
+      if haveOld:                                # best effort (EPERM: not in that group)
+        discard fchown(fd, Uid(high(uint32)), st.st_gid)
+      if fchmod(fd, mode) != 0 and errno notin [ENOTSUP, EOPNOTSUPP]:
+        raise newException(IOError, "cannot set the permissions of " & tmp & ": " &
+                                    osErrorMsg(osLastError()))
+      if c_fsync(fd) != 0:
+        raise newException(IOError, "cannot sync " & tmp & ": " & osErrorMsg(osLastError()))
+    elif defined(windows):
+      if c_commit(cint(getFileHandle(f))) != 0:
         raise newException(IOError, "cannot sync " & tmp & ": " & osErrorMsg(osLastError()))
     isOpen = false
     if c_fclose(f) != 0:

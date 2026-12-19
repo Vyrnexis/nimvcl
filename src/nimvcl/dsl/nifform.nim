@@ -150,6 +150,21 @@ proc checkName(c: var NifCtx, tok: ExpandedToken, start: int) =
     c.fail(start, "a name cannot end in `.` (got `" & raw & "`)")
   c.checkEscapes(raw, start)
 
+const maxNifDepth = 256
+  ## Deepest nesting of tags the reader accepts (readProp/readObject recurse
+  ## once per level, so a hostile file must not make them overflow the stack).
+
+proc isDottedIdent(s: string): bool =
+  ## `isNimIdent` segments joined by single dots (`Module.name`), which is what
+  ## an identifier value of an older form file can look like.
+  var start = 0
+  while true:
+    var stop = start
+    while stop < s.len and s[stop] != '.': inc stop
+    if not isNimIdent(s.substr(start, stop - 1)): return false
+    if stop >= s.len: return true
+    start = stop + 1
+
 proc readTree(c: var NifCtx, r: var Reader): Sx =
   ## Reads the whole file into one tree under a nameless top node.
   result = Sx(kind: sxTag)
@@ -175,6 +190,8 @@ proc readTree(c: var NifCtx, r: var Reader): Sx =
       let n = Sx(kind: sxTag, text: unescape($tok.data), pos: start)
       add n
       stack.add n
+      if stack.len - 1 > maxNifDepth:    # `stack[0]` is the synthetic top node
+        c.fail(start, "the form is nested too deeply (more than " & $maxNifDepth & " levels)")
     of ParRi:
       if stack.len <= 1: c.fail(start, "unexpected `)`")
       discard stack.pop()
@@ -288,10 +305,11 @@ proc toValue(c: var NifCtx, s: Sx): NfmValue =
     result.kind = nvString
     result.text = s.text
   of sxIdent:
-    if s.text in ["end", "object", "inherited"]:
-      c.fail(s.pos, "expected a value, got `" & s.text & "`")
     # a `.` in an identifier is only possible escaped (`a\2Eb`); a bare one
     # makes a symbol (below)
+    if not isDottedIdent(s.text):
+      c.fail(s.pos, "expected an identifier (letters, digits and `_`, not starting with " &
+             "a digit), got `" & s.text.escape & "`")
     result.kind = nvIdent
     result.text = s.text
   of sxSym:
@@ -325,6 +343,9 @@ proc toValue(c: var NifCtx, s: Sx): NfmValue =
     of "set":
       result.kind = nvSet
       for e in s.kids:
+        if not isDottedIdent(e.text):
+          c.fail(e.pos, "expected an identifier (letters, digits and `_`) in the set, " &
+                 "got `" & e.text.escape & "`")
         result.items.add e.text
     of "list":
       result.kind = nvList
@@ -335,6 +356,11 @@ proc toValue(c: var NifCtx, s: Sx): NfmValue =
 proc readProp(c: var NifCtx, s: Sx, prefix: string, props: var seq[NfmProp]) =
   ## `s` is `(name value)` or a group `(name (sub value) ...)`.
   let name = prefix & s.text
+  # a flat property written for an ambiguous group is `(font\2Ecolor ...)`: the
+  # name is a path of identifiers, every segment is pasted into generated code
+  if not isDottedIdent(s.text):
+    c.fail(s.pos, "`" & s.text.escape & "` is not a valid property name (use letters, " &
+           "digits and `_`, not starting with a digit)")
   if s.kids.len == 0:
     c.fail(s.pos, "the property `" & name & "` has no value")
   if s.kids.len == 1:
@@ -368,6 +394,9 @@ proc readObject(c: var NifCtx, s: Sx, isRoot, inheritedTree: bool): NfmNode =
   case nm.kind
   of sxSymDef:
     if '.' in nm.text: c.fail(nm.pos, "an object name cannot contain `.`")
+    if not isNimIdent(nm.text):
+      c.fail(nm.pos, "`" & nm.text.escape & "` is not a valid object name (use letters, " &
+             "digits and `_`, not starting with a digit)")
     result.name = nm.text
   of sxEmpty: discard
   else:
@@ -378,9 +407,10 @@ proc readObject(c: var NifCtx, s: Sx, isRoot, inheritedTree: bool): NfmNode =
   let cl = s.kids[1]
   if cl.kind != sxIdent:
     c.fail(cl.pos, "expected a class name, got " & describe(cl))
-  if cl.text in ["end", "object", "inherited"]:
-    c.fail(cl.pos, "expected a class name, got `" & cl.text & "`")
   if '.' in cl.text: c.fail(cl.pos, "a class name cannot contain `.`")
+  if not isNimIdent(cl.text):
+    c.fail(cl.pos, "`" & cl.text.escape & "` is not a valid class name (use letters, " &
+           "digits and `_`, not starting with a digit)")
   result.className = cl.text
   for i in 2 ..< s.kids.len:
     let e = s.kids[i]
@@ -469,9 +499,27 @@ proc identText(s: string): string =
   b.addIdent s
   b.extract
 
+proc valueIdentText(s: string): string =
+  ## An identifier *value* (enum, handler, object reference, set item): the
+  ## reader only accepts (dotted) identifiers there, so the writer refuses the rest.
+  if not isDottedIdent(s):
+    raise newException(NfmError, "`" & s & "` cannot be written as an identifier value " &
+                       "(use letters, digits and `_`, not starting with a digit)")
+  identText(s)
+
 proc nameText(s: string): string =
-  ## `:name`; a name is an identifier (escaped if it has odd characters).
+  ## `:name`; the reader only accepts an identifier there, so the writer
+  ## refuses anything else.
+  if not isNimIdent(s):
+    raise newException(NfmError, "`" & s & "` cannot be written as an object name " &
+                       "(use letters, digits and `_`, not starting with a digit)")
   ":" & identText(s)
+
+proc classText(s: string): string =
+  if not isNimIdent(s):
+    raise newException(NfmError, "`" & s & "` cannot be written as a class name " &
+                       "(use letters, digits and `_`, not starting with a digit)")
+  identText(s)
 
 proc valueText(v: NfmValue): string =
   case v.kind
@@ -483,7 +531,7 @@ proc valueText(v: NfmValue): string =
     else: result = "(float " & strLit(v.text) & ")"
   of nvBool: result = "(" & v.text & ")"
   of nvString: result = strLit(v.text)
-  of nvIdent: result = identText(v.text)
+  of nvIdent: result = valueIdentText(v.text)
   of nvColor:
     let d = colorDigits(v.text)
     if d.len == 6: result = "(rgb 0x" & d & ")"
@@ -491,7 +539,7 @@ proc valueText(v: NfmValue): string =
     else: raise newException(ValueError, "not a colour: " & v.text)
   of nvSet:
     result = "(set"
-    for e in v.items: result.add " " & identText(e)
+    for e in v.items: result.add " " & valueIdentText(e)
     result.add ")"
   of nvList:
     result = "(list"
@@ -584,7 +632,7 @@ proc writeProps(o: var string, props: seq[NfmProp], ancestor: string, indent: st
 
 proc writeObject(o: var string, n: NfmNode, tag: string, indent: string) =
   o.add indent & "(" & tag & " " & (if n.name.len > 0: nameText(n.name) else: ".") &
-        " " & identText(n.className)
+        " " & classText(n.className)
   writeProps(o, n.props, n.ancestor, indent & "  ")
   for ch in n.children:
     o.add "\n"
@@ -596,6 +644,17 @@ proc writeNifForm*(root: NfmNode): string =
   ## line with two spaces per level, properties before child objects. Raises
   ## `NfmError` for a tree that has no NIF form (see the format notes in
   ## docs/guide/form-files.md).
+  proc checkNames(n: NfmNode) =
+    for p in n.props:
+      if not isDottedIdent(p.name):
+        raise newException(NfmError, "`" & p.name & "` cannot be written as a property " &
+                           "name (use letters, digits and `_`, not starting with a digit)")
+      let top = p.name.split('.')[0]
+      if top in ["object", "inherited", "form"]:
+        raise newException(NfmError, "a property called `" & top & "` cannot be written " &
+                           "as NIF (the reader would take it for an object)")
+    for ch in n.children: checkNames(ch)
+  checkNames(root)
   for p in root.props:
     if p.name == "ancestor":
       raise newException(NfmError, "a property called `ancestor` on the root object " &

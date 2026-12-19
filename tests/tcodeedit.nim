@@ -949,6 +949,62 @@ suite "codeedit":
     f.ctrl('z')
     check e.markerLines(mkBreakpoint) == @[3] and e.markerLines(mkError) == @[2]
 
+  test "markers: an identical manual edit never restores a stale snapshot":
+    let f = newShown()
+    let e = f.mk("a\nb\nc\nd")
+    e.addMarker(1, mkBookmark)
+    e.select((1, 0), (2, 0))
+    f.key(keyDelete)
+    check e.markers.len == 0
+    f.ctrl('z')
+    check e.markerLines(mkBookmark) == @[1]
+    e.removeMarker(1, mkBookmark)                   # the user changes the markers ...
+    e.addMarker(2, mkInfo)
+    e.select((1, 0), (2, 0))                        # ... and repeats the same deletion
+    f.key(keyDelete)
+    check e.markers == @[Marker(line: 1, kind: mkInfo)]
+    f.ctrl('z')                                     # undoing the new edit restores its own state
+    check e.markers == @[Marker(line: 2, kind: mkInfo)]
+
+  test "markers: clearing a shifted bookmark before undo keeps it cleared on redo":
+    let f = newShown()
+    let e = f.mk("a\nb\nc\nd")
+    e.addMarker(1, mkBookmark)
+    e.select((1, 0), (1, 0))
+    f.key(keyEnter)                                 # the bookmark shifts down with its line
+    check e.markers.len == 1
+    let shifted = e.markers[0].line
+    check shifted != 1
+    e.clearMarkers()                                # the user clears it ...
+    f.ctrl('z')                                     # ... and undoes the edit
+    f.ctrl('y')                                     # redo brings back the state before the undo
+    check e.markers.len == 0
+
+  test "markers: every undoable marked deletion keeps its snapshot, dead history frees them":
+    let f = newShown()
+    var t = ""
+    for i in 0 ..< 200: t.add "l" & $i & "\n"
+    let e = f.mk(t)
+    for i in 0 ..< 100: e.addMarker(i, mkBookmark)
+    for i in 0 ..< 100:                             # 100 distinct deletions of a marked first line
+      e.select((0, 0), (1, 0))
+      f.key(keyDelete)
+    check e.markers.len == 0
+    for i in 0 ..< 100: f.ctrl('z')
+    check e.markerLines(mkBookmark) == toSeq(0 ..< 100)
+    for i in 0 ..< 100: f.ctrl('y')                 # redo drops them again
+    check e.markers.len == 0
+    for i in 0 ..< 100: f.ctrl('z')
+    check e.markerLines(mkBookmark) == toSeq(0 ..< 100)
+    # a bounded history forgets the snapshots of the steps it dropped
+    let g = f.mk(t)
+    g.model.maxUndoSteps = 10
+    for i in 0 ..< 100: g.addMarker(i, mkBookmark)
+    for i in 0 ..< 100:
+      g.select((0, 0), (1, 0))
+      f.key(keyDelete)
+    check g.fMarkerStash.len < 80
+
   test "find bar: Ctrl+F, typing, Enter, Shift+Enter, options, Esc":
     let f = newShown()
     let e = f.mk(Sample, "nim")
@@ -1303,6 +1359,50 @@ suite "codeedit":
     check e.hasSelection
     f.ctrl('d')
     check e.extraCarets == @[ExtraCaret(anchor: (2, 2), pos: (3, 1))]
+
+  test "cancelChord clears a pending Ctrl+K chord":
+    let f = newShown()
+    let e = f.mk("abc")
+    f.ctrl('k')
+    check e.inChord
+    e.cancelChord()
+    check not e.inChord
+
+  test "setExtraCarets replaces the extras in one pass; cancelChord clears a pending chord":
+    let f = newShown()
+    var t = ""
+    for i in 0 ..< 6000: t.add "line é " & $i & "\n"
+    let e = f.mk(t)
+    var moves = 0
+    e.onCaretMove = proc(s: Control, line, col: int) = inc moves
+    var xs: seq[ExtraCaret]
+    for i in 1 ..< 6000: xs.add ExtraCaret(pos: (i, 3), anchor: (i, 3))
+    xs.add ExtraCaret(pos: (2, 3), anchor: (2, 3))    # a duplicate merges
+    xs.add ExtraCaret(pos: (7, 6), anchor: (7, 6))    # inside the two-byte 'é': snapped
+    let t0 = cpuTime()
+    e.setExtraCarets(xs)
+    check cpuTime() - t0 < 2.0
+    check e.extraCaretCount == 6000                   # 5999 lines + the snapped one; (0,0) is primary
+    check e.extraCarets[0].pos == (1, 3)
+    check e.extraCarets[5999].pos == (5999, 3)
+    check e.extraCarets[7].pos == (7, 5)              # snapped back to the boundary of 'é'
+    e.setExtraCarets([ExtraCaret(pos: (1, 1), anchor: (1, 4))])
+    check e.extraCarets == @[ExtraCaret(pos: (1, 1), anchor: (1, 4))]
+    e.setExtraCarets([])
+    check e.extraCaretCount == 0
+
+  test "freeing the editor stops it listening to a model the client still holds":
+    let f = newShown()
+    let e = f.mk("a\nb\nc", "nim")
+    let m = e.model
+    e.addMarker(1)
+    e.free()
+    e.fSpliced = false
+    discard m.insert((0, 0), "x\n")
+    discard m.undo()
+    check not e.fSpliced
+    check m.onSelection == nil and m.onSplice == nil
+    check e.markers == @[Marker(line: 1, kind: mkBookmark)]    # not shifted by the edit
 
   test "multi-cursor: typing, Enter, Tab, Backspace and Delete act on every caret; one undo":
     let f = newShown()

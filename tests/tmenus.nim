@@ -134,6 +134,18 @@ suite "menu items":
     a.click()
     check log.len == 4
 
+suite "menu items (cycles)":
+  test "an item cannot be inserted below itself or a descendant":
+    let a = newMenuItem("a")
+    let b = a.addItem("b")
+    let c = b.addItem("c")
+    expect ValueError: a.add(a)
+    expect ValueError: c.add(a)                # a is an ancestor of c
+    expect ValueError: b.add(a)
+    check a.count == 1 and a[0] == b and a.parent == nil and c.count == 0
+    c.add(newMenuItem("leaf"))                 # normal inserts still work
+    check c.count == 1
+
 suite "main menu":
   setup:
     Application.init()

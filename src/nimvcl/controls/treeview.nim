@@ -791,13 +791,15 @@ proc expand*(n: TreeNode, recursive = false) =
     tv.doExpand(n)
     return
   tv.beginUpdate()
-  var stack = @[n]
-  while stack.len > 0:
-    let m = stack.pop()
-    if m.fKids.len > 0 or m.fLazy:
-      tv.doExpand(m)
-      for k in m.fKids: stack.add k
-  tv.endUpdate()
+  try:
+    var stack = @[n]
+    while stack.len > 0:
+      let m = stack.pop()
+      if m.fKids.len > 0 or m.fLazy:
+        tv.doExpand(m)
+        for k in m.fKids: stack.add k
+  finally:
+    tv.endUpdate()
 
 proc collapse*(n: TreeNode, recursive = false) =
   let tv = n.fTree
@@ -815,8 +817,10 @@ proc collapse*(n: TreeNode, recursive = false) =
     if m.fExpanded: all.add m
     for k in m.fKids: stack.add k
   tv.beginUpdate()
-  for i in countdown(all.high, 0): tv.doCollapse(all[i])
-  tv.endUpdate()
+  try:
+    for i in countdown(all.high, 0): tv.doCollapse(all[i])
+  finally:
+    tv.endUpdate()
 
 proc `expanded=`*(n: TreeNode, v: bool) =
   if v: n.expand() else: n.collapse()
@@ -829,24 +833,28 @@ proc `hasChildren=`*(n: TreeNode, v: bool) =
 proc expandAll*(tv: TreeView) =
   ## Expands every node (lazy ones call `onExpanding`).
   tv.beginUpdate()
-  var stack: seq[TreeNode]
-  for k in tv.fRoot.fKids: stack.add k
-  while stack.len > 0:
-    let m = stack.pop()
-    if m.fKids.len > 0 or m.fLazy:
-      tv.doExpand(m)
-      for k in m.fKids: stack.add k
-  tv.endUpdate()
+  try:
+    var stack: seq[TreeNode]
+    for k in tv.fRoot.fKids: stack.add k
+    while stack.len > 0:
+      let m = stack.pop()
+      if m.fKids.len > 0 or m.fLazy:
+        tv.doExpand(m)
+        for k in m.fKids: stack.add k
+  finally:
+    tv.endUpdate()
 
 proc collapseAll*(tv: TreeView) =
   tv.beginUpdate()
-  var stack: seq[TreeNode]
-  for k in tv.fRoot.fKids: stack.add k
-  while stack.len > 0:
-    let m = stack.pop()
-    if m.fExpanded: tv.doCollapse(m)
-    for k in m.fKids: stack.add k
-  tv.endUpdate()
+  try:
+    var stack: seq[TreeNode]
+    for k in tv.fRoot.fKids: stack.add k
+    while stack.len > 0:
+      let m = stack.pop()
+      if m.fExpanded: tv.doCollapse(m)
+      for k in m.fKids: stack.add k
+  finally:
+    tv.endUpdate()
 
 proc ensureVisible*(tv: TreeView, n: TreeNode): bool {.discardable.} =
   if n == nil or n.fTree != tv: return false

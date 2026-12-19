@@ -1072,3 +1072,21 @@ suite "form close stops timers":
     f.show()
     check ce.blink.enabled
     f.freeWindow()
+
+suite "timer events from the SDL timer thread":
+  setup:
+    Application.init()
+
+  test "pushTimerEvent keeps its plain `proc(id: int)` signature":
+    let legacy: proc(id: int) {.nimcall.} = pushTimerEvent
+    legacy(424242)                      # an unknown timer id: dispatched and ignored
+    var pe: PlatformEvent
+    var got = false
+    while pollPlatformEvent(pe):
+      if pe.kind == ekTimer and pe.timerId == 424242: got = true
+    check got
+
+  test "tryPushTimerEvent reports whether the event was queued":
+    check tryPushTimerEvent(424243)
+    var pe: PlatformEvent
+    while pollPlatformEvent(pe): discard

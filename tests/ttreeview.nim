@@ -626,6 +626,23 @@ suite "treeview (review fixes)":
   teardown:
     for f in openForms(): f.freeWindow()
 
+  test "a raising onExpanding leaves no batch update open":
+    let f = newShown()
+    let tv = mkTree(f)
+    let a = tv.items.addChild(nil, "a")
+    a.hasChildren = true
+    let b = tv.items.addChild(nil, "b")
+    b.hasChildren = true
+    tv.onExpanding = proc(s: Control, n: TreeNode, allow: var bool) =
+      raise newException(ValueError, "lazy boom")
+    expect ValueError: tv.expandAll()
+    check not tv.isUpdating
+    expect ValueError: a.expand(recursive = true)
+    check not tv.isUpdating
+    tv.onExpanding = nil
+    tv.collapseAll()
+    check not tv.isUpdating
+
   test "collapse(recursive) rebuilds the rows once (fast)":
     let f = newShown()
     let tv = mkTree(f)

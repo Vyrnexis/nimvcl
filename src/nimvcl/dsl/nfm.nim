@@ -159,11 +159,25 @@ proc parseNfmInt(s: string): int =
   if s[0] == '-': neg = true; i = 1
   elif s[0] == '+': i = 1
   if i + 2 <= s.len and s[i] == '0' and s[i + 1] in {'x', 'X', 'o', 'O', 'b', 'B'}:
-    let rest = s[i .. ^1]
-    let u = case s[i + 1]
-      of 'x', 'X': fromHex[uint64](rest)
-      of 'o', 'O': fromOct[uint64](rest)
-      else: fromBin[uint64](rest)
+    let radix = case s[i + 1]
+      of 'x', 'X': 16'u64
+      of 'o', 'O': 8'u64
+      else: 2'u64
+    var u = 0'u64
+    var digits = 0
+    for ch in s[i + 2 .. ^1]:
+      if ch == '_': continue
+      let d = case ch
+        of '0'..'9': uint64(ord(ch) - ord('0'))
+        of 'a'..'f': uint64(ord(ch) - ord('a') + 10)
+        of 'A'..'F': uint64(ord(ch) - ord('A') + 10)
+        else: 99'u64
+      if d >= radix: raise newException(ValueError, "invalid digit `" & ch & "`")
+      # checked accumulation: `u * radix + d` must fit 64 bits, for every radix
+      if u > (high(uint64) - d) div radix: raise newException(ValueError, "integer overflow")
+      u = u * radix + d
+      inc digits
+    if digits == 0: raise newException(ValueError, "no digits")
     if neg:
       if u > uint64(high(int)) + 1'u64: raise newException(ValueError, "integer overflow")
       if u == uint64(high(int)) + 1'u64: return low(int)
@@ -233,7 +247,8 @@ proc convertValue(info: PropInfo, v: NfmValue, file: string,
     elif byName.hasKey(v.text): pvObject(byName[v.text], v.text)
     else: bad("`" & v.text & "` (value of `" & info.name & "`) is not an object of this form")
   of pkEvent:
-    if v.kind != nvIdent: bad("`" & info.name & "` expects a handler name")
+    if v.kind != nvIdent or not validHandlerName(v.text):
+      bad("`" & info.name & "` expects a handler name (letters, digits and `_`)")
     pvEvent(v.text)
   of pkImage:
     if v.kind != nvString: bad("`" & info.name & "` expects the path of an image file, like 'images/logo.png'")
@@ -317,10 +332,8 @@ proc applyProps(b: Built, file: string, opt: NfmOptions,
       continue
     try:
       if info.kind == pkEvent:
-        if p.value.kind != nvIdent:
-          raise nfmError(file, p.value.line, p.value.col,
-                         "`" & p.name & "` expects a handler name")
-        info.set(b.obj, pvEvent(p.value.text))
+        # the same check as every other value: a handler name is a plain name
+        info.set(b.obj, convertValue(info, p.value, file, byName, opt, baseDir))
         if b.node.inherited and b.obj of Component and
            p.name notin Component(b.obj).handlerOverrides:
           Component(b.obj).handlerOverrides.add p.name
@@ -389,9 +402,12 @@ proc buildNfmImpl(root: NfmNode, owner: Component, opt: NfmOptions,
               elif dir.len > 0: dir / root.ancestor
               else: root.ancestor
   let key = absolutePath(apath)
-  if key in chain or chain.len > 16:
+  if key in chain:
     raise nfmError(fileName, root.line, root.col,
                    "the ancestor chain of `" & root.name & "` loops back to `" & root.ancestor & "`")
+  if chain.len > 16:
+    raise nfmError(fileName, root.line, root.col,
+                   "the ancestor chain of `" & root.name & "` is too deep (more than 16 ancestors)")
   if isNfmFile(root.ancestor):
     raise nfmError(fileName, root.line, root.col, root.ancestor & ": " & nfmRetiredMsg)
   if not fileExists(apath):

@@ -163,6 +163,25 @@ suite "accessibility snapshot":
       for c in n.childIds:
         check s3.nodes[s3.findNode(c)].parentId == n.id
 
+  test "closed forms are not retained by the id tables":
+    let a = makeFixture()
+    let c = makeFixture()
+    let b = newA11yBuilder()
+    discard b.buildA11ySnapshot([a.f, c.f])
+    let both = b.idCount
+    check both > 0
+    discard b.buildA11ySnapshot([a.f])      # c.f is open: a partial snapshot
+    check b.idCount == both                 # keeps its ids
+    c.f.onClose = proc(f: Form, action: var CloseAction) = action = caFree
+    c.f.close()
+    check c.f notin openForms()
+    discard b.buildA11ySnapshot([a.f])      # c.f closed and not built: forgotten
+    check b.idCount < both
+    discard b.buildA11ySnapshot([a.f, c.f])
+    check b.idCount == both
+    b.retireA11yForm(c.f)                   # explicit retirement
+    check b.idCount < both
+
   test "overrides and providers":
     let fx = makeFixture()
     let b = newA11yBuilder()
@@ -218,6 +237,25 @@ suite "activation":
     check not s.activateNode(s.nodeOf(fx.ok).id)
     check fx.clicks == 1
 
+  test "activation and focus respect the modal input gate":
+    let fx = makeFixture()
+    let s = buildA11ySnapshot(fx.f)
+    let okId = s.nodeOf(fx.ok).id
+    check s.acceptsInput(okId)
+    beginModalState()               # no nested loop: cannot block
+    try:
+      check not s.acceptsInput(okId)
+      check not s.activateNode(okId)
+      check fx.clicks == 0
+      check not s.focusNode(okId)
+      check not fx.ok.focused
+    finally:
+      endModalState()
+    check s.acceptsInput(okId)
+    check s.activateNode(okId)
+    check fx.clicks == 1
+    check s.focusNode(okId)
+
   test "insensitive nodes are refused":
     let fx = makeFixture()
     let b = newA11yBuilder()
@@ -240,6 +278,24 @@ suite "virtual collections":
     check items.allIt(it.setSize == 3)
     check asSelected in items[1].states
     check asSelected notin items[0].states
+
+  test "multi-select list box reports every selected row and the focus row":
+    let fx = makeFixture()
+    let lb = newListBox(fx.pnl, 150, 10, 100, 80)
+    for s in ["a", "b", "c", "d"]: lb.items.add s
+    lb.multiSelect = true
+    lb.setSelected(0, true)
+    lb.setSelected(2, true)
+    lb.itemIndex = 1
+    lb.setSelected(0, true)
+    lb.setSelected(3, true)
+    let s = buildA11ySnapshot(fx.f)
+    let items = s.items(s.nodeOf(lb))
+    check items.len == 4
+    check lb.selCount >= 2
+    for i in 0 ..< 4:
+      check (asSelected in items[i].states) == lb.selected(i)
+      check (asFocused in items[i].states) == (i == lb.itemIndex)
 
   test "a window of a huge virtual list keeps the real position and size":
     let fx = makeFixture()
@@ -355,6 +411,16 @@ suite "AT-SPI mapping":
     var item = A11yNode(role: arListItem, positionInSet: 3, setSize: 9)
     check ("posinset", "3") in atspiAttributes(item)
     check ("setsize", "9") in atspiAttributes(item)
+
+  test "call signatures are exact":
+    when defined(linux):
+      check callSignature("org.a11y.atspi.Component", "Contains") == "iiu"
+      check callSignature("org.a11y.atspi.Component", "GetExtents") == "u"
+      check callSignature("org.a11y.atspi.Accessible", "GetChildAtIndex") == "i"
+      check callSignature("org.a11y.atspi.Action", "DoAction") == "i"
+      check callSignature("org.freedesktop.DBus.Properties", "Set") == "ssv"
+      check callSignature("org.a11y.atspi.Accessible", "GetRole") == ""
+      check callSignature("org.a11y.atspi.Accessible", "Nope") == "?"
 
   test "introspection XML is well-formed and matches the interfaces":
     let fx = makeFixture()

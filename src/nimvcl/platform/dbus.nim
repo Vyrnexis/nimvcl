@@ -18,7 +18,14 @@ const
   NotifBusName = "org.freedesktop.Notifications"
   NotifObjectPath = "/org/freedesktop/Notifications"
   NotifInterface = "org.freedesktop.Notifications"
-  NotifMatchRule = "type='signal',interface='org.freedesktop.Notifications'"
+  NotifMatchRule = "type='signal',sender='org.freedesktop.Notifications'," &
+    "path='/org/freedesktop/Notifications'," &
+    "interface='org.freedesktop.Notifications'"
+  BusName = "org.freedesktop.DBus"
+  BusPath = "/org/freedesktop/DBus"
+  OwnerMatchRule = "type='signal',sender='org.freedesktop.DBus'," &
+    "path='/org/freedesktop/DBus',interface='org.freedesktop.DBus'," &
+    "member='NameOwnerChanged',arg0='org.freedesktop.Notifications'"
 
 type
   DBusBool = uint32
@@ -65,6 +72,8 @@ type
                                 timeoutMs: cint, err: ptr DBusError): DBusMessage {.cdecl, raises: [].}
     newMethodCall: proc(busName, path, iface, meth: cstring): DBusMessage {.cdecl, raises: [].}
     messageUnref: proc(msg: DBusMessage) {.cdecl, raises: [].}
+    messageGetPath: proc(msg: DBusMessage): cstring {.cdecl, raises: [].}
+    messageGetSender: proc(msg: DBusMessage): cstring {.cdecl, raises: [].}
     messageIsSignal: proc(msg: DBusMessage, iface, signalName: cstring): DBusBool {.cdecl, raises: [].}
     iterInitAppend: proc(msg: DBusMessage, iter: ptr DBusMessageIter) {.cdecl, raises: [].}
     iterAppendBasic: proc(iter: ptr DBusMessageIter, kind: cint, value: pointer): DBusBool {.cdecl, raises: [].}
@@ -83,12 +92,20 @@ type
   NotifyActionCallback* = proc(notificationId: uint32, actionKey: string)
   NotifyClosedCallback* = proc(notificationId: uint32, reason: uint32)
 
+  NotifConn = object
+    ## Owns the libdbus connection. Its own `=destroy` runs when the `Notifier`
+    ## is collected: a custom destructor on `NotifierObj` itself would skip the
+    ## other (managed) fields.
+    p: DBusConnection
+
   NotifierObj = object
     appName*: string
     appIcon*: string
     onAction*: NotifyActionCallback
     onClosed*: NotifyClosedCallback
-    conn: DBusConnection
+    conn: NotifConn
+    owner: string       ## unique name owning org.freedesktop.Notifications ("" = unknown); resolved at connect and kept by NameOwnerChanged
+    ownerTracked: bool  ## the NameOwnerChanged subscription succeeded; without it `owner` could go stale, so no signal is trusted
     closed: bool
 
   Notifier* = ref NotifierObj
@@ -126,6 +143,8 @@ proc ensureDbusLoaded(): bool =
       loadSym(lib, "dbus_connection_send_with_reply_and_block", api.sendWithReplyAndBlock) and
       loadSym(lib, "dbus_message_new_method_call", api.newMethodCall) and
       loadSym(lib, "dbus_message_unref", api.messageUnref) and
+      loadSym(lib, "dbus_message_get_path", api.messageGetPath) and
+      loadSym(lib, "dbus_message_get_sender", api.messageGetSender) and
       loadSym(lib, "dbus_message_is_signal", api.messageIsSignal) and
       loadSym(lib, "dbus_message_iter_init_append", api.iterInitAppend) and
       loadSym(lib, "dbus_message_iter_append_basic", api.iterAppendBasic) and
@@ -166,9 +185,11 @@ proc openSessionConn(): DBusConnection =
   api.setExitOnDisconnect(conn, 0)
   conn
 
-proc `=destroy`(x: NotifierObj) =
-  var c = x.conn
+proc `=destroy`(x: NotifConn) =
+  var c = x.p
   closeConn(c)
+
+proc `=copy`(a: var NotifConn, b: NotifConn) {.error.}
 
 proc dbusAvailable*(): bool =
   ## Returns true when `libdbus-1` loads and a session bus connection can be
@@ -179,9 +200,17 @@ proc dbusAvailable*(): bool =
   closeConn(conn)
   true
 
+proc resolveOwner(n: Notifier): string
+
 proc newNotifier*(appName: string, appIcon = ""): Notifier =
   ## Creates a desktop notifier connected to the D-Bus session bus (if
   ## available). Never raises when D-Bus is unavailable.
+  ##
+  ## The notification service is identified by its unique bus name, kept
+  ## current through a `NameOwnerChanged` subscription. If that subscription
+  ## cannot be established the owner could go stale after a daemon restart, so
+  ## the notifier fails closed: `notify` still works, but `onAction` and
+  ## `onClosed` are never called.
   new result
   result.appName = appName
   result.appIcon = appIcon
@@ -191,7 +220,14 @@ proc newNotifier*(appName: string, appIcon = ""): Notifier =
     api.errorInit(addr err)
     api.busAddMatch(conn, NotifMatchRule.cstring, addr err)
     api.errorFree(addr err)
-    result.conn = conn
+    # follow owner changes (a restarted daemon has a new unique name) before
+    # the first lookup, so a change in between is not missed
+    api.errorInit(addr err)
+    api.busAddMatch(conn, OwnerMatchRule.cstring, addr err)
+    result.ownerTracked = api.errorIsSet(addr err) == 0
+    api.errorFree(addr err)
+    result.conn.p = conn
+    result.owner = result.resolveOwner()    # blocks here once, never inside `poll`
 
 proc appendString(iter: ptr DBusMessageIter, s: string): bool =
   var cs = s.cstring
@@ -211,7 +247,7 @@ proc notify*(n: Notifier, summary, body: string,
   ## Calls `org.freedesktop.Notifications.Notify` on the session bus and
   ## returns the notification id, or `0` if D-Bus is unavailable or the call
   ## fails.
-  if n == nil or n.closed or n.conn == nil or not api.available:
+  if n == nil or n.closed or n.conn.p == nil or not api.available:
     return 0'u32
 
   let msg = api.newMethodCall(NotifBusName.cstring, NotifObjectPath.cstring,
@@ -250,7 +286,7 @@ proc notify*(n: Notifier, summary, body: string,
 
   var err: DBusError
   api.errorInit(addr err)
-  let reply = api.sendWithReplyAndBlock(n.conn, msg, 1000.cint, addr err)
+  let reply = api.sendWithReplyAndBlock(n.conn.p, msg, 1000.cint, addr err)
   let failed = api.errorIsSet(addr err) != 0
   api.errorFree(addr err)
   if failed or reply == nil:
@@ -268,17 +304,60 @@ proc notify*(n: Notifier, summary, body: string,
   api.iterGetBasic(addr riter, addr notifId)
   notifId
 
+func signalTrusted*(ownerTracked: bool, sender, owner: string): bool =
+  ## Whether a notification signal may drive the callbacks: the owner must be
+  ## tracked (the `NameOwnerChanged` subscription worked) and `sender` must be it.
+  ownerTracked and sender.len > 0 and owner.len > 0 and sender == owner
+
+func isFromOwner*(sender, owner: string): bool =
+  ## True when a signal's `sender` (a unique name) is the verified `owner` of
+  ## the notification service; an unknown owner or sender never matches.
+  owner.len > 0 and sender == owner
+
+proc resolveOwner(n: Notifier): string =
+  ## Asks the bus who currently owns `org.freedesktop.Notifications`; "" when
+  ## nobody does or the call fails.
+  let msg = api.newMethodCall(BusName.cstring, BusPath.cstring,
+                              BusName.cstring, "GetNameOwner".cstring)
+  if msg == nil: return ""
+  defer: api.messageUnref(msg)
+  var iter: DBusMessageIter
+  api.iterInitAppend(msg, addr iter)
+  if not appendString(addr iter, NotifBusName): return ""
+  var err: DBusError
+  api.errorInit(addr err)
+  let reply = api.sendWithReplyAndBlock(n.conn.p, msg, 1000.cint, addr err)
+  let failed = api.errorIsSet(addr err) != 0
+  api.errorFree(addr err)
+  if reply == nil: return ""
+  defer: api.messageUnref(reply)
+  if failed: return ""
+  var riter: DBusMessageIter
+  if api.iterInit(reply, addr riter) == 0 or
+     api.iterGetArgType(addr riter) != DbusTypeString:
+    return ""
+  var cs: cstring
+  api.iterGetBasic(addr riter, addr cs)
+  if cs != nil: $cs else: ""
+
+func ownerAfterChange*(current, sender, name, newOwner: string): string =
+  ## The owner of the notification service after a `NameOwnerChanged(name, old,
+  ## new)` signal from `sender`: only the bus itself may announce it, and only
+  ## about `org.freedesktop.Notifications`; anything else leaves `current`.
+  ## An empty `newOwner` (the service left the bus) leaves the owner unknown.
+  if sender == BusName and name == NotifBusName: newOwner else: current
+
 proc poll*(n: Notifier) =
   ## Non-blocking dispatch of pending `ActionInvoked` and `NotificationClosed`
   ## signals. Safe to hook into `Application.onIdle` or a `Timer`.
-  if n == nil or n.closed or n.conn == nil or not api.available:
+  if n == nil or n.closed or n.conn.p == nil or not api.available:
     return
   GC_ref(n)                     # a callback may close `n` and drop the caller's
   defer: GC_unref(n)            # last reference to it
 
-  discard api.readWrite(n.conn, 0.cint)
-  while not n.closed and n.conn != nil:
-    let msg = api.popMessage(n.conn)
+  discard api.readWrite(n.conn.p, 0.cint)
+  while not n.closed and n.conn.p != nil:
+    let msg = api.popMessage(n.conn.p)
     if msg == nil:
       break
 
@@ -288,7 +367,34 @@ proc poll*(n: Notifier) =
     var actionKey = ""
     var reason: uint32 = 0
 
-    if api.messageIsSignal(msg, NotifInterface.cstring, "ActionInvoked".cstring) != 0:
+    # Only the real notification service may drive callbacks: another client
+    # on the bus could otherwise forge these signals.
+    var trusted = false
+    let path = api.messageGetPath(msg)
+    let sender = api.messageGetSender(msg)
+    if path != nil and sender != nil:
+      if $path == NotifObjectPath:
+        # an unknown owner (service not on the bus yet) trusts nobody: the
+        # signal is dropped, and NameOwnerChanged sets the owner when it appears
+        trusted = signalTrusted(n.ownerTracked, $sender, n.owner)
+      elif $path == BusPath and $sender == BusName and
+           api.messageIsSignal(msg, BusName.cstring, "NameOwnerChanged".cstring) != 0:
+        var iter: DBusMessageIter
+        var strs: array[3, string]
+        var got = 0
+        if api.iterInit(msg, addr iter) != 0:
+          while got < 3 and api.iterGetArgType(addr iter) == DbusTypeString:
+            var cs: cstring
+            api.iterGetBasic(addr iter, addr cs)
+            if cs != nil: strs[got] = $cs
+            inc got
+            if api.iterNext(addr iter) == 0: break
+        if got == 3:
+          n.owner = ownerAfterChange(n.owner, $sender, strs[0], strs[2])
+
+    if not trusted:
+      discard
+    elif api.messageIsSignal(msg, NotifInterface.cstring, "ActionInvoked".cstring) != 0:
       var iter: DBusMessageIter
       if api.iterInit(msg, addr iter) != 0 and
          api.iterGetArgType(addr iter) == DbusTypeUint32:
@@ -323,4 +429,4 @@ proc close*(n: Notifier) =
   if n == nil:
     return
   n.closed = true
-  closeConn(n.conn)
+  closeConn(n.conn.p)
