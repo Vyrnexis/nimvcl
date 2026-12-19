@@ -552,8 +552,10 @@ proc run(c: var Ctx, stack: var seq[Bt], start: int): bool =
 
 proc findAt*(re: Regex, s: string, start: int, m: var RegexMatch): bool =
   ## The first match starting at byte `start` or later. `s` must be valid
-  ## UTF-8 (the model guarantees it).
-  if start > s.len: return false
+  ## UTF-8 (the model guarantees it). A `start` outside `0 .. s.len` or inside
+  ## a multi-byte character (on a continuation byte) finds nothing.
+  if start < 0 or start > s.len: return false
+  if start < s.len and (ord(s[start]) and 0xC0) == 0x80: return false
   if re.required.len > 0 and s.find(re.required, start) < 0: return false
   let states = (s.len + 1) * re.prog.len
   var c = Ctx(re: re, n: s.len, caps: move re.scratchCaps,

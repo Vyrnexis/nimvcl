@@ -261,6 +261,18 @@ suite "minire: runaway patterns and empty loops":
   test "oversized repeats are refused before they are built":
     expect RegexError: discard rx("((ab){1000}){1000}")
 
+suite "minire: bounds and aborts":
+  test "findAt rejects offsets outside the string and inside a character":
+    var m: RegexMatch
+    check not rx(".").findAt("", -1, m)
+    check not rx(".").findAt("", 1, m)
+    check not rx(".").findAt("abc", -5, m)
+    check not rx("x*").findAt("abc", 4, m)
+    check not rx(".").findAt("\xC3\xA9", 1, m)         # continuation byte of 'é'
+    check rx(".").findAt("\xC3\xA9", 0, m) and m.b == 2
+    check rx("x*").findAt("abc", 3, m) and m.a == 3 and m.b == 3
+    check rx("x*").findAt("", 0, m)
+
 suite "search: whole word, empty matches, replace all":
   test "regex whole word leaves punctuation edges alone":
     let m = mk("foo(x foo() food")
