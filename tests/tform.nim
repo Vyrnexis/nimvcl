@@ -617,6 +617,28 @@ suite "application":
     check queries == 1
     check not Application.terminated
 
+  test "a deferred quit and a quit already queued run one close query":
+    let f = newShown()
+    Application.mainForm = f
+    defer: Application.mainForm = nil
+    var queries = 0
+    f.onCloseQuery = proc(s: Form, can: var bool) =
+      inc queries
+      can = false
+    var pe: PlatformEvent
+    while pollPlatformEvent(pe): discard      # start from a quiet queue
+    beginModalState()
+    Application.dispatch(PlatformEvent(kind: ekQuit))   # deferred
+    endModalState()
+    var ev: Event
+    ev.quit = QuitEvent(`type`: EVENT_QUIT)
+    check pushEvent(ev)                       # another quit is already queued
+    Application.processMessages(0)
+    check queries == 1
+    Application.processMessages(200)
+    check queries == 1
+    check not Application.terminated
+
   test "a quit request during the close query is the same request":
     let f = newShown()
     Application.mainForm = f

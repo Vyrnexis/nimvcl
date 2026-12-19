@@ -414,6 +414,12 @@ proc runPendingQuit(a: TApplication): bool =
   ## Runs the deferred quit request, once, when no modal state is active.
   ## True when it ran.
   if pendingQuit and not modalActive() and not quitAsking:
+    # a quit that is already queued is the same request: drain the pending
+    # events without blocking (quits coalesce into the one request) so a veto
+    # of this close query is not followed by a second one for the queued quit
+    var pe: PlatformEvent
+    while pollPlatformEvent(pe): a.safeDispatch(pe)
+    if modalActive() or quitAsking: return   # an event started a modal state: stay deferred
     pendingQuit = false
     result = true
     try: a.requestQuit()
