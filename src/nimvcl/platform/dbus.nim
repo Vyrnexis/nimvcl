@@ -23,6 +23,9 @@ const
     "interface='org.freedesktop.Notifications'"
   BusName = "org.freedesktop.DBus"
   BusPath = "/org/freedesktop/DBus"
+  OwnerMatchRule = "type='signal',sender='org.freedesktop.DBus'," &
+    "path='/org/freedesktop/DBus',interface='org.freedesktop.DBus'," &
+    "member='NameOwnerChanged',arg0='org.freedesktop.Notifications'"
 
 type
   DBusBool = uint32
@@ -101,7 +104,7 @@ type
     onAction*: NotifyActionCallback
     onClosed*: NotifyClosedCallback
     conn: NotifConn
-    owner: string       ## cached unique name owning org.freedesktop.Notifications
+    owner: string       ## unique name owning org.freedesktop.Notifications ("" = unknown); resolved at connect and kept by NameOwnerChanged
     closed: bool
 
   Notifier* = ref NotifierObj
@@ -196,6 +199,8 @@ proc dbusAvailable*(): bool =
   closeConn(conn)
   true
 
+proc resolveOwner(n: Notifier): string
+
 proc newNotifier*(appName: string, appIcon = ""): Notifier =
   ## Creates a desktop notifier connected to the D-Bus session bus (if
   ## available). Never raises when D-Bus is unavailable.
@@ -208,7 +213,13 @@ proc newNotifier*(appName: string, appIcon = ""): Notifier =
     api.errorInit(addr err)
     api.busAddMatch(conn, NotifMatchRule.cstring, addr err)
     api.errorFree(addr err)
+    # follow owner changes (a restarted daemon has a new unique name) before
+    # the first lookup, so a change in between is not missed
+    api.errorInit(addr err)
+    api.busAddMatch(conn, OwnerMatchRule.cstring, addr err)
+    api.errorFree(addr err)
     result.conn.p = conn
+    result.owner = result.resolveOwner()    # blocks here once, never inside `poll`
 
 proc appendString(iter: ptr DBusMessageIter, s: string): bool =
   var cs = s.cstring
@@ -316,6 +327,13 @@ proc resolveOwner(n: Notifier): string =
   api.iterGetBasic(addr riter, addr cs)
   if cs != nil: $cs else: ""
 
+func ownerAfterChange*(current, sender, name, newOwner: string): string =
+  ## The owner of the notification service after a `NameOwnerChanged(name, old,
+  ## new)` signal from `sender`: only the bus itself may announce it, and only
+  ## about `org.freedesktop.Notifications`; anything else leaves `current`.
+  ## An empty `newOwner` (the service left the bus) leaves the owner unknown.
+  if sender == BusName and name == NotifBusName: newOwner else: current
+
 proc poll*(n: Notifier) =
   ## Non-blocking dispatch of pending `ActionInvoked` and `NotificationClosed`
   ## signals. Safe to hook into `Application.onIdle` or a `Timer`.
@@ -325,7 +343,6 @@ proc poll*(n: Notifier) =
   defer: GC_unref(n)            # last reference to it
 
   discard api.readWrite(n.conn.p, 0.cint)
-  var resolved = false          # re-ask the bus at most once per poll
   while not n.closed and n.conn.p != nil:
     let msg = api.popMessage(n.conn.p)
     if msg == nil:
@@ -342,11 +359,25 @@ proc poll*(n: Notifier) =
     var trusted = false
     let path = api.messageGetPath(msg)
     let sender = api.messageGetSender(msg)
-    if path != nil and sender != nil and $path == NotifObjectPath:
-      if not isFromOwner($sender, n.owner) and not resolved:
-        resolved = true
-        n.owner = n.resolveOwner()
-      trusted = isFromOwner($sender, n.owner)
+    if path != nil and sender != nil:
+      if $path == NotifObjectPath:
+        # an unknown owner (service not on the bus yet) trusts nobody: the
+        # signal is dropped, and NameOwnerChanged sets the owner when it appears
+        trusted = isFromOwner($sender, n.owner)
+      elif $path == BusPath and $sender == BusName and
+           api.messageIsSignal(msg, BusName.cstring, "NameOwnerChanged".cstring) != 0:
+        var iter: DBusMessageIter
+        var strs: array[3, string]
+        var got = 0
+        if api.iterInit(msg, addr iter) != 0:
+          while got < 3 and api.iterGetArgType(addr iter) == DbusTypeString:
+            var cs: cstring
+            api.iterGetBasic(addr iter, addr cs)
+            if cs != nil: strs[got] = $cs
+            inc got
+            if api.iterNext(addr iter) == 0: break
+        if got == 3:
+          n.owner = ownerAfterChange(n.owner, $sender, strs[0], strs[2])
 
     if not trusted:
       discard
