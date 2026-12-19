@@ -1031,7 +1031,8 @@ proc move*(l: ListColumns, from0, to0: int) =
       cells.delete(from0)
       cells.insert(c, to0)
       it.fCaption = cells[0]
-      it.subItems = cells[1 .. ^1]
+      let tail = if it.subItems.len > n - 1: it.subItems[n - 1 .. ^1] else: @[]
+      it.subItems = cells[1 .. ^1] & tail      # cells beyond the columns stay put
   let sc = if l.lv.fSortCol >= 0 and l.lv.fSortCol < n: l.lv.fColumns[l.lv.fSortCol] else: nil
   let c = l.lv.fColumns[from0]
   l.lv.fColumns.delete(from0)

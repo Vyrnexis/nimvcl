@@ -193,6 +193,16 @@ suite "listview":
     check lv.items[1].columnText(0) == "10" and lv.items[1].columnText(1) == "t1"
     check lv.items[1].columnText(2) == "Item 1"
 
+  test "columns.move keeps the subitems beyond the visible columns":
+    let f = newShown()
+    let lv = mkList(f, vsReport, 2)
+    lv.items.clear()
+    let it = lv.items.add("cap")
+    it.subItems = @["s1", "hidden1", "hidden2"]
+    lv.columns.move(0, 1)
+    check it.columnText(0) == "s1" and it.columnText(1) == "cap"
+    check it.subItems == @["cap", "hidden1", "hidden2"]
+
   test "right click selects the item under the pointer unless it is selected":
     let f = newShown()
     let lv = mkList(f, vsReport, 5)
