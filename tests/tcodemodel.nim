@@ -489,6 +489,32 @@ suite "codemodel undo":
     check m.modified                        # the save point was in the dropped redo
     check not m.dropRedoTop()
 
+  test "onSplice says which history operation causes a replacement; isLiveStep tracks the history":
+    let m = mk("abc")
+    var seen: seq[(SpliceKind, int, int)]
+    m.onSplice = proc(a, b: CodePos, repl: string) =
+      seen.add (m.spliceKind, m.spliceStepId, m.spliceOpIndex)
+    discard m.replace((0, 0), (0, 1), "X")
+    let s1 = m.undoTopId
+    m.beginGroup()
+    discard m.replaceInGroup((0, 1), (0, 2), "Y")
+    discard m.replaceInGroup((0, 2), (0, 3), "Z")
+    m.endGroup()
+    let s2 = m.undoTopId
+    check seen == @[(skEdit, s1, 0), (skEdit, s2, 0), (skEdit, s2, 1)]
+    seen.setLen 0
+    check m.undo()
+    check seen == @[(skUndo, s2, 1), (skUndo, s2, 0)]
+    check m.isLiveStep(s1) and m.isLiveStep(s2)     # s2 is on the redo stack
+    seen.setLen 0
+    check m.redo()
+    check seen == @[(skRedo, s2, 0), (skRedo, s2, 1)]
+    check m.spliceStepId == 0 and m.spliceKind == skEdit
+    check m.undo() and m.undo()
+    discard m.insert((0, 0), "q")                   # a new edit discards both redo steps
+    check not m.isLiveStep(s1) and not m.isLiveStep(s2)
+    check m.isLiveStep(m.undoTopId) and not m.isLiveStep(0)
+
   test "maxUndoSteps reads back the limit":
     let m = mk("")
     check m.maxUndoSteps == DefaultMaxUndo

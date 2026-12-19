@@ -79,6 +79,11 @@ type
     ekDelBack     ## coalesces with Backspace runs
     ekDelFwd      ## coalesces with Delete runs
 
+  SpliceKind* = enum
+    skEdit        ## a new edit being recorded
+    skUndo        ## an operation of a step being reverted
+    skRedo        ## an operation of a step being reapplied
+
   ChangeHandler* = proc(firstLine, oldCount, newCount: int) {.closure.}
 
   Op = object
@@ -120,6 +125,10 @@ type
     onSplice*: proc(a, b: CodePos, repl: string)
       ## Called before every raw replacement of [a, b) by `repl` (edits, undo
       ## and redo), so a view can move what is attached to lines (markers).
+      ## While it runs, `spliceKind`, `spliceStepId` and `spliceOpIndex` say
+      ## which history operation causes the replacement.
+    spKind: SpliceKind
+    spStep, spOp: int
 
 const
   DefaultMaxUndo* = 10_000    ## undo steps a new model keeps (see `maxUndoSteps`)
@@ -208,6 +217,15 @@ proc `hasBom=`*(m: CodeModel, v: bool) = m.fBom = v
 func version*(m: CodeModel): int = m.fVersion
   ## Bumped by every change of the text.
 func modified*(m: CodeModel): bool = m.fModified
+func spliceKind*(m: CodeModel): SpliceKind = m.spKind
+  ## Inside `onSplice`: whether the replacement is a new edit or the undo /
+  ## redo of a recorded operation.
+func spliceStepId*(m: CodeModel): int = m.spStep
+  ## Inside `onSplice`: the unique id (see `undoTopId`) of the history step the
+  ## replacement belongs to. For a new edit that is the step it is recorded in
+  ## (a coalesced edit joins the previous step).
+func spliceOpIndex*(m: CodeModel): int = m.spOp
+  ## Inside `onSplice`: the index of the operation inside that step.
 func canUndo*(m: CodeModel): bool = m.undoStack.len > m.undoStart
 func canRedo*(m: CodeModel): bool = m.redoStack.len > 0
 func undoTopId*(m: CodeModel): int =
@@ -216,6 +234,27 @@ func undoTopId*(m: CodeModel): int =
 func redoTopId*(m: CodeModel): int =
   ## Unique id of the next step `redo` will reapply, or 0 when `redo` cannot run.
   if m.redoStack.len > 0: m.redoStack[^1].id else: 0
+func isLiveStep*(m: CodeModel, id: int): bool =
+  ## Whether the step with this id is still in the undo or redo history (it is
+  ## not once it was trimmed, discarded by a new edit or dropped). A view that
+  ## keeps data per history step uses it to forget the data of dead steps.
+  if id <= 0: return false
+  # ids grow with the stack index on the undo stack and shrink on the redo stack
+  var lo = m.undoStart
+  var hi = m.undoStack.high
+  while lo <= hi:
+    let mid = (lo + hi) div 2
+    let v = m.undoStack[mid].id
+    if v == id: return true
+    if v < id: lo = mid + 1 else: hi = mid - 1
+  lo = 0
+  hi = m.redoStack.high
+  while lo <= hi:
+    let mid = (lo + hi) div 2
+    let v = m.redoStack[mid].id
+    if v == id: return true
+    if v > id: lo = mid + 1 else: hi = mid - 1
+  false
 func selections*(m: CodeModel): seq[Selection] = m.sels
 func selection*(m: CodeModel): Selection = m.sels[0]
 func caret*(m: CodeModel): CodePos = m.sels[0].caret
@@ -503,7 +542,11 @@ proc edit*(m: CodeModel, a, b: CodePos, s: string, kind: EditKind,
   if removed == ins: return false
   let cls = charClassOfText(ins, true)
   m.recordOp(Op(pos: a, removed: removed, inserted: ins), kind, a, cls)
-  discard m.spliceRaw(a, b, ins)
+  m.spKind = skEdit
+  m.spStep = m.undoStack[^1].id
+  m.spOp = m.undoStack[^1].ops.high
+  try: discard m.spliceRaw(a, b, ins)
+  finally: m.spStep = 0
   m.sels = @[m.snapSel(selAfter)]
   m.undoStack[^1].selAfter = m.sels
   m.flushChanged()
@@ -571,13 +614,21 @@ proc deleteForward*(m: CodeModel, word = false): bool =
   m.replace(c, b, "", if word: ekOther else: ekDelFwd)
 
 proc applyStep(m: CodeModel, st: UndoStep, undo: bool) =
-  if undo:
-    for i in countdown(st.ops.high, 0):
-      let op = st.ops[i]
-      discard m.spliceRaw(op.pos, endOfInsert(op.pos, op.inserted), op.removed)
-  else:
-    for op in st.ops:
-      discard m.spliceRaw(op.pos, endOfInsert(op.pos, op.removed), op.inserted)
+  m.spKind = if undo: skUndo else: skRedo
+  m.spStep = st.id
+  try:
+    if undo:
+      for i in countdown(st.ops.high, 0):
+        let op = st.ops[i]
+        m.spOp = i
+        discard m.spliceRaw(op.pos, endOfInsert(op.pos, op.inserted), op.removed)
+    else:
+      for i, op in st.ops:
+        m.spOp = i
+        discard m.spliceRaw(op.pos, endOfInsert(op.pos, op.removed), op.inserted)
+  finally:
+    m.spStep = 0
+    m.spKind = skEdit
 
 proc undo*(m: CodeModel): bool =
   if m.fReadOnly or m.undoStack.len <= m.undoStart: return false
