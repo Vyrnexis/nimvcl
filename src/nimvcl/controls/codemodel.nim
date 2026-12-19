@@ -915,13 +915,27 @@ proc saveCopy*(m: CodeModel, path: string, ensureTrailingNewline = false) =
     if c_fflush(f) != 0 or c_ferror(f) != 0:
       raise newException(IOError, "cannot write " & tmp & ": " & osErrorMsg(osLastError()))
     when defined(posix):
-      # the permissions of the file it replaces (or a new file's), set on the
-      # open file before it gets the name: never wider in between
+      # the owner group and the permissions of the file it replaces (or a new
+      # file's), set on the open file before it gets the name: never wider in
+      # between. The set-user-ID / set-group-ID bits are not carried over; the
+      # owner cannot be (and ACLs are not) preserved.
       var st: Stat
-      let mode = if posix.stat(path.cstring, st) == 0: Mode(st.st_mode.int and 0o7777)
-                 else: newFileMode(tmp & ".mode")
-      discard fchmod(getFileHandle(f), mode)     # a file system without modes: as made
-      if c_fsync(getFileHandle(f)) != 0:
+      var mode: Mode
+      var haveOld = false
+      if posix.stat(path.cstring, st) == 0:
+        haveOld = true
+        mode = Mode(st.st_mode.int and 0o1777)
+      elif errno == ENOENT:
+        mode = newFileMode(tmp & ".mode")
+      else:
+        raise newException(IOError, "cannot stat " & path & ": " & osErrorMsg(osLastError()))
+      let fd = getFileHandle(f)
+      if haveOld:                                # best effort (EPERM: not in that group)
+        discard fchown(fd, Uid(high(uint32)), st.st_gid)
+      if fchmod(fd, mode) != 0 and errno notin [ENOTSUP, EOPNOTSUPP]:
+        raise newException(IOError, "cannot set the permissions of " & tmp & ": " &
+                                    osErrorMsg(osLastError()))
+      if c_fsync(fd) != 0:
         raise newException(IOError, "cannot sync " & tmp & ": " & osErrorMsg(osLastError()))
     elif defined(windows):
       if c_commit(cint(getFileHandle(f))) != 0:

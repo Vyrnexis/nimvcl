@@ -137,6 +137,43 @@ suite "codemodel load":
       check n == 1
       removeDir dir
 
+    test "set-ID bits are not carried over, the group and permissions are kept":
+      let dir = createTempDir("tcodemodel-mode-", "")
+      let p = dir / "a.txt"
+      writeFile(p, "old\n")
+      check chmod(p.cstring, Mode(0o2640)) == 0
+      let me = getegid()
+      var other = me                                 # a second group of this user, if any
+      var gs: array[256, Gid]
+      let ng = getgroups(256, addr gs)
+      for i in 0 ..< max(ng, 0):
+        if gs[i] != me:
+          other = gs[i]
+          break
+      if other != me: check chown(p.cstring, Uid(high(uint32)), other) == 0
+      let m = mk("new\n")
+      m.saveFile(p)
+      check readFile(p) == "new\n"
+      var st: Stat
+      check stat(p.cstring, st) == 0
+      check (st.st_mode.int and 0o7777) == 0o640     # no set-group-ID
+      check st.st_gid == other
+      removeDir dir
+
+    test "a stat error other than a missing file fails the save and leaves nothing":
+      let dir = createTempDir("tcodemodel-loop-", "")
+      let p = dir / "loop"
+      createSymlink("loop", p)                       # stat: ELOOP
+      let m = mk("new\n")
+      expect IOError: m.saveCopy(p)
+      var n = 0
+      for f in walkDir(dir): inc n
+      check n == 1 and symlinkExists(p)
+      let q = dir / "fresh.txt"                      # a missing file is just a new file
+      m.saveCopy(q)
+      check readFile(q) == "new\n"
+      removeDir dir
+
   when defined(posix):
     test "the temporary file is made next to the file, not next to its folder":
       # it used to be named "<folder>.<name>...", one level up: a save failed
