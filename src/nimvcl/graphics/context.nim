@@ -399,8 +399,9 @@ proc textureFor*(ctx: RenderContext, img: Image): Texture =
   let surf = img.surface
   ctx.textures.withValue(img.id, e):
     if e.generation != img.generation:
-      discard updateTexture(e.tex, nil, cast[ptr uint8](surf.pixels), surf.pitch)
-      e.generation = img.generation
+      # advance the generation only on success: a failed upload is retried
+      if updateTexture(e.tex, nil, cast[ptr uint8](surf.pixels), surf.pitch):
+        e.generation = img.generation
     e.lastUsed = ctx.frame
     return e.tex
   let t = createTextureFromSurface(ctx.renderer, surf)
