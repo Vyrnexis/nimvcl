@@ -30,6 +30,10 @@ const nifSource = staticRead("nfm/sample.nif")
 const nfmSource = staticRead("nfm_legacy/sample.nfm")
 const viaVm = writeNifForm(parseNifForm(nifSource, "sample.nif"))
 const viaVmNfm = writeNifForm(parseNfm(nfmSource, "sample.nfm"))
+const vmUnicode = block:
+  # the reader runs in the VM inside `loadForm`: non-ASCII and keyword-like names
+  let n = parseNifForm("(form :café Form (object :inherited Panel (tag naïve\\2Ex)))", "u.nif")
+  n.name & "/" & n.children[0].name & "/" & n.children[0].props[0].value.text
 const vmError = block:
   var msg = ""
   try: discard parseNifForm("(form :A Form\n  (width 1\n", "bad.nif")
@@ -70,6 +74,9 @@ proc errorOf(text: string): string =
 # -------------------------------------------------------------------- tests
 
 suite "NIF reader":
+  test "the compile-time reader takes unicode and keyword-like identifiers":
+    check vmUnicode == "café/inherited/naïve.x"
+
   const hand = """(.nif27)
 (form :LoginForm Form
   (caption "Sign in")
@@ -255,8 +262,23 @@ end
     check "(b 1.5)" in s
     check "(c 1)" in s
 
-  test "idents that are not plain identifiers are refused by the writer":
-    for bad in ["a.b", "9lives", "a b", "x)"]:
+  test "identifier values, names and classes round-trip, including unicode and keyword-like ones":
+    # what older releases wrote and what Nim accepts as identifiers
+    let n = newNfmNode("café", "Form")
+    n.add "x", nfmIdent("a.b")
+    n.add "y", nfmIdent("naïve")
+    n.add "z", NfmValue(kind: nvSet, items: @["p.q", "r", "ünï", "_x1"])
+    let kid = newNfmNode("inherited", "Pänel")
+    kid.add "font.síze", nfmInt(1)
+    n.children.add kid
+    n.children.add newNfmNode("end", "Panel")
+    n.children.add newNfmNode("object", "Panel")
+    let s = writeNifForm(n)
+    check "(x a\\2Eb)" in s
+    check sameNode(parseNifForm(s), n)
+
+  test "identifiers that are not identifiers are refused by the writer":
+    for bad in ["9lives", "a b", "x)", "a..b", ".a", "a.", "a.9b", "a\xFFb", "a\"b"]:
       let n = newNfmNode("F", "Form")
       n.add "x", nfmIdent(bad)
       expect NfmError: discard writeNifForm(n)

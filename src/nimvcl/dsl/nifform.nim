@@ -154,14 +154,57 @@ const maxNifDepth = 256
   ## Deepest nesting of tags the reader accepts (readProp/readObject recurse
   ## once per level, so a hostile file must not make them overflow the stack).
 
-proc isPlainIdent(s: string): bool =
-  ## An identifier made of letters, digits and `_` only (not starting with a
-  ## digit). Anything else, such as an escaped `(`, `"` or a space, could not
-  ## be pasted into Nim source (`loadForm`) or a handler stub safely.
-  if s.len == 0 or s[0] notin {'a'..'z', 'A'..'Z', '_'}: return false
-  for ch in s:
-    if ch notin {'a'..'z', 'A'..'Z', '_', '0'..'9'}: return false
+proc validUtf8(s: string): bool =
+  ## Whether `s` is well-formed UTF-8 (no overlong forms, surrogates or values
+  ## past U+10FFFF).
+  var i = 0
+  while i < s.len:
+    let b = ord(s[i])
+    if b < 0x80:
+      inc i
+      continue
+    var n = 0
+    var lo = 0x80
+    var hi = 0xBF
+    if b in 0xC2 .. 0xDF: n = 1
+    elif b == 0xE0: n = 2; lo = 0xA0
+    elif b == 0xED: n = 2; hi = 0x9F
+    elif b in 0xE1 .. 0xEF: n = 2
+    elif b == 0xF0: n = 3; lo = 0x90
+    elif b == 0xF4: n = 3; hi = 0x8F
+    elif b in 0xF1 .. 0xF3: n = 3
+    else: return false
+    if i + n >= s.len: return false
+    let b1 = ord(s[i + 1])
+    if b1 < lo or b1 > hi: return false
+    for k in 2 .. n:
+      let bk = ord(s[i + k])
+      if bk < 0x80 or bk > 0xBF: return false
+    i += n + 1
   true
+
+proc isNimIdent(s: string): bool =
+  ## One identifier as Nim reads it: letters, digits and `_` (not starting with
+  ## a digit); the bytes of non-ASCII UTF-8 letters count as letters, as in
+  ## Nim. Reserved and keyword-like words are fine (they cannot change the
+  ## structure of the generated code). Anything else, such as an escaped `(`,
+  ## `"`, space or control character, could not be pasted into Nim source
+  ## (`loadForm`) or a handler stub safely.
+  if s.len == 0 or s[0] in {'0'..'9'}: return false
+  for ch in s:
+    if ch notin {'a'..'z', 'A'..'Z', '_', '0'..'9', '\x80'..'\xFF'}: return false
+  s.validUtf8
+
+proc isDottedIdent(s: string): bool =
+  ## `isNimIdent` segments joined by single dots (`Module.name`), which is what
+  ## an identifier value of an older form file can look like.
+  var start = 0
+  while true:
+    var stop = start
+    while stop < s.len and s[stop] != '.': inc stop
+    if not isNimIdent(s.substr(start, stop - 1)): return false
+    if stop >= s.len: return true
+    start = stop + 1
 
 proc readTree(c: var NifCtx, r: var Reader): Sx =
   ## Reads the whole file into one tree under a nameless top node.
@@ -307,9 +350,9 @@ proc toValue(c: var NifCtx, s: Sx): NfmValue =
       c.fail(s.pos, "expected a value, got `" & s.text & "`")
     # a `.` in an identifier is only possible escaped (`a\2Eb`); a bare one
     # makes a symbol (below)
-    if not isPlainIdent(s.text):
-      c.fail(s.pos, "expected a plain identifier (letters, digits and `_`), got `" &
-             s.text.escape & "`")
+    if not isDottedIdent(s.text):
+      c.fail(s.pos, "expected an identifier (letters, digits and `_`, not starting with " &
+             "a digit), got `" & s.text.escape & "`")
     result.kind = nvIdent
     result.text = s.text
   of sxSym:
@@ -343,8 +386,8 @@ proc toValue(c: var NifCtx, s: Sx): NfmValue =
     of "set":
       result.kind = nvSet
       for e in s.kids:
-        if not isPlainIdent(e.text):
-          c.fail(e.pos, "expected a plain identifier (letters, digits and `_`) in the set, " &
+        if not isDottedIdent(e.text):
+          c.fail(e.pos, "expected an identifier (letters, digits and `_`) in the set, " &
                  "got `" & e.text.escape & "`")
         result.items.add e.text
     of "list":
@@ -389,9 +432,9 @@ proc readObject(c: var NifCtx, s: Sx, isRoot, inheritedTree: bool): NfmNode =
   case nm.kind
   of sxSymDef:
     if '.' in nm.text: c.fail(nm.pos, "an object name cannot contain `.`")
-    if not validNfmName(nm.text):
+    if not isNimIdent(nm.text):
       c.fail(nm.pos, "`" & nm.text.escape & "` is not a valid object name (use letters, " &
-             "digits and `_`, not starting with a digit, and not a reserved word)")
+             "digits and `_`, not starting with a digit)")
     result.name = nm.text
   of sxEmpty: discard
   else:
@@ -405,9 +448,9 @@ proc readObject(c: var NifCtx, s: Sx, isRoot, inheritedTree: bool): NfmNode =
   if cl.text in ["end", "object", "inherited"]:
     c.fail(cl.pos, "expected a class name, got `" & cl.text & "`")
   if '.' in cl.text: c.fail(cl.pos, "a class name cannot contain `.`")
-  if not isPlainIdent(cl.text):
+  if not isNimIdent(cl.text):
     c.fail(cl.pos, "`" & cl.text.escape & "` is not a valid class name (use letters, " &
-           "digits and `_`)")
+           "digits and `_`, not starting with a digit)")
   result.className = cl.text
   for i in 2 ..< s.kids.len:
     let e = s.kids[i]
@@ -498,15 +541,25 @@ proc identText(s: string): string =
 
 proc valueIdentText(s: string): string =
   ## An identifier *value* (enum, handler, object reference, set item): the
-  ## reader only accepts plain identifiers there, so the writer refuses the rest.
-  if not isPlainIdent(s):
+  ## reader only accepts (dotted) identifiers there, so the writer refuses the rest.
+  if not isDottedIdent(s):
     raise newException(NfmError, "`" & s & "` cannot be written as an identifier value " &
                        "(use letters, digits and `_`, not starting with a digit)")
   identText(s)
 
 proc nameText(s: string): string =
-  ## `:name`; a name is an identifier (escaped if it has odd characters).
+  ## `:name`; the reader only accepts an identifier there, so the writer
+  ## refuses anything else.
+  if not isNimIdent(s):
+    raise newException(NfmError, "`" & s & "` cannot be written as an object name " &
+                       "(use letters, digits and `_`, not starting with a digit)")
   ":" & identText(s)
+
+proc classText(s: string): string =
+  if not isNimIdent(s):
+    raise newException(NfmError, "`" & s & "` cannot be written as a class name " &
+                       "(use letters, digits and `_`, not starting with a digit)")
+  identText(s)
 
 proc valueText(v: NfmValue): string =
   case v.kind
@@ -619,7 +672,7 @@ proc writeProps(o: var string, props: seq[NfmProp], ancestor: string, indent: st
 
 proc writeObject(o: var string, n: NfmNode, tag: string, indent: string) =
   o.add indent & "(" & tag & " " & (if n.name.len > 0: nameText(n.name) else: ".") &
-        " " & identText(n.className)
+        " " & classText(n.className)
   writeProps(o, n.props, n.ancestor, indent & "  ")
   for ch in n.children:
     o.add "\n"
