@@ -154,47 +154,6 @@ const maxNifDepth = 256
   ## Deepest nesting of tags the reader accepts (readProp/readObject recurse
   ## once per level, so a hostile file must not make them overflow the stack).
 
-proc validUtf8(s: string): bool =
-  ## Whether `s` is well-formed UTF-8 (no overlong forms, surrogates or values
-  ## past U+10FFFF).
-  var i = 0
-  while i < s.len:
-    let b = ord(s[i])
-    if b < 0x80:
-      inc i
-      continue
-    var n = 0
-    var lo = 0x80
-    var hi = 0xBF
-    if b in 0xC2 .. 0xDF: n = 1
-    elif b == 0xE0: n = 2; lo = 0xA0
-    elif b == 0xED: n = 2; hi = 0x9F
-    elif b in 0xE1 .. 0xEF: n = 2
-    elif b == 0xF0: n = 3; lo = 0x90
-    elif b == 0xF4: n = 3; hi = 0x8F
-    elif b in 0xF1 .. 0xF3: n = 3
-    else: return false
-    if i + n >= s.len: return false
-    let b1 = ord(s[i + 1])
-    if b1 < lo or b1 > hi: return false
-    for k in 2 .. n:
-      let bk = ord(s[i + k])
-      if bk < 0x80 or bk > 0xBF: return false
-    i += n + 1
-  true
-
-proc isNimIdent(s: string): bool =
-  ## One identifier as Nim reads it: letters, digits and `_` (not starting with
-  ## a digit); the bytes of non-ASCII UTF-8 letters count as letters, as in
-  ## Nim. Reserved and keyword-like words are fine (they cannot change the
-  ## structure of the generated code). Anything else, such as an escaped `(`,
-  ## `"`, space or control character, could not be pasted into Nim source
-  ## (`loadForm`) or a handler stub safely.
-  if s.len == 0 or s[0] in {'0'..'9'}: return false
-  for ch in s:
-    if ch notin {'a'..'z', 'A'..'Z', '_', '0'..'9', '\x80'..'\xFF'}: return false
-  s.validUtf8
-
 proc isDottedIdent(s: string): bool =
   ## `isNimIdent` segments joined by single dots (`Module.name`), which is what
   ## an identifier value of an older form file can look like.

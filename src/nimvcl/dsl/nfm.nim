@@ -247,7 +247,7 @@ proc convertValue(info: PropInfo, v: NfmValue, file: string,
     elif byName.hasKey(v.text): pvObject(byName[v.text], v.text)
     else: bad("`" & v.text & "` (value of `" & info.name & "`) is not an object of this form")
   of pkEvent:
-    if v.kind != nvIdent or not validNfmName(v.text):
+    if v.kind != nvIdent or not validHandlerName(v.text):
       bad("`" & info.name & "` expects a handler name (letters, digits and `_`)")
     pvEvent(v.text)
   of pkImage:

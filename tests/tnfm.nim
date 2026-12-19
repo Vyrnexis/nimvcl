@@ -189,6 +189,23 @@ suite "run-time loading":
     check Button(g.findComponent("b")).onClick == nil
     check formToNfm(g) == src
 
+  test "a handler named with unicode letters is bound like the NIF reader accepts it":
+    var got: seq[string]
+    var table: Table[string, NotifyEvent]
+    table["café"] = proc(s: Control) = got.add "café"
+    let src = "(.nif27)\n(form :A Form\n  (object :b Button\n    (onClick café)))\n"
+    let f = loadNfm(src, table)
+    let b = Button(f.findComponent("b"))
+    b.onClick(b)
+    check got == @["café"]
+    check formToNfm(f) == src
+    # handler-specific limits stay: no dotted names, no reserved words
+    for bad in ["a.b", "end", "true"]:
+      try:
+        discard loadNfm("(form :A Form\n  (onCreate " & bad & "))", table)
+        fail()
+      except NfmError: discard
+
   test "problems are reported with positions, or collected when not strict":
     template loadFails(src: string, ln, cl: int, expected: string) =
       try:

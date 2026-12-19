@@ -52,7 +52,7 @@ import ./designsurface
 import ../graphics/font
 import ../graphics/image
 import ../dsl/props_std
-from ../dsl/nfmsyntax import formatNumber, validNfmName, isReservedFieldName
+from ../dsl/nfmsyntax import formatNumber, validNfmName, validHandlerName, isReservedFieldName
 export props_std
 export fontdialog.FontGroupBundled, fontdialog.FontGroupProject,
        fontdialog.FontGroupSystem, fontdialog.isFontGroupHeader
@@ -560,7 +560,7 @@ proc validForTargets(ins: ObjectInspector, targets: seq[Obj], name: string,
                      v: PropValue): bool =
   # a name the form file cannot hold (`end`, `a b`, empty...) is refused here, whoever asks
   if (name == "name" and v.kind == pkString and not validNfmName(v.s)) or
-     (v.kind == pkEvent and v.handler.len > 0 and not validNfmName(v.handler)):
+     (v.kind == pkEvent and v.handler.len > 0 and not validHandlerName(v.handler)):
     let bad = if v.kind == pkEvent: v.handler else: v.s
     ins.fError = "`" & bad & "` is not a valid " &
                  (if v.kind == pkEvent: "handler" else: "component") & " name"
