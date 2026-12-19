@@ -6,7 +6,7 @@ events, actions, menus, and a `form` macro that works like a `.dfm` checked by
 the compiler. Forms can also live in text form files, in NIF (`.nif`),
 which is what the visual designer edits.
 
-**Status:** version 0.8.5. The API can still change before 1.0; see the
+**Status:** version 0.9.0. The API can still change before 1.0; see the
 [Component Reference](https://vyrnexis.github.io/nimvcl/) and
 [changelog](CHANGELOG.md). Source: <https://github.com/Vyrnexis/nimvcl>.
 

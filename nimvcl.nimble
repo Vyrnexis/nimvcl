@@ -2,7 +2,7 @@ import std/strutils
 
 # Package
 
-version       = "0.8.5"
+version       = "0.9.0"
 author        = "Vyrnexis"
 description   = "Delphi VCL-style UI library for Nim, drawn with SDL3"
 license       = "MIT"

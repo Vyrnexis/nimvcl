@@ -7,6 +7,8 @@ between minor versions.
 
 ## Unreleased
 
+## [0.9.0] - 2026-12-20
+
 ### Added
 
 - **Colour and font picker dialogs (`nimvcl/controls/colordialog`, `nimvcl/controls/fontdialog`, `nimvcl/controls/inspector`, `nimvcl/controls/propeditors`):**
