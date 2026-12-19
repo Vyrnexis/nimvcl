@@ -37,6 +37,9 @@ const
   SniMenuIconSize* = 32      ## the same for menu entry icons
   CallTimeoutMs = 1000.cint
   MaxMessagesPerPoll = 256
+  MaxGroupRequestIds = 4096       ## ids accepted in one `GetGroupProperties`
+  MaxGroupWantedNames = 64        ## property names accepted in one request
+  MaxGroupReplyBytes = 4 * 1024 * 1024   ## projected reply size limit
 
   TInt32 = ord('i').cint
   TUint32 = ord('u').cint
@@ -454,21 +457,55 @@ proc readI32(it: var Iter): int32 =
     api.iterGetBasic(addr it, addr result)
   it.advance()
 
-proc readI32Array(it: var Iter): seq[int32] =
+proc readI32Array(it: var Iter, limit: int, tooMany: var bool): seq[int32] =
+  ## Reads an `ai` argument, stopping (with `tooMany` set) after `limit`
+  ## elements so a hostile array never grows `result` without bound.
   if it.argType == TArray:
     var sub: Iter
     api.iterRecurse(addr it, addr sub)
     while sub.argType == TInt32:
+      if result.len >= limit:
+        tooMany = true
+        break
       result.add sub.readI32()
   it.advance()
 
-proc readStrArray(it: var Iter): seq[string] =
+proc readStrArray(it: var Iter, limit: int, tooMany: var bool): seq[string] =
+  ## Like `readI32Array`, for `as`.
   if it.argType == TArray:
     var sub: Iter
     api.iterRecurse(addr it, addr sub)
     while sub.argType == TString:
+      if result.len >= limit:
+        tooMany = true
+        break
       result.add sub.readStr()
   it.advance()
+
+func groupIds*(items: seq[SniMenuItem], requested: seq[int32]): seq[int32] =
+  ## The ids a `GetGroupProperties` request answers: each known id (0 is the
+  ## root) once, in request order; the whole menu when nothing is requested.
+  var seen: seq[int32]
+  template take(id: int32) =
+    if id notin seen:
+      seen.add id
+      result.add id
+  if requested.len == 0:
+    take(0'i32)
+    for id in allIds(items): take(id)
+  else:
+    var item: SniMenuItem
+    for id in requested:
+      if id == 0 or findItem(items, id, item): take(id)
+
+func groupReplyEstimate*(items: seq[SniMenuItem], ids: seq[int32]): int =
+  ## Upper-bound estimate of the bytes `GetGroupProperties` would append for
+  ## `ids` (labels can double through underscore escaping, icons are sent whole).
+  var item: SniMenuItem
+  for id in ids:
+    result += 256
+    if id != 0 and findItem(items, id, item):
+      result += item.label.len * 2 + item.iconPng.len
 
 # ------------------------------------------------------------ introspection
 
@@ -614,7 +651,11 @@ proc handleMenu(s: Sni, msg: DBusMessage, member: string, args: var Iter,
   of "GetLayout":
     let parent = args.readI32()
     let depth = layoutDepth(args.readI32())
-    let wanted = args.readStrArray()
+    var tooMany = false
+    let wanted = args.readStrArray(MaxGroupWantedNames, tooMany)
+    if tooMany:
+      s.replyError(msg, ErrInvalidArgs, "too many property names")
+      return
     if parent != 0 and not s.hasItem(parent):
       s.replyError(msg, ErrInvalidArgs, "no such menu item")
       return
@@ -622,18 +663,22 @@ proc handleMenu(s: Sni, msg: DBusMessage, member: string, args: var Iter,
       it.addU32(s.revision)
       it.addLayout(s, parent, depth, wanted)
   of "GetGroupProperties":
-    var ids = args.readI32Array()
-    let wanted = args.readStrArray()
-    if ids.len == 0:
-      ids.add 0'i32
-      ids.add allIds(s.items)
+    var tooMany = false
+    let requested = args.readI32Array(MaxGroupRequestIds, tooMany)
+    let wanted = args.readStrArray(MaxGroupWantedNames, tooMany)
+    if tooMany:
+      s.replyError(msg, ErrInvalidArgs, "too many ids or property names")
+      return
+    let ids = groupIds(s.items, requested)
+    if groupReplyEstimate(s.items, ids) > MaxGroupReplyBytes:
+      s.replyError(msg, ErrInvalidArgs, "reply would be too large")
+      return
     s.reply(msg, it):
       container(it, TArray, "(ia{sv})", arr):
         for id in ids:
-          if id == 0 or s.hasItem(id):
-            container(arr, TStruct, nil, st):
-              st.addI32(id)
-              st.addMenuProps(s, id, wanted)
+          container(arr, TStruct, nil, st):
+            st.addI32(id)
+            st.addMenuProps(s, id, wanted)
   of "GetProperty":
     let id = args.readI32()
     let name = args.readStr()

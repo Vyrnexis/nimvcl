@@ -260,6 +260,24 @@ suite "StatusNotifierItem helpers":
     check layoutDepth(3) == 3
     check layoutDepth(high(int32)) == high(int32)
 
+  test "GetGroupProperties ids are deduplicated and validated":
+    let items = @[SniMenuItem(id: 1, label: "a"),
+                  SniMenuItem(id: 2, label: "b",
+                              children: @[SniMenuItem(id: 3, label: "c")])]
+    check groupIds(items, @[]) == @[0'i32, 1, 2, 3]
+    check groupIds(items, @[2'i32, 2, 2, 99, 0, 0, 3, 2]) == @[2'i32, 0, 3]
+    var flood: seq[int32]
+    for _ in 1 .. 100_000: flood.add 1'i32
+    check groupIds(items, flood) == @[1'i32]
+
+  test "GetGroupProperties reply size is projected":
+    var big = SniMenuItem(id: 1, label: "x")
+    big.iconPng = newSeq[byte](1024 * 1024)
+    let items = @[big]
+    check groupReplyEstimate(items, @[1'i32]) > 1024 * 1024
+    check groupReplyEstimate(items, @[0'i32]) < 1024
+    check groupReplyEstimate(items, @[1'i32, 1, 1, 1, 1]) > 4 * 1024 * 1024
+
   test "ARGB byte order":
     check argbFromRgba([1'u8, 2, 3, 4, 5, 6, 7, 8]) == @[4'u8, 1, 2, 3, 8, 5, 6, 7]
 
