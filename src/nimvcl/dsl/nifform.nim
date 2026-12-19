@@ -305,8 +305,6 @@ proc toValue(c: var NifCtx, s: Sx): NfmValue =
     result.kind = nvString
     result.text = s.text
   of sxIdent:
-    if s.text in ["end", "object", "inherited"]:
-      c.fail(s.pos, "expected a value, got `" & s.text & "`")
     # a `.` in an identifier is only possible escaped (`a\2Eb`); a bare one
     # makes a symbol (below)
     if not isDottedIdent(s.text):
@@ -409,8 +407,6 @@ proc readObject(c: var NifCtx, s: Sx, isRoot, inheritedTree: bool): NfmNode =
   let cl = s.kids[1]
   if cl.kind != sxIdent:
     c.fail(cl.pos, "expected a class name, got " & describe(cl))
-  if cl.text in ["end", "object", "inherited"]:
-    c.fail(cl.pos, "expected a class name, got `" & cl.text & "`")
   if '.' in cl.text: c.fail(cl.pos, "a class name cannot contain `.`")
   if not isNimIdent(cl.text):
     c.fail(cl.pos, "`" & cl.text.escape & "` is not a valid class name (use letters, " &

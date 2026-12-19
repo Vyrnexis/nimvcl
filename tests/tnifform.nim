@@ -277,6 +277,16 @@ end
     check "(x a\\2Eb)" in s
     check sameNode(parseNifForm(s), n)
 
+  test "keyword-like identifier values and class names round-trip":
+    for kw in ["end", "object", "inherited"]:
+      let n = newNfmNode("F", "Form")
+      n.add "x", nfmIdent(kw)
+      n.add "z", NfmValue(kind: nvSet, items: @[kw, "r"])
+      n.children.add newNfmNode("k", kw)
+      let s = writeNifForm(n)
+      check sameNode(parseNifForm(s), n)
+      check writeNifForm(parseNifForm(s)) == s
+
   test "identifiers that are not identifiers are refused by the writer":
     for bad in ["9lives", "a b", "x)", "a..b", ".a", "a.", "a.9b", "a\xFFb", "a\"b"]:
       let n = newNfmNode("F", "Form")
