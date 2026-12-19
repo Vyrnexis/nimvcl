@@ -817,6 +817,8 @@ when defined(posix):
 elif defined(windows):
   import std/winlean
   proc c_open_osfhandle(h: int, flags: cint): cint {.importc: "_open_osfhandle", header: "<io.h>".}
+  proc c_close(fd: cint): cint {.importc: "_close", header: "<io.h>".}
+  proc c_commit(fd: cint): cint {.importc: "_commit", header: "<io.h>".}
   const O_BINARY_WRONLY = 0x8001.cint     # _O_BINARY | _O_WRONLY
 
 var tmpSerial = 0
@@ -853,8 +855,11 @@ proc createTemp(path: string, tmp: var string): File =
                           FILE_ATTRIBUTE_NORMAL, 0)
       if h != INVALID_HANDLE_VALUE:
         let fd = c_open_osfhandle(h.int, O_BINARY_WRONLY)
-        if fd >= 0 and open(result, FileHandle(fd), fmWrite): return
-        discard closeHandle(h)
+        if fd < 0:
+          discard closeHandle(h)           # no descriptor took the handle over
+        else:
+          if open(result, FileHandle(fd), fmWrite): return
+          discard c_close(fd)              # the descriptor owns the handle: closes both
         discard tryRemoveFile(tmp)
         raise newException(IOError, "cannot open " & tmp)
       if getLastError() notin [ERROR_FILE_EXISTS.int32, 183'i32]:   # 183: ERROR_ALREADY_EXISTS
@@ -917,6 +922,9 @@ proc saveCopy*(m: CodeModel, path: string, ensureTrailingNewline = false) =
                  else: newFileMode(tmp & ".mode")
       discard fchmod(getFileHandle(f), mode)     # a file system without modes: as made
       if c_fsync(getFileHandle(f)) != 0:
+        raise newException(IOError, "cannot sync " & tmp & ": " & osErrorMsg(osLastError()))
+    elif defined(windows):
+      if c_commit(cint(getFileHandle(f))) != 0:
         raise newException(IOError, "cannot sync " & tmp & ": " & osErrorMsg(osLastError()))
     isOpen = false
     if c_fclose(f) != 0:
