@@ -88,3 +88,10 @@ suite "D-Bus Notifier":
     check not isFromOwner(":1.42", "")
     check isFromOwner(":1.77", ownerAfterChange(":1.42", bus, svc, ":1.77"))
     check not isFromOwner(":1.42", ownerAfterChange(":1.42", bus, svc, ""))
+
+  test "signals are not trusted when the owner could not be tracked (fail closed)":
+    check signalTrusted(true, ":1.42", ":1.42")
+    check not signalTrusted(false, ":1.42", ":1.42")   # NameOwnerChanged subscription failed
+    check not signalTrusted(true, ":1.42", "")
+    check not signalTrusted(true, "", "")
+    check not signalTrusted(true, ":1.99", ":1.42")

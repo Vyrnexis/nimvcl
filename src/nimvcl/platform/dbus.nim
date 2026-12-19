@@ -105,6 +105,7 @@ type
     onClosed*: NotifyClosedCallback
     conn: NotifConn
     owner: string       ## unique name owning org.freedesktop.Notifications ("" = unknown); resolved at connect and kept by NameOwnerChanged
+    ownerTracked: bool  ## the NameOwnerChanged subscription succeeded; without it `owner` could go stale, so no signal is trusted
     closed: bool
 
   Notifier* = ref NotifierObj
@@ -204,6 +205,12 @@ proc resolveOwner(n: Notifier): string
 proc newNotifier*(appName: string, appIcon = ""): Notifier =
   ## Creates a desktop notifier connected to the D-Bus session bus (if
   ## available). Never raises when D-Bus is unavailable.
+  ##
+  ## The notification service is identified by its unique bus name, kept
+  ## current through a `NameOwnerChanged` subscription. If that subscription
+  ## cannot be established the owner could go stale after a daemon restart, so
+  ## the notifier fails closed: `notify` still works, but `onAction` and
+  ## `onClosed` are never called.
   new result
   result.appName = appName
   result.appIcon = appIcon
@@ -217,6 +224,7 @@ proc newNotifier*(appName: string, appIcon = ""): Notifier =
     # the first lookup, so a change in between is not missed
     api.errorInit(addr err)
     api.busAddMatch(conn, OwnerMatchRule.cstring, addr err)
+    result.ownerTracked = api.errorIsSet(addr err) == 0
     api.errorFree(addr err)
     result.conn.p = conn
     result.owner = result.resolveOwner()    # blocks here once, never inside `poll`
@@ -296,6 +304,11 @@ proc notify*(n: Notifier, summary, body: string,
   api.iterGetBasic(addr riter, addr notifId)
   notifId
 
+func signalTrusted*(ownerTracked: bool, sender, owner: string): bool =
+  ## Whether a notification signal may drive the callbacks: the owner must be
+  ## tracked (the `NameOwnerChanged` subscription worked) and `sender` must be it.
+  ownerTracked and sender.len > 0 and owner.len > 0 and sender == owner
+
 func isFromOwner*(sender, owner: string): bool =
   ## True when a signal's `sender` (a unique name) is the verified `owner` of
   ## the notification service; an unknown owner or sender never matches.
@@ -363,7 +376,7 @@ proc poll*(n: Notifier) =
       if $path == NotifObjectPath:
         # an unknown owner (service not on the bus yet) trusts nobody: the
         # signal is dropped, and NameOwnerChanged sets the owner when it appears
-        trusted = isFromOwner($sender, n.owner)
+        trusted = signalTrusted(n.ownerTracked, $sender, n.owner)
       elif $path == BusPath and $sender == BusName and
            api.messageIsSignal(msg, BusName.cstring, "NameOwnerChanged".cstring) != 0:
         var iter: DBusMessageIter
