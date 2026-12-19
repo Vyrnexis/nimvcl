@@ -443,20 +443,43 @@ proc walk(w: var Walk, c: Control, parentIdx: int) =
     for ch in Container(c).children:
       w.walk(ch, idx)
 
-proc prune(b: A11yBuilder, built: openArray[Form], seen: Table[Control, bool]) =
-  ## Forgets ids of controls that left the built forms or were freed (their
-  ## root is no longer a form), and of items/menu entries of such controls.
-  var gone: seq[Control]
-  for c in b.ids.keys:
-    if seen.hasKey(c): continue
-    let r = c.root
-    if not (r of Form) or Form(r) in built: gone.add c
+proc dropIds(b: A11yBuilder, gone: seq[Control]) =
   for c in gone: b.ids.del c
   var goneItems: seq[(Control, int)]
   for k in b.itemIds.keys:
     if not b.ids.hasKey(k[0]): goneItems.add k
   for k in goneItems: b.itemIds.del k
+
+proc prune(b: A11yBuilder, built: openArray[Form], seen: Table[Control, bool]) =
+  ## Forgets ids of controls that left the built forms or were freed (their
+  ## root is no longer a form), and of items/menu entries of such controls. A
+  ## form that is neither built now nor open (closed) is forgotten entirely, so
+  ## the tables never keep a closed form alive; open forms outside a partial
+  ## snapshot keep their ids.
+  let open = openForms()
+  var gone: seq[Control]
+  for c in b.ids.keys:
+    if seen.hasKey(c): continue
+    let r = c.root
+    if not (r of Form) or Form(r) in built or Form(r) notin open: gone.add c
+  b.dropIds(gone)
   if b.menuIds.len > 4096: b.menuIds.clear()   # rebuilt on the next snapshot
+
+proc retireA11yForm*(b: A11yBuilder, form: Form) =
+  ## Forgets every id (controls, items) the builder holds for `form`'s subtree.
+  ## Call it when a form closes if you build snapshots of a subset of forms.
+  if form == nil: return
+  var gone: seq[Control]
+  for c in b.ids.keys:
+    if c == Control(form) or c.root == Control(form): gone.add c
+  b.dropIds(gone)
+
+proc retireA11yForm*(form: Form) =
+  defaultA11yBuilder().retireA11yForm(form)
+
+func idCount*(b: A11yBuilder): int =
+  ## Number of controls the builder currently holds ids for.
+  b.ids.len
 
 proc buildA11ySnapshot*(b: A11yBuilder, forms: openArray[Form],
                         appName = "nimvcl"): A11ySnapshot =

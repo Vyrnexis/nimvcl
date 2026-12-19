@@ -163,6 +163,25 @@ suite "accessibility snapshot":
       for c in n.childIds:
         check s3.nodes[s3.findNode(c)].parentId == n.id
 
+  test "closed forms are not retained by the id tables":
+    let a = makeFixture()
+    let c = makeFixture()
+    let b = newA11yBuilder()
+    discard b.buildA11ySnapshot([a.f, c.f])
+    let both = b.idCount
+    check both > 0
+    discard b.buildA11ySnapshot([a.f])      # c.f is open: a partial snapshot
+    check b.idCount == both                 # keeps its ids
+    c.f.onClose = proc(f: Form, action: var CloseAction) = action = caFree
+    c.f.close()
+    check c.f notin openForms()
+    discard b.buildA11ySnapshot([a.f])      # c.f closed and not built: forgotten
+    check b.idCount < both
+    discard b.buildA11ySnapshot([a.f, c.f])
+    check b.idCount == both
+    b.retireA11yForm(c.f)                   # explicit retirement
+    check b.idCount < both
+
   test "overrides and providers":
     let fx = makeFixture()
     let b = newA11yBuilder()
