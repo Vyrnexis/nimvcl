@@ -412,6 +412,16 @@ suite "AT-SPI mapping":
     check ("posinset", "3") in atspiAttributes(item)
     check ("setsize", "9") in atspiAttributes(item)
 
+  test "call signatures are exact":
+    when defined(linux):
+      check callSignature("org.a11y.atspi.Component", "Contains") == "iiu"
+      check callSignature("org.a11y.atspi.Component", "GetExtents") == "u"
+      check callSignature("org.a11y.atspi.Accessible", "GetChildAtIndex") == "i"
+      check callSignature("org.a11y.atspi.Action", "DoAction") == "i"
+      check callSignature("org.freedesktop.DBus.Properties", "Set") == "ssv"
+      check callSignature("org.a11y.atspi.Accessible", "GetRole") == ""
+      check callSignature("org.a11y.atspi.Accessible", "Nope") == "?"
+
   test "introspection XML is well-formed and matches the interfaces":
     let fx = makeFixture()
     let s = buildA11ySnapshot(fx.f)

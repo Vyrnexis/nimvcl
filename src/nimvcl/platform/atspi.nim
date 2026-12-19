@@ -361,6 +361,7 @@ when defined(linux):
       messageGetInterface: proc(msg: DBusMessage): cstring {.cdecl, raises: [].}
       messageGetMember: proc(msg: DBusMessage): cstring {.cdecl, raises: [].}
       messageGetNoReply: proc(msg: DBusMessage): DBusBool {.cdecl, raises: [].}
+      messageHasSignature: proc(msg: DBusMessage, sig: cstring): DBusBool {.cdecl, raises: [].}
       iterInitAppend: proc(msg: DBusMessage, iter: It) {.cdecl, raises: [].}
       iterAppendBasic: proc(iter: It, kind: cint, value: pointer): DBusBool {.cdecl, raises: [].}
       iterOpenContainer: proc(iter: It, kind: cint, sig: cstring, sub: It): DBusBool {.cdecl, raises: [].}
@@ -416,6 +417,7 @@ when defined(linux):
       loadSym(lib, "dbus_message_get_interface", api.messageGetInterface) and
       loadSym(lib, "dbus_message_get_member", api.messageGetMember) and
       loadSym(lib, "dbus_message_get_no_reply", api.messageGetNoReply) and
+      loadSym(lib, "dbus_message_has_signature", api.messageHasSignature) and
       loadSym(lib, "dbus_message_iter_init_append", api.iterInitAppend) and
       loadSym(lib, "dbus_message_iter_append_basic", api.iterAppendBasic) and
       loadSym(lib, "dbus_message_iter_open_container", api.iterOpenContainer) and
@@ -550,7 +552,7 @@ when defined(linux):
           api.iterGetBasic(addr sub, addr v)
           result.add (t, int64(v), "")
         else:
-          result.add (t, 0'i64, "")
+          result.add (t, -1'i64, "")      # not an int32: never a valid value
       else:
         result.add (t, 0'i64, "")
       if api.iterNext(addr iter) == 0: break
@@ -629,6 +631,47 @@ when defined(linux):
     ActionMembers = ["GetDescription", "GetName", "GetLocalizedName",
                      "GetKeyBinding", "GetActions", "DoAction"]
 
+  func callSignature*(iface, member: string): string =
+    ## The exact D-Bus argument signature the call must carry; "?" for a member
+    ## that is not validated (unknown or ignoring its arguments). Exposed for
+    ## tests.
+    case iface
+    of IfaceProperties:
+      case member
+      of "Get": "ss"
+      of "GetAll": "s"
+      of "Set": "ssv"
+      else: "?"
+    of IfaceIntrospectable:
+      if member == "Introspect": "" else: "?"
+    of IfaceAccessible:
+      case member
+      of "GetChildAtIndex": "i"
+      of "GetChildren", "GetIndexInParent", "GetRelationSet", "GetRole",
+         "GetRoleName", "GetLocalizedRoleName", "GetState", "GetAttributes",
+         "GetApplication", "GetInterfaces": ""
+      else: "?"
+    of IfaceComponent:
+      case member
+      of "Contains", "GetAccessibleAtPoint": "iiu"
+      of "GetExtents", "GetPosition": "u"
+      of "GetSize", "GetLayer", "GetMDIZOrder", "GrabFocus", "GetAlpha": ""
+      else: "?"
+    of IfaceAction:
+      case member
+      of "GetDescription", "GetName", "GetLocalizedName", "GetKeyBinding",
+         "DoAction": "i"
+      of "GetActions": ""
+      else: "?"
+    else: "?"
+
+  func coordTypeArg(iface, member: string): int =
+    ## Index of the `AtspiCoordType` argument of a call, -1 when it has none.
+    if iface != IfaceComponent: -1
+    elif member in ["Contains", "GetAccessibleAtPoint"]: 2
+    elif member in ["GetExtents", "GetPosition"]: 0
+    else: -1
+
   func ifaceOf(member: string): string =
     ## The interface a call without an interface name means.
     if member in AccessibleMembers: IfaceAccessible
@@ -673,6 +716,24 @@ when defined(linux):
       else: -1
     proc argStr(i: int): string =
       if i < args.len and args[i][0] == DbusTypeString: args[i][2] else: ""
+
+    # Validate the arguments before anything is allocated or run.
+    let want = callSignature(iface, member)
+    if want != "?" and (iface in ifaces or iface in [IfaceProperties, IfaceIntrospectable]):
+      let exact = api.messageHasSignature(msg, want.cstring) != 0
+      if not exact:
+        replyError(conn, msg, ErrInvalidArgs,
+                   "expected signature '" & want & "' for " & member)
+        return true
+      let ci = coordTypeArg(iface, member)
+      if ci >= 0 and argInt(ci) notin 0'i64 .. 2'i64:   # screen, window, parent
+        replyError(conn, msg, ErrInvalidArgs, "invalid coordinate type")
+        return true
+    if iface == IfaceProperties and member == "Set" and
+       not (argStr(0) == IfaceApplication and argStr(1) == "Id" and
+            n.role == arApplication and argInt(2) >= 0):
+      replyError(conn, msg, ErrInvalidArgs, "read-only or unknown property")
+      return true
 
     let r = api.newMethodReturn(msg)
     if r == nil: return true
