@@ -18,7 +18,11 @@ const
   NotifBusName = "org.freedesktop.Notifications"
   NotifObjectPath = "/org/freedesktop/Notifications"
   NotifInterface = "org.freedesktop.Notifications"
-  NotifMatchRule = "type='signal',interface='org.freedesktop.Notifications'"
+  NotifMatchRule = "type='signal',sender='org.freedesktop.Notifications'," &
+    "path='/org/freedesktop/Notifications'," &
+    "interface='org.freedesktop.Notifications'"
+  BusName = "org.freedesktop.DBus"
+  BusPath = "/org/freedesktop/DBus"
 
 type
   DBusBool = uint32
@@ -65,6 +69,8 @@ type
                                 timeoutMs: cint, err: ptr DBusError): DBusMessage {.cdecl, raises: [].}
     newMethodCall: proc(busName, path, iface, meth: cstring): DBusMessage {.cdecl, raises: [].}
     messageUnref: proc(msg: DBusMessage) {.cdecl, raises: [].}
+    messageGetPath: proc(msg: DBusMessage): cstring {.cdecl, raises: [].}
+    messageGetSender: proc(msg: DBusMessage): cstring {.cdecl, raises: [].}
     messageIsSignal: proc(msg: DBusMessage, iface, signalName: cstring): DBusBool {.cdecl, raises: [].}
     iterInitAppend: proc(msg: DBusMessage, iter: ptr DBusMessageIter) {.cdecl, raises: [].}
     iterAppendBasic: proc(iter: ptr DBusMessageIter, kind: cint, value: pointer): DBusBool {.cdecl, raises: [].}
@@ -95,6 +101,7 @@ type
     onAction*: NotifyActionCallback
     onClosed*: NotifyClosedCallback
     conn: NotifConn
+    owner: string       ## cached unique name owning org.freedesktop.Notifications
     closed: bool
 
   Notifier* = ref NotifierObj
@@ -132,6 +139,8 @@ proc ensureDbusLoaded(): bool =
       loadSym(lib, "dbus_connection_send_with_reply_and_block", api.sendWithReplyAndBlock) and
       loadSym(lib, "dbus_message_new_method_call", api.newMethodCall) and
       loadSym(lib, "dbus_message_unref", api.messageUnref) and
+      loadSym(lib, "dbus_message_get_path", api.messageGetPath) and
+      loadSym(lib, "dbus_message_get_sender", api.messageGetSender) and
       loadSym(lib, "dbus_message_is_signal", api.messageIsSignal) and
       loadSym(lib, "dbus_message_iter_init_append", api.iterInitAppend) and
       loadSym(lib, "dbus_message_iter_append_basic", api.iterAppendBasic) and
@@ -276,6 +285,37 @@ proc notify*(n: Notifier, summary, body: string,
   api.iterGetBasic(addr riter, addr notifId)
   notifId
 
+func isFromOwner*(sender, owner: string): bool =
+  ## True when a signal's `sender` (a unique name) is the verified `owner` of
+  ## the notification service; an unknown owner or sender never matches.
+  owner.len > 0 and sender == owner
+
+proc resolveOwner(n: Notifier): string =
+  ## Asks the bus who currently owns `org.freedesktop.Notifications`; "" when
+  ## nobody does or the call fails.
+  let msg = api.newMethodCall(BusName.cstring, BusPath.cstring,
+                              BusName.cstring, "GetNameOwner".cstring)
+  if msg == nil: return ""
+  defer: api.messageUnref(msg)
+  var iter: DBusMessageIter
+  api.iterInitAppend(msg, addr iter)
+  if not appendString(addr iter, NotifBusName): return ""
+  var err: DBusError
+  api.errorInit(addr err)
+  let reply = api.sendWithReplyAndBlock(n.conn.p, msg, 1000.cint, addr err)
+  let failed = api.errorIsSet(addr err) != 0
+  api.errorFree(addr err)
+  if reply == nil: return ""
+  defer: api.messageUnref(reply)
+  if failed: return ""
+  var riter: DBusMessageIter
+  if api.iterInit(reply, addr riter) == 0 or
+     api.iterGetArgType(addr riter) != DbusTypeString:
+    return ""
+  var cs: cstring
+  api.iterGetBasic(addr riter, addr cs)
+  if cs != nil: $cs else: ""
+
 proc poll*(n: Notifier) =
   ## Non-blocking dispatch of pending `ActionInvoked` and `NotificationClosed`
   ## signals. Safe to hook into `Application.onIdle` or a `Timer`.
@@ -285,6 +325,7 @@ proc poll*(n: Notifier) =
   defer: GC_unref(n)            # last reference to it
 
   discard api.readWrite(n.conn.p, 0.cint)
+  var resolved = false          # re-ask the bus at most once per poll
   while not n.closed and n.conn.p != nil:
     let msg = api.popMessage(n.conn.p)
     if msg == nil:
@@ -296,7 +337,20 @@ proc poll*(n: Notifier) =
     var actionKey = ""
     var reason: uint32 = 0
 
-    if api.messageIsSignal(msg, NotifInterface.cstring, "ActionInvoked".cstring) != 0:
+    # Only the real notification service may drive callbacks: another client
+    # on the bus could otherwise forge these signals.
+    var trusted = false
+    let path = api.messageGetPath(msg)
+    let sender = api.messageGetSender(msg)
+    if path != nil and sender != nil and $path == NotifObjectPath:
+      if not isFromOwner($sender, n.owner) and not resolved:
+        resolved = true
+        n.owner = n.resolveOwner()
+      trusted = isFromOwner($sender, n.owner)
+
+    if not trusted:
+      discard
+    elif api.messageIsSignal(msg, NotifInterface.cstring, "ActionInvoked".cstring) != 0:
       var iter: DBusMessageIter
       if api.iterInit(msg, addr iter) != 0 and
          api.iterGetArgType(addr iter) == DbusTypeUint32:

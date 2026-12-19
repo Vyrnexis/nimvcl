@@ -67,3 +67,9 @@ suite "D-Bus Notifier":
     check n.notify("Hello", "World", @[NotifyAction(id: "a", label: "A")]) == 0'u32
     n.poll()
     n.close()
+
+  test "notification signals are trusted only from the service owner":
+    check isFromOwner(":1.42", ":1.42")
+    check not isFromOwner(":1.99", ":1.42")
+    check not isFromOwner(":1.42", "")
+    check not isFromOwner("", "")
