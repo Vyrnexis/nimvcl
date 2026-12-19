@@ -191,6 +191,25 @@ suite "ColorPicker":
     f.key(keyHome)
     check p.swatches.firstRow == 0
 
+  test "fewer presets after scrolling keep the scroll in range and the focus visible":
+    let f = newForm(nil, 420, 400)
+    let p = newColorPicker(f, clBlack, 10, 10)
+    var many: seq[Color]
+    for i in 0 ..< 48: many.add rgb(i * 5, 255 - i * 5, 40)
+    p.presets = many
+    f.show()
+    discard f.paintIfDirty()
+    p.swatches.setFocus()
+    f.key(keyEnd)
+    check p.swatches.firstRow == 2
+    p.presets = many[0 ..< 5]                   # one row: nothing to scroll
+    check p.swatches.firstRow == 0
+    check p.swatches.focusedIndex == 4
+    check p.swatches.swatchRect(4).w > 0
+    p.presets = many[0 ..< 30]                  # shrinks the grid again, then regrows
+    check p.swatches.firstRow + p.swatches.visibleRows <= max(p.swatches.rowCount, p.swatches.visibleRows)
+    check p.swatches.swatchRect(p.swatches.focusedIndex).w > 0
+
   test "a 2-row grid reaches preset 17 by keyboard and mouse wheel":
     let f = newForm(nil, 420, 300)
     let g = newColorSwatchGrid(f, 10, 10, 360, 66)

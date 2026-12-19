@@ -415,7 +415,10 @@ proc `presets=`*(p: ColorPicker, v: openArray[Color]) =
   let gridH = max(h, 66'f32)
   p.swatches.setBounds(p.swatches.left, p.swatches.top, p.swatches.width, gridH)
   p.setBounds(p.left, p.top, p.width, PickerH + (gridH - 66'f32))
-  p.swatches.presets = @v
+  # the visible row count changed with the height: keep the scroll in range
+  p.swatches.clampScroll()
+  p.swatches.revealIndex(p.swatches.focusedIndex)
+  p.swatches.invalidate()
 
 proc resetColor*(p: ColorPicker) =
   ## Restores `initialColor`.
