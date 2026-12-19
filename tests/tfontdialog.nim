@@ -15,12 +15,17 @@ template whileModal(body: untyped) =
       let dlg {.inject.} = modalForm()
       body)
 
+var savedReraise: bool
+
 suite "FontDialog":
   setup:
     Application.init()
     Application.forceScale = 0
     setTheme(themeLight())
+    savedReraise = Application.reraiseDefects
+    Application.reraiseDefects = true     # a failed assertion in a dialog handler must fail the test
   teardown:
+    Application.reraiseDefects = savedReraise
     for f in openForms(): f.freeWindow()
 
   test "explicit sizes override fractional defaults, including custom runners":
@@ -40,6 +45,22 @@ suite "FontDialog":
       mrOk
     check dialog.execute()
     check dialog.font.size == 22
+
+  test "custom size limits: the initial size is clamped and presets stay inside":
+    let d = newFontDlg(font("sans", 36), useRegistered = false, minSize = 12, maxSize = 20)
+    check d.sizeSpin.value == 20
+    check d.selectedFont.size == 20            # what OK returns matches the spin box
+    var shown: seq[string]
+    for i in 0 ..< d.sizeList.items.len: shown.add d.sizeList.items[i]
+    check shown == @["12", "14", "16", "18", "20"]
+    d.sizeList.itemIndex = 0
+    d.sizeList.onChange(d.sizeList)
+    check d.selectedFont.size == 12 and d.sizeSpin.value == 12
+    # an in-range fractional size is kept
+    let e = newFontDlg(font("sans", 13.5), useRegistered = false, minSize = 12, maxSize = 20)
+    check e.selectedFont.size == 13.5
+    let g = newFontDlg(font("sans", 4), useRegistered = false, minSize = 12, maxSize = 20)
+    check g.selectedFont.size == 12
 
   test "shared discovery lists bundled, project, and system families without duplicates":
     let items = collectFontFamilies(["Brand Sans", "sans", "Code Pro", "brand sans"])
