@@ -966,6 +966,20 @@ suite "codeedit":
     f.ctrl('z')                                     # undoing the new edit restores its own state
     check e.markers == @[Marker(line: 2, kind: mkInfo)]
 
+  test "markers: clearing a shifted bookmark before undo keeps it cleared on redo":
+    let f = newShown()
+    let e = f.mk("a\nb\nc\nd")
+    e.addMarker(1, mkBookmark)
+    e.select((1, 0), (1, 0))
+    f.key(keyEnter)                                 # the bookmark shifts down with its line
+    check e.markers.len == 1
+    let shifted = e.markers[0].line
+    check shifted != 1
+    e.clearMarkers()                                # the user clears it ...
+    f.ctrl('z')                                     # ... and undoes the edit
+    f.ctrl('y')                                     # redo brings back the state before the undo
+    check e.markers.len == 0
+
   test "markers: every undoable marked deletion keeps its snapshot, dead history frees them":
     let f = newShown()
     var t = ""

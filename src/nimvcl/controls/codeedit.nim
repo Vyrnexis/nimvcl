@@ -925,7 +925,11 @@ proc markersSplice(e: CodeEdit, a, b: CodePos, repl: string) =
       after.add mk
   res.sort(markerLess)
   after.sort(markerLess)
-  if before.len > 0 and before != after and step > 0:
+  # an undo or redo of an operation that has a stash entry records what it
+  # replaced even when that is nothing (the user cleared the markers meanwhile):
+  # the opposite direction must bring back exactly that, not an older snapshot
+  let changed = before.len > 0 and before != after
+  if step > 0 and (changed or (kind != skEdit and si >= 0)):
     # remember the other direction: `before` is what it must bring back
     if si < 0:
       si = e.stashIndex(step, op)
