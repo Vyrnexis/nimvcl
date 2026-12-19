@@ -59,6 +59,9 @@ type
 
   RegexMatch* = object
     a*, b*: int
+    aborted*: bool            ## set by `findAt` when it returned false because the
+                              ## step budget or stack limit ran out, so "no match"
+                              ## was not determined (always false after a hit)
     groups*: seq[tuple[a, b: int]]   ## [0] is the whole match; (-1, -1) unset
 
 const
@@ -554,6 +557,11 @@ proc findAt*(re: Regex, s: string, start: int, m: var RegexMatch): bool =
   ## The first match starting at byte `start` or later. `s` must be valid
   ## UTF-8 (the model guarantees it). A `start` outside `0 .. s.len` or inside
   ## a multi-byte character (on a continuation byte) finds nothing.
+  ##
+  ## When it returns false, `m.aborted` tells a real miss (false) from a search
+  ## that gave up because the step budget or stack limit ran out (true): in
+  ## that case the line may well contain a match.
+  m.aborted = false
   if start < 0 or start > s.len: return false
   if start < s.len and (ord(s[start]) and 0xC0) == 0x80: return false
   if re.required.len > 0 and s.find(re.required, start) < 0: return false
@@ -583,6 +591,7 @@ proc findAt*(re: Regex, s: string, start: int, m: var RegexMatch): bool =
     if c.aborted or i >= s.len: break
     inc i
     while i < s.len and (ord(s[i]) and 0xC0) == 0x80: inc i
+  m.aborted = c.aborted
   false
 
 proc expandReplacement*(m: RegexMatch, line, repl: string): string =

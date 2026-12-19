@@ -686,6 +686,12 @@ proc ensureSearcher(e: CodeEdit): Searcher =
 
 proc findBarVisible*(e: CodeEdit): bool = e.fBar != nil and e.fBar.visible
 
+proc searchAborted*(e: CodeEdit): bool =
+  ## The last search, count or replace on this editor met a line where the
+  ## regex gave up (step budget), so its result may be incomplete; see
+  ## `Searcher.aborted`.
+  e.fSearcher != nil and e.fSearcher.aborted
+
 proc updateFindStatus(e: CodeEdit, force = false) =
   ## `force`: a find action or the debounce timer; otherwise (a model change
   ## while the bar is open) a big document is recounted later, not per keystroke.
@@ -2071,7 +2077,8 @@ proc replaceCurrent*(e: CodeEdit, replacement: string): bool {.discardable.} =
 
 proc replaceAll*(e: CodeEdit, pattern, replacement: string,
                  opts = SearchOptions()): int {.discardable.} =
-  ## Replaces every match as ONE undo step; returns how many.
+  ## Replaces every match as ONE undo step; returns how many. Returns 0 and
+  ## changes nothing when the regex gave up on a line (`searchAborted`).
   if e.readOnly: return 0
   e.setSearch(pattern, opts)
   let s = e.ensureSearcher()
@@ -2117,7 +2124,8 @@ proc ensureBar(e: CodeEdit) =
   bar.onReplace = proc(s: Control) = ed.replaceCurrent(ed.fBar.replaceText)
   bar.onReplaceAll = proc(s: Control) =
     let n = ed.replaceAll(ed.fFindText, ed.fBar.replaceText, ed.fFindOpts)
-    ed.fBar.setStatus($n & " replaced", false)
+    if ed.searchAborted: ed.fBar.setStatus("Pattern too complex: nothing replaced", true)
+    else: ed.fBar.setStatus($n & " replaced", false)
   if e.fFindText.len > 0: bar.setFindText(e.fFindText)
 
 proc showFindBar*(e: CodeEdit, replace = false) =
