@@ -92,6 +92,7 @@ var
   queued: Deque[Job]
   observers: seq[EventObserver]
   notifying = 0                 ## `notify` calls in progress
+  pendingQuit = false           ## a quit request arrived while a modal state was active
 
 initLock(queueLock)
 
@@ -299,22 +300,29 @@ proc notify(f: Form, pe: PlatformEvent) =
       for i in countdown(observers.high, 0):
         if observers[i] == nil: observers.delete i
 
+proc requestQuit(a: TApplication) =
+  let m = mainForm()
+  if m != nil and m.visible and m.acceptsInput:
+    # Closes like the close box, so onCloseQuery can still veto and onClose can
+    # save, but a hide that stayAliveWhenHidden would keep running still ends the app.
+    let prevStay = a.stayAliveWhenHidden
+    a.stayAliveWhenHidden = false
+    try: m.close()
+    finally:
+      if not a.terminated:
+        a.stayAliveWhenHidden = prevStay
+  else: a.terminate()
+
 proc dispatch*(a: TApplication, pe: PlatformEvent) =
   ## Routes one translated event to its form (the loop's single entry point).
   case pe.kind
   of ekNone, ekWake: discard
   of ekQuit:                    # SIGINT/SIGTERM: quit cleanly, never just hide to the tray
-    let m = mainForm()
-    if m != nil and m.visible and m.acceptsInput:
-      # Closes like the close box, so onCloseQuery can still veto and onClose can
-      # save, but a hide that stayAliveWhenHidden would keep running still ends the app.
-      let prevStay = a.stayAliveWhenHidden
-      a.stayAliveWhenHidden = false
-      try: m.close()
-      finally:
-        if not a.terminated:
-          a.stayAliveWhenHidden = prevStay
-    else: a.terminate()
+    # While a modal form or native dialog blocks input the request is deferred
+    # until the outermost modal state unwinds; then the main form's vetoable
+    # close query runs (once), so unsaved work is never dropped silently.
+    if modalActive(): pendingQuit = true
+    else: a.requestQuit()
   of ekTimer: discard dispatchTimer(pe.timerId)
   of ekClipboardUpdate: a.checkClipboard()
   of ekRenderReset:
@@ -391,6 +399,10 @@ proc pump(a: TApplication, timeoutMs: int) =
     a.safeDispatch(pe)
     while pollPlatformEvent(pe): a.safeDispatch(pe)
   a.runQueued()
+  if pendingQuit and not modalActive():
+    pendingQuit = false
+    try: a.requestQuit()
+    except Exception as e: a.handleError(e)
   let idle = a.onIdle           # copies: a hook may change `onIdle` or the hook list
   if idle != nil:
     try: idle()
@@ -417,6 +429,7 @@ proc shutdown*(a: TApplication) =
   freeCursors()
   setMainForm(nil)
   resetModalState()
+  pendingQuit = false
   dropQueued()
   quitPlatform()
 

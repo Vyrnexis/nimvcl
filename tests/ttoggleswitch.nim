@@ -142,6 +142,37 @@ suite "core fixes":
     check not Application.terminated
     check Application.stayAliveWhenHidden
 
+  test "a quit request during a modal state waits, then runs the close query once":
+    let f = newShown()
+    Application.mainForm = f
+    defer: Application.mainForm = nil
+    var queries = 0
+    f.onCloseQuery = proc(s: Form, can: var bool) =
+      inc queries
+      can = false
+    beginModalState()
+    Application.dispatch(PlatformEvent(kind: ekQuit))
+    check queries == 0
+    check not Application.terminated
+    Application.processMessages(0)        # still modal: nothing happens
+    check queries == 0
+    endModalState()
+    Application.processMessages(0)
+    check queries == 1                    # vetoed: app keeps running
+    check f.visible
+    check not Application.terminated
+    Application.processMessages(0)
+    check queries == 1                    # asked once only
+
+  test "beginModalState rolls the input gate back when its setup raises":
+    let f = newShown()
+    let saved = closePopupsProc
+    closePopupsProc = proc(f: Form) = raise newException(ValueError, "boom")
+    defer: closePopupsProc = saved
+    expect ValueError: beginModalState()
+    check f.acceptsInput
+    check not modalActive()
+
   test "Form.bringToFront shows hidden form and restores XDG_ACTIVATION_TOKEN":
     let f = newForm(nil, 200, 120)
     check not f.visible
