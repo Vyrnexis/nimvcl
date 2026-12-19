@@ -233,7 +233,14 @@ iterator items*(m: MenuItem): MenuItem =
 func indexOf*(m, child: MenuItem): int = m.fItems.find(child)
 
 proc insert*(m, child: MenuItem, index: int) =
-  ## Inserts `child` as sub-item `index` (clamped).
+  ## Inserts `child` as sub-item `index` (clamped). Raises `ValueError` (and
+  ## changes nothing) when `child` is `m` itself or one of its ancestors, which
+  ## would make the menu a cycle.
+  var anc = m
+  while anc != nil:
+    if anc == child:
+      raise newException(ValueError, "MenuItem.insert: an item cannot be added below itself")
+    anc = anc.fParent
   if child.fParent != nil:
     let i = child.fParent.fItems.find(child)
     if i >= 0: child.fParent.fItems.delete(i)
