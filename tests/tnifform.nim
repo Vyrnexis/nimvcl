@@ -255,14 +255,14 @@ end
     check "(b 1.5)" in s
     check "(c 1)" in s
 
-  test "idents that are not NIF identifiers":
-    let n = newNfmNode("F", "Form")
-    n.add "x", nfmIdent("a.b")
-    n.add "y", nfmIdent("9lives")
-    n.add "z", NfmValue(kind: nvSet, items: @["p.q", "r"])
-    let s = writeNifForm(n)
-    check "(x a\\2Eb)" in s
-    check sameNode(parseNifForm(s), n)
+  test "idents that are not plain identifiers are refused by the writer":
+    for bad in ["a.b", "9lives", "a b", "x)"]:
+      let n = newNfmNode("F", "Form")
+      n.add "x", nfmIdent(bad)
+      expect NfmError: discard writeNifForm(n)
+      let m = newNfmNode("F", "Form")
+      m.add "z", NfmValue(kind: nvSet, items: @["r", bad])
+      expect NfmError: discard writeNifForm(m)
 
   test "dotted properties nest by prefix, order is kept":
     check roundTrips("""object F: Form
@@ -541,3 +541,64 @@ suite "run-time loading of .nif files":
         check false
       except NfmError as e:
         check "old.nfm: .nfm form files are no longer supported" in e.msg
+
+suite "hostile NIF input":
+  proc errOf(text: string): string =
+    try:
+      discard parseNifForm(text, "h.nif")
+      result = ""
+    except NfmError as e: result = e.msg
+
+  test "names, classes, idents and set items must be plain identifiers":
+    for bad in ["x\\29\\0A\\20\\20echo\\2042", "a\\22b", "a\\20b", "a\\28b"]:
+      check "h.nif:1:" in errOf("(form :" & bad & " Form)")
+      check "h.nif:1:" in errOf("(form :A " & bad & ")")
+      check "h.nif:2:" in errOf("(form :A Form\n  (tag " & bad & "))")
+      check "h.nif:2:" in errOf("(form :A Form\n  (anchors (set akLeft " & bad & ")))")
+    # plain identifiers (and `nil`) still read
+    check errOf("(form :A Form\n  (parent nil) (onClick okClick) (anchors (set akLeft)))") == ""
+
+  test "deep nesting fails cleanly":
+    let n = 5000
+    let deep = "(form :A Form " & "(a ".repeat(n) & "1" & ")".repeat(n) & ")"
+    check "nested too deeply" in errOf(deep)
+    let deepObj = "(form :A Form " & "(object :b Panel ".repeat(n) & ")".repeat(n) & ")"
+    check "nested too deeply" in errOf(deepObj)
+
+  test "the writer refuses top-level properties the reader takes for objects":
+    for nm in ["object", "inherited", "form", "object.x"]:
+      let root = NfmNode(name: "A", className: "Form",
+                         props: @[NfmProp(name: nm, value: nfmString("x"))])
+      expect NfmError: discard writeNifForm(root)
+
+suite "run-time loader hardening":
+  proc loadErr(prop: string): string =
+    try:
+      discard loadNfm("(form :A Form\n  " & prop & ")", nil, newNfmOptions(true), "r.nif")
+      result = ""
+    except NfmError as e: result = e.msg
+
+  test "hex integers past 64 bits are refused, not wrapped":
+    check loadErr("(width 0x10000000000000001)") != ""
+    check loadErr("(width 0x0000000000000000000000000001)") == ""
+    check loadErr("(width 0x64)") == ""
+
+  test "a too long ancestor chain is 'too deep', a loop is a loop":
+    let dir = getTempDir() / ("nifform_deep_" & $getCurrentProcessId())
+    createDir dir
+    defer: removeDir dir
+    for i in 0 .. 20:
+      writeFile(dir / ("f" & $i & ".nif"),
+                "(form :F" & $i & " Form\n  (ancestor \"f" & $(i + 1) & ".nif\"))")
+    writeFile(dir / "f21.nif", "(form :F21 Form)")
+    try:
+      discard loadNfmFile(dir / "f0.nif", nil, newNfmOptions(false))
+      check false
+    except NfmError as e:
+      check "too deep" in e.msg
+    writeFile(dir / "loop.nif", "(form :L Form\n  (ancestor \"loop.nif\"))")
+    try:
+      discard loadNfmFile(dir / "loop.nif", nil, newNfmOptions(false))
+      check false
+    except NfmError as e:
+      check "loops back" in e.msg
