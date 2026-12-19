@@ -241,6 +241,24 @@ suite "virtual collections":
     check asSelected in items[1].states
     check asSelected notin items[0].states
 
+  test "multi-select list box reports every selected row and the focus row":
+    let fx = makeFixture()
+    let lb = newListBox(fx.pnl, 150, 10, 100, 80)
+    for s in ["a", "b", "c", "d"]: lb.items.add s
+    lb.multiSelect = true
+    lb.setSelected(0, true)
+    lb.setSelected(2, true)
+    lb.itemIndex = 1
+    lb.setSelected(0, true)
+    lb.setSelected(3, true)
+    let s = buildA11ySnapshot(fx.f)
+    let items = s.items(s.nodeOf(lb))
+    check items.len == 4
+    check lb.selCount >= 2
+    for i in 0 ..< 4:
+      check (asSelected in items[i].states) == lb.selected(i)
+      check (asFocused in items[i].states) == (i == lb.itemIndex)
+
   test "a window of a huge virtual list keeps the real position and size":
     let fx = makeFixture()
     let b = newA11yBuilder()

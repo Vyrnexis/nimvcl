@@ -284,7 +284,8 @@ proc inferItems(b: A11yBuilder, c: Control): seq[A11yVirtualItem] =
     for i in 0 ..< min(n, cap):
       var it = A11yVirtualItem(key: i, role: arListItem, name: lb[i],
                                positionInSet: i + 1, setSize: n)
-      if i == lb.itemIndex: it.states.incl asSelected
+      if lb.selected(i): it.states.incl asSelected     # real (multi-)selection
+      if i == lb.itemIndex: it.states.incl asFocused   # the focus row
       result.add it
   elif c of ListView:
     let lv = ListView(c)
