@@ -27,6 +27,11 @@ freeing the control that owns a timer stops it. Ticks are not queued up: a
 handler slower than the interval misses ticks rather than being called back to
 back.
 
+Behind the scenes the SDL timer thread queues a tick with `tryPushTimerEvent(id)`
+(`nimvcl/platform/events`), which is safe from any thread and returns false when
+the event could not be queued; the timer then retries on its next period instead of
+going silent.
+
 See [Timer](../components/timer.md).
 
 ## Run code on the UI thread

@@ -31,6 +31,7 @@ Useful `Application` members:
 | `clipboard` | Read or write the clipboard text |
 | `onClipboardChange: proc(text: string)` | The clipboard text changed (this app or another); not fired for empty or repeated text. Checked on clipboard updates, window focus and `clipboard=`; the first check after setting the handler reports the current text once |
 | `processMessages()` | Pump events by hand inside a long loop |
+| `addShutdownHook(hook: proc() {.nimcall.})` | A module-level cleanup that `Application.shutdown` runs after the forms are freed, for state that must not outlive one `init`/`shutdown` cycle |
 
 The loop blocks while nothing happens, so an idle app costs no CPU.
 
@@ -126,6 +127,10 @@ can veto closing by setting `form.modalResult = mrNone` (to validate the input
 first, say). Closing the window gives `mrCancel`. A modal form is centered on the active
 form. For simple questions use the ready-made [dialogs](../components/dialogs.md)
 (`messageDlg`, `inputQuery`).
+
+`modalActive()` is true while any modal form, or a form-less modal state such as
+a native file dialog, is open. Use it to hold back work (a timer that opens a
+window, say) until the user has answered.
 
 ## Host mode: embed the UI in your own SDL3 app
 
