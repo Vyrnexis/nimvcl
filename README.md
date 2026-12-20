@@ -49,13 +49,16 @@ Run the gallery yourself: `nim c -r examples/showcase.nim`.
   breakpoint and bookmark icons), Nim syntax highlighting that follows the
   theme, code folding, bracket matching, a find and replace bar, auto-indent
   and a buffer that opens a 100 MB file in about a second.
+  `CodeEdit` also has sticky scroll (the headers of the enclosing blocks stay
+  pinned at the top), and `DiffView` shows two texts side by side with shared
+  scrolling, syntax colours and highlighted word changes.
 - Docking: `DockSite` and `DockPanel` with split, tab and floating panels, drop
   guides, and layouts you can save and load.
 - Main menu, popup menus, hints, `&` mnemonics, shortcuts.
 - `ActionList` / `Action`: one command shared by menu items, tool buttons,
   buttons, check boxes and shortcuts.
-- Dialogs: `showMessage`, `messageDlg`, `inputQuery`, native Open, Save and
-  folder dialogs.
+- Dialogs: `showMessage`, `messageDlg`, `inputQuery`, colour and font pickers
+  (`pickColor`, `pickFont`), native Open, Save and folder dialogs.
 - Desktop integration: `TrayIcon` (native Linux StatusNotifierItem + dbusmenu
   with submenus, per-item icons and left-click, plus SDL3 fallback), `Notifier`
   (Linux D-Bus `org.freedesktop.Notifications` with dynamic `libdbus-1`),
@@ -67,6 +70,14 @@ Run the gallery yourself: `nim c -r examples/showcase.nim`.
   their keyboard navigation with the grids; a disabled control swallows mouse
   input like in the VCL.
 - A `form` macro that declares a form with typed fields for its controls.
+- Per-instance fields: a `var` block in a form file adds typed fields to the
+  form that `loadForm` generates.
+- Graphics helpers: OKLab / OKLCH colour mixing and WCAG contrast functions, and
+  `RasterSurface`, a pixel buffer that uploads only its dirty rectangles.
+- Virtual scrolling for very long lists (`VirtualExtentIndex`,
+  `planVirtualRange`), with sparse measured extents and scroll anchors.
+- Accessibility: a toolkit-neutral `A11ySnapshot` of the controls and an opt-in
+  Linux AT-SPI bridge so screen readers such as Orca can read and operate an app.
 - Form files: `.nif` text forms (NIF, the format of the Nimony compiler; a `.dfm`
   for nimvcl). `loadForm` turns one into a typed form at compile time without
   pulling in the property registry; `loadNfm` builds it at run time. Forms can
@@ -183,6 +194,8 @@ example. It is generated from the property registry; build it locally into
   [actions](docs/guide/actions.md),
   [threads and timers](docs/guide/threads-and-timers.md),
   [painting](docs/guide/painting.md), [theming](docs/guide/theming.md),
+  [virtual scrolling](docs/guide/virtualization.md),
+  [accessibility](docs/guide/accessibility.md),
   [the form macro](docs/forms.md),
   [form files and the property registry](docs/guide/form-files.md),
   [docking](docs/guide/docking.md), [design mode](docs/guide/designer.md).
