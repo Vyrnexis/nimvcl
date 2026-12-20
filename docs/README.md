@@ -92,6 +92,7 @@ quick example, then tables for properties, events and methods.
 | [StatusBar](components/statusbar.md) | Text panels at the bottom |
 | [Hint](components/hint.md) | Tooltips |
 | [RichView](components/richview.md) | Read-only rich document viewer (headings, lists, code blocks, links) |
+| [DiffView](components/diffview.md) | Side-by-side text comparison with change navigation; the pure `lineDiff` API |
 | [ObjectInspector](components/inspector.md) | Property grid for any registered object, editor dialogs, context menu and override hooks |
 
 ### Lists, trees and tables
