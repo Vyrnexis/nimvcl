@@ -41,6 +41,7 @@ quick example, then tables for properties, events and methods.
 | [Threads and timers](guide/threads-and-timers.md) | `Timer`, `runOnUi`, `Application.queue`, idle work |
 | [Painting and custom controls](guide/painting.md) | `Canvas`, `PaintBox`, `RasterSurface`, subclassing `Control`, fonts and font families |
 | [Theming](guide/theming.md) | Light and dark themes, tokens, HiDPI |
+| [Virtual scrolling](guide/virtualization.md) | `VirtualExtentIndex`, `planVirtualRange` and scroll anchors for very long lists |
 
 ## Components
 
