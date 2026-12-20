@@ -23,7 +23,7 @@ maps bare `"sdl3"` to a different package), so list it too:
 ```nim
 requires "nim >= 2.4.0"
 requires "https://github.com/nim-lang/sdl3 >= 1.2"
-requires "nimvcl >= 0.8.4"
+requires "nimvcl >= 0.9.0"
 ```
 
 Working from a clone of this repository, `nim.cfg` already points the compiler
