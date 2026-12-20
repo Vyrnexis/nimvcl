@@ -248,6 +248,43 @@ What to know:
 You can also use your control as a child in the `form` macro, see
 [forms](../forms.md) ("Custom controls as children").
 
+## RasterSurface: pixels you draw yourself
+
+`RasterSurface` (`nimvcl/graphics/rastersurface`, part of `import nimvcl`) is a
+CPU-side RGBA8 pixel buffer for things a vector `Canvas` is poor at: a software
+renderer, a plot with millions of points, a heat map, an emulator screen. It
+remembers which parts changed and uploads only those to the GPU.
+
+```nim
+let surf = newRasterSurface(512, 512, clBlack)     # width, height, fill
+for i in 0 ..< 512:
+  surf.setPixel(i, i, clRed)
+surf.fillRect(40, 40, 100, 60, clBlue)
+
+let box = newPaintBox(form, 16, 16, 512, 512)
+box.onPaint = proc(sender: Control, c: Canvas) =
+  c.draw(surf, 0, 0)                                # uploads only the dirty rects
+```
+
+Every pixel edit marks its rectangle dirty. Overlapping or touching rectangles are
+merged, and past `MaxDirtyRects` (32) the surface collapses to one full-size
+rectangle. `revision` grows with each change, so you can tell whether anything
+changed. The streaming texture is created on the first `draw` or `syncTexture`.
+
+| Name | Description |
+|---|---|
+| `newRasterSurface(w, h, fill = clTransparent)` | New surface; no texture until first drawn |
+| `width`, `height`, `pixels`, `pitch` | Size and the packed RGBA8 buffer (`pixels` is a `seq[uint8]`; write it directly, then call `markDirty`) |
+| `setPixel(x, y, c)`, `getPixel(x, y)` | One pixel; out of range is ignored |
+| `fillRect(rect or x, y, w, h, c)`, `clear(c)` | Fill an area, or all of it |
+| `blitRgba(dstX, dstY, srcW, srcH, pixels)` | Copy packed RGBA8 pixels in, clipped to the surface |
+| `markDirty(rect or x, y, w, h)` | Declare a region changed after editing `pixels` yourself |
+| `hasDirtyRegions`, `dirtyRegions`, `clearDirty` | Inspect or reset the pending regions |
+| `revision`, `uploadedRevision`, `lastUploadCount`, `totalUploadCount` | Change and upload counters |
+| `syncTexture(renderer): bool` | Upload the dirty regions now; `Canvas.draw` calls it for you |
+| `releaseTexture()` | Free the GPU texture (the pixels stay) |
+| `canvas.draw(surf, dest: RectF, src = RectF(), alpha = 255)` | Draw into a rectangle (`src` empty: the whole surface); overloads take a `Rect` or just `x, y` |
+
 ## Images
 
 `loadImage(path)` loads a file, `scaledImage(img, maxDim)` /

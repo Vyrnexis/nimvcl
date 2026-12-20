@@ -39,7 +39,7 @@ quick example, then tables for properties, events and methods.
 | [Design mode](guide/designer.md) | `FormDesigner`: select, move, resize, create and undo on a form |
 | [Actions](guide/actions.md) | One command shared by menus, toolbars, buttons and keys; releasing clients |
 | [Threads and timers](guide/threads-and-timers.md) | `Timer`, `runOnUi`, `Application.queue`, idle work |
-| [Painting and custom controls](guide/painting.md) | `Canvas`, `PaintBox`, subclassing `Control`, fonts and font families |
+| [Painting and custom controls](guide/painting.md) | `Canvas`, `PaintBox`, `RasterSurface`, subclassing `Control`, fonts and font families |
 | [Theming](guide/theming.md) | Light and dark themes, tokens, HiDPI |
 
 ## Components
