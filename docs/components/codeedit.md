@@ -119,7 +119,21 @@ caret first unless it lands inside the selection.
 | `checkHover()`, `endHover()`, `isHovering()`, `hoverPos()` | Programmatic hover helpers |
 | `posAtPoint(x, y)`, `pointOfPos(pos)`, `caretRect` | Hit testing in client coordinates |
 | `stickyHeaders` | The header lines pinned for the current scroll position |
+| `setExtraCarets(carets)` | Replaces all secondary carets with a `seq`/array of `ExtraCaret(pos, anchor)` in one pass: positions are snapped, overlapping carets merge, and the selection is announced once (cheaper than `addCaret` per caret when restoring many). An empty list is `clearExtraCarets` |
+| `cancelChord()` | Forgets a pending Ctrl+K chord. A host that consumes the chord's second key itself calls this, or the next Ctrl+key would be taken as that second key |
+| `searchAborted` | True when the last search, count or replace met a line where the regex gave up (step budget), so the result may be incomplete. Replace All then changes nothing |
 | `model`, `foldMap` | The underlying `CodeModel` and `FoldMap` for advanced use |
+
+Sticky scroll (`stickyScroll = true`) keeps the header lines of the blocks that
+enclose the top of the view pinned there, nested ones stacked and at most
+`stickyMaxLines` of them. Clicking a pinned line goes to it. It is built on the
+fold regions, so `folding` must stay on.
+
+The undo history lives in `ed.model`. A new model keeps `DefaultMaxUndo` (10,000)
+steps; `ed.model.maxUndoSteps` reads the limit and `ed.model.maxUndoSteps = n`
+changes it (at least 1). While `model.onSplice` runs, `spliceKind`,
+`spliceStepId` and `spliceOpIndex` say which history operation causes the change,
+and `isLiveStep(id)` tells whether a step is still in the history.
 
 `SearchOptions` has `ignoreCase`, `wholeWord` and `regex`. A bad regular
 expression makes `find` return false (the find bar shows "Invalid pattern").
