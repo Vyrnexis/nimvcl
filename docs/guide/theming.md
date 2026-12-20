@@ -124,6 +124,47 @@ In your own controls use `theme.resolve(tcMuted)`.
 In form files the color is written as `(font (color (rgb 0xRRGGBB)))` (only
 when set); an old `(textColor (rgb 0xRRGGBB))` property still loads.
 
+## Perceptual colours and contrast
+
+`nimvcl/graphics/color` (part of `import nimvcl`) has helpers for deriving colours
+that look right, and for checking that text stays readable.
+
+OKLab and OKLCH describe colour the way it is perceived: `l` is lightness
+(0..1), `c` chroma (0 is gray) and `h` hue in degrees. Equal steps in `l` look
+like equal steps in brightness, which RGB mixing does not give you.
+
+```nim
+let accent = oklch(0.62, 0.19, 255)            # l, c, h, alpha = 1
+let hover  = adjustLightness(accent, 0.06)     # a bit lighter
+let muted  = scaleChroma(accent, 0.4)          # closer to gray
+let blend  = mixOklch(clRed, clBlue, 0.5)      # shortest way around the hue circle
+```
+
+| Name | Description |
+|---|---|
+| `Oklab`, `Oklch` | Component objects (`l, a, b, alpha` and `l, c, h, alpha`) |
+| `toOklab(c)`, `toOklch(c)` | From a `Color` (also `toOklch(lab)` and `toOklab(lch)`); achromatic colours get hue 0 |
+| `toColor(lab)`, `toColor(lch)` | Back to sRGB; out-of-gamut results are clamped per channel |
+| `oklch(l, c, h, alpha = 1)` | A `Color` from OKLCH components |
+| `mixOklch(a, b, t)` | Interpolate in OKLCH; `t` is clamped to 0..1, a gray end takes the other end's hue |
+| `adjustLightness(c, deltaL)` | Add `deltaL` to the OKLCH lightness (clamped to 0..1) |
+| `scaleChroma(c, factor)` | Multiply the chroma: 0 gives gray, above 1 more vivid |
+
+The WCAG 2.1 helpers ignore alpha:
+
+```nim
+let bg = theme.surface
+var fg = theme.text
+if contrastRatio(fg, bg) < 4.5:                # AA for body text
+  fg = bestContrast(bg)                        # clBlack or clWhite, whichever reads better
+```
+
+| Name | Description |
+|---|---|
+| `relativeLuminance(c)` | 0 (black) to 1 (white) |
+| `contrastRatio(a, b)` | 1 to 21 |
+| `bestContrast(bg, dark = clBlack, light = clWhite)` | Whichever of `dark` or `light` contrasts more with `bg` (`dark` on a tie) |
+
 ## HiDPI
 
 Sizes are logical pixels. nimvcl follows `SDL_GetWindowDisplayScale()` across
