@@ -23,6 +23,7 @@
 import std/[os, strutils, algorithm, tables, parseopt]
 import nimvcl
 import nimvcl/dsl/props_std
+import nimvcl/controls/inspector
 
 const
   NimbleText = staticRead("../nimvcl.nimble")
@@ -80,18 +81,21 @@ proc categoryOf(ci: ClassInfo): string =
   case ci.name
   of "Label", "Button", "CheckBox", "RadioButton", "ToggleSwitch",
      "SegmentedControl", "Edit", "Memo", "SpinEdit", "ComboBox", "ListBox",
-     "GroupBox", "Panel", "ScrollBox", "TrackBar", "ProgressBar", "ScrollBar":
+     "GroupBox", "Panel", "ScrollBox", "TrackBar", "ProgressBar", "ScrollBar",
+     "ColorPicker", "ColorSwatchGrid":
     "standard"
   of "ListView", "ListColumn", "TreeView", "DrawGrid", "StringGrid",
-     "RichView", "CodeEdit":
+     "RichView", "CodeEdit", "DiffView", "FindBar", "ObjectInspector":
     "data"
   of "Form", "PageControl", "TabControl", "TabSheet", "Splitter", "Bevel",
-     "Frame", "FlowPanel", "GridPanel", "PaintBox", "ImageControl":
+     "Frame", "FlowPanel", "GridPanel", "PaintBox", "ImageControl",
+     "DockSite", "DockPanel":
     "layout"
   of "MainMenu", "PopupMenu", "MenuItem", "ToolBar", "ToolButton", "StatusBar",
      "StatusPanel", "ActionList", "Action":
     "menus"
-  of "Timer", "ImageList":
+  of "Timer", "ImageList", "ColorDialog", "FontDialog",
+     "OpenDialog", "SaveDialog", "SelectFolderDialog", "TrayIcon":
     "nonvisual"
   else:
     if ci.abstract: "base"
@@ -151,7 +155,21 @@ const Descriptions = {
   "PopupMenu": "A context menu, attached to a control with `attachPopupMenu`.",
   "MenuItem": "One item of a MainMenu or PopupMenu: a command, a check or radio item, a separator or a sub-menu.",
   "ActionList": "A collection of Actions that menus, tool buttons and buttons share.",
-  "Action": "A command with a caption, hint, shortcut and enabled state, shared by every control linked to it."
+  "Action": "A command with a caption, hint, shortcut and enabled state, shared by every control linked to it.",
+  "ColorPicker": "An embeddable colour picker with live preview, validated hex input, RGBA channels and preset swatches.",
+  "ColorSwatchGrid": "A keyboard-accessible grid of selectable colour swatches.",
+  "DiffView": "A side-by-side text comparison viewer with syntax colours, line numbers and word-level change highlights.",
+  "FindBar": "A compact search-and-replace bar that can drive a linked CodeEdit or report through callbacks.",
+  "DockSite": "A docking container that arranges DockPanels into splits, tab groups and floating windows.",
+  "DockPanel": "A named dockable panel placed inside a DockSite.",
+  "ObjectInspector": "A Delphi-style property and event grid for any registered object (imported from `nimvcl/controls/inspector`).",
+  "ColorDialog": "A reusable modal colour picker dialog component.",
+  "FontDialog": "A reusable modal font family, size and style picker dialog component.",
+  "FileDialogBase": "Abstract base of OpenDialog, SaveDialog and SelectFolderDialog: title, initial folder and execution state.",
+  "OpenDialog": "A native modal file-open dialog with filter lists and optional multi-selection.",
+  "SaveDialog": "A native modal file-save dialog with filter lists.",
+  "SelectFolderDialog": "A native modal folder-selection dialog.",
+  "TrayIcon": "A system tray icon with shared ImageList/picture icons and a native menu (Linux StatusNotifierItem + SDL3 fallback)."
 }.toTable
 
 proc moduleOf(name: string): string =
@@ -194,6 +212,14 @@ proc moduleOf(name: string): string =
   of "ImageList": "nimvcl/controls/imagelist"
   of "MainMenu", "PopupMenu", "MenuItem": "nimvcl/controls/menus"
   of "ActionList", "Action": "nimvcl/controls/actions"
+  of "ColorPicker", "ColorSwatchGrid", "ColorDialog": "nimvcl/controls/colordialog"
+  of "FontDialog": "nimvcl/controls/fontdialog"
+  of "FileDialogBase", "OpenDialog", "SaveDialog", "SelectFolderDialog": "nimvcl/controls/dialogs"
+  of "DiffView": "nimvcl/controls/diffview"
+  of "FindBar": "nimvcl/controls/findbar"
+  of "DockSite", "DockPanel": "nimvcl/controls/docking"
+  of "ObjectInspector": "nimvcl/controls/inspector"
+  of "TrayIcon": "nimvcl/controls/trayicon"
   else: ""
 
 proc hostOf(name: string): string =
@@ -205,12 +231,14 @@ proc hostOf(name: string): string =
   of "StatusPanel": "StatusBar"
   of "ListColumn": "ListView"
   of "MenuItem": "MainMenu"
+  of "DockPanel": "DockSite"
   else: ""
 
 proc isLarge(name: string): bool =
   name in ["Form", "Memo", "ListBox", "TreeView", "ListView", "DrawGrid",
            "StringGrid", "CodeEdit", "RichView", "PageControl", "TabControl",
-           "ScrollBox", "FlowPanel", "GridPanel", "GroupBox", "Panel", "Frame"]
+           "ScrollBox", "FlowPanel", "GridPanel", "GroupBox", "Panel", "Frame",
+           "ColorPicker", "DiffView", "DockSite", "ObjectInspector"]
 
 # -------------------------------------------------------------- previews
 
@@ -525,6 +553,37 @@ proc buildPreview(name: string, f: Form): bool =
       RichBlock(kind: rbListItem, runs: @[RichRun(text: "Word-wrapped layout")]),
       RichBlock(kind: rbListItem, runs: @[RichRun(text: "Automatic scroll bar")]),
       RichBlock(kind: rbCodeBlock, code: "import nimvcl\nApplication.run(newForm())")])
+  of "ColorPicker":
+    let p = newColorPicker(f, hex"#3b82f6", 10, 8, 400, 204)
+    p.showAlpha = true
+    p.showComparison = true
+  of "ColorSwatchGrid":
+    let g = newColorSwatchGrid(f, 16, 16, 388, 88)
+    g.columns = 8
+  of "DiffView":
+    let d = newDiffView(f, 12, 12, 396, 196)
+    d.setTexts(
+      "let port = 8080\nlet host = \"localhost\"\necho host, \":\", port\n",
+      "let port = 9090\nlet host = \"127.0.0.1\"\nlet tls = true\necho host, \":\", port\n",
+      leftCaption = "Before", rightCaption = "After")
+  of "FindBar":
+    let b = newFindBar(f, 16, 16)
+    b.setFindText("Button")
+    b.replaceMode = true
+    b.setStatus("2 of 5")
+  of "DockSite":
+    let site = newDockSite(f, 12, 12, 396, 196)
+    let p1 = newDockPanel(site, "explorer", "Explorer")
+    newLabel(p1, "Project files", 12, 12)
+    let p2 = newDockPanel(site, "output", "Output")
+    newLabel(p2, "Build succeeded.", 12, 12)
+    site.dock(p1)
+    site.dock(p2, p1, dsCenter)
+  of "ObjectInspector":
+    let sample = newButton(f, "Save", -200, -200, 90, 30)
+    sample.name = "SaveButton"
+    let ins = newObjectInspector(f, 12, 12, 396, 196)
+    ins.inspect(sample)
   else:
     result = false
 
@@ -562,7 +621,8 @@ proc takeShots(outDir: string, classes: seq[ClassInfo]): seq[string] =
 type Example = tuple[w, h: int, body: string]
 
 proc programOf(name: string, ex: Example): string =
-  "import nimvcl\n\n" &
+  "import nimvcl\n" &
+  (if name == "ObjectInspector": "import nimvcl/controls/inspector\n" else: "") & "\n" &
   "let form = newForm(nil, " & $ex.w & ", " & $ex.h & ")\n" &
   "form.caption = \"" & name & "\"\n\n" &
   ex.body.strip(leading = false, trailing = true).strip(chars = {'\n'}) & "\n\n" &
@@ -1034,6 +1094,113 @@ newTabSheet(pages, "Two")
 pages.tabPosition = tpBottom
 pages.closeButtons = true
 pages.onChange = proc(sender: Control) = echo "tab changed"
+""")
+  result["ColorPicker"] = (420, 280, """
+let picker = newColorPicker(form, hex"#3b82f6", 16, 16, 388, 240)
+picker.showAlpha = true
+picker.onChange = proc(sender: Control) =
+  echo "selected: ", picker.selectedColor
+""")
+  result["ColorSwatchGrid"] = (420, 140, """
+let swatches = newColorSwatchGrid(form, 16, 16, 388, 96)
+swatches.onPick = proc(sender: Control, color: Color) =
+  echo "swatch: ", color
+""")
+  result["DiffView"] = (560, 280, """
+let diff = newDiffView(form, 16, 16, 528, 248)
+diff.align = alClient
+diff.setTexts("let x = 1\necho x\n", "let x = 2\nlet y = 3\necho x + y\n",
+              leftCaption = "Old", rightCaption = "New")
+""")
+  result["FindBar"] = (500, 260, """
+let ed = newCodeEdit(form, "alpha\nbeta\nalpha\n", 16, 76, 468, 168)
+ed.language = "nim"
+let bar = newFindBar(form, 16, 12)
+bar.editor = ed
+bar.setFindText("alpha")
+""")
+  result["DockSite"] = (500, 280, """
+let site = newDockSite(form, 0, 0, 500, 280)
+site.align = alClient
+let files = newDockPanel(site, "files", "Files")
+newLabel(files, "Project tree", 12, 12)
+let log = newDockPanel(site, "log", "Output")
+newLabel(log, "Ready", 12, 12)
+site.dock(files)
+site.dock(log, files, dsBottom)
+""")
+  result["DockPanel"] = (500, 280, """
+let site = newDockSite(form, 0, 0, 500, 280)
+site.align = alClient
+let panel = newDockPanel(site, "notes", "Notes")
+newMemo(panel, "Dockable content", 12, 12, 240, 120)
+site.dock(panel)
+""")
+  result["ObjectInspector"] = (520, 320, """
+let btn = newButton(form, "Save", 16, 16, 100, 32)
+btn.name = "SaveButton"
+let ins = newObjectInspector(form, 180, 0, 340, 320)
+ins.align = alRight
+ins.inspect(btn)
+""")
+  result["ColorDialog"] = (360, 140, """
+let dlg = newColorDialog(form, hex"#3b82f6", title = "Choose Accent")
+let btn = newButton(form, "Pick colour...", 16, 16, 130, 32)
+btn.onClick = proc(sender: Control) =
+  if dlg.executeModal():
+    form.color = dlg.color
+""")
+  result["FontDialog"] = (360, 140, """
+let lbl = newLabel(form, "Sample text", 16, 64)
+let dlg = newFontDialog(form, lbl.font, title = "Choose Font")
+let btn = newButton(form, "Pick font...", 16, 16, 130, 32)
+btn.onClick = proc(sender: Control) =
+  if dlg.executeModal():
+    lbl.font = dlg.font
+""")
+  result["FileDialogBase"] = (360, 140, """
+# FileDialogBase is abstract: OpenDialog, SaveDialog and SelectFolderDialog
+# inherit its title, initialDir and execution methods.
+let dlg = newOpenDialog(form)
+dlg.title = "Open a file"
+let btn = newButton(form, "Open...", 16, 16, 110, 32)
+btn.onClick = proc(sender: Control) =
+  if dlg.executeModal():
+    echo dlg.fileName
+""")
+  result["OpenDialog"] = (360, 140, """
+let dlg = newOpenDialog(form)
+dlg.title = "Open text file"
+dlg.filters = @[("Text files", "txt;md"), ("All files", "*")]
+let btn = newButton(form, "Open...", 16, 16, 110, 32)
+btn.onClick = proc(sender: Control) =
+  if dlg.executeModal():
+    echo dlg.fileName
+""")
+  result["SaveDialog"] = (360, 140, """
+let dlg = newSaveDialog(form)
+dlg.title = "Save report"
+dlg.filters = @[("Text files", "txt"), ("All files", "*")]
+let btn = newButton(form, "Save...", 16, 16, 110, 32)
+btn.onClick = proc(sender: Control) =
+  if dlg.executeModal():
+    echo dlg.fileName
+""")
+  result["SelectFolderDialog"] = (360, 140, """
+let dlg = newSelectFolderDialog(form)
+dlg.title = "Choose folder"
+let btn = newButton(form, "Folder...", 16, 16, 110, 32)
+btn.onClick = proc(sender: Control) =
+  if dlg.executeModal():
+    echo dlg.fileName
+""")
+  result["TrayIcon"] = (360, 140, """
+let menu = newPopupMenu(form)
+menu.addItem("Show window", proc(s: MenuItem) = form.bringToFront())
+menu.addItem("Quit", proc(s: MenuItem) = Application.terminate())
+let tray = newTrayIcon(form, tooltip = "My App")
+tray.popupMenu = menu
+tray.show()
 """)
 
 proc autoExample(ci: ClassInfo): Example =
@@ -1628,6 +1795,119 @@ PageControl pages:
     caption = "One"
   TabSheet two:
     caption = "Two" """)
+  result["ColorPicker"] = ("", """
+ColorPicker picker:
+  left = 16; top = 16; width = 388; height = 240
+  selectedColor = hex"#3b82f6"
+  showAlpha = true
+  onChange: echo "selected: ", self.picker.selectedColor""")
+  result["ColorSwatchGrid"] = ("", """
+ColorSwatchGrid swatches:
+  left = 16; top = 16; width = 388; height = 96
+  onPick = proc(sender: Control, color: Color) =
+    echo "swatch: ", color""")
+  result["DiffView"] = ("", """
+DiffView diff:
+  align = alClient
+init:
+  self.diff.setTexts("let x = 1\necho x\n", "let x = 2\nlet y = 3\necho x + y\n",
+                     leftCaption = "Old", rightCaption = "New")""")
+  result["FindBar"] = ("", """
+FindBar bar:
+  left = 16; top = 12
+CodeEdit ed:
+  left = 16; top = 76; width = 468; height = 168
+  language = "nim"
+  text = "alpha\nbeta\nalpha\n"
+init:
+  self.bar.editor = self.ed
+  self.bar.setFindText("alpha")""")
+  result["DockSite"] = ("", """
+DockSite site:
+  align = alClient
+init:
+  let files = newDockPanel(self.site, "files", "Files")
+  newLabel(files, "Project tree", 12, 12)
+  let log = newDockPanel(self.site, "log", "Output")
+  newLabel(log, "Ready", 12, 12)
+  self.site.dock(files)
+  self.site.dock(log, files, dsBottom)""")
+  result["DockPanel"] = ("", """
+DockSite site:
+  align = alClient
+init:
+  let panel = newDockPanel(self.site, "notes", "Notes")
+  newMemo(panel, "Dockable content", 12, 12, 240, 120)
+  self.site.dock(panel)""")
+  result["ObjectInspector"] = ("", """
+Button btn:
+  caption = "Save"
+  left = 16; top = 16; width = 100; height = 32
+ObjectInspector ins:
+  align = alRight; width = 340
+init:
+  self.ins.inspect(self.btn)""")
+  result["ColorDialog"] = ("", """
+Button btn:
+  caption = "Pick colour..."
+  left = 16; top = 16; width = 130; height = 32
+  onClick:
+    let dlg = newColorDialog(self, hex"#3b82f6", title = "Choose Accent")
+    if dlg.executeModal(): self.color = dlg.color""")
+  result["FontDialog"] = ("", """
+Label lbl:
+  caption = "Sample text"
+  left = 16; top = 64
+Button btn:
+  caption = "Pick font..."
+  left = 16; top = 16; width = 130; height = 32
+  onClick:
+    let dlg = newFontDialog(self, self.lbl.font, title = "Choose Font")
+    if dlg.executeModal(): self.lbl.font = dlg.font""")
+  result["FileDialogBase"] = ("", """
+# FileDialogBase is abstract: OpenDialog, SaveDialog and SelectFolderDialog
+# inherit its title, initialDir and execution methods.
+Button btn:
+  caption = "Open..."
+  left = 16; top = 16; width = 110; height = 32
+  onClick:
+    let dlg = newOpenDialog(self)
+    dlg.title = "Open a file"
+    if dlg.executeModal(): echo dlg.fileName""")
+  result["OpenDialog"] = ("", """
+Button btn:
+  caption = "Open..."
+  left = 16; top = 16; width = 110; height = 32
+  onClick:
+    let dlg = newOpenDialog(self)
+    dlg.title = "Open text file"
+    dlg.filters = @[("Text files", "txt;md"), ("All files", "*")]
+    if dlg.executeModal(): echo dlg.fileName""")
+  result["SaveDialog"] = ("", """
+Button btn:
+  caption = "Save..."
+  left = 16; top = 16; width = 110; height = 32
+  onClick:
+    let dlg = newSaveDialog(self)
+    dlg.title = "Save report"
+    dlg.filters = @[("Text files", "txt"), ("All files", "*")]
+    if dlg.executeModal(): echo dlg.fileName""")
+  result["SelectFolderDialog"] = ("", """
+Button btn:
+  caption = "Folder..."
+  left = 16; top = 16; width = 110; height = 32
+  onClick:
+    let dlg = newSelectFolderDialog(self)
+    dlg.title = "Choose folder"
+    if dlg.executeModal(): echo dlg.fileName""")
+  result["TrayIcon"] = ("", """
+init:
+  let menu = newPopupMenu(self)
+  menu.addItem("Show window", proc(s: MenuItem) = self.bringToFront())
+  menu.addItem("Quit", proc(s: MenuItem) = Application.terminate())
+  let tray = newTrayIcon(self, tooltip = "My App")
+  tray.popupMenu = menu
+  tray.show()""")
 
 proc autoDsl(ci: ClassInfo): DslExample =
   ## A `form` equivalent of `autoExample`: a control becomes a child, anything
@@ -1656,7 +1936,8 @@ proc indentBody(s: string, n: int): string =
 
 proc dslProgramOf(name: string, ex: Example, d: DslExample): string =
   ## The `form MainForm:` version of `programOf`.
-  result = "import nimvcl\n\n"
+  result = "import nimvcl\n" &
+           (if name == "ObjectInspector": "import nimvcl/controls/inspector\n" else: "") & "\n"
   if d.pre.strip.len > 0:
     result.add d.pre.strip(leading = false, trailing = true).strip(chars = {'\n'}) & "\n\n"
   result.add "form MainForm:\n" &
