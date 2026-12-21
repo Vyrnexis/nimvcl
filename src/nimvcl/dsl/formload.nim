@@ -568,6 +568,8 @@ macro loadForm*(name: untyped, path: static[string], body: untyped = nil): untyp
         creates.add "self." & c.name & " = " & sym
         creates.add "when " & sym & " is Component:\n  " & sym & ".name = " & nimStr(c.name)
       genNode(c, sym, false)
+      if c.className == "DockPanel":
+        assigns.add "dockFormPanel(" & sym & ")"
   genNode(root, "self", true)
   if root.inherited:
     for e in anc.events:

@@ -2086,3 +2086,28 @@ method releaseResources*(g: DockTabs) =
 method releaseResources*(p: DockPanel) =
   p.fImages.detach()
   procCall releaseResources(Control(p))
+
+proc newDockPanel*(parent: Container = nil): DockPanel =
+  ## A form-file panel stays editable until its name and children are set.
+  new result
+  result.initDockPanel(parent)
+  result.align = alNone
+  if parent != nil: parent.insertControl(result)
+
+iterator formChildren*(site: DockSite): Control =
+  ## Only application controls belong in a form file, including hidden panels.
+  for c in site.children:
+    if c != site.fOverlay and c != site.fRoot: yield c
+  for panel in site.fPanels: yield panel
+
+proc dockFormPanel*(p: DockPanel) =
+  ## Turn a direct child of a dock site into a tab at runtime.
+  if p.fSite != nil or p.parent == nil or not (p.parent of DockSite): return
+  let site = DockSite(p.parent).primary
+  if p.name.len == 0 or site.findPanel(p.name) != nil:
+    raise newException(ValueError, "DockPanel needs a unique name")
+  p.parent.removeControl(p)
+  p.fSite = site
+  site.fPanels.add p
+  p.align = alClient
+  site.dock(p)

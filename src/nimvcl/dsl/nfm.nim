@@ -34,7 +34,7 @@ import std/syncio
 import std/[strutils, tables, os, sets, hashes, math, times]
 import ../graphics/[color, image]
 import ../core/[component, control, form]
-import ../controls/[menus, listview, actions, flowpanel]
+import ../controls/[menus, listview, actions, flowpanel, docking, inspector]
 import ./props_std
 import ./nfmsyntax {.all.}
 import ./[formload, nifform]
@@ -95,6 +95,7 @@ type
       ## usual `Button1Click` in both forms). A box it returns replaces the
       ## ancestor's binding of that event; nil keeps the ancestor's.
     handlers*: HandlerResolver    ## binds `onXxx = name` to code; nil: names are only recorded
+    designMode*: bool             ## Keep dock panels directly editable on the design surface.
     warnings*: seq[string]        ## problems found while `strict` is false; also images that could not be loaded (a missing image never raises: a blank 1x1 image that keeps the path stands in, so saving the form does not lose it)
 
 proc newNfmOptions*(strict = true, handlers: HandlerResolver = nil): NfmOptions =
@@ -466,6 +467,12 @@ proc buildNfm*(root: NfmNode, owner: Component = nil, options: NfmOptions = nil,
   try:
     let initChain = if fileName.len > 0: @[absolutePath(fileName)] else: @[]
     result = buildNfmImpl(root, owner, opt, fileName, byName, initChain)
+    if not opt.designMode:
+      proc activatePanels(node: NfmNode) =
+        for child in node.children: activatePanels(child)
+        let obj = byName.getOrDefault(node.name)
+        if obj != nil and obj of DockPanel: DockPanel(obj).dockFormPanel()
+      activatePanels(root)
   except CatchableError:
     # a failed load leaves nothing of the half-built tree in `owner`
     if owner != nil:

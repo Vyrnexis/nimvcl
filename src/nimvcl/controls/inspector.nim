@@ -1485,3 +1485,8 @@ proc newObjectInspector*(parent: Container = nil, left = 0'f32, top = 0'f32,
   new result
   result.initObjectInspector(parent)
   result.placeControl(parent, left, top, width, height)
+
+registerClass(ObjectInspector, parent = ScrollingControl, kids = noKids()):
+  category Appearance:
+    sortedFlat: bool
+    splitX: float32

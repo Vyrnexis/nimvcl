@@ -2,9 +2,8 @@
 ## (`props.nim`): every public control with its designer properties and events.
 ## Importing this module is enough; `nfm.nim` and the object inspector import it.
 ##
-## Not registered (they have no sensible text form): `DockSite` and its panels
-## (their layout is saved with `saveLayout`), owner-draw and virtual-mode
-## hooks.
+## Dock sites store their panels, while runtime layouts use saveLayout.
+## ObjectInspector registers itself when its module is imported.
 ##
 ## Item data is stored as string lists:
 ##
@@ -26,7 +25,8 @@ import ../controls/[common, label, button, checkbox, radiobutton, panel, paintbo
                     listbox, menus, progressbar, trackbar, spinedit, splitter,
                     statusbar, toolbar, pagecontrol, flowpanel, memo, combobox,
                     imagelist, treeview, listview, grids, actions, codeedit,
-                    codemodel, toggleswitch, segmentedcontrol, richview]
+                    codemodel, toggleswitch, segmentedcontrol, richview,
+                    colordialog, fontdialog, dialogs, trayicon, docking, diffview, findbar]
 import ./props
 export props
 
@@ -648,7 +648,84 @@ registerClass(RichView, parent = ScrollingControl, kids = noKids()):
   category Events:
     onLinkClick: LinkClickEvent
 
+registerClass(ColorPicker, parent = Container, kids = noKids()):
+  category Appearance:
+    initialColor: Color
+    selectedColor: Color
+    showAlpha: bool
+    showComparison: bool
+  category Events:
+    onChange: NotifyEvent
+
+registerClass(ColorSwatchGrid, parent = Control):
+  category Layout:
+    columns: int
+  category Events:
+    onPick: ColorPickEvent
+
+registerClass(DiffView, parent = ScrollingControl, kids = noKids())
+
+registerClass(FindBar, parent = Container, kids = noKids()):
+  category Behaviour:
+    replaceMode: bool
+  category Events:
+    onFindChange: NotifyEvent
+    onOptionsChange: NotifyEvent
+    onReplace: NotifyEvent
+    onReplaceAll: NotifyEvent
+    onClose: NotifyEvent
+
+proc dockKids(site: DockSite): seq[Obj] =
+  for c in site.formChildren: result.add Obj(c)
+
+registerClass(DockSite, parent = Container, kids = dockKids(self))
+registerClass(DockPanel, parent = Container):
+  category Appearance:
+    caption: string
+    images: ImageList
+    imageIndex: int
+  category Behaviour:
+    closable: bool
+
 # ------------------------------------------------ non-visual components
+
+registerClass(ColorDialog, parent = Component):
+  category Appearance:
+    title: string
+    color: Color
+    showAlpha: bool
+
+registerClass(FontDialog, parent = Component):
+  category Appearance:
+    title: string
+    font: FontSpec
+    previewText: string
+  category Behaviour:
+    minSize: int
+    maxSize: int
+    useRegisteredFamilies: bool
+  category Data:
+    projectFamilies: seq[string]
+
+registerClass(FileDialogBase, parent = Component, abstract = true):
+  category Appearance:
+    title: string
+  category Behaviour:
+    initialDir: string
+
+registerClass(OpenDialog, parent = FileDialogBase):
+  category Behaviour:
+    multiSelect: bool
+registerClass(SaveDialog, parent = FileDialogBase)
+registerClass(SelectFolderDialog, parent = FileDialogBase):
+  category Behaviour:
+    multiSelect: bool
+
+registerClass(TrayIcon, parent = Component):
+  category Appearance:
+    tooltip: string
+    iconPath: string
+
 
 registerClass(Timer, parent = Component):
   category Behaviour:
@@ -809,6 +886,9 @@ block:
   for cls in ["Edit", "Memo", "ComboBox", "ListBox", "CheckBox", "RadioButton",
               "ToggleSwitch", "SegmentedControl", "TrackBar", "ScrollBar", "SpinEdit"]:
     setDefaultEvent cls, "onChange"
+  setDefaultEvent "ColorPicker", "onChange"
+  setDefaultEvent "ColorSwatchGrid", "onPick"
+  setDefaultEvent "FindBar", "onFindChange"
   setDefaultEvent "RichView", "onLinkClick"
   setDefaultEvent "Timer", "onTimer"
   setDefaultEvent "MenuItem", "onClick"

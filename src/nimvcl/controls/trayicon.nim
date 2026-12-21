@@ -452,3 +452,6 @@ proc simulateClick*(item: TrayMenuItem) =
   if item == nil or item.fId <= 0:
     return
   trayEntryCallback(cast[pointer](item.fId), nil)
+
+proc `tooltip=`*(t: TrayIcon, value: string) = t.setTooltip(value)
+proc `iconPath=`*(t: TrayIcon, value: string) = t.setIcon(value)
