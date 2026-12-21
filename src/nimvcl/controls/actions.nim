@@ -1,5 +1,6 @@
 ## `Action` and `ActionList` (VCL TAction, TActionList): one command, shared by
-## menu items, toolbar buttons, buttons, check boxes and keyboard shortcuts.
+## menu items, toolbar buttons, buttons, check boxes, radio buttons, toggle
+## switches and keyboard shortcuts.
 ##
 ## ```nim
 ## let acts = newActionList(form)
@@ -11,7 +12,7 @@
 ## wrap.onExecute = proc(a: Action) = memo.wordWrap = a.checked
 ## menuItem.action = wrap          # MenuItem
 ## toolButton.action = wrap        # ToolButton (kind becomes tbsCheck)
-## checkBox.action = wrap          # CheckBox, Button, or any other Control
+## checkBox.action = wrap          # CheckBox, RadioButton, ToggleSwitch, Button, ...
 ## ```
 ##
 ## Action properties: `caption` (with `&` mnemonic), `hint`, `enabled`,
@@ -24,15 +25,18 @@
 ##
 ## Linking: `client.action = a` (MenuItem, or any Control; nil unlinks). The
 ## client mirrors caption, hint, enabled, visible, checked (CheckBox,
-## ToolButton, MenuItem), imageIndex (ToolButton, MenuItem) and shortcut (shown
-## in menus) immediately and again on every change of the action; the ACTION
-## wins whenever it changes (a client property set by hand sticks only until
-## then). A click on the client runs the action (after the client's own
-## `onClick`). Check-style clients that toggle themselves (check box, check
-## tool button, auto-check menu item) report their new state to the action, so
-## every other client follows. ToolButtons of a `tbsButton` kind become
-## `tbsCheck` when the action is `autoCheck` or grouped; toolbars and menus
-## without `images` adopt the list's. ToolButton captions drop the `&`.
+## RadioButton, ToggleSwitch, ToolButton, MenuItem), imageIndex (Button,
+## ToolButton, MenuItem) and shortcut (shown in menus) immediately and again
+## whenever that property of the action changes; unrelated action changes leave
+## hand-set client overrides alone. A click on the client runs the action (after
+## the client's own `onClick`). Check-style clients that toggle themselves
+## (check box, radio button, toggle switch, check tool button, auto-check menu
+## item) report their new state to the action, so every other client follows.
+## ToolButtons of a `tbsButton` kind become `tbsCheck` when the action is
+## `autoCheck` or grouped; buttons, toolbars and menus without their own
+## `images` adopt the list's (a button's adopted list follows `ActionList.images`
+## changes and clears on unlink, while an explicit `Button.images` is preserved).
+## ToolButton captions drop the `&`.
 ##
 ## Shortcuts: each ActionList whose owner (or an ancestor owner) is a Form
 ## installs ONE key handler in that form (`Form.addKeyHandler`), so shortcuts
@@ -51,11 +55,16 @@
 
 import std/[monotimes, times]
 import ../core/[form, application, timer]
-import ./common, ./menus, ./toolbar, ./checkbox, ./imagelist
+import ./common, ./menus, ./toolbar, ./checkbox, ./button, ./radiobutton,
+       ./toggleswitch, ./imagelist
 
 export menus, imagelist
 
 type
+  ActionChange = enum
+    acCaption, acHint, acEnabled, acVisible, acChecked,
+    acAutoCheck, acGroupIndex, acImageIndex, acShortcut, acImages
+
   ActionEvent* = proc(sender: Action)
   ActionListEvent* = proc(sender: Action, handled: var bool)
 
@@ -83,62 +92,92 @@ type
     ctl: Control
     origKind: ToolButtonKind   # a ToolButton's style before the action upgraded it
     upgraded: bool
+    syncImages: bool           # Button tracks ActionList.images until user overrides it
+    adoptedImages: ImageList   # ImageList this link adopted onto a Button
+
+const AllActionChanges = {low(ActionChange) .. high(ActionChange)}
 
 # ------------------------------------------------------------------ links
 
-proc apply(l: ActionLink)
+proc apply(l: ActionLink, changes: set[ActionChange])
 
-proc notify(a: Action) =
+proc notify(a: Action, changes: set[ActionChange] = AllActionChanges) =
   let links = a.fLinks   # callbacks may link/unlink while we iterate
   for l in links:
-    if l.action == a: l.apply()    # an earlier client's handler may have unlinked it
+    if l.action == a: l.apply(changes)    # an earlier client's handler may have unlinked it
 
 proc images(a: Action): ImageList =
   if a.fList != nil: a.fList.fImages else: nil
 
-proc apply(l: ActionLink) =
+proc apply(l: ActionLink, changes: set[ActionChange]) =
   let a = l.action
   if l.item != nil:
     let m = l.item
-    m.caption = a.fCaption
-    m.enabled = not a.fDisabled
-    m.visible = not a.fHidden
-    m.shortcut = a.fShortcut
-    m.imageIndex = a.fImageIndex
-    m.radioItem = a.fGroup > 0
-    m.groupIndex = a.fGroup
-    m.autoCheck = a.fAutoCheck and a.fGroup == 0
-    m.checked = a.fChecked
-    var top = m
-    while top.parent != nil: top = top.parent
-    if top.images == nil and a.images != nil: top.images = a.images
+    if acCaption in changes: m.caption = a.fCaption
+    if acEnabled in changes: m.enabled = not a.fDisabled
+    if acVisible in changes: m.visible = not a.fHidden
+    if acShortcut in changes: m.shortcut = a.fShortcut
+    if acImageIndex in changes: m.imageIndex = a.fImageIndex
+    if acGroupIndex in changes:
+      m.radioItem = a.fGroup > 0
+      m.groupIndex = a.fGroup
+    if acAutoCheck in changes or acGroupIndex in changes:
+      m.autoCheck = a.fAutoCheck and a.fGroup == 0
+    if acChecked in changes: m.checked = a.fChecked
+    if acImages in changes:
+      var top = m
+      while top.parent != nil: top = top.parent
+      if top.images == nil and a.images != nil: top.images = a.images
   elif l.ctl != nil:
     let c = l.ctl
-    c.hint = a.fHint
-    c.enabled = not a.fDisabled
-    c.visible = not a.fHidden
+    if acHint in changes: c.hint = a.fHint
+    if acEnabled in changes: c.enabled = not a.fDisabled
+    if acVisible in changes: c.visible = not a.fHidden
     if c of ToolButton:
       let b = ToolButton(c)
-      b.caption = parseMnemonic(a.fCaption).text
-      let wantsCheck = a.fAutoCheck or a.fGroup > 0
-      if wantsCheck and b.kind == tbsButton:
-        l.origKind = b.kind
-        l.upgraded = true
-        b.kind = tbsCheck
-      elif not wantsCheck and l.upgraded:
-        b.down = false
-        b.kind = l.origKind
-        l.upgraded = false
+      if acCaption in changes: b.caption = parseMnemonic(a.fCaption).text
+      if acAutoCheck in changes or acGroupIndex in changes:
+        let wantsCheck = a.fAutoCheck or a.fGroup > 0
+        if wantsCheck and b.kind == tbsButton:
+          l.origKind = b.kind
+          l.upgraded = true
+          b.kind = tbsCheck
+        elif not wantsCheck and l.upgraded:
+          b.down = false
+          b.kind = l.origKind
+          l.upgraded = false
       if b.kind == tbsCheck:
-        b.groupIndex = a.fGroup
-        b.down = a.fChecked
-      b.imageIndex = a.fImageIndex
-      if b.parent != nil and b.parent of ToolBar:
-        let bar = ToolBar(b.parent)
-        if bar.images == nil and a.images != nil: bar.images = a.images
+        if acGroupIndex in changes or acAutoCheck in changes:
+          b.groupIndex = a.fGroup
+        if acChecked in changes or acAutoCheck in changes or acGroupIndex in changes:
+          b.down = a.fChecked
+      if acImageIndex in changes: b.imageIndex = a.fImageIndex
+      if acImages in changes:
+        if b.parent != nil and b.parent of ToolBar:
+          let bar = ToolBar(b.parent)
+          if bar.images == nil and a.images != nil: bar.images = a.images
     else:
-      c.caption = a.fCaption
-      if c of CheckBox: CheckBox(c).checked = a.fChecked
+      if acCaption in changes: c.caption = a.fCaption
+      if c of Button:
+        let b = Button(c)
+        if acImages in changes and l.syncImages:
+          if b.images != l.adoptedImages:
+            l.syncImages = false
+            l.adoptedImages = nil
+          else:
+            let ai = a.images
+            if b.images != ai: b.images = ai
+            l.adoptedImages = ai
+        if acImageIndex in changes:
+          if a.fImageIndex >= 0 or (l.syncImages and b.images == l.adoptedImages) or
+             changes == {acImageIndex}:
+            b.imageIndex = a.fImageIndex
+      elif c of CheckBox:
+        if acChecked in changes: CheckBox(c).checked = a.fChecked
+      elif c of RadioButton:
+        if acChecked in changes: RadioButton(c).checked = a.fChecked
+      elif c of ToggleSwitch:
+        if acChecked in changes: ToggleSwitch(c).checked = a.fChecked
 
 # ----------------------------------------------------------------- Action
 
@@ -150,13 +189,13 @@ func caption*(a: Action): string = a.fCaption
 proc `caption=`*(a: Action, v: string) =
   if v == a.fCaption: return
   a.fCaption = v
-  a.notify()
+  a.notify({acCaption})
 
 func hint*(a: Action): string = a.fHint
 proc `hint=`*(a: Action, v: string) =
   if v == a.fHint: return
   a.fHint = v
-  a.notify()
+  a.notify({acHint})
 
 func category*(a: Action): string = a.fCategory
 proc `category=`*(a: Action, v: string) = a.fCategory = v
@@ -165,25 +204,25 @@ func enabled*(a: Action): bool = not a.fDisabled
 proc `enabled=`*(a: Action, v: bool) =
   if v == not a.fDisabled: return
   a.fDisabled = not v
-  a.notify()
+  a.notify({acEnabled})
 
 func visible*(a: Action): bool = not a.fHidden
 proc `visible=`*(a: Action, v: bool) =
   if v == not a.fHidden: return
   a.fHidden = not v
-  a.notify()
+  a.notify({acVisible})
 
 func imageIndex*(a: Action): int = a.fImageIndex
 proc `imageIndex=`*(a: Action, v: int) =
   if v == a.fImageIndex: return
   a.fImageIndex = v
-  a.notify()
+  a.notify({acImageIndex})
 
 func shortcut*(a: Action): Shortcut = a.fShortcut
 proc `shortcut=`*(a: Action, v: Shortcut) =
   if v == a.fShortcut: return
   a.fShortcut = v
-  a.notify()
+  a.notify({acShortcut})
 
 func secondaryShortcuts*(a: Action): seq[Shortcut] = a.fSecondary
 proc `secondaryShortcuts=`*(a: Action, v: seq[Shortcut]) =
@@ -191,7 +230,6 @@ proc `secondaryShortcuts=`*(a: Action, v: seq[Shortcut]) =
   ## SecondaryShortCuts). Menu items and buttons show only the primary one.
   if v == a.fSecondary: return
   a.fSecondary = v
-  a.notify()
 
 func hasShortcut*(a: Action, sc: Shortcut): bool =
   ## True when `sc` is the primary or one of the secondary shortcuts.
@@ -201,13 +239,13 @@ func autoCheck*(a: Action): bool = a.fAutoCheck
 proc `autoCheck=`*(a: Action, v: bool) =
   if v == a.fAutoCheck: return
   a.fAutoCheck = v
-  a.notify()
+  a.notify({acAutoCheck})
 
 func groupIndex*(a: Action): int = a.fGroup
 proc `groupIndex=`*(a: Action, v: int) =
   if v == a.fGroup: return
   a.fGroup = v
-  a.notify()
+  a.notify({acGroupIndex})
 
 func checked*(a: Action): bool = a.fChecked
 proc `checked=`*(a: Action, v: bool) =
@@ -219,8 +257,8 @@ proc `checked=`*(a: Action, v: bool) =
     for o in others:
       if o != a and o.fGroup == a.fGroup and o.fChecked:
         o.fChecked = false
-        o.notify()
-  a.notify()
+        o.notify({acChecked})
+  a.notify({acChecked})
 
 func list*(a: Action): ActionList = a.fList
 func clientCount*(a: Action): int = a.fLinks.len
@@ -265,16 +303,22 @@ method clientClicked(l: ActionLink) =
   elif l.ctl of CheckBox:
     checkable = true
     state = CheckBox(l.ctl).checked or a.fGroup > 0   # a group member never unchecks itself
+  elif l.ctl of RadioButton:
+    checkable = true
+    state = RadioButton(l.ctl).checked or a.fGroup > 0
+  elif l.ctl of ToggleSwitch:
+    checkable = true
+    state = ToggleSwitch(l.ctl).checked or a.fGroup > 0
   elif l.ctl of ToolButton and ToolButton(l.ctl).kind == tbsCheck:
     checkable = true
     state = ToolButton(l.ctl).down
   if checkable:          # the client toggled itself: the action follows
     let before = a.fChecked
     a.checked = state
-    if l.action == a: l.apply()            # resync a client that toggled against the action's state
-    if not a.run() and a.fGroup == 0:      # nothing handled it: the check goes back
+    if l.action == a: l.apply({acChecked})   # resync a client that toggled against the action's state
+    if not a.run() and a.fGroup == 0:        # nothing handled it: the check goes back
       a.checked = before
-      if l.action == a: l.apply()
+      if l.action == a: l.apply({acChecked})
   else:
     discard a.execute()
 
@@ -291,14 +335,22 @@ proc unlink(a: Action, l: ActionLink) =
 
 proc link(a: Action, l: ActionLink) =
   l.action = a
+  if l.ctl != nil and l.ctl of Button:
+    l.syncImages = Button(l.ctl).images == nil
   a.fLinks.add l
-  l.apply()
+  l.apply(AllActionChanges)
 
 method release(l: ActionLink) =
-  if l.upgraded and l.ctl != nil and l.ctl of ToolButton:
-    ToolButton(l.ctl).down = false
-    ToolButton(l.ctl).kind = l.origKind
-    l.upgraded = false
+  if l.ctl != nil:
+    if l.upgraded and l.ctl of ToolButton:
+      ToolButton(l.ctl).down = false
+      ToolButton(l.ctl).kind = l.origKind
+      l.upgraded = false
+    elif l.syncImages and l.ctl of Button:
+      let b = Button(l.ctl)
+      if l.adoptedImages != nil and b.images == l.adoptedImages: b.images = nil
+  l.syncImages = false
+  l.adoptedImages = nil
   l.detach()
   let a = l.action
   l.action = nil
@@ -318,7 +370,8 @@ proc `action=`*(m: MenuItem, a: Action) =
   a.link l
 
 proc `action=`*(c: Control, a: Action) =
-  ## Links any control (Button, CheckBox, ToolButton, ...); see the module docs.
+  ## Links any control (Button, CheckBox, RadioButton, ToggleSwitch, ToolButton, ...);
+  ## see the module docs.
   if a != nil and c.actionLink != nil and c.actionLink of ActionLink and
      ActionLink(c.actionLink).action == a: return
   releaseClient(c)
@@ -335,6 +388,13 @@ proc action*(c: Control): Action =
   if c.actionLink != nil and c.actionLink of ActionLink:
     result = ActionLink(c.actionLink).action
 
+func hasAdoptedImages*(c: Control): bool =
+  ## True when `c` is a `Button` whose `images` came from its linked `Action`'s
+  ## `ActionList` rather than being assigned directly on the button.
+  if c != nil and c of Button and c.actionLink != nil and c.actionLink of ActionLink:
+    let l = ActionLink(c.actionLink)
+    return l.syncImages and l.adoptedImages != nil and Button(c).images == l.adoptedImages
+
 proc free*(a: Action) =
   ## Unlinks every client (restoring tool buttons the action turned into check
   ## buttons) and removes the action from its list and owner.
@@ -350,8 +410,10 @@ proc free*(a: Action) =
 
 func images*(l: ActionList): ImageList = l.fImages
 proc `images=`*(l: ActionList, v: ImageList) =
+  if v == l.fImages: return
   l.fImages = v
-  for a in l.fActions: a.notify()
+  let actions = l.fActions
+  for a in actions: a.notify({acImages})
 
 func count*(l: ActionList): int = l.fActions.len
 func `[]`*(l: ActionList, i: int): Action = l.fActions[i]
@@ -408,7 +470,7 @@ proc add*(l: ActionList, a: Action): Action {.discardable.} =
   a.fList = l
   l.fActions.add a
   l.ensureHook()
-  a.notify()
+  a.notify({acImages})
   a
 
 var gLists: seq[ActionList]   ## every live list: the idle update visits only these
