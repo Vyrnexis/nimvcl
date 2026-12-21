@@ -313,10 +313,12 @@ proc retirePending() =
   ## Application shutdown: the queued replies are dropped with the UI queue, so
   ## forget every outstanding token (a late or re-initialised reply finds none),
   ## release the callbacks and let the dialogs run again.
+  discardFileDialogReplies()
   for _, d in pendingOwner.pairs: d.running = false
   pendingOwner.clear()
   pending.clear()
 
+addQueuedHook(drainFileDialogReplies)
 addShutdownHook(retirePending)
 
 func fileName*(d: FileDialogBase): string =

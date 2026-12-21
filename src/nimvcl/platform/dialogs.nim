@@ -15,9 +15,9 @@
 when not (defined(gcOrc) or defined(gcArc) or defined(gcAtomicArc)):
   {.error: "nimvcl: runOnUi and the file dialog callbacks hand values to the UI thread by moving them; they are only safe with --mm:orc, --mm:arc or --mm:atomicArc.".}
 
-import std/syncio
+import std/[atomics, syncio]
 import sdl3
-import ./window
+import ./[events, window]
 
 type
   FileDialogKind* = enum fdkOpen, fdkSave, fdkFolder
@@ -36,15 +36,31 @@ type
                          done: FileDialogDone)
 
   CallbackBox = object
-    ## Lives on the shared heap and holds only raw shared C strings: SDL
-    ## frees it from its own worker thread, so nothing in here may touch a
-    ## Nim thread-local heap (no `seq`/`string` fields).
+    ## Lives on the C heap (`c_calloc`/`c_free`): SDL invokes `sdlCallback` on
+    ## a foreign OS thread (e.g. `SDL_Windows_ShowFileDialog` on Windows) whose
+    ## Nim thread-local allocator is not initialised, so the callback must not
+    ## touch Nim's allocator, strings, seqs, or exceptions.
     token: int
     done: FileDialogDone
     title: cstring
     location: cstring
     filters: ptr UncheckedArray[DialogFileFilter]
     nfilters: int
+
+  DialogReply = object
+    ## C-heap node queued by `sdlCallback` and drained on the UI thread.
+    next: ptr DialogReply
+    box: ptr CallbackBox
+    ok: bool
+    count: int
+    files: ptr UncheckedArray[cstring]
+
+proc c_calloc(nmemb, size: csize_t): pointer {.importc: "calloc", header: "<stdlib.h>".}
+proc c_free(p: pointer) {.importc: "free", header: "<stdlib.h>".}
+proc c_strlen(s: cstring): csize_t {.importc: "strlen", header: "<string.h>".}
+proc c_memcpy(dst, src: pointer, n: csize_t): pointer {.importc: "memcpy", header: "<string.h>".}
+
+var pendingReplies: Atomic[pointer]   ## lock-free LIFO of `ptr DialogReply`
 
 proc deliver*(done: FileDialogDone, token: int, ok: bool, files: seq[string]) =
   ## Calls `done`; nothing it raises may escape into SDL's C code.
@@ -54,60 +70,137 @@ proc deliver*(done: FileDialogDone, token: int, ok: bool, files: seq[string]) =
     when not defined(release):
       stderr.writeLine "nimvcl: file dialog callback raised " & $e.name & ": " & e.msg
 
-proc sharedCString(s: string): cstring =
-  ## A NUL-terminated copy of `s` on the shared heap; free with `freeShared`.
-  let p = cast[ptr UncheckedArray[char]](allocShared0(s.len + 1))
+proc dupCString(s: string): cstring =
+  ## A NUL-terminated copy of `s` on the C heap; free with `c_free`.
+  let p = c_calloc(csize_t(s.len + 1), 1)
+  if p == nil: return nil
   if s.len > 0:
-    copyMem(addr p[0], unsafeAddr s[0], s.len)
+    discard c_memcpy(p, unsafeAddr s[0], csize_t(s.len))
   cast[cstring](p)
 
-proc freeShared(s: cstring) {.inline.} =
-  if s != nil: deallocShared(cast[pointer](s))
+proc dupRawCString(s: cstring): cstring {.inline, gcsafe, raises: [].} =
+  ## Foreign-thread safe copy of a C string onto the C heap.
+  if s == nil: return nil
+  let n = c_strlen(s)
+  let p = c_calloc(n + 1, 1)
+  if p == nil: return nil
+  if n > 0:
+    discard c_memcpy(p, cast[pointer](s), n)
+  cast[cstring](p)
 
 proc freeBox(box: ptr CallbackBox) =
-  ## Releases `box` and everything it owns; safe on any thread.
-  freeShared(box.title)
-  freeShared(box.location)
+  ## Releases `box` and everything it owns on the C heap.
+  if box == nil: return
+  c_free(cast[pointer](box.title))
+  c_free(cast[pointer](box.location))
   if box.filters != nil:
     for i in 0 ..< box.nfilters:
-      freeShared(box.filters[i].name)
-      freeShared(box.filters[i].pattern)
-    deallocShared(box.filters)
-  deallocShared(box)
+      c_free(cast[pointer](box.filters[i].name))
+      c_free(cast[pointer](box.filters[i].pattern))
+    c_free(cast[pointer](box.filters))
+  c_free(cast[pointer](box))
+
+proc freeReply(r: ptr DialogReply) =
+  if r == nil: return
+  if r.files != nil:
+    for i in 0 ..< r.count:
+      c_free(cast[pointer](r.files[i]))
+    c_free(cast[pointer](r.files))
+  freeBox(r.box)
+  c_free(cast[pointer](r))
+
+proc pushReply(r: ptr DialogReply) {.inline, gcsafe, raises: [].} =
+  var head = pendingReplies.load(moRelaxed)
+  while true:
+    r.next = cast[ptr DialogReply](head)
+    if pendingReplies.compareExchangeWeak(head, cast[pointer](r),
+                                          moRelease, moRelaxed):
+      break
+
+proc popAllReplies(): ptr DialogReply =
+  ## Atomically takes all queued replies and reverses them into FIFO order.
+  var cur = cast[ptr DialogReply](pendingReplies.exchange(nil, moAcquireRelease))
+  var prev: ptr DialogReply = nil
+  while cur != nil:
+    let next = cur.next
+    cur.next = prev
+    prev = cur
+    cur = next
+  prev
 
 proc sdlCallback(userdata: pointer, filelist: cstringArray, filter: cint)
-                {.cdecl.} =
+                {.cdecl, gcsafe, raises: [].} =
+  ## Runs on SDL's worker thread (a foreign OS thread on Windows): touch only
+  ## C heap memory and atomics, then wake the UI thread to convert and deliver.
   let box = cast[ptr CallbackBox](userdata)
-  var files: seq[string]
-  var ok = false
+  let reply = cast[ptr DialogReply](c_calloc(1, csize_t(sizeof(DialogReply))))
+  if reply == nil: return
+  reply.box = box
   if filelist != nil:
-    var i = 0
-    while filelist[i] != nil:
-      files.add $filelist[i]
-      inc i
-    ok = files.len > 0
-  let token = box.token
-  let done = box.done
-  freeBox(box)
-  deliver(done, token, ok, files)
+    var count = 0
+    while filelist[count] != nil:
+      inc count
+    if count > 0:
+      let arr = cast[ptr UncheckedArray[cstring]](
+        c_calloc(csize_t(count), csize_t(sizeof(cstring))))
+      if arr != nil:
+        for i in 0 ..< count:
+          arr[i] = dupRawCString(filelist[i])
+        reply.files = arr
+        reply.count = count
+        reply.ok = true
+  pushReply(reply)
+  pushWake()
+
+proc drainFileDialogReplies*() =
+  ## UI thread: converts queued C-heap replies to Nim strings, frees them, and
+  ## invokes each dialog's `done` callback.
+  var cur = popAllReplies()
+  while cur != nil:
+    let next = cur.next
+    var files: seq[string]
+    if cur.files != nil and cur.count > 0:
+      files = newSeqOfCap[string](cur.count)
+      for i in 0 ..< cur.count:
+        if cur.files[i] != nil:
+          files.add $cur.files[i]
+    let ok = cur.ok and files.len > 0
+    let token = if cur.box != nil: cur.box.token else: 0
+    let done = if cur.box != nil: cur.box.done else: nil
+    freeReply(cur)
+    if done != nil:
+      deliver(done, token, ok, files)
+    cur = next
+
+proc discardFileDialogReplies*() =
+  ## UI thread shutdown: frees undelivered C-heap replies without invoking them.
+  var cur = popAllReplies()
+  while cur != nil:
+    let next = cur.next
+    freeReply(cur)
+    cur = next
 
 proc realShow(req: FileDialogRequest, token: int, done: FileDialogDone) =
-  let box = cast[ptr CallbackBox](allocShared0(sizeof(CallbackBox)))
+  let box = cast[ptr CallbackBox](c_calloc(1, csize_t(sizeof(CallbackBox))))
+  if box == nil:
+    deliver(done, token, false, @[])
+    return
   box.token = token
   box.done = done
   # SDL wants ';'-separated extensions without dots; it copies the strings
   # only after the callback runs on some platforms, so keep them in the box.
   if req.title.len > 0:
-    box.title = sharedCString(req.title)
+    box.title = dupCString(req.title)
   if req.initialDir.len > 0:
-    box.location = sharedCString(req.initialDir)
+    box.location = dupCString(req.initialDir)
   if req.filters.len > 0:
     box.filters = cast[ptr UncheckedArray[DialogFileFilter]](
-      allocShared0(sizeof(DialogFileFilter) * req.filters.len))
-    box.nfilters = req.filters.len
-    for i, (name, pat) in req.filters:
-      box.filters[i] = DialogFileFilter(name: sharedCString(name),
-                                        pattern: sharedCString(pat))
+      c_calloc(csize_t(req.filters.len), csize_t(sizeof(DialogFileFilter))))
+    if box.filters != nil:
+      box.nfilters = req.filters.len
+      for i, (name, pat) in req.filters:
+        box.filters[i] = DialogFileFilter(name: dupCString(name),
+                                          pattern: dupCString(pat))
   let props = createProperties()
   if box.title != nil:
     discard setStringProperty(props, PROP_FILE_DIALOG_TITLE_STRING.cstring,
@@ -139,3 +232,42 @@ var showFileDialogImpl*: FileDialogImpl = realShow
 proc showFileDialog*(req: FileDialogRequest, token: int, done: FileDialogDone) =
   ## Starts a dialog; `done` is called once, possibly from another thread.
   showFileDialogImpl(req, token, done)
+
+type
+  ForeignTestArg = object
+    box: ptr CallbackBox
+    filelist: ptr UncheckedArray[cstring]
+
+proc foreignTestThread(data: pointer): cint {.cdecl, gcsafe, raises: [].} =
+  let arg = cast[ptr ForeignTestArg](data)
+  sdlCallback(arg.box, cast[cstringArray](arg.filelist), 0)
+  0
+
+proc simulateForeignDialogReply*(token: int, done: FileDialogDone,
+                                 paths: openArray[string]) =
+  ## Test seam: invokes `sdlCallback` from a foreign SDL OS thread (not created
+  ## by Nim) to verify no Nim allocator/GC state is touched off the UI thread.
+  let box = cast[ptr CallbackBox](c_calloc(1, csize_t(sizeof(CallbackBox))))
+  doAssert box != nil
+  box.token = token
+  box.done = done
+  var list: ptr UncheckedArray[cstring] = nil
+  if paths.len > 0:
+    list = cast[ptr UncheckedArray[cstring]](
+      c_calloc(csize_t(paths.len + 1), csize_t(sizeof(cstring))))
+    doAssert list != nil
+    for i, p in paths:
+      list[i] = dupCString(p)
+  let arg = cast[ptr ForeignTestArg](c_calloc(1, csize_t(sizeof(ForeignTestArg))))
+  doAssert arg != nil
+  arg.box = box
+  arg.filelist = list
+  let th = createThreadRuntime(foreignTestThread, "nimvcl_foreign_dlg_test", arg, nil, nil)
+  doAssert th != nil
+  var status: cint
+  waitThread(th, status)
+  if list != nil:
+    for i in 0 ..< paths.len:
+      c_free(cast[pointer](list[i]))
+    c_free(cast[pointer](list))
+  c_free(cast[pointer](arg))

@@ -94,6 +94,7 @@ var
   queued: Deque[Job]
   observers: seq[EventObserver]
   notifying = 0                 ## `notify` calls in progress
+  queuedHooks: seq[proc() {.nimcall.}]
   shutdownHooks: seq[proc() {.nimcall.}]
   pendingQuit = false           ## a quit request arrived while a modal state was active (or within one batch of events)
   quitAsking = false            ## the main form's close query of a quit request is running
@@ -229,12 +230,20 @@ proc handleError(a: TApplication, e: ref Exception) =
   else:
     stderr.writeLine "nimvcl: unhandled " & $e.name & ": " & e.msg & "\n" & e.getStackTrace()
 
+proc addQueuedHook*(hook: proc() {.nimcall.}) =
+  ## Registers a UI-thread drain callback run on every `runQueued` tick (e.g.
+  ## foreign-thread replies marshalled through C memory + `pushWake`).
+  queuedHooks.add hook
+
 proc runQueued(a: TApplication) =
   ## Runs the jobs queued when it starts, one at a time: a job is taken off the
   ## queue just before it runs, so a job that opens a modal dialog (whose loop
   ## runs the queue again) does not hold back the jobs behind it. A job that
   ## raises goes to `handleError` and the others still run; when `handleError`
   ## re-raises (the default), the jobs not run yet stay queued for the next round.
+  for h in queuedHooks:
+    try: h()
+    except Exception as e: a.handleError(e)
   var count = 0
   {.cast(gcsafe).}:
     withLock queueLock:

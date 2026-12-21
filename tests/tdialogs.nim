@@ -324,3 +324,34 @@ suite "file dialogs":
       showMessage("x")
     check modalForm() == nil
     check openForms().len == before
+
+  test "SDL callback from a foreign OS thread delivers files on the UI thread":
+    let d = newOpenDialog()
+    showFileDialogImpl = proc(req: FileDialogRequest, token: int, done: FileDialogDone) =
+      simulateForeignDialogReply(token, done, @["C:\\TEST_PROJECTS\\app.nimproj", "C:\\other.nim"])
+    defer: showFileDialogImpl = fakeImpl
+    var gotOnMain = false
+    var gotFiles: seq[string]
+    d.execute(proc(ok: bool, files: seq[string]) =
+      gotOnMain = onMainThread
+      gotFiles = files)
+    Application.processMessages(50)
+    check gotOnMain
+    check not d.isRunning
+    check gotFiles == @["C:\\TEST_PROJECTS\\app.nimproj", "C:\\other.nim"]
+    check d.fileName == "C:\\TEST_PROJECTS\\app.nimproj"
+
+  test "SDL cancel callback from a foreign OS thread delivers cancel cleanly":
+    let d = newOpenDialog()
+    showFileDialogImpl = proc(req: FileDialogRequest, token: int, done: FileDialogDone) =
+      simulateForeignDialogReply(token, done, @[])
+    defer: showFileDialogImpl = fakeImpl
+    var ran = false
+    var gotOk = true
+    d.execute(proc(ok: bool, files: seq[string]) =
+      ran = true
+      gotOk = ok)
+    Application.processMessages(50)
+    check ran
+    check not gotOk
+    check not d.isRunning
