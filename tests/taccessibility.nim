@@ -1,9 +1,9 @@
 ## Accessibility tree (core/accessibility) and the AT-SPI bridge
 ## (platform/atspi). Headless: the bridge must degrade without a bus.
 
-import std/[unittest, os, parsexml, streams, strutils, sequtils, unicode]
+import std/[unittest, os, parsexml, streams, strutils, sequtils, unicode, importutils]
 import nimvcl/core/[control, form, layout]
-import nimvcl/controls/[common, button, checkbox, edit, label, panel, listbox]
+import nimvcl/controls/[common, button, checkbox, edit, label, panel, listbox, menus]
 import nimvcl/core/accessibility
 import nimvcl/platform/atspi
 
@@ -181,6 +181,35 @@ suite "accessibility snapshot":
     check b.idCount == both
     b.retireA11yForm(c.f)                   # explicit retirement
     check b.idCount < both
+
+  test "menu ids stay stable and are pruned when items leave the snapshot":
+    privateAccess(A11yBuilder)
+    let a = makeFixture()
+    let c = makeFixture()
+    let menu = newMainMenu(a.f)
+    let live = menu.addItem("Live")
+    let removed = menu.addItem("Removed")
+    let closed = newMainMenu(c.f).addItem("Closed")
+    let b = newA11yBuilder()
+    let first = b.buildA11ySnapshot([a.f, c.f])
+    let liveId = b.menuIds[live]
+    let removedId = b.menuIds[removed]
+    let closedId = b.menuIds[closed]
+    check first.findNode(liveId) >= 0
+    check first.findNode(removedId) >= 0
+    check first.findNode(closedId) >= 0
+
+    menu.items.delete(1)
+    c.f.onClose = proc(f: Form, action: var CloseAction) = action = caFree
+    c.f.close()
+    check c.f notin openForms()
+    let next = b.buildA11ySnapshot(a.f)
+    check b.menuIds[live] == liveId
+    check next.findNode(liveId) >= 0
+    check not b.menuIds.hasKey(removed)
+    check not b.menuIds.hasKey(closed)
+    check next.findNode(removedId) == -1
+    check next.findNode(closedId) == -1
 
   test "overrides and providers":
     let fx = makeFixture()

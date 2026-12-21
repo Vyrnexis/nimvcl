@@ -181,12 +181,6 @@ proc idFor(b: A11yBuilder, owner: Control, key: int): uint64 =
     result = b.allocId()
     b.itemIds[(owner, key)] = result
 
-proc idFor(b: A11yBuilder, m: MenuItem): uint64 =
-  result = b.menuIds.getOrDefault(m, A11yNoId)
-  if result == A11yNoId:
-    result = b.allocId()
-    b.menuIds[m] = result
-
 # ------------------------------------------------------------------ helpers
 
 proc stripMnemonic*(s: string): string =
@@ -333,6 +327,14 @@ type Walk = object
   origin: PointF
   labels: Table[Control, string]
   seen: Table[Control, bool]
+  menuIds: Table[MenuItem, uint64]
+
+proc idFor(w: var Walk, m: MenuItem): uint64 =
+  result = w.menuIds.getOrDefault(m, A11yNoId)
+  if result == A11yNoId:
+    result = w.b.menuIds.getOrDefault(m, A11yNoId)
+    if result == A11yNoId: result = w.b.allocId()
+    w.menuIds[m] = result
 
 proc addNode(w: var Walk, n: sink A11yNode): int =
   result = w.snap.nodes.len
@@ -369,7 +371,7 @@ proc addMenu(w: var Walk, parentIdx: int, m: MenuItem) =
   let parentStates = w.snap.nodes[parentIdx].states
   for i, it in visible:
     let sub = it.count > 0
-    var n = A11yNode(id: w.b.idFor(it), parentId: w.snap.nodes[parentIdx].id,
+    var n = A11yNode(id: w.idFor(it), parentId: w.snap.nodes[parentIdx].id,
                      role: (if sub: arMenu else: arMenuItem),
                      name: stripMnemonic(it.caption),
                      positionInSet: i + 1, setSize: visible.len,
@@ -452,7 +454,7 @@ proc dropIds(b: A11yBuilder, gone: seq[Control]) =
 
 proc prune(b: A11yBuilder, built: openArray[Form], seen: Table[Control, bool]) =
   ## Forgets ids of controls that left the built forms or were freed (their
-  ## root is no longer a form), and of items/menu entries of such controls. A
+  ## root is no longer a form), and of their virtual items. A
   ## form that is neither built now nor open (closed) is forgotten entirely, so
   ## the tables never keep a closed form alive; open forms outside a partial
   ## snapshot keep their ids.
@@ -463,7 +465,6 @@ proc prune(b: A11yBuilder, built: openArray[Form], seen: Table[Control, bool]) =
     let r = c.root
     if not (r of Form) or Form(r) in built or Form(r) notin open: gone.add c
   b.dropIds(gone)
-  if b.menuIds.len > 4096: b.menuIds.clear()   # rebuilt on the next snapshot
 
 proc retireA11yForm*(b: A11yBuilder, form: Form) =
   ## Forgets every id (controls, items) the builder holds for `form`'s subtree.
@@ -498,6 +499,7 @@ proc buildA11ySnapshot*(b: A11yBuilder, forms: openArray[Form],
     labelTargets(f, w.labels)
     w.walk(f, 0)
   b.prune(forms, w.seen)
+  b.menuIds = move(w.menuIds)  # Keep only menu items exposed in this snapshot.
 
 proc buildA11ySnapshot*(b: A11yBuilder, form: Form,
                         appName = "nimvcl"): A11ySnapshot =
