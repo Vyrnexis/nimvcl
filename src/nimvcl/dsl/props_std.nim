@@ -126,6 +126,7 @@ proc columnKids(lv: ListView): seq[Obj] =
 registerClass(Component, parent = nil, abstract = true):
   category Behaviour:
     name: string
+    tag: int
 
 registerClass(Control, parent = Component, abstract = true):
   category Layout:
@@ -135,6 +136,10 @@ registerClass(Control, parent = Component, abstract = true):
     height: float32
     align: Align
     anchors: Anchors
+    gridRow: int
+    gridColumn: int
+    gridRowSpan: int
+    gridColumnSpan: int
     margins: Spacing
     constraints: SizeConstraints
     autoSize: bool
@@ -150,7 +155,6 @@ registerClass(Control, parent = Component, abstract = true):
     hint: string
     tabOrder: int
     tabStop: bool
-    tag: int
     popupMenu: PopupMenu
     action: Action
   category Events:
@@ -175,6 +179,9 @@ registerClass(Control, parent = Component, abstract = true):
 
 block:
   let ctl = classByName("Control")
+  for name in ["gridRow", "gridColumn", "gridRowSpan", "gridColumnSpan"]:
+    ctl.findProp(name).available = proc(o: Obj): bool =
+      Control(o).parent != nil and Control(o).parent of GridPanel
   ctl.findProp("font").inherited = proc(o: Obj): PropValue =
     let c = Control(o)
     pvFont(if c.parent != nil: c.parent.font else: c.theme.font)
@@ -207,6 +214,7 @@ registerClass(Form, parent = Container, create = newForm(owner)):
     icon: Image
   category Behaviour:
     menu: MainMenu
+    activeControl: Control
   category Events:
     onCreate: NotifyEvent
     onShow: NotifyEvent
@@ -309,6 +317,8 @@ registerClass(ImageControl, parent = Control):
     transparent: bool
   category Data:
     picture: Image
+    images: ImageList
+    imageIndex: int
 addAlias("Image", "ImageControl")
 
 registerClass(ScrollBox, parent = ScrollingControl):
@@ -334,6 +344,7 @@ registerClass(GridPanel, parent = Panel):
 
 registerClass(StatusBar, parent = Control, kids = toObjs(self.panels)):
   category Appearance:
+    autoHint: bool
     simplePanel: bool
     simpleText: string
     sizeGrip: bool
@@ -382,7 +393,10 @@ registerClass(TabControl, parent = TabBase):
   category Data:
     prop tabs, seq[string], getTabs, setTabs
 
-registerClass(PageControl, parent = TabBase)
+registerClass(PageControl, parent = TabBase):
+  category Behaviour:
+    activePage: TabSheet
+  nostore activePage
 
 registerClass(TabSheet, parent = Container):
   category Appearance:
@@ -608,6 +622,10 @@ registerClass(DrawGrid, parent = ScrollingControl, kids = noKids()):
     onFixedCellClick: GridCellEvent
     onColWidthChanged: GridIndexEvent
     onRowHeightChanged: GridIndexEvent
+    onGetEditText: GetEditTextEvent
+    onSetEditText: SetEditTextEvent
+    onColumnMoved: GridMoveEvent
+    onMeasureColumn: MeasureColumnEvent
 
 registerClass(StringGrid, parent = DrawGrid):
   category Behaviour:
@@ -649,6 +667,8 @@ registerClass(RichView, parent = ScrollingControl, kids = noKids()):
     onLinkClick: LinkClickEvent
 
 registerClass(ColorPicker, parent = Container, kids = noKids()):
+  category Data:
+    presetColors: seq[string]
   category Appearance:
     initialColor: Color
     selectedColor: Color
@@ -658,6 +678,8 @@ registerClass(ColorPicker, parent = Container, kids = noKids()):
     onChange: NotifyEvent
 
 registerClass(ColorSwatchGrid, parent = Control):
+  category Data:
+    presetColors: seq[string]
   category Layout:
     columns: int
   category Events:
@@ -668,7 +690,9 @@ registerClass(DiffView, parent = ScrollingControl, kids = noKids())
 registerClass(FindBar, parent = Container, kids = noKids()):
   category Behaviour:
     replaceMode: bool
+    editor: CodeEdit
   category Events:
+    onStep: FindStepEvent
     onFindChange: NotifyEvent
     onOptionsChange: NotifyEvent
     onReplace: NotifyEvent
@@ -678,7 +702,14 @@ registerClass(FindBar, parent = Container, kids = noKids()):
 proc dockKids(site: DockSite): seq[Obj] =
   for c in site.formChildren: result.add Obj(c)
 
-registerClass(DockSite, parent = Container, kids = dockKids(self))
+registerClass(DockSite, parent = Container, kids = dockKids(self)):
+  category Events:
+    onDock: DockPanelEvent
+    onUndock: DockPanelEvent
+    onActivate: DockPanelEvent
+    onPanelStateChanged: DockPanelEvent
+    onClose: DockCloseEvent
+    onLayoutChanged: NotifyEvent
 registerClass(DockPanel, parent = Container):
   category Appearance:
     caption: string
@@ -690,6 +721,8 @@ registerClass(DockPanel, parent = Container):
 # ------------------------------------------------ non-visual components
 
 registerClass(ColorDialog, parent = Component):
+  category Data:
+    presetColors: seq[string]
   category Appearance:
     title: string
     color: Color
@@ -716,7 +749,11 @@ registerClass(FileDialogBase, parent = Component, abstract = true):
 registerClass(OpenDialog, parent = FileDialogBase):
   category Behaviour:
     multiSelect: bool
-registerClass(SaveDialog, parent = FileDialogBase)
+  category Data:
+    filterItems: seq[string]
+registerClass(SaveDialog, parent = FileDialogBase):
+  category Data:
+    filterItems: seq[string]
 registerClass(SelectFolderDialog, parent = FileDialogBase):
   category Behaviour:
     multiSelect: bool
@@ -725,7 +762,14 @@ registerClass(TrayIcon, parent = Component):
   category Appearance:
     tooltip: string
     iconPath: string
-
+    picture: Image
+    images: ImageList
+    imageIndex: int
+  category Behaviour:
+    popupMenu: PopupMenu
+    visible: bool
+  category Events:
+    onClick: TrayClickEvent
 
 registerClass(Timer, parent = Component):
   category Behaviour:
@@ -886,6 +930,7 @@ block:
   for cls in ["Edit", "Memo", "ComboBox", "ListBox", "CheckBox", "RadioButton",
               "ToggleSwitch", "SegmentedControl", "TrackBar", "ScrollBar", "SpinEdit"]:
     setDefaultEvent cls, "onChange"
+  setDefaultEvent "PaintBox", "onPaint"
   setDefaultEvent "ColorPicker", "onChange"
   setDefaultEvent "ColorSwatchGrid", "onPick"
   setDefaultEvent "FindBar", "onFindChange"

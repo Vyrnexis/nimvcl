@@ -45,5 +45,8 @@ proc applyOrder*(names: seq[string]): seq[int] =
   ## The indexes of `names` in the order the properties are applied: each one
   ## behind those it depends on (`propDeps`), otherwise in the given order. A
   ## dependency cycle keeps the given order.
-  var state = newSeq[int](names.len)     # 0 new, 1 being placed, 2 placed
+  var state = newSeq[int](names.len)
+  # Explicit client values override values supplied by an action.
+  for i, name in names:
+    if name == "action": place(names, i, state, result)
   for i in 0 ..< names.len: place(names, i, state, result)

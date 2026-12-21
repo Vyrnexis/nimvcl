@@ -457,7 +457,7 @@ macro loadForm*(name: untyped, path: static[string], body: untyped = nil): untyp
     names.incl n.name
     norm.incl nimStyleKey(n.name)
 
-  var fields, creates, assigns, decls, classChecks, rebinds: seq[string]
+  var fields, creates, actionProps, assigns, decls, classChecks, rebinds: seq[string]
   var counter = 0
   let isFrame = (if root.inherited: anc.baseClass else: root.className) == "Frame"
 
@@ -481,7 +481,7 @@ macro loadForm*(name: untyped, path: static[string], body: untyped = nil): untyp
               formName & ", " & handler & ", " &
               $handlerExported(callerDefs, handler, formName) & ")"
 
-  proc genProps(n: NfmNode, target: string) =
+  proc genProps(n: NfmNode, target: string, assigns: var seq[string]) =
     # a file written before a property depended on another (`tabIndex` ahead of
     # `tabs`) is applied in the order the registry would write it
     var propNames: seq[string]
@@ -542,7 +542,9 @@ macro loadForm*(name: untyped, path: static[string], body: untyped = nil): untyp
   proc genNode(n: NfmNode, target: string, isRoot: bool) =
     if isRoot and n.name.len > 0:
       assigns.add "self.name = " & nimStr(n.name)
-    genProps(n, target)
+    # Link clients only after the action list and its actions are configured.
+    if n.className in ["ActionList", "Action"]: genProps(n, target, actionProps)
+    else: genProps(n, target, assigns)
     for c in n.children:
       if c.inherited:
         # an object of the ancestor: a field the base type already has
@@ -569,6 +571,8 @@ macro loadForm*(name: untyped, path: static[string], body: untyped = nil): untyp
         creates.add "when " & sym & " is Component:\n  " & sym & ".name = " & nimStr(c.name)
       genNode(c, sym, false)
       if c.className == "DockPanel":
+        creates.add "when not (" & target & " is DockSite):\n  " &
+          errStmt(pos & ": DockPanel must be placed directly inside a DockSite")
         assigns.add "dockFormPanel(" & sym & ")"
   genNode(root, "self", true)
   if root.inherited:
@@ -599,6 +603,7 @@ macro loadForm*(name: untyped, path: static[string], body: untyped = nil): untyp
     for line in s.splitLines: result.add "  " & line & "\n"
   for r in rebinds: src.add indentBlock(r)
   for c in creates: src.add indentBlock(c)
+  for a in actionProps: src.add indentBlock(a)
   for a in assigns: src.add indentBlock(a)
   if isFrame:
     src.add "proc new" & formName & "*(parent: Container = nil, left = 0'f32, top = 0'f32,\n" &

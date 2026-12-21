@@ -148,6 +148,7 @@ const reservedNames = [
   "doKeyPress", "doKeyUp", "doMouseDown", "doMouseEnter", "doMouseLeave",
   "doMouseMove", "doMouseUp", "doMouseWheel", "doResize", "doTextEditing",
   "enabled", "endModalState", "findComponent", "focusTarget", "font",
+  "gridRow", "gridColumn", "gridRowSpan", "gridColumnSpan",
   "fontColor", "forcedScale", "formOrigin", "formStyle", "formToClient",
   "free", "freeWindow", "hasWindow", "height", "hide", "hint", "hitTest",
   "host", "icon", "images", "inheritedColor", "insertComponent",

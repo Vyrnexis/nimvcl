@@ -33,8 +33,8 @@
 import std/syncio
 import std/[strutils, tables, os, sets, hashes, math, times]
 import ../graphics/[color, image]
-import ../core/[component, control, form]
-import ../controls/[menus, listview, actions, flowpanel, docking, inspector]
+import ../core/[component, control, form, timer]
+import ../controls/[common, menus, listview, actions, flowpanel, docking, inspector, toolbar, checkbox, button, radiobutton, toggleswitch, trayicon]
 import ./props_std
 import ./nfmsyntax {.all.}
 import ./[formload, nifform]
@@ -95,7 +95,8 @@ type
       ## usual `Button1Click` in both forms). A box it returns replaces the
       ## ancestor's binding of that event; nil keeps the ancestor's.
     handlers*: HandlerResolver    ## binds `onXxx = name` to code; nil: names are only recorded
-    designMode*: bool             ## Keep dock panels directly editable on the design surface.
+    designMode*: bool             ## Editable dock panels and inert timers.
+    referenceObjects*: Table[string, Obj]  ## Existing objects for pasted fragments. Local names win.
     warnings*: seq[string]        ## problems found while `strict` is false; also images that could not be loaded (a missing image never raises: a blank 1x1 image that keeps the path stands in, so saving the form does not lose it)
 
 proc newNfmOptions*(strict = true, handlers: HandlerResolver = nil): NfmOptions =
@@ -246,6 +247,7 @@ proc convertValue(info: PropInfo, v: NfmValue, file: string,
     if v.kind != nvIdent: bad("`" & info.name & "` expects the name of an object (or nil)")
     if v.text == "nil": pvObject(nil)
     elif byName.hasKey(v.text): pvObject(byName[v.text], v.text)
+    elif opt.referenceObjects.hasKey(v.text): pvObject(opt.referenceObjects[v.text], v.text)
     else: bad("`" & v.text & "` (value of `" & info.name & "`) is not an object of this form")
   of pkEvent:
     if v.kind != nvIdent or not validHandlerName(v.text):
@@ -289,6 +291,8 @@ proc buildTree(node: NfmNode, parent, rootOwner: Obj, file: string, opt: NfmOpti
                 elif rootOwner != nil and rootOwner of Component: Component(rootOwner)
                 else: nil
     obj = ci.createObject(owner, parent)
+    if opt.designMode and obj of TrayIcon: TrayIcon(obj).prepareForDesign()
+    if opt.designMode and obj of Timer: Timer(obj).prepareForDesign()
   except PropError as e:
     raise nfmError(file, node.line, node.col, e.msg)
   if node.name.len > 0:
@@ -350,7 +354,8 @@ proc applyProps(b: Built, file: string, opt: NfmOptions,
       # a value of the wrong type: skipped with a warning unless strict
       if opt.strict: raise
       opt.warnings.add e.msg
-    except PropError as e:
+    except PropError, ValueError:
+      let e = getCurrentException()
       opt.problem(file, p.line, p.col, "property `" & p.name & "`: " & e.msg)
 
 proc markInherited(o: Obj, seen: var HashSet[Obj]) =
@@ -385,6 +390,14 @@ proc overlay(n: NfmNode, o: Obj, fileName: string, owner: Component, opt: NfmOpt
     else:
       buildTree(c, o, Obj(owner), fileName, opt, byName, built)
 
+proc applyTree(built: seq[Built], file: string, opt: NfmOptions,
+               byName: Table[string, Obj], baseDir: string) =
+  # Match loadForm even when an action is declared after its clients.
+  for actionsFirst in [true, false]:
+    for b in built:
+      if (b.obj of ActionList or b.obj of Action) == actionsFirst:
+        applyProps(b, file, opt, byName, baseDir)
+
 proc buildNfmImpl(root: NfmNode, owner: Component, opt: NfmOptions,
                   fileName: string, byName: var Table[string, Obj],
                   chain: seq[string]): Obj =
@@ -395,7 +408,7 @@ proc buildNfmImpl(root: NfmNode, owner: Component, opt: NfmOptions,
   if not root.inherited:
     buildTree(root, nil, Obj(owner), fileName, opt, byName, built)
     if built.len == 0: return nil
-    for b in built: applyProps(b, fileName, opt, byName, baseDir)
+    applyTree(built, fileName, opt, byName, baseDir)
     return built[0].obj
   # an inherited form: build the ancestor first, then lay the differences over it
   let dir = if fileName.len > 0: fileName.parentDir else: baseDir
@@ -447,7 +460,7 @@ proc buildNfmImpl(root: NfmNode, owner: Component, opt: NfmOptions,
           if box != nil: discard info.bindHandler(o, box)
   built.add Built(node: root, obj: aobj, ci: classOf(aobj))
   overlay(root, aobj, fileName, owner, opt, byName, built)
-  for b in built: applyProps(b, fileName, opt, byName, baseDir)
+  applyTree(built, fileName, opt, byName, baseDir)
   aobj
 
 proc buildNfm*(root: NfmNode, owner: Component = nil, options: NfmOptions = nil,
@@ -467,6 +480,12 @@ proc buildNfm*(root: NfmNode, owner: Component = nil, options: NfmOptions = nil,
   try:
     let initChain = if fileName.len > 0: @[absolutePath(fileName)] else: @[]
     result = buildNfmImpl(root, owner, opt, fileName, byName, initChain)
+    if result of Form:
+      for name, obj in byName:
+        if obj of DockPanel and not (Control(obj).parent of DockSite) and
+           DockPanel(obj).dockSite == nil:
+          raise nfmError(fileName, root.line, root.col,
+            "DockPanel " & name & " must be placed directly inside a DockSite")
     if not opt.designMode:
       proc activatePanels(node: NfmNode) =
         for child in node.children: activatePanels(child)
@@ -559,6 +578,39 @@ proc newSaveCtx(root: Obj): SaveCtx =
 proc sameValue(a, b: NfmValue): bool =
   a.kind == b.kind and a.text == b.text and a.items == b.items
 
+type ActionSource = enum independent, inheritedValue, clientOverride
+
+proc actionSource(o: Obj, p: PropInfo, ctx: SaveCtx): ActionSource =
+  ## A client override must be written even if it equals the class default.
+  let a = if o of Control: Control(o).action
+          elif o of MenuItem: MenuItem(o).action
+          else: nil
+  if a == nil or a.name.len == 0 or (ctx.scoped and Obj(a) notin ctx.scope): return
+  template compare(matches: bool) =
+    return (if matches: inheritedValue else: clientOverride)
+  case p.name
+  of "caption":
+    let caption = if o of ToolButton: parseMnemonic(a.caption).text else: a.caption
+    if p.kind == pkString: compare(p.get(o).s == caption)
+  of "hint":
+    if o of Control: compare(Control(o).hint == a.hint)
+  of "enabled": compare(p.get(o).b == a.enabled)
+  of "visible": compare(p.get(o).b == a.visible)
+  of "images":
+    if o of Button and a.list != nil and a.list.images != nil:
+      compare(Control(o).hasAdoptedImages)
+  of "imageIndex":
+    if o of Button or o of ToolButton or o of MenuItem: compare(p.get(o).i == a.imageIndex)
+  of "shortcut":
+    if o of MenuItem: compare(MenuItem(o).shortcut == a.shortcut)
+  of "checked":
+    if o of MenuItem or o of RadioButton or o of ToggleSwitch: compare(p.get(o).b == a.checked)
+  of "state":
+    if o of CheckBox: compare(CheckBox(o).state != cbGrayed and CheckBox(o).checked == a.checked)
+  of "down":
+    if o of ToolButton and ToolButton(o).kind == tbsCheck: compare(ToolButton(o).down == a.checked)
+  else: discard
+
 proc ownProps(o: Obj, ctx: SaveCtx): seq[NfmProp] =
   ## The properties of `o` that differ from a fresh instance, in registry order.
   ## An object reference is written only when its target is part of the saved
@@ -577,6 +629,8 @@ proc ownProps(o: Obj, ctx: SaveCtx): seq[NfmProp] =
     if p.kind == pkEvent: ordered.add p
   for p in ordered:
     if p.name == "name" or not p.stored: continue
+    let source = actionSource(o, p, ctx)
+    if source == inheritedValue: continue
     case p.kind
     of pkCollection: continue
     of pkImage:
@@ -595,13 +649,13 @@ proc ownProps(o: Obj, ctx: SaveCtx): seq[NfmProp] =
       let h = handlerNameOf(o, p.name)
       if h.len > 0: result.add NfmProp(name: p.name, value: nfmIdent(h))
     of pkObject:
-      if not isDefault(o, p):
+      if source == clientOverride or not isDefault(o, p):
         let v = p.get(o)
         if v.obj == nil or (objectName(v.obj).len > 0 and
                             (not ctx.scoped or v.obj in ctx.scope)):
           result.add NfmProp(name: p.name, value: toNfmValue(p, v))
     else:
-      if not isDefault(o, p):
+      if source == clientOverride or not isDefault(o, p):
         result.add NfmProp(name: p.name, value: toNfmValue(p, p.get(o)))
 
 proc diffProps(o, anc: Obj, ctx: SaveCtx): seq[NfmProp] =
@@ -661,11 +715,13 @@ proc nodeOf(o: Obj, ctx: SaveCtx, nameOverride = "", anc: Obj = nil,
     if n != nil and not (n.inherited and n.props.len == 0 and n.children.len == 0):
       result.children.add n
 
-proc objectToNfmNode*(o: Obj, rootName = ""): NfmNode =
+proc objectToNfmNode*(o: Obj, rootName = "", references: openArray[Obj] = []): NfmNode =
   ## The syntax tree of an object and its children: only properties that
   ## differ from a fresh instance, in registry order. Events appear when a
   ## handler name was recorded for them (by `loadNfm` or `setProp`).
-  nodeOf(o, newSaveCtx(o), rootName)
+  var ctx = newSaveCtx(o)
+  for other in references: ctx.scope.incl other
+  nodeOf(o, ctx, rootName)
 
 proc objectToNfm*(o: Obj, rootName = ""): string =
   let n = objectToNfmNode(o, rootName)

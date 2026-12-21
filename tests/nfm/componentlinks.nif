@@ -1,0 +1,15 @@
+(.nif27)
+(form :ComponentLinks Form
+  (activeControl input)
+  (object :input Edit)
+  (object :openFile OpenDialog (filterItems (list "Images|png;jpg" "Text|txt")))
+  (object :picker ColorPicker (presetColors (list "#112233" "#ff00aa80")))
+  (object :saveButton Button (action saveAction))
+  (object :otherButton Button (caption "Alternate") (action saveAction))
+  (object :actionsList ActionList
+    (object :saveAction Action (caption "Save") (hint "Save project")))
+  (object :layoutGrid GridPanel
+    (object :cellLabel Label (gridRow 1) (gridColumn 2) (gridColumnSpan 3)))
+  (object :sourceEdit CodeEdit)
+  (object :searchBox FindBar (editor sourceEdit))
+  (object :periodic Timer (tag 23)))

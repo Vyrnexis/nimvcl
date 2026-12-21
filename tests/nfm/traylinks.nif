@@ -1,0 +1,11 @@
+(.nif27)
+(form :TrayLinks Form
+  (object :tray TrayIcon
+    (images icons)
+    (imageIndex 0)
+    (picture "images/red.png")
+    (popupMenu commands)
+    (onClick trayClicked))
+  (object :commands PopupMenu
+    (object :restoreItem MenuItem (caption "Restore")))
+  (object :icons ImageList (images (list "images/blue.png"))))
