@@ -58,12 +58,14 @@
 ## yourself (an inspector editing `left`), call `refresh()`.
 
 import std/[algorithm, strutils, sequtils, sets]
-import ./common, ./panel, ./scrolling, ./scrollbar, ./scrollbox, ./pagecontrol
+import ./common, ./panel, ./scrolling, ./scrollbar, ./scrollbox, ./pagecontrol,
+       ./toolbar, ./docking, ./flowpanel, ./splitter
 import ../graphics/image
-import ../core/design
+import ../core/[design, layout]
 from ../dsl/nfmsyntax import isReservedFieldName
 from ../dsl/props import Obj, PropValue, PropKind, pkBool, pkInt, pkFloat, pkObject, pkEvent,
-                         PropInfo, ClassInfo, pvBool, classOf, findProp, propsOf, getProp, setProp, `==`
+                         PropInfo, ClassInfo, pvBool, classOf, classByName, isA, findProp,
+                         propsOf, getProp, setProp, `==`
 export design, Obj, PropValue
 
 type
@@ -138,6 +140,9 @@ type
     createControl*: CreateControlHook
     nameControl*: NameControlHook
     acceptsChildren*: proc(c: Container): bool
+    canAcceptChild*: proc(parent: Container, child: Control): bool
+      ## Optional extra constraint on whether `parent` accepts `child`, checked
+      ## after the built-in structural rules (`defaultCanAccept`).
     snapshot*: SnapshotHook
     restore*: RestoreHook
     onSelectionChanged*: SelectionEvent
@@ -162,6 +167,10 @@ type
     fMoveOrig: seq[RectF]       # scope coordinates
     fGhosts: seq[RectF]
     fTarget: Container
+    fDropInvalid: bool
+    fLayoutInsertIdx: int
+    fLayoutCue: RectF
+    fLayoutCueIsBar: bool
     fGuides: seq[RectF]
     fResHandle: DesignHandle
     fResSet: seq[Control]
@@ -197,13 +206,26 @@ func tileArea(t: Control): RectF =
 
 func defaultAccepts*(c: Container): bool =
   ## Containers that take dropped controls by default: panels (and their
-  ## subclasses), group boxes, tab sheets, tab controls and scroll boxes.
+  ## subclasses), group boxes, tab sheets, tab controls, scroll boxes,
+  ## tool bars, dock sites and dock panels.
   c of Panel or c of GroupBox or c of TabSheet or c of TabControl or
-    c of ScrollBox
+    c of ScrollBox or c of ToolBar or c of DockSite or c of DockPanel
 
 func isInternal(c: Control): bool =
-  ## Scroll bars of a scrolling control are not design children.
-  c of ScrollBar and c.parent != nil and c.parent of ScrollingControl
+  ## Scroll bars of a scrolling control and the drag overlay of a dock site
+  ## are not design children.
+  (c of ScrollBar and c.parent != nil and c.parent of ScrollingControl) or
+    c.isDockOverlay
+
+func isLayoutManaged(c: Control): bool =
+  not c.isTile and c.parent != nil and (c.parent of FlowPanel or c.parent of GridPanel)
+
+proc classIs(className, baseName: string): bool =
+  if className.len == 0: return false
+  if cmpIgnoreCase(className, baseName) == 0: return true
+  let ci = classByName(className)
+  let base = classByName(baseName)
+  ci != nil and base != nil and ci.isA(base)
 
 func snapV(v, grid: float32): float32 = round(v / grid) * grid
 
@@ -232,13 +254,82 @@ proc localOf(d: FormDesigner, parent: Container, p: PointF): PointF =
   let s = parent.scrollOffset
   pointF(p.x - o.x + s.x, p.y - o.y + s.y)
 
-proc accepts(d: FormDesigner, c: Container): bool =
+proc acceptsContainer(d: FormDesigner, c: Container): bool =
   c == d.scope or
     (if d.acceptsChildren != nil: d.acceptsChildren(c) else: defaultAccepts(c))
 
-proc shown(d: FormDesigner, c: Control): bool = c.visible or d.fShowHidden
+proc defaultCanAccept*(parent: Container, child: Control): bool =
+  ## Built-in structural parent/child rules shared by drops, creation,
+  ## reparenting, `insertNew` and paste:
+  ## * `DockSite` accepts only `DockPanel`.
+  ## * `DockPanel` may only be parented to a `DockSite` (no orphan panels).
+  ## * `PageControl` accepts only `TabSheet` directly (other controls go into
+  ##   its active `TabSheet`).
+  ## * `TabSheet` may only be parented to a `PageControl`.
+  if parent == nil or child == nil: return false
+  if child == Control(parent): return false
+  if child of Container and Container(child).isAncestorOf(parent): return false
+  if child of DockPanel: return parent of DockSite
+  if parent of DockSite: return false
+  if child of TabSheet: return parent of PageControl
+  if parent of PageControl: return false
+  true
+
+proc defaultCanAcceptClass*(parent: Container, className: string): bool =
+  ## Like `defaultCanAccept`, checked by class name before a control is built
+  ## (palette placement, `beginCreate`, drop preview).
+  if parent == nil: return false
+  if classIs(className, "DockPanel"): return parent of DockSite
+  if parent of DockSite: return false
+  if classIs(className, "TabSheet"): return parent of PageControl
+  if parent of PageControl: return false
+  true
+
+proc canAccept*(d: FormDesigner, parent: Container, child: Control): bool =
+  ## True when `parent` may become the parent of `child` in this designer.
+  if parent == nil or child == nil: return false
+  if child.isTile: return parent == d.scope
+  if not defaultCanAccept(parent, child): return false
+  if child of TabSheet:
+    return d.canAcceptChild == nil or d.canAcceptChild(parent, child)
+  if d.canAcceptChild != nil and not d.canAcceptChild(parent, child): return false
+  d.acceptsContainer(parent)
+
+proc canAcceptClass*(d: FormDesigner, parent: Container, className: string): bool =
+  ## True when `parent` may accept a new control of `className` in this designer.
+  if parent == nil: return false
+  if not defaultCanAcceptClass(parent, className): return false
+  if classIs(className, "TabSheet"): return true
+  d.acceptsContainer(parent)
+
+proc syncLayout(c: Container) =
+  if c == nil: return
+  c.relayout()
+  layoutIfNeeded(c)
+
+proc isDesignContainer(d: FormDesigner, c: Control): bool =
+  c of PageControl or c of DockSite or
+    (c of Container and d.acceptsContainer(Container(c)))
+
+func isInactiveTabSheet(c: Control): bool =
+  c of TabSheet and c.parent != nil and c.parent of PageControl and
+    PageControl(c.parent).activePage != TabSheet(c)
+
+proc shown(d: FormDesigner, c: Control): bool =
+  if c.isInactiveTabSheet: return false
+  c.visible or d.fShowHidden
 
 proc hitIn(d: FormDesigner, c: Container, lp: PointF): Control =
+  if c of PageControl:
+    let pc = PageControl(c)
+    if pc.tabAt(lp.x, lp.y) >= 0: return nil
+    let ap = pc.activePage
+    if ap != nil and ap.visible:
+      let aq = ap.parentToClient(lp)
+      if ap.clientRect.contains(aq):
+        let deeper = d.hitIn(ap, aq)
+        return if deeper != nil: deeper else: Control(ap)
+    return nil
   let vp = c.viewportRect()
   let inView = vp.contains(lp)
   for i in countdown(c.controlCount - 1, 0):
@@ -247,7 +338,7 @@ proc hitIn(d: FormDesigner, c: Container, lp: PointF): Control =
     if ch.align == alNone and not inView: continue
     let q = ch.parentToClient(lp)
     if not ch.clientRect.contains(q): continue
-    if ch of Container and d.accepts(Container(ch)):
+    if d.isDesignContainer(ch):
       let deeper = d.hitIn(Container(ch), q)
       if deeper != nil: return deeper
     return ch
@@ -262,9 +353,19 @@ proc hit*(d: FormDesigner, p: PointF): Control =
   if result == nil: result = d.scope
 
 proc containerAt(d: FormDesigner, c: Container, lp: PointF,
-                 excl: seq[Control]): Container =
-  ## The deepest accepting container at `lp` that is not one of `excl`.
-  result = c
+                 excl: seq[Control],
+                 check: proc(p: Container): bool): Container =
+  ## The deepest accepting container at `lp` (not in `excl`) that satisfies
+  ## `check`. Returns nil when the container under `lp` rejects the drop.
+  if c of PageControl:
+    let pc = PageControl(c)
+    if check(pc): return pc
+    let ap = pc.activePage
+    if ap != nil and ap.visible and ap notin excl:
+      let aq = ap.parentToClient(lp)
+      if ap.clientRect.contains(aq):
+        return d.containerAt(ap, aq, excl, check)
+    return nil
   let vp = c.viewportRect()
   let inView = vp.contains(lp)
   for i in countdown(c.controlCount - 1, 0):
@@ -273,12 +374,26 @@ proc containerAt(d: FormDesigner, c: Container, lp: PointF,
     if ch.align == alNone and not inView: continue
     let q = ch.parentToClient(lp)
     if not ch.clientRect.contains(q): continue
-    if ch of Container and d.accepts(Container(ch)):
-      return d.containerAt(Container(ch), q, excl)
-    return
+    if d.isDesignContainer(ch):
+      let box = Container(ch)
+      let deeper = d.containerAt(box, q, excl, check)
+      if deeper != nil: return deeper
+      if ch of DockSite or ch of PageControl or check(box): return nil
+      return if check(c): c else: nil
+    return if check(c): c else: nil
+  if check(c): c else: nil
 
 proc dropTarget(d: FormDesigner, p: PointF, excl: seq[Control]): Container =
-  d.containerAt(d.scope, p, excl)
+  d.containerAt(d.scope, p, excl, proc(par: Container): bool =
+    if excl.len == 0:
+      return d.acceptsContainer(par) and not (par of DockSite) and not (par of PageControl)
+    for m in excl:
+      if not d.canAccept(par, m): return false
+    true)
+
+proc createDropTarget(d: FormDesigner, p: PointF, className: string): Container =
+  d.containerAt(d.scope, p, @[], proc(par: Container): bool =
+    d.canAcceptClass(par, className))
 
 proc handleMask*(d: FormDesigner, c: Control): set[DesignHandle] =
   ## The handles `c` shows: all eight, the free edge of an aligned control,
@@ -288,6 +403,10 @@ proc handleMask*(d: FormDesigner, c: Control): set[DesignHandle] =
   if c == Control(d.scope):
     return if c.align in {alNone, alCustom}: {dhE, dhS, dhSE} else: {}
   if c.isTile: return {}
+  if c.parent != nil:
+    if c.parent of GridPanel: return {}
+    if c.parent of FlowPanel: return {dhE, dhS, dhSE}
+    if c of ToolButton and c.autoSize and c.parent of ToolBar: return {}
   case c.align
   of alNone, alCustom: {dhNW .. dhW}
   of alTop: {dhS}
@@ -386,6 +505,36 @@ func selection*(d: FormDesigner): seq[Control] = d.fSel
 func primary*(d: FormDesigner): Control =
   ## The first selected control (dark handles); nil when nothing is selected.
   if d.fSel.len > 0: d.fSel[0] else: nil
+
+proc selectedContainer(d: FormDesigner, childIsTabSheet = false): Container =
+  let c = d.primary
+  if c == nil or c.isTile: return d.scope
+  var x = c
+  while x != nil:
+    if x of PageControl:
+      if childIsTabSheet: return Container(x)
+      return PageControl(x).activePage
+    if x of Container and d.acceptsContainer(Container(x)):
+      return Container(x)
+    if x == Control(d.scope): return d.scope
+    x = x.parent
+  d.scope
+
+proc targetContainer*(d: FormDesigner, child: Control): Container =
+  ## The container for the current selection that accepts `child` (used by
+  ## paste and palette placement), or nil when the selected container rejects
+  ## `child` (e.g. an orphan `DockPanel` outside a `DockSite`, or a non-panel
+  ## control into a `DockSite`).
+  if child == nil: return nil
+  if child.isTile: return d.scope
+  let cand = d.selectedContainer(childIsTabSheet = child of TabSheet)
+  if cand != nil and d.canAccept(cand, child): cand else: nil
+
+proc targetContainerFor*(d: FormDesigner, className: string): Container =
+  ## Like `targetContainer`, resolved by class name before constructing the
+  ## control (e.g. palette placement without the mouse).
+  let cand = d.selectedContainer(childIsTabSheet = classIs(className, "TabSheet"))
+  if cand != nil and d.canAcceptClass(cand, className): cand else: nil
 func isSelected*(d: FormDesigner, c: Control): bool = c in d.fSel
 func attached*(d: FormDesigner): bool = d.fAttached
 func creating*(d: FormDesigner): string = d.fCreating
@@ -398,10 +547,15 @@ func nonVisuals*(d: FormDesigner): seq[NonVisualTile] = d.fTiles
 proc overlayRects(d: FormDesigner): seq[RectF] =
   for c in d.fSel:
     if not c.isTile: result.add d.boundsOf(c).inflate(HandleSize + 2)
+  if d.fSel.len == 1 and d.fSel[0] of Splitter:
+    let nb = Splitter(d.fSel[0]).neighbour
+    if nb != nil: result.add d.boundsOf(nb).inflate(3)
   for t in d.fTiles: result.add tileArea(t).inflate(2)
   for g in d.fGhosts: result.add g.inflate(3)
   if d.fTarget != nil:
     result.add d.boundsOf(d.fTarget).inflate(3)
+  if d.fLayoutCue.w > 0 or d.fLayoutCue.h > 0:
+    result.add d.fLayoutCue.inflate(4)
   for g in d.fGuides: result.add g.inflate(2)
   if d.fBand.w > 0 or d.fBand.h > 0: result.add d.fBand.inflate(2)
 
@@ -510,10 +664,17 @@ proc placementOf(d: FormDesigner, c: Control): Placement =
               bounds: rectF(c.left, c.top, c.width, c.height))
 
 proc applyPlacement(d: FormDesigner, c: Control, pl: Placement) =
+  let oldParent = if c.isTile: nil else: c.parent
   if not c.isTile and pl.parent != nil:
     if c.parent != pl.parent or pl.parent.children.find(c) != pl.index:
       pl.parent.insertControl(c, pl.index)
   c.setBounds(pl.bounds.x, pl.bounds.y, pl.bounds.w, pl.bounds.h)
+  if oldParent != nil and oldParent != pl.parent and
+     (oldParent of FlowPanel or oldParent of GridPanel):
+    oldParent.syncLayout()
+  if not c.isTile and pl.parent != nil and
+     (pl.parent of FlowPanel or pl.parent of GridPanel):
+    pl.parent.syncLayout()
 
 proc replaceRef(d: FormDesigner, op: DesignOp, old, nw: Control) =
   ## `nw` stands in for `old` (a control rebuilt by `restore`) everywhere the
@@ -651,6 +812,7 @@ proc moved(c: Control, expect: Placement): bool =
   ## A free control whose bounds are no longer those of the recorded step: it was
   ## changed since, outside the designer (the inspector), and the step must not
   ## overwrite that.
+  if c.isLayoutManaged: return false
   (c.isTile or (c.align == alNone and c.anchors == {akLeft, akTop})) and
     not sameRect(rectF(c.left, c.top, c.width, c.height), expect.bounds)
 
@@ -842,6 +1004,7 @@ proc movable(d: FormDesigner, c: Control): bool =
     # the tile of a component from the ancestor form stays where the ancestor put it
     let comp = NonVisualTile(c).component
     return comp == nil or not comp.inherited
+  if c.isLayoutManaged: return true
   c.align == alNone
 
 proc sizeOk(d: FormDesigner, c: Control, w, h: float32): tuple[w, h: float32] =
@@ -876,7 +1039,12 @@ proc nudge*(d: FormDesigner, dx, dy: float32, resize = false) =
     if resize:
       var ddx = dx
       var ddy = dy
-      if c.align != alNone and c.align != alCustom:
+      if not c.isTile and c.parent != nil and c.parent of GridPanel:
+        ddx = 0
+        ddy = 0
+      elif not c.isTile and c.parent != nil and c.parent of FlowPanel:
+        discard
+      elif c.align != alNone and c.align != alCustom:
         if c.align in {alTop, alBottom}: ddx = 0 else: ddy = 0
         if c.align == alBottom: ddy = -ddy      # the free edge is the top one
         if c.align == alRight: ddx = -ddx
@@ -888,7 +1056,9 @@ proc nudge*(d: FormDesigner, dx, dy: float32, resize = false) =
         ddy = 0
       let (w, h) = d.sizeOk(c, c.width + ddx, c.height + ddy)
       c.setLocal(c.left, c.top, w, h)
-    elif d.movable(c):
+      if not c.isTile and c.parent != nil and c.parent of FlowPanel:
+        c.parent.syncLayout()
+    elif d.movable(c) and not c.isLayoutManaged:
       c.setBounds(c.left + dx, c.top + dy, c.width, c.height))
 
 proc sizeSelection*(d: FormDesigner, width = -1'f32, height = -1'f32) =
@@ -898,11 +1068,14 @@ proc sizeSelection*(d: FormDesigner, width = -1'f32, height = -1'f32) =
   ## size honours `constraints` and `minSize`.
   let sel = d.sameParentSel().filterIt(not it.isTile)
   d.applyAll(sel, proc(c: Control, i: int) =
-    let freeW = c.align in {alNone, alCustom, alLeft, alRight}
-    let freeH = c.align in {alNone, alCustom, alTop, alBottom}
+    if c.parent != nil and c.parent of GridPanel: return
+    let inFlow = c.parent != nil and c.parent of FlowPanel
+    let freeW = inFlow or c.align in {alNone, alCustom, alLeft, alRight}
+    let freeH = inFlow or c.align in {alNone, alCustom, alTop, alBottom}
     let (w, h) = d.sizeOk(c, if width >= 0 and freeW: width else: c.width,
                           if height >= 0 and freeH: height else: c.height)
-    c.setLocal(c.left, c.top, w, h))
+    c.setLocal(c.left, c.top, w, h)
+    if inFlow: c.parent.syncLayout())
 
 proc setTabOrder*(d: FormDesigner, controls: openArray[Control]) =
   ## Gives `controls` the tab orders 0, 1, 2... in the order passed, as one
@@ -931,7 +1104,7 @@ proc sendToBack*(d: FormDesigner) =
 
 proc freeSel(d: FormDesigner): seq[Control] =
   ## The selected controls that can be repositioned by commands.
-  d.sameParentSel().filterIt(d.movable(it))
+  d.sameParentSel().filterIt(d.movable(it) and not it.isLayoutManaged)
 
 proc alignSelection*(d: FormDesigner, edge: AlignEdge) =
   ## Aligns the selected controls to the primary one (one undo step).
@@ -1023,10 +1196,13 @@ proc deleteSelection*(d: FormDesigner): bool =
   true
 
 proc insertNew*(d: FormDesigner, parent: Container, c: Control,
-                className = "") =
-  ## Adds an already built control to the design (creation, paste): names it
-  ## when it has no name, makes it owned by `componentOwner`, selects it and
-  ## records an undo step. Its bounds are used as they are.
+                className = ""): bool {.discardable.} =
+  ## Adds an already built control to the design (creation, paste): validates
+  ## `canAccept(parent, c)`, names `c` when it has no name, makes it owned by
+  ## `componentOwner`, selects it and records an undo step. Its bounds are used
+  ## as they are. Returns false without modifying the tree when `parent` cannot
+  ## accept `c`.
+  if not d.canAccept(parent, c): return false
   if c.name.len == 0:
     c.name = if d.nameControl != nil: d.nameControl(d, c, className)
              else: d.uniqueName(className)
@@ -1034,11 +1210,15 @@ proc insertNew*(d: FormDesigner, parent: Container, c: Control,
     let o = if d.componentOwner != nil: d.componentOwner else: Component(d.scope)
     o.insertComponent(c)
   parent.insertControl(c)
+  if parent of FlowPanel or parent of GridPanel or parent of PageControl or
+     parent of ToolBar:
+    parent.syncLayout()
   let op = DesignOp()
   op.items.add OpItem(c: c, hasAfter: true, after: d.placementOf(c))
   d.record op
   d.select(c)
   if d.onCreated != nil: d.onCreated(d, c)
+  true
 
 # ---------------------------------------------------------------- creation
 
@@ -1081,7 +1261,8 @@ proc finishCreate(d: FormDesigner, p0, p1: PointF, dragged: bool, snap: bool) =
     w = max(abs(b.x - a.x), d.minSize)
     h = max(abs(b.y - a.y), d.minSize)
   c.setBounds(loc.x, loc.y, w, h)
-  d.insertNew(target, c, cls)
+  if not d.insertNew(target, c, cls):
+    c.free()
 
 # ------------------------------------------------------------------ drags
 
@@ -1094,12 +1275,97 @@ proc endDrag(d: FormDesigner) =
   d.fGhosts.setLen 0
   d.fGuides.setLen 0
   d.fTarget = nil
+  d.fDropInvalid = false
+  d.fLayoutInsertIdx = -1
+  d.fLayoutCue = rectF(0, 0, 0, 0)
+  d.fLayoutCueIsBar = false
   d.fResSet.setLen 0
   d.fResOrig.setLen 0
   d.fSelBeforeBand.setLen 0
   d.fBandParent = nil
   d.fBand = rectF(0, 0, 0, 0)
   d.refresh()
+
+proc flowInsertPlan(d: FormDesigner, fp: FlowPanel, p: PointF,
+                    excl: seq[Control]): tuple[index: int, cue: RectF] =
+  ## Computes the insertion index (in `fp.children` excluding `excl`) and the
+  ## visual insertion bar rect in scope coordinates.
+  var items: seq[tuple[remIdx: int, r: RectF]]
+  var remIdx = 0
+  for ch in fp.children:
+    if ch in excl: continue
+    if d.shown(ch) and not ch.isInternal:
+      items.add (remIdx, d.boundsOf(ch))
+    inc remIdx
+  let horiz = fp.flowStyle == fsLeftRightTopBottom
+  if items.len == 0:
+    let org = d.parentOrigin(fp)
+    let pad = fp.padding
+    let cue = if horiz:
+                rectF(org.x + pad.left, org.y + pad.top, 2,
+                      max(min(fp.height - pad.vertical, 24'f32), 12'f32))
+              else:
+                rectF(org.x + pad.left, org.y + pad.top,
+                      max(min(fp.width - pad.horizontal, 40'f32), 16'f32), 2)
+    return (0, cue)
+  var best = 0
+  var bestMain = high(float32)
+  var bestCross = high(float32)
+  for i, it in items:
+    let r = it.r
+    let dx = if p.x < r.x: r.x - p.x elif p.x > r.right: p.x - r.right else: 0'f32
+    let dy = if p.y < r.y: r.y - p.y elif p.y > r.bottom: p.y - r.bottom else: 0'f32
+    let mainD = if horiz: dy else: dx
+    let crossD = if horiz: dx else: dy
+    if mainD < bestMain or (mainD == bestMain and crossD < bestCross):
+      bestMain = mainD
+      bestCross = crossD
+      best = i
+  let chosen = items[best]
+  let r = chosen.r
+  if horiz:
+    if p.x < r.x + r.w / 2:
+      (chosen.remIdx, rectF(r.x - 2, r.y, 2, max(r.h, 12'f32)))
+    else:
+      (chosen.remIdx + 1, rectF(r.right + 1, r.y, 2, max(r.h, 12'f32)))
+  else:
+    if p.y < r.y + r.h / 2:
+      (chosen.remIdx, rectF(r.x, r.y - 2, max(r.w, 16'f32), 2))
+    else:
+      (chosen.remIdx + 1, rectF(r.x, r.bottom + 1, max(r.w, 16'f32), 2))
+
+proc gridInsertPlan(d: FormDesigner, gp: GridPanel, p: PointF,
+                    excl: seq[Control]): tuple[index: int, cue: RectF] =
+  ## Computes the target cell rect (scope coords) and insertion index (in
+  ## `gp.children` excluding `excl`) for row-major grid placement.
+  let nr = max(gp.rows.len, 1)
+  let nc = max(gp.columns.len, 1)
+  let org = d.parentOrigin(gp)
+  let local = pointF(p.x - org.x, p.y - org.y)
+  var bestRow = 0
+  var bestCol = 0
+  var bestDist = high(float32)
+  var bestRect = gp.cellRect(0, 0)
+  for r in 0 ..< nr:
+    for c in 0 ..< nc:
+      let cr = gp.cellRect(r, c)
+      let dx = if local.x < cr.x: cr.x - local.x elif local.x > cr.right: local.x - cr.right else: 0'f32
+      let dy = if local.y < cr.y: cr.y - local.y elif local.y > cr.bottom: local.y - cr.bottom else: 0'f32
+      let dist = dx * dx + dy * dy
+      if dist < bestDist:
+        bestDist = dist
+        bestRow = r
+        bestCol = c
+        bestRect = cr
+  let slot = bestRow * nc + bestCol
+  var visPos: seq[int]
+  var remCount = 0
+  for ch in gp.children:
+    if ch in excl: continue
+    if d.shown(ch) and not ch.isInternal: visPos.add remCount
+    inc remCount
+  let idx = if slot < visPos.len: visPos[slot] else: remCount
+  (idx, bestRect.offset(org.x, org.y))
 
 proc startMove(d: FormDesigner) =
   d.fMoveSet = d.fSel.filterIt(d.movable(it))
@@ -1111,12 +1377,38 @@ proc updateMove(d: FormDesigner, p: PointF, shift: ShiftState) =
   let free = ssAlt in shift
   let rawDx = p.x - d.fStart.x
   let rawDy = p.y - d.fStart.y
+  d.fDropInvalid = false
+  d.fLayoutInsertIdx = -1
+  d.fLayoutCue = rectF(0, 0, 0, 0)
+  d.fLayoutCueIsBar = false
   var target = d.scope
   if not d.fMoveSet[0].isTile:
     # a control of the ancestor form stays where the ancestor put it: a form
     # file has no way to say that it lives in another container
     target = if d.fMoveSet.anyIt(it.inherited): d.fMoveSet[0].parent
              else: d.dropTarget(p, d.fMoveSet)
+  if target == nil:
+    d.fDropInvalid = true
+    d.fTarget = nil
+    d.fGuides.setLen 0
+    d.fGhosts = d.fMoveOrig.mapIt(it.offset(rawDx, rawDy))
+    d.fLast = p
+    d.cursor = crNo
+    d.refresh()
+    return
+  if not d.fMoveSet[0].isTile and (target of FlowPanel or target of GridPanel):
+    let plan = if target of FlowPanel: d.flowInsertPlan(FlowPanel(target), p, d.fMoveSet)
+               else: d.gridInsertPlan(GridPanel(target), p, d.fMoveSet)
+    d.fLayoutInsertIdx = plan.index
+    d.fLayoutCue = plan.cue
+    d.fLayoutCueIsBar = target of FlowPanel
+    d.fGuides.setLen 0
+    d.fGhosts = d.fMoveOrig.mapIt(it.offset(rawDx, rawDy))
+    d.fTarget = if d.fMoveSet.anyIt(it.parent != target): target else: nil
+    d.fLast = p
+    d.cursor = crSizeAll
+    d.refresh()
+    return
   var grp = d.fMoveOrig[0]
   for r in d.fMoveOrig:
     let x0 = min(grp.x, r.x)
@@ -1186,31 +1478,64 @@ proc updateMove(d: FormDesigner, p: PointF, shift: ShiftState) =
   d.cursor = crSizeAll
   d.refresh()
 
+proc updateCursor(d: FormDesigner, p: PointF)
+
 proc commitMove(d: FormDesigner) =
-  if d.fGhosts.len != d.fMoveSet.len or d.fMoveSet.len == 0:
+  if d.fDropInvalid or d.fGhosts.len != d.fMoveSet.len or d.fMoveSet.len == 0:
     d.endDrag()
+    d.updateCursor(d.fLast)
     return
   var target = d.scope
   if not d.fMoveSet[0].isTile:
     target = d.fTarget
   let op = DesignOp()
+  if not d.fMoveSet[0].isTile and d.fLayoutInsertIdx >= 0:
+    let tgt = if target != nil: target else: d.fMoveSet[0].parent
+    if tgt != nil and (tgt of FlowPanel or tgt of GridPanel):
+      var items = d.fMoveSet.mapIt(d.item(it))
+      var oldParents: seq[Container]
+      for c in d.fMoveSet:
+        if c.parent != nil and c.parent != tgt and c.parent notin oldParents:
+          oldParents.add c.parent
+      for k, c in d.fMoveSet:
+        if tgt of GridPanel: GridPanel(tgt).clearCell(c)
+        let idx = min(d.fLayoutInsertIdx + k, tgt.children.len)
+        tgt.insertControl(c, idx)
+      for opar in oldParents:
+        if opar of FlowPanel or opar of GridPanel: opar.syncLayout()
+      tgt.syncLayout()
+      for i in 0 ..< items.len:
+        d.finish(items[i])
+        if not samePlacement(items[i].before, items[i].after):
+          op.items.add items[i]
+      d.endDrag()
+      d.record op
+      d.updateCursor(d.fLast)
+      return
+  var oldParents: seq[Container]
   for i, c in d.fMoveSet:
     let g = d.fGhosts[i]
     var it = d.item(c)
     if c.isTile:
       c.setBounds(g.x, g.y, c.width, c.height)
     else:
+      let oldP = c.parent
       let tgt = if target != nil: target else: c.parent
+      if not d.canAccept(tgt, c): continue
       let loc = d.localOf(tgt, pointF(g.x, g.y))
       if tgt != c.parent:
+        if oldP != nil and oldP notin oldParents: oldParents.add oldP
         c.setBounds(loc.x, loc.y, c.width, c.height)
         tgt.insertControl(c)
       else:
         c.setBounds(loc.x, loc.y, c.width, c.height)
     d.finish(it)
     if not samePlacement(it.before, it.after): op.items.add it
+  for opar in oldParents:
+    if opar of FlowPanel or opar of GridPanel: opar.syncLayout()
   d.endDrag()
   d.record op
+  d.updateCursor(d.fLast)
 
 proc startResize(d: FormDesigner, h: DesignHandle) =
   d.fMode = dmResize
@@ -1251,9 +1576,10 @@ proc updateResize(d: FormDesigner, p: PointF, shift: ShiftState) =
     if okX and h.hx < 0: l = o.right - w
     if okY and h.hy < 0: t = o.bottom - hh
     c.setLocal(l, t, w, hh)
+    if not c.isTile and c.parent != nil and
+       (c.align != alNone or c.parent of FlowPanel):
+      c.parent.syncLayout()
   d.refresh()
-
-proc updateCursor(d: FormDesigner, p: PointF)
 
 proc commitResize(d: FormDesigner) =
   let op = DesignOp()
@@ -1300,14 +1626,40 @@ proc updateBand(d: FormDesigner, p: PointF, shift: ShiftState) =
 proc updateCursor(d: FormDesigner, p: PointF) =
   d.cursor = crArrow
   if d.fCreating.len > 0:
-    d.cursor = crCross
+    d.cursor = if d.createDropTarget(p, d.fCreating) == nil: crNo else: crCross
     return
   var h: DesignHandle
   if d.handleAt(p, h):
     d.cursor = handleCursor(h)
     return
   let c = d.hit(p)
-  if c in d.fSel and d.movable(c): d.cursor = crSizeAll
+  if c in d.fSel:
+    if c of Splitter and Splitter(c).neighbour != nil:
+      d.cursor = if c.align in {alLeft, alRight}: crSizeWE else: crSizeNS
+    elif d.movable(c):
+      d.cursor = crSizeAll
+
+proc switchTabAt(d: FormDesigner, c: Control, p: PointF): Control =
+  ## Handles clicking a tab header of a `PageControl` (returns the newly active
+  ## `TabSheet`) or `TabControl` (switches tab and returns nil to continue
+  ## normal selection).
+  if c of PageControl:
+    let pc = PageControl(c)
+    let r = d.boundsOf(pc)
+    let ti = pc.tabAt(p.x - r.x, p.y - r.y)
+    if ti >= 0:
+      if pc.activePageIndex != ti:
+        pc.activePageIndex = ti
+        pc.syncLayout()
+      return if pc.activePage != nil: Control(pc.activePage) else: Control(pc)
+  elif c of TabControl:
+    let tc = TabControl(c)
+    let r = d.boundsOf(tc)
+    let ti = tc.tabAt(p.x - r.x, p.y - r.y)
+    if ti >= 0 and tc.tabIndex != ti:
+      tc.tabIndex = ti
+      d.refresh()
+  nil
 
 method designMouseDown*(d: FormDesigner, p: PointF, button: MouseButton,
                         shift: ShiftState, clicks: int) =
@@ -1326,11 +1678,13 @@ method designMouseDown*(d: FormDesigner, p: PointF, button: MouseButton,
     return
   if button != mbLeft: return
   if d.fCreating.len > 0:
-    d.fCreateTarget = d.dropTarget(p, @[])
+    d.fCreateTarget = d.createDropTarget(p, d.fCreating)
     d.fMode = dmCreate
     return
   if clicks >= 2:
-    let c = d.hit(p)
+    var c = d.hit(p)
+    let sw = d.switchTabAt(c, p)
+    if sw != nil: c = sw
     d.select(c)
     if d.onDoubleClick != nil: d.onDoubleClick(d, c)
     return
@@ -1342,6 +1696,12 @@ method designMouseDown*(d: FormDesigner, p: PointF, button: MouseButton,
   if ssShift in shift:
     d.toggle(c)
     return
+  if ssCtrl notin shift:
+    let sw = d.switchTabAt(c, p)
+    if sw != nil:
+      d.select(sw)
+      d.refresh()
+      return
   if c == Control(d.scope) or (ssCtrl in shift and c of Container):
     # rubber band (select the container itself until it grows)
     d.fBandParent = Container(c)
@@ -1364,6 +1724,24 @@ method designMouseMove*(d: FormDesigner, p: PointF, shift: ShiftState) =
     if not d.fMoved:
       if abs(p.x - d.fStart.x) < DragThreshold and abs(p.y - d.fStart.y) < DragThreshold:
         return
+      if d.fSel.len == 1 and d.fSel[0] of Splitter:
+        let sp = Splitter(d.fSel[0])
+        let nb = sp.neighbour
+        if nb != nil:
+          let h = case sp.align
+            of alLeft: dhE
+            of alRight: dhW
+            of alTop: dhS
+            of alBottom: dhN
+            else: dhE
+          d.fMode = dmResize
+          d.fResHandle = h
+          d.cursor = handleCursor(h)
+          d.fResSet = @[nb]
+          d.fResOrig = @[d.item(nb)]
+          d.fMoved = true
+          d.updateResize(p, shift)
+          return
       d.startMove()
     d.updateMove(p, shift)
   of dmResize:
@@ -1375,6 +1753,7 @@ method designMouseMove*(d: FormDesigner, p: PointF, shift: ShiftState) =
       d.fMoved = true
     d.updateBand(p, shift)
   of dmCreate:
+    if d.fCreateTarget == nil: return
     if abs(p.x - d.fStart.x) >= DragThreshold or abs(p.y - d.fStart.y) >= DragThreshold:
       d.fMoved = true
       let free = ssAlt in shift
@@ -1484,12 +1863,10 @@ method designKeyDown*(d: FormDesigner, key: var Key, shift: ShiftState): bool =
       return true
     if key == key('v'):
       if d.onPaste != nil:
-        let c = d.primary
-        var t = d.scope
-        if c != nil:
-          if c of Container and d.accepts(Container(c)): t = Container(c)
-          elif not c.isTile and c.parent != nil: t = c.parent
-        d.onPaste(d, t)
+        let t = d.selectedContainer()
+        let fallback = if d.primary != nil and d.primary of Container: Container(d.primary)
+                       else: d.scope
+        d.onPaste(d, if t != nil: t else: fallback)
       return true
     if key == key('z'):
       discard (if shf: d.redo() else: d.undo())
@@ -1542,13 +1919,18 @@ proc paintGrid(d: FormDesigner, cv: Canvas, t: Theme) =
     y += g
 
 proc paintHidden(d: FormDesigner, cv: Canvas, c: Container, t: Theme) =
+  if c of PageControl:
+    let ap = PageControl(c).activePage
+    if ap != nil and ap.visible:
+      d.paintHidden(cv, ap, t)
+    return
   for ch in c.children:
     if ch.isInternal: continue
     if not ch.visible:
       let r = d.boundsOf(ch)
       cv.dashed(r, t.textMuted)
       cv.textRect(ch.name, t.font, r.inflate(-3), t.textMuted)
-    elif ch of Container and d.accepts(Container(ch)):
+    elif d.isDesignContainer(ch):
       d.paintHidden(cv, Container(ch), t)
 
 proc paintTile(cv: Canvas, tl: NonVisualTile, t: Theme) =
@@ -1570,8 +1952,21 @@ proc paintTile(cv: Canvas, tl: NonVisualTile, t: Theme) =
 
 proc paintInherited(d: FormDesigner, cv: Canvas, c: Container, t: Theme) =
   ## A small corner flag on every component that comes from the ancestor form.
+  if c of PageControl:
+    let ap = PageControl(c).activePage
+    if ap != nil and ap.visible:
+      if ap.inherited:
+        let r = d.boundsOf(ap)
+        let f = rectF(r.x, r.y, 9, 9)
+        cv.fillRect(f, t.accent.withAlpha(200))
+        cv.line(f.x + 2, f.y + 7, f.x + 7, f.y + 2, hex"#ffffff", 1)
+        cv.line(f.x + 4, f.y + 2, f.x + 7, f.y + 2, hex"#ffffff", 1)
+        cv.line(f.x + 7, f.y + 2, f.x + 7, f.y + 5, hex"#ffffff", 1)
+      d.paintInherited(cv, ap, t)
+    return
   for k in c.children:
-    if k.inherited and not k.isInternal and k.visible:
+    if k.isInternal or not k.visible: continue
+    if k.inherited:
       let r = d.boundsOf(k)
       let f = rectF(r.x, r.y, 9, 9)
       cv.fillRect(f, t.accent.withAlpha(200))
@@ -1594,15 +1989,42 @@ proc paintOverlay(d: FormDesigner, cv: Canvas) =
     let r = d.boundsOf(d.fTarget)
     cv.fillRect(r, t.accent.withAlpha(28))
     cv.frameRect(r, t.accent, 2)
+  if d.fLayoutCue.w > 0 or d.fLayoutCue.h > 0:
+    if d.fLayoutCueIsBar:
+      cv.fillRect(d.fLayoutCue, t.accent)
+    else:
+      cv.fillRect(d.fLayoutCue, t.accent.withAlpha(44))
+      cv.frameRect(d.fLayoutCue, t.accent, 2)
   for g in d.fGuides:
     if g.w == 0: cv.line(g.x + 0.5, g.y, g.x + 0.5, g.bottom, guideCol)
     else: cv.line(g.x, g.y + 0.5, g.right, g.y + 0.5, guideCol)
-  for g in d.fGhosts:
-    cv.fillRect(g, t.accent.withAlpha(36))
-    cv.dashed(g, t.accent)
+  if not (d.fLayoutInsertIdx >= 0 and not d.fLayoutCueIsBar):
+    let ghostCol = if d.fDropInvalid: t.danger else: t.accent
+    for g in d.fGhosts:
+      cv.fillRect(g, ghostCol.withAlpha(36))
+      cv.dashed(g, ghostCol)
   if d.fBand.w > 0 or d.fBand.h > 0:
     cv.fillRect(d.fBand, t.accent.withAlpha(32))
     cv.frameRect(d.fBand, t.accent, 1)
+  # splitter link feedback: highlight the sibling a selected splitter resizes,
+  # or warn when the splitter has no matching neighbour
+  if d.fSel.len == 1 and d.fSel[0] of Splitter:
+    let sp = Splitter(d.fSel[0])
+    let sr = d.boundsOf(sp)
+    let nb = sp.neighbour
+    if nb != nil:
+      let nr = d.boundsOf(nb)
+      cv.fillRect(nr, t.accent.withAlpha(18))
+      cv.dashed(nr, t.accent)
+      case sp.align
+      of alLeft: cv.fillRect(rectF(sr.x, sr.y, 2, sr.h), t.accent)
+      of alRight: cv.fillRect(rectF(sr.right - 2, sr.y, 2, sr.h), t.accent)
+      of alTop: cv.fillRect(rectF(sr.x, sr.y, sr.w, 2), t.accent)
+      of alBottom: cv.fillRect(rectF(sr.x, sr.bottom - 2, sr.w, 2), t.accent)
+      else: discard
+    else:
+      cv.fillRect(sr, t.danger.withAlpha(48))
+      cv.frameRect(sr, t.danger, 1.5)
   # selection: outline and handles
   let single = d.fSel.len == 1
   for i, c in d.fSel:
@@ -1666,7 +2088,7 @@ proc newFormDesigner*(root: Container, attachNow = true): FormDesigner =
   ## in a form; otherwise call `attach()` later.
   result = FormDesigner(grid: 8, fShowGrid: true, snapToGrid: true,
                         snapLines: true, snapDistance: 5, minSize: 4,
-                        undoLimit: 100, cursor: crArrow)
+                        undoLimit: 100, cursor: crArrow, fLayoutInsertIdx: -1)
   result.scope = root
   result.fSel = @[Control(root)]
   if attachNow: result.attach()

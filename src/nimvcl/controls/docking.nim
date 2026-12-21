@@ -204,6 +204,11 @@ var
 
 # ------------------------------------------------------------- small helpers
 
+func isDockOverlay*(c: Control): bool =
+  ## True when `c` is a `DockSite`'s internal drag overlay (excluded from
+  ## form design trees and hit testing).
+  c != nil and c of DockOverlay
+
 func primary(s: DockSite): DockSite = (if s.fPrimary == nil: s else: s.fPrimary)
 func isFloating*(s: DockSite): bool = s.fPrimary != nil
   ## The site lives in a floating window.
@@ -240,17 +245,19 @@ proc activeIndex*(g: DockTabs): int =
   -1
 
 proc group*(p: DockPanel): DockTabs =
-  ## The group the panel is in; nil when hidden.
-  if p.parent != nil and p.parent of DockTabs: DockTabs(p.parent) else: nil
+  ## The group the panel is in; nil when hidden or detached.
+  if p != nil and p.parent != nil and p.parent of DockTabs: DockTabs(p.parent) else: nil
 
 proc site*(p: DockPanel): DockSite =
   ## The site whose tree holds the panel (the primary site or a floating one);
   ## nil when hidden.
+  if p == nil: return nil
   let g = p.group
   if g == nil: nil else: siteOf(g)
 
-func dockSite*(p: DockPanel): DockSite = p.fSite
-  ## The primary site the panel was created for.
+func dockSite*(p: DockPanel): DockSite =
+  ## The primary site the panel was created for (nil for an orphan panel).
+  if p == nil: nil else: p.fSite
 
 proc state*(p: DockPanel): DockState =
   let s = p.site
@@ -610,6 +617,7 @@ proc activate*(p: DockPanel, focus = false) =
   ## Makes the panel the active one: selects its tab, highlights its group,
   ## fires `onActivate` when it was not the active panel; `focus` also moves
   ## the keyboard focus into it.
+  if p == nil or p.fSite == nil: return
   let g = p.group
   if g == nil: return
   let ps = p.fSite
@@ -689,6 +697,7 @@ proc disposeFloat(s: DockSite) =
 
 proc detachPanel(p: DockPanel, remember: bool) =
   ## Takes the panel out of its group (tidying the tree) and fires onUndock.
+  if p == nil: return
   let g = p.group
   if g == nil: return
   let s = siteOf(g)
@@ -709,7 +718,7 @@ proc detachPanel(p: DockPanel, remember: bool) =
     if rest.len > 0: g.fActive = rest[clamp(idx, 0, rest.high)]
     g.showActive()
     g.invalidate()
-  if ps.fActive == p: ps.fActive = nil
+  if ps != nil and ps.fActive == p: ps.fActive = nil
   normalize(g)
   if s != nil:
     if s.isFloating:
@@ -717,7 +726,7 @@ proc detachPanel(p: DockPanel, remember: bool) =
       else: s.updateFloatCaption()
     s.fire(1, p)
     s.layoutChanged()
-  ps.settle()
+  if ps != nil: ps.settle()
 
 # -------------------------------------------------------------- docking
 
@@ -780,6 +789,7 @@ proc dockImplRaw(p: DockPanel, site: DockSite, target: Control, side: DockSide,
                  frac: float32, index: int) =
   ## The one place that puts a panel into a tree. `target` is a node of
   ## `site` (a DockTabs or DockSplit), or nil.
+  if p == nil or site == nil or p.fSite == nil: return
   let ps = p.fSite
   # reorder inside the same group
   if side == dsCenter and target != nil and target of DockTabs and
@@ -865,6 +875,7 @@ proc lcaNode(site: DockSite, names: seq[string]): Control =
 proc floatImpl(p: DockPanel, rect: RectF)
 
 proc restoreImpl(p: DockPanel, forceDock: bool) =
+  if p == nil or p.fSite == nil: return
   let site = p.fSite
   if not forceDock and p.fWasFloating and not p.fFloatRect.isEmpty:
     floatImpl(p, p.fFloatRect)
@@ -907,12 +918,14 @@ proc newFloatSite(primary: DockSite, rect0: RectF, caption: string): DockSite =
       for pn in q.panels:
         let ps = pn.fSite
         var allow = true
-        let h = ps.onClose
-        if h != nil: h(ps, pn, allow)
+        if ps != nil:
+          let h = ps.onClose
+          if h != nil: h(ps, pn, allow)
         if allow: pn.detachPanel(remember = true)
   s
 
 proc floatImplRaw(p: DockPanel, rect: RectF) =
+  if p == nil or p.fSite == nil: return
   let primary = p.fSite
   var r = rect
   let cur = p.site
@@ -953,6 +966,7 @@ proc floatImplRaw(p: DockPanel, rect: RectF) =
   fs.layoutChanged()
 
 proc floatImpl(p: DockPanel, rect: RectF) =
+  if p == nil or p.fSite == nil: return
   p.fSite.operation:
     floatImplRaw(p, rect)
 
@@ -967,8 +981,12 @@ proc dock*(site: DockSite, panel: DockPanel, target: Control = nil,
   ## * `target` nil: relative to the whole site. `dsCenter` goes into the first
   ##   group (the first panel of an empty site), a side docks at that edge
   ##   taking `size` of the site (default 0.25).
-  ## `size` is a fraction, 0 < size < 1. A panel of another dock system is
-  ## refused (`ValueError`).
+  ## `size` is a fraction, 0 < size < 1. A panel of another dock system or an
+  ## unregistered (orphan) panel is refused (`ValueError`).
+  if site == nil or panel == nil:
+    raise newException(ValueError, "dock: site and panel are required")
+  if panel.fSite == nil:
+    raise newException(ValueError, "dock: the panel is not registered with a dock site")
   if panel.fSite != site.primary:
     raise newException(ValueError, "dock: the panel belongs to another dock system")
   var t: Control = target
@@ -988,17 +1006,20 @@ proc makeFloating*(p: DockPanel, rect = rectF(0, 0, 0, 0)) =
   ## Moves the panel into a floating window at `rect` (logical screen px; an
   ## empty rect picks a size and a place near the main window). A panel that
   ## is alone in its floating window just moves the window.
+  if p == nil or p.fSite == nil: return
   floatImpl(p, rect)
 
 proc hide*(p: DockPanel) =
   ## Takes the panel out of the layout; it remembers where it was (`show`
   ## brings it back). Does not ask `onClose`.
+  if p == nil or p.fSite == nil: return
   p.detachPanel(remember = true)
 
 proc show*(p: DockPanel) =
   ## Hidden: restores the panel where it was (a floating one floats again,
   ## a docked one returns next to the panels it sat beside, or as a tab).
   ## Docked or floating: activates it (and raises its window).
+  if p == nil or p.fSite == nil: return
   if p.group != nil:
     p.activate()
     let f = p.floatForm
@@ -1008,6 +1029,7 @@ proc show*(p: DockPanel) =
 
 proc dockBack*(p: DockPanel) =
   ## A floating (or hidden) panel returns to its last docked place.
+  if p == nil or p.fSite == nil: return
   if p.group != nil and p.state == dpDocked: return
   p.fSite.operation:
     if p.group != nil: p.detachPanel(remember = true)
@@ -1015,6 +1037,7 @@ proc dockBack*(p: DockPanel) =
 
 proc close*(p: DockPanel): bool {.discardable.} =
   ## Asks `onClose`; when allowed, hides the panel. Returns whether it closed.
+  if p == nil or p.fSite == nil: return false
   if p.group == nil: return true
   let ps = p.fSite
   var allow = true
@@ -1028,6 +1051,7 @@ proc setSize*(p: DockPanel, size: float32) =
   ## Sets the size (width in a horizontal split, height in a vertical one) of
   ## the panel's group, in px, by shifting weight to or from its neighbour.
   ## No-op when the group is not inside a split.
+  if p == nil or p.fSite == nil: return
   let g = p.group
   if g == nil: return
   let par = g.parent
@@ -1342,8 +1366,12 @@ proc removePanel*(site: DockSite, panel: DockPanel) =
   ## Takes `panel` out of the dock system for good: it leaves its group or
   ## floating window (`onUndock`, `onPanelStateChanged` when it was shown), its
   ## name becomes free and the panel is freed with its content. A panel of
-  ## another dock system is refused (`ValueError`).
+  ## another dock system or an unregistered panel is refused (`ValueError`).
+  if site == nil or panel == nil:
+    raise newException(ValueError, "removePanel: site and panel are required")
   let ps = site.primary
+  if panel.fSite == nil:
+    raise newException(ValueError, "removePanel: the panel is not registered with a dock site")
   if panel.fSite != ps:
     raise newException(ValueError, "removePanel: the panel belongs to another dock system")
   if gDrag != nil and gDrag.panel == panel: cancelDrag()
@@ -1583,7 +1611,8 @@ proc cancelDrag() =
   if gDrag == nil: return
   let st = gDrag
   gDrag = nil
-  st.panel.fSite.clearAllOverlays()
+  if st.panel != nil and st.panel.fSite != nil:
+    st.panel.fSite.clearAllOverlays()
   if st.source != nil:
     st.source.fDragging = false
     st.source.fPressTab = -1
@@ -1601,7 +1630,7 @@ proc pointerSite(ps: DockSite, screen: PointF): tuple[site: DockSite, pt: PointF
 proc updateDrag(g: DockTabs, formPt: PointF) =
   let st = gDrag
   let f = Control(g.root)
-  if st == nil or f == nil or not (f of Form): return
+  if st == nil or st.panel == nil or st.panel.fSite == nil or f == nil or not (f of Form): return
   let ps = st.panel.fSite
   let screen = pointF(screenOrigin(Form(f)).x + formPt.x, screenOrigin(Form(f)).y + formPt.y)
   let (s, sp) = pointerSite(ps, screen)
@@ -1621,6 +1650,7 @@ proc finishDrag(g: DockTabs, formPt: PointF) =
   g.fPressTab = -1
   g.cursor = crDefault
   let p = st.panel
+  if p == nil or p.fSite == nil: return
   let ps = p.fSite
   ps.clearAllOverlays()
   let f = Control(g.root)
@@ -1666,6 +1696,7 @@ proc drawGuide(c: Canvas, th: Theme, r: RectF, side: DockSide, hot: bool) =
     c.fillRect(rectF(inner.x + inner.w * 0.6, inner.y, inner.w * 0.4, 3), ink.withAlpha(120))
 
 method paint*(o: DockOverlay, c: Canvas) =
+  if o.parent == nil or not (o.parent of DockSite): return
   let s = DockSite(o.parent)
   let th = o.theme
   let t = o.target
@@ -1745,7 +1776,7 @@ proc observeEvent(f: Form, pe: PlatformEvent) =
   while c != nil and not (c of DockPanel): c = Control(c.parent)
   if c == nil: return
   let p = DockPanel(c)
-  if p.group != nil and p.fSite.fActive != p: p.activate()
+  if p.fSite != nil and p.group != nil and p.fSite.fActive != p: p.activate()
 
 method visibilityChanged*(s: DockSite) =
   if not gObserving:
@@ -1956,6 +1987,7 @@ proc updateHot(g: DockTabs, x, y: float32) =
     g.invalidate()
 
 proc toggleFloat(p: DockPanel) =
+  if p == nil or p.fSite == nil: return
   if p.state == dpFloating: p.dockBack() else: p.makeFloating()
 
 proc showMenu(g: DockTabs, p: DockPanel, x, y: float32) =
@@ -2096,13 +2128,17 @@ proc newDockPanel*(parent: Container = nil): DockPanel =
 
 iterator formChildren*(site: DockSite): Control =
   ## Only application controls belong in a form file, including hidden panels.
-  for c in site.children:
-    if c != site.fOverlay and c != site.fRoot: yield c
-  for panel in site.fPanels: yield panel
+  if site != nil:
+    for c in site.children:
+      if c != site.fOverlay and c != site.fRoot: yield c
+    for panel in site.fPanels: yield panel
 
-proc dockFormPanel*(p: DockPanel) =
-  ## Turn a direct child of a dock site into a tab at runtime.
-  if p.fSite != nil or p.parent == nil or not (p.parent of DockSite): return
+proc dockFormPanel*(p: DockPanel): bool {.discardable.} =
+  ## Turn a direct child of a dock site into a tab at runtime. Returns false
+  ## without crashing when `p` is nil, already registered, or an orphan whose
+  ## parent is not a `DockSite`.
+  if p == nil or p.fSite != nil or p.parent == nil or not (p.parent of DockSite):
+    return false
   let site = DockSite(p.parent).primary
   if p.name.len == 0 or site.findPanel(p.name) != nil:
     raise newException(ValueError, "DockPanel needs a unique name")
@@ -2111,3 +2147,4 @@ proc dockFormPanel*(p: DockPanel) =
   site.fPanels.add p
   p.align = alClient
   site.dock(p)
+  true
