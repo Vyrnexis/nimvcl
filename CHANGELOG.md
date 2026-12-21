@@ -7,6 +7,15 @@ between minor versions.
 
 ## Unreleased
 
+## [0.9.2] - 2026-12-21
+
+### Added
+
+- TrayIcon can share an ImageList and PopupMenu. A valid imageIndex takes priority over picture, then iconPath. Image controls also support shared images.
+- Actions supply button icons and synchronise radio buttons and toggle switches. FindBar can drive a CodeEdit and StatusBar can display hints.
+- Forms can store grid cells and spans, file filters, colour presets, focus targets and component links. Timers and tray icons stay inactive during design.
+- The designer handles active pages, docking rules, layout-managed children and splitters. The inspector filters reference choices, previews image indexes and accepts a target component.
+
 ## [0.9.1] - 2026-12-21
 
 ### Added
