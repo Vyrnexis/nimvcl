@@ -10,7 +10,8 @@
 ##
 ## The bar owns no search logic: it reports through callbacks and `CodeEdit`
 ## answers by calling `setStatus`. It is a plain `Container`, so a program may
-## also build one for its own use.
+## also build one for its own use, either with manual handlers or linked to a
+## `CodeEdit` via `bar.editor = ed` (defined in `controls/codeedit.nim`).
 
 import ../graphics/[geometry, color, font, canvas]
 import ../core/[types, control, theme]
@@ -31,6 +32,12 @@ type
 
   BarKeyHook* = proc(key: var Key, shift: ShiftState) {.closure.}
 
+  FindStepEvent* = proc(forward: bool) {.closure.}
+
+  FindTargetLink* = ref object of RootObj
+    ## Hook between a standalone `FindBar` and a search target such as
+    ## `CodeEdit` (`controls/codeedit.nim`, which defines `bar.editor = ed`).
+
   BarEdit* = ref object of Edit
     ## An `Edit` that offers Enter, Esc, F3 and Alt+letter to its bar first.
     keyHook*: BarKeyHook
@@ -44,9 +51,10 @@ type
     fStatus: string
     fBad: bool
     fQuiet: bool                    ## programmatic text changes do not report
+    targetLink*: FindTargetLink     ## set by `bar.editor = ed` (controls/codeedit.nim)
     onFindChange*: NotifyEvent      ## the find text changed
     onOptionsChange*: NotifyEvent   ## a toggle changed
-    onStep*: proc(forward: bool) {.closure.}
+    onStep*: FindStepEvent
     onReplace*, onReplaceAll*, onClose*: NotifyEvent
 
 const
@@ -170,6 +178,17 @@ proc newBarEdit(parent: Container, placeholder: string): BarEdit =
   result.setBounds(0, 0, FindW, RowH)
   parent.insertControl result
 
+# ---------------------------------------------------------- FindTargetLink
+
+method targetFindChange*(l: FindTargetLink) {.base.} = discard
+method targetOptionsChange*(l: FindTargetLink) {.base.} = discard
+method targetStep*(l: FindTargetLink, forward: bool) {.base.} = discard
+method targetReplace*(l: FindTargetLink) {.base.} = discard
+method targetReplaceAll*(l: FindTargetLink) {.base.} = discard
+method targetClose*(l: FindTargetLink) {.base.} = discard
+method targetVisibilityChanged*(l: FindTargetLink) {.base.} = discard
+method targetRelease*(l: FindTargetLink) {.base.} = discard
+
 # --------------------------------------------------------------- FindBar
 
 proc barHeight*(b: FindBar): float32 =
@@ -236,9 +255,14 @@ proc matchCase*(b: FindBar): bool = b.caseBtn.on
 proc wholeWord*(b: FindBar): bool = b.wordBtn.on
 proc useRegex*(b: FindBar): bool = b.regexBtn.on
 
+proc doFindChange(b: FindBar) =
+  if b.targetLink != nil: b.targetLink.targetFindChange()
+  if b.onFindChange != nil: b.onFindChange(b)
+
 proc toggleOption(b: FindBar, btn: BarButton) =
   btn.on = not btn.on
   btn.invalidate()
+  if b.targetLink != nil: b.targetLink.targetOptionsChange()
   if b.onOptionsChange != nil: b.onOptionsChange(b)
 
 proc setOptions*(b: FindBar, matchCase, wholeWord, regex: bool) =
@@ -248,21 +272,33 @@ proc setOptions*(b: FindBar, matchCase, wholeWord, regex: bool) =
   b.invalidate()
 
 proc step(b: FindBar, forward: bool) =
+  if b.targetLink != nil: b.targetLink.targetStep(forward)
   if b.onStep != nil: b.onStep(forward)
+
+proc doReplace(b: FindBar) =
+  if b.targetLink != nil: b.targetLink.targetReplace()
+  if b.onReplace != nil: b.onReplace(b)
+
+proc doReplaceAll(b: FindBar) =
+  if b.targetLink != nil: b.targetLink.targetReplaceAll()
+  if b.onReplaceAll != nil: b.onReplaceAll(b)
+
+proc doClose(b: FindBar) =
+  if b.targetLink != nil: b.targetLink.targetClose()
+  if b.onClose != nil: b.onClose(b)
 
 proc handleKey(b: FindBar, sender: BarEdit, key: var Key, shift: ShiftState) =
   let plain = shift * {ssCtrl, ssAlt} == {}
   if key == keyEscape and shift == {}:
     key = Key(0)
-    if b.onClose != nil: b.onClose(b)
+    b.doClose()
   elif key == keyEnter and plain:
     key = Key(0)
-    if sender == b.replaceEdit:
-      if b.onReplace != nil: b.onReplace(b)
+    if sender == b.replaceEdit: b.doReplace()
     else: b.step(ssShift notin shift)
   elif key == keyEnter and ssCtrl in shift and sender == b.replaceEdit:
     key = Key(0)
-    if b.onReplaceAll != nil: b.onReplaceAll(b)
+    b.doReplaceAll()
   elif key == keyF3 and shift * {ssCtrl, ssAlt} == {}:
     key = Key(0)
     b.step(ssShift notin shift)
@@ -275,6 +311,17 @@ proc handleKey(b: FindBar, sender: BarEdit, key: var Key, shift: ShiftState) =
   elif ssAlt in shift and ssCtrl notin shift and key == 'r'.key:
     key = Key(0)
     b.toggleOption(b.regexBtn)
+
+method visibilityChanged*(b: FindBar) =
+  procCall visibilityChanged(Container(b))
+  if b.targetLink != nil: b.targetLink.targetVisibilityChanged()
+
+method releaseResources*(b: FindBar) =
+  if b.targetLink != nil:
+    let l = b.targetLink
+    b.targetLink = nil
+    l.targetRelease()
+  procCall releaseResources(Container(b))
 
 method paint*(b: FindBar, c: Canvas) =
   let t = b.theme
@@ -310,19 +357,16 @@ proc initFindBar*(b: FindBar, owner: Component = nil) =
   b.replaceEdit.keyHook = proc(key: var Key, shift: ShiftState) =
     fb.handleKey(fb.replaceEdit, key, shift)
   b.findEdit.onChange = proc(s: Control) =
-    if not fb.fQuiet and fb.onFindChange != nil: fb.onFindChange(fb)
+    if not fb.fQuiet: fb.doFindChange()
   b.expandBtn.onClick = proc(s: Control) = fb.replaceMode = not fb.fReplace
   b.caseBtn.onClick = proc(s: Control) = fb.toggleOption(fb.caseBtn)
   b.wordBtn.onClick = proc(s: Control) = fb.toggleOption(fb.wordBtn)
   b.regexBtn.onClick = proc(s: Control) = fb.toggleOption(fb.regexBtn)
   b.prevBtn.onClick = proc(s: Control) = fb.step(false)
   b.nextBtn.onClick = proc(s: Control) = fb.step(true)
-  b.closeBtn.onClick = proc(s: Control) =
-    if fb.onClose != nil: fb.onClose(fb)
-  b.replaceBtn.onClick = proc(s: Control) =
-    if fb.onReplace != nil: fb.onReplace(fb)
-  b.replaceAllBtn.onClick = proc(s: Control) =
-    if fb.onReplaceAll != nil: fb.onReplaceAll(fb)
+  b.closeBtn.onClick = proc(s: Control) = fb.doClose()
+  b.replaceBtn.onClick = proc(s: Control) = fb.doReplace()
+  b.replaceAllBtn.onClick = proc(s: Control) = fb.doReplaceAll()
   b.setBounds(0, 0, b.barWidth, b.barHeight)
   b.layoutBar()
 

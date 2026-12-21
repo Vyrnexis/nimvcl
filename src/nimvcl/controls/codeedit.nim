@@ -115,7 +115,7 @@ import ../graphics/context
 import ../core/[timer, form]
 import ./[common, scrolling, edit, codemodel, highlight, nimlexer, folding,
           brackets, search, codecommands, findbar, dialogs]
-export scrolling, findbar.FindBar
+export scrolling, findbar.FindBar, findbar.FindStepEvent
 export codemodel.CodePos, codemodel.Selection, codemodel.LineEnding, codemodel.LoadReport,
        codemodel.CodeModel
 export search.SearchOptions, search.Match, search.RegexError
@@ -235,6 +235,7 @@ type
     fApprox: bool
     fBrCache: tuple[version: int, pos: CodePos, bm: BracketMatch, valid: bool]
     fBar: FindBar
+    fLinkedBars: seq[FindBar]
     fFindText: string
     fFindOpts: SearchOptions
     fSearcher: Searcher
@@ -690,6 +691,26 @@ proc ensureSearcher(e: CodeEdit): Searcher =
 
 proc findBarVisible*(e: CodeEdit): bool = e.fBar != nil and e.fBar.visible
 
+proc hasVisibleFindBar(e: CodeEdit): bool =
+  if e.fBar != nil and e.fBar.visible: return true
+  for b in e.fLinkedBars:
+    if b.visible: return true
+
+proc findBarFocused(e: CodeEdit): bool =
+  if e.fBar != nil and e.fBar.visible and
+     (e.fBar.findEdit.focused or e.fBar.replaceEdit.focused):
+    return true
+  for b in e.fLinkedBars:
+    if b.visible and (b.findEdit.focused or b.replaceEdit.focused):
+      return true
+
+proc setFindStatus(e: CodeEdit, text: string, bad = false) =
+  if e.fBar != nil and e.fBar.visible:
+    e.fBar.setStatus(text, bad)
+  for b in e.fLinkedBars:
+    if b.visible:
+      b.setStatus(text, bad)
+
 proc searchAborted*(e: CodeEdit): bool =
   ## The last search, count or replace on this editor met a line where the
   ## regex gave up (step budget), so its result may be incomplete; see
@@ -699,11 +720,11 @@ proc searchAborted*(e: CodeEdit): bool =
 proc updateFindStatus(e: CodeEdit, force = false) =
   ## `force`: a find action or the debounce timer; otherwise (a model change
   ## while the bar is open) a big document is recounted later, not per keystroke.
-  if not e.findBarVisible: return
+  if not e.hasVisibleFindBar: return
   let s = e.ensureSearcher()
   if s == nil:
-    if e.fSearchError.len > 0: e.fBar.setStatus("Invalid pattern", true)
-    else: e.fBar.setStatus("", false)
+    if e.fSearchError.len > 0: e.setFindStatus("Invalid pattern", true)
+    else: e.setFindStatus("", false)
     return
   let key = (version: e.fModel.version, gen: e.fSearcherGen)
   if key != e.fCountKey:
@@ -731,10 +752,10 @@ proc updateFindStatus(e: CodeEdit, force = false) =
             proc(mt: Match, p: CodePos): int = cmp(mt.a, p))
   let idx = if k < count and e.fCountMatches[k].a == sl.startPos and
                e.fCountMatches[k].b == sl.endPos: k + 1 else: 0
-  if count == 0: e.fBar.setStatus("No results", true)
-  elif count >= FindCountCap: e.fBar.setStatus($FindCountCap & "+", false)
-  elif idx > 0: e.fBar.setStatus($idx & " of " & $count, false)
-  else: e.fBar.setStatus($count & " found", false)
+  if count == 0: e.setFindStatus("No results", true)
+  elif count >= FindCountCap: e.setFindStatus($FindCountCap & "+", false)
+  elif idx > 0: e.setFindStatus($idx & " of " & $count, false)
+  else: e.setFindStatus($count & " found", false)
 
 proc ensureWarm(e: CodeEdit) =
   ## Keeps the background lexer running while some lines of the document have
@@ -782,7 +803,7 @@ proc touched*(e: CodeEdit, follow = true) =
   if follow: e.scrollCaretIntoView()
   e.updateIme()
   e.invalidate()
-  if e.findBarVisible: e.updateFindStatus()
+  if e.hasVisibleFindBar: e.updateFindStatus()
   if e.fChanged:
     e.fChanged = false
     if e.onChange != nil: e.onChange(e)
@@ -2093,13 +2114,31 @@ proc isLineVisible*(e: CodeEdit, line: int): bool = not e.isHidden(line)
 proc findText*(e: CodeEdit): string = e.fFindText
 proc searchOptions*(e: CodeEdit): SearchOptions = e.fFindOpts
 
+proc barSearchOptions(b: FindBar): SearchOptions =
+  SearchOptions(ignoreCase: not b.matchCase, wholeWord: b.wholeWord, regex: b.useRegex)
+
+proc syncOtherBars(e: CodeEdit, source: FindBar) =
+  if e.fBar != nil and e.fBar != source:
+    e.fBar.setFindText(e.fFindText)
+    e.fBar.setOptions(not e.fFindOpts.ignoreCase, e.fFindOpts.wholeWord, e.fFindOpts.regex)
+  for b in e.fLinkedBars:
+    if b != source:
+      b.setFindText(e.fFindText)
+      b.setOptions(not e.fFindOpts.ignoreCase, e.fFindOpts.wholeWord, e.fFindOpts.regex)
+
+proc syncFromLinkedBar(e: CodeEdit, b: FindBar) =
+  let pat = b.findText
+  let opts = barSearchOptions(b)
+  if e.fFindText == pat and e.fFindOpts == opts: return
+  e.fFindText = pat
+  e.fFindOpts = opts
+  e.syncOtherBars(b)
+
 proc setSearch*(e: CodeEdit, pattern: string, opts = SearchOptions()) =
   ## Sets what F3 / `findNext` look for (and the find bar's fields).
   e.fFindText = pattern
   e.fFindOpts = opts
-  if e.fBar != nil:
-    e.fBar.setFindText(pattern)
-    e.fBar.setOptions(not opts.ignoreCase, opts.wholeWord, opts.regex)
+  e.syncOtherBars(nil)
   e.updateFindStatus(true)
   e.invalidate()
 
@@ -2131,7 +2170,7 @@ proc findStep*(e: CodeEdit, forward: bool, fromStart = false): bool {.discardabl
   else:
     ok = s.findPrev(e.fModel, sl.startPos, found)
   if ok: e.selectMatch(found)
-  elif e.findBarVisible: e.updateFindStatus(true)
+  elif e.hasVisibleFindBar: e.updateFindStatus(true)
   ok
 
 proc findNext*(e: CodeEdit): bool {.discardable.} = e.findStep(true)
@@ -2194,21 +2233,26 @@ proc ensureBar(e: CodeEdit) =
   bar.onStep = proc(forward: bool) = ed.findStep(forward)
   bar.onFindChange = proc(s: Control) =
     ed.fFindText = ed.fBar.findText
+    ed.syncOtherBars(ed.fBar)
     discard ed.ensureSearcher()
     ed.findStep(true, fromStart = true)
     ed.updateFindStatus(true)
     ed.invalidate()
   bar.onOptionsChange = proc(s: Control) =
-    ed.fFindOpts = SearchOptions(ignoreCase: not ed.fBar.matchCase,
-                                 wholeWord: ed.fBar.wholeWord, regex: ed.fBar.useRegex)
+    ed.fFindOpts = barSearchOptions(ed.fBar)
+    ed.syncOtherBars(ed.fBar)
     ed.findStep(true, fromStart = true)
     ed.updateFindStatus(true)
     ed.invalidate()
   bar.onReplace = proc(s: Control) = ed.replaceCurrent(ed.fBar.replaceText)
   bar.onReplaceAll = proc(s: Control) =
     let n = ed.replaceAll(ed.fFindText, ed.fBar.replaceText, ed.fFindOpts)
-    if ed.searchAborted: ed.fBar.setStatus("Pattern too complex: nothing replaced", true)
-    else: ed.fBar.setStatus($n & " replaced", false)
+    if ed.searchAborted:
+      ed.fBar.setStatus("Pattern too complex: nothing replaced", true)
+      ed.setFindStatus("Pattern too complex: nothing replaced", true)
+    else:
+      ed.fBar.setStatus($n & " replaced", false)
+      ed.setFindStatus($n & " replaced", false)
   if e.fFindText.len > 0: bar.setFindText(e.fFindText)
 
 proc showFindBar*(e: CodeEdit, replace = false) =
@@ -2220,7 +2264,7 @@ proc showFindBar*(e: CodeEdit, replace = false) =
     let t = m.selectedText
     if t.len > 0 and t.len < 200 and t != e.fFindText:
       e.fFindText = t
-      e.fBar.setFindText(t)
+      e.syncOtherBars(nil)
   e.fBar.visible = true
   if replace: e.fBar.replaceMode = true
   e.positionBar()
@@ -2231,6 +2275,126 @@ proc showFindBar*(e: CodeEdit, replace = false) =
   e.invalidate()
 
 proc findBar*(e: CodeEdit): FindBar = e.fBar
+
+type
+  CodeEditFindLink = ref object of FindTargetLink
+    bar: FindBar
+    editor: CodeEdit
+
+method targetFindChange(l: CodeEditFindLink) =
+  let ed = l.editor
+  if ed == nil: return
+  ed.syncFromLinkedBar(l.bar)
+  discard ed.ensureSearcher()
+  ed.findStep(true, fromStart = true)
+  ed.updateFindStatus(true)
+  ed.invalidate()
+
+method targetOptionsChange(l: CodeEditFindLink) =
+  let ed = l.editor
+  if ed == nil: return
+  ed.syncFromLinkedBar(l.bar)
+  ed.findStep(true, fromStart = true)
+  ed.updateFindStatus(true)
+  ed.invalidate()
+
+method targetStep(l: CodeEditFindLink, forward: bool) =
+  let ed = l.editor
+  if ed == nil: return
+  ed.syncFromLinkedBar(l.bar)
+  ed.findStep(forward)
+
+method targetReplace(l: CodeEditFindLink) =
+  let ed = l.editor
+  if ed == nil: return
+  ed.syncFromLinkedBar(l.bar)
+  ed.replaceCurrent(l.bar.replaceText)
+
+method targetReplaceAll(l: CodeEditFindLink) =
+  let ed = l.editor
+  if ed == nil: return
+  ed.syncFromLinkedBar(l.bar)
+  let n = ed.replaceAll(ed.fFindText, l.bar.replaceText, ed.fFindOpts)
+  if ed.fSearchError.len > 0:
+    l.bar.setStatus("Invalid pattern", true)
+    ed.setFindStatus("Invalid pattern", true)
+  elif ed.searchAborted:
+    l.bar.setStatus("Pattern too complex: nothing replaced", true)
+    ed.setFindStatus("Pattern too complex: nothing replaced", true)
+  else:
+    l.bar.setStatus($n & " replaced", false)
+    ed.setFindStatus($n & " replaced", false)
+
+method targetClose(l: CodeEditFindLink) =
+  let ed = l.editor
+  if ed == nil: return
+  if l.bar.visible:
+    l.bar.visible = false
+  ed.setFocus()
+  ed.invalidate()
+
+method targetVisibilityChanged(l: CodeEditFindLink) =
+  let ed = l.editor
+  if ed == nil: return
+  if l.bar.visible:
+    if l.bar.findText.len > 0 or l.bar.matchCase or l.bar.wholeWord or l.bar.useRegex:
+      ed.syncFromLinkedBar(l.bar)
+    elif ed.fFindText.len > 0 or not ed.fFindOpts.ignoreCase or
+         ed.fFindOpts.wholeWord or ed.fFindOpts.regex:
+      l.bar.setFindText(ed.fFindText)
+      l.bar.setOptions(not ed.fFindOpts.ignoreCase, ed.fFindOpts.wholeWord, ed.fFindOpts.regex)
+    ed.updateFindStatus(true)
+  elif not ed.hasVisibleFindBar and ed.findTimer != nil:
+    ed.findTimer.enabled = false
+  ed.invalidate()
+
+method targetRelease(l: CodeEditFindLink) =
+  let ed = l.editor
+  let b = l.bar
+  l.editor = nil
+  l.bar = nil
+  if ed == nil: return
+  let idx = ed.fLinkedBars.find(b)
+  if idx >= 0: ed.fLinkedBars.delete(idx)
+  if not ed.hasVisibleFindBar and ed.findTimer != nil:
+    ed.findTimer.enabled = false
+  ed.invalidate()
+
+proc editor*(b: FindBar): CodeEdit =
+  ## The `CodeEdit` this standalone `FindBar` drives, or `nil` when unlinked.
+  if b != nil and b.targetLink != nil and b.targetLink of CodeEditFindLink:
+    CodeEditFindLink(b.targetLink).editor
+  else: nil
+
+proc `editor=`*(b: FindBar, e: CodeEdit) =
+  ## Links a standalone `FindBar` to `e` (`nil` unlinks). Search, options,
+  ## stepping, replace, replace-all, close, status and match highlights drive
+  ## `e` automatically while preserving any manual `on*` handlers on `b` and
+  ## `CodeEdit`'s own built-in `findBar`.
+  if b == nil: return
+  if b.editor == e: return
+  if e != nil and e.fBar == b: return
+  if b.targetLink != nil:
+    let oldLink = b.targetLink
+    b.targetLink = nil
+    oldLink.targetRelease()
+  if e == nil:
+    b.setStatus("", false)
+    return
+  let link = CodeEditFindLink(bar: b, editor: e)
+  b.targetLink = link
+  e.fLinkedBars.add b
+  if b.findText.len > 0 or b.matchCase or b.wholeWord or b.useRegex:
+    e.syncFromLinkedBar(b)
+  elif e.fFindText.len > 0 or not e.fFindOpts.ignoreCase or
+       e.fFindOpts.wholeWord or e.fFindOpts.regex:
+    b.setFindText(e.fFindText)
+    b.setOptions(not e.fFindOpts.ignoreCase, e.fFindOpts.wholeWord, e.fFindOpts.regex)
+  if b.visible:
+    e.updateFindStatus(true)
+  else:
+    b.setStatus("", false)
+  e.invalidate()
 
 # ------------------------------------------------------------------- moves
 
@@ -2604,6 +2768,8 @@ method contentScrolled*(e: CodeEdit) =
 
 method releaseResources*(e: CodeEdit) =
   ## `free` stops the editor's timers (none of them stays registered).
+  while e.fLinkedBars.len > 0:
+    e.fLinkedBars[^1].editor = nil
   e.stopDrag()
   e.fHover.armed = false
   e.fHover.shown = false
@@ -3125,7 +3291,7 @@ proc matchingBracket(e: CodeEdit): BracketMatch =
 proc visibleMatches(e: CodeEdit, first, last: int): lent seq[Match] =
   ## The matches of the find bar in the lines `first .. last`; kept for as long
   ## as the text, the lines shown and the search stay the same.
-  if not e.findBarVisible:
+  if not e.hasVisibleFindBar:
     e.fVisKey = (-1, 0, 0, 0)
     e.fVisMatches.setLen 0
     return e.fVisMatches
@@ -3316,8 +3482,7 @@ method paint*(e: CodeEdit, c: Canvas) =
   let composing = e.compActive
   let showSel = not composing and not sel0.isEmpty and enabled
   # the selection keeps its colour while the find bar has the focus
-  let selFoc = foc or (e.findBarVisible and
-                       (e.fBar.findEdit.focused or e.fBar.replaceEdit.focused))
+  let selFoc = foc or e.findBarFocused
   let selCol = if selFoc: t.selection else: t.selectionInactive
   let caretLine = m.caret.line
   # the selections of the extra carets that touch the rows in view
