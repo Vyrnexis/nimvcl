@@ -14,6 +14,10 @@ proc click(f: Form, x, y: float32) =
   f.feed(ekMouseDown, x, y)
   f.feed(ekMouseUp, x, y)
 
+proc press(f: Form, key: Key, shift: ShiftState = {}) =
+  Application.dispatch(PlatformEvent(kind: ekKeyDown, windowId: f.win.id,
+                                     key: key, shift: shift))
+
 proc newShown(w = 400'f32, h = 300'f32): Form =
   result = newForm(nil, w, h)
   result.show()
@@ -112,3 +116,65 @@ suite "RichView":
     for t in [themeLight(), themeDark()]:
       f.theme = t
       check f.paintIfDirty()
+
+  test "Tab visits linked documents once and arrows navigate whole link runs":
+    let f = newShown()
+    let rv = newRichView(f, 0, 0, 180, 100)
+    let other = newButton(f, "Other", 0, 120)
+    check not rv.canFocus()
+    rv.document = RichDocument(blocks: @[
+      RichBlock(runs: @[
+        RichRun(text: "First link\ncontinued", styles: {rsLink}, href: "one"),
+        RichRun(text: " ignored", styles: {rsLink})]),
+      RichBlock(kind: rbCodeBlock, code: "a\nb\nc\nd\ne"),
+      RichBlock(runs: @[RichRun(text: "Last", styles: {rsLink}, href: "two")])
+    ])
+    var hits: seq[string]
+    rv.onLinkClick = proc(s: Control, href: string) = hits.add href
+    other.setFocus()
+    f.press(keyTab)
+    check rv.focusVisible
+    check f.paintIfDirty()
+    f.press(keyLeft)
+    f.press(keyEnter)
+    f.press(keyRight)
+    check rv.scrollY > 0
+    f.press(keyDown)
+    f.press(keySpace)
+    check hits == @["one", "two"]
+    f.press(keyUp)
+    check rv.scrollY == 0
+    f.press(keyDown)
+    f.press(keyTab)
+    check other.focused
+    f.press(keyTab, {ssShift})
+    check rv.focused
+    check rv.scrollY == 0
+    f.press(keyEnter)
+    check hits == @["one", "two", "one"]
+    f.press(keyTab, {ssShift})
+    check other.focused
+
+  test "reloading a focused document resets link selection":
+    let f = newShown()
+    let rv = newRichView(f)
+    rv.document = RichDocument(blocks: @[RichBlock(runs: @[
+      RichRun(text: "A", styles: {rsLink}, href: "same"),
+      RichRun(text: "B", styles: {rsLink}, href: "same"),
+      RichRun(text: "C", styles: {rsLink}, href: "last")])])
+    var hits: seq[string]
+    rv.onLinkClick = proc(s: Control, href: string) = hits.add href
+    rv.setFocus()
+    f.press(keyDown)
+    f.press(keySpace)
+    f.press(keyDown)
+    f.press(keyEnter)
+    check hits == @["same", "last"]
+    rv.document = sampleDoc()
+    f.press(keyEnter)
+    check hits == @["same", "last", "https://example.org/nimvcl"]
+    rv.document = RichDocument(blocks: @[RichBlock(runs: @[
+      RichRun(text: "Plain"), RichRun(text: "", styles: {rsLink}, href: "empty")])])
+    check not rv.canFocus()
+    f.press(keySpace)
+    check hits.len == 3

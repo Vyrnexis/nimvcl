@@ -2,7 +2,8 @@
 ##
 ## Displays a `RichDocument` composed of headings, paragraphs, bulleted list
 ## items, and fenced code blocks. Inline runs support bold, italic, inline code
-## chips, and clickable underlined links (`onLinkClick`).
+## chips, and clickable underlined links (`onLinkClick`). Tab focuses the
+## viewer once. Arrow keys select a link and Enter or Space opens it.
 
 import std/strutils
 import ./common, ./scrolling, ./textutil
@@ -45,6 +46,8 @@ type
   RichView* = ref object of ScrollingControl
     fDoc: RichDocument
     fSpans: seq[LaidSpan]
+    fLinks: seq[Slice[int]] # Span indices for each link run, including wrapped lines.
+    fLinkIndex: int
     fBoxes: seq[LaidBox]
     fLayoutDirty: bool
     fLastLayoutW: float32
@@ -67,6 +70,7 @@ const
 func document*(r: RichView): RichDocument = r.fDoc
 proc `document=`*(r: RichView, doc: RichDocument) =
   r.fDoc = doc
+  r.fLinkIndex = 0
   r.fLayoutDirty = true
   r.fHoverHref = ""
   r.fPressedHref = ""
@@ -137,6 +141,7 @@ proc layoutRuns(r: RichView, runs: seq[RichRun], baseFont: FontSpec,
   for run in runs:
     let f = r.spanFont(baseFont, run.styles, t)
     let isChip = rsCode in run.styles
+    let first = r.fSpans.len
     let tokens = tokenize(run.text)
     for tok in tokens:
       if tok == "\n":
@@ -163,11 +168,15 @@ proc layoutRuns(r: RichView, runs: seq[RichRun], baseFont: FontSpec,
       x += itemW
       if itemH > lineH: lineH = itemH
 
+    if rsLink in run.styles and run.href.len > 0 and r.fSpans.len > first:
+      r.fLinks.add(first .. r.fSpans.high)
+
   if r.fSpans.len > lineStart or runs.len == 0:
     finishLine()
 
 proc rebuildLayout(r: RichView, availW: float32) =
   r.fSpans.setLen 0
+  r.fLinks.setLen 0
   r.fBoxes.setLen 0
   let t = r.theme
   let baseFont = r.font
@@ -242,6 +251,13 @@ proc rebuildLayout(r: RichView, availW: float32) =
   r.fLayoutDirty = false
   r.setContentSize(0, float64(max(y, 0'f32)))
 
+proc revealLink(r: RichView) =
+  if r.fLinkIndex >= r.fLinks.len: return
+  let link = r.fLinks[r.fLinkIndex]
+  let top = r.fSpans[link.a].rect.y
+  r.scrollIntoView(rectF(0, top, 1, r.fSpans[link.b].rect.bottom - top))
+  r.invalidate()
+
 proc ensureLayout*(r: RichView) =
   ## Recomputes word-wrapped layout if document or viewport width changed.
   let vw = r.viewport.w
@@ -251,20 +267,59 @@ proc ensureLayout*(r: RichView) =
   let vw2 = r.viewport.w
   if vw2 != r.fLastLayoutW:
     r.rebuildLayout(vw2)
+  if r.focusVisible: r.revealLink()
 
 # ------------------------------------------------------------------ hit test
 
+func linkIndexAt(r: RichView, x, y: float32): int =
+  let vp = r.viewport
+  if not vp.contains(pointF(x, y)): return -1
+  let pt = pointF(x - vp.x, y - vp.y + r.scrollY)
+  for i, link in r.fLinks:
+    for j in link:
+      if r.fSpans[j].rect.contains(pt): return i
+  -1
+
 func linkAt*(r: RichView, x, y: float32): string =
   ## Returns the `href` of the link at client coordinates `(x, y)`, or "".
-  let vp = r.viewport
-  if not vp.contains(pointF(x, y)): return ""
-  let pt = pointF(x - vp.x, y - vp.y + float32(r.scrollPosY))
-  for sp in r.fSpans:
-    if rsLink in sp.styles and sp.href.len > 0 and sp.rect.contains(pt):
-      return sp.href
-  ""
+  let i = r.linkIndexAt(x, y)
+  if i >= 0: result = r.fSpans[r.fLinks[i].a].href
 
 # -------------------------------------------------------------------- events
+
+method canFocus*(r: RichView): bool =
+  if not r.isVisible or not r.isEnabled: return false
+  for blk in r.fDoc.blocks:
+    if blk.kind == rbCodeBlock: continue
+    for run in blk.runs:
+      if rsLink in run.styles and run.href.len > 0 and
+          run.text.find(AllChars - {' ', '\t', '\n'}) >= 0:
+        return true
+
+method doEnter*(r: RichView) =
+  if r.focusVisible:
+    r.ensureLayout()
+    r.revealLink()
+  procCall doEnter(ScrollingControl(r))
+
+method doExit*(r: RichView) =
+  r.fLinkIndex = 0
+  procCall doExit(ScrollingControl(r))
+
+method doKeyDown*(r: RichView, key: var Key, shift: ShiftState) =
+  procCall doKeyDown(ScrollingControl(r), key, shift)
+  if not r.focused or not r.isEnabled or shift * {ssCtrl, ssAlt} != {}: return
+  if key notin [keyLeft, keyUp, keyRight, keyDown, keyEnter, keySpace]: return
+  r.ensureLayout()
+  if r.fLinks.len == 0: return
+  let activate = key in [keyEnter, keySpace]
+  if not activate:
+    let step = if key in [keyLeft, keyUp]: -1 else: 1
+    r.fLinkIndex = clamp(r.fLinkIndex + step, 0, r.fLinks.high)
+  key = Key(0)
+  let href = r.fSpans[r.fLinks[r.fLinkIndex].a].href
+  r.revealLink()
+  if activate and r.onLinkClick != nil: r.onLinkClick(r, href)
 
 method scrollLineSize*(r: RichView): SizeF =
   let lh = r.textHeight(r.font) + LineGap
@@ -298,7 +353,11 @@ method doMouseDown*(r: RichView, button: MouseButton, shift: ShiftState,
                     x, y: float32) =
   if button == mbLeft and r.isEnabled:
     r.ensureLayout()
-    r.fPressedHref = r.linkAt(x, y)
+    let i = r.linkIndexAt(x, y)
+    r.fPressedHref = ""
+    if i >= 0:
+      r.fLinkIndex = i
+      r.fPressedHref = r.fSpans[r.fLinks[i].a].href
   procCall doMouseDown(ScrollingControl(r), button, shift, x, y)
 
 method doMouseUp*(r: RichView, button: MouseButton, shift: ShiftState,
@@ -360,6 +419,18 @@ method paint*(r: RichView, c: Canvas) =
     else:
       c.drawText(sp.text, sp.font, sp.rect.x, sp.rect.y, textCol)
 
+  if r.focusVisible and r.fLinkIndex < r.fLinks.len:
+    let link = r.fLinks[r.fLinkIndex]
+    var line = r.fSpans[link.a].rect
+    for i in link.a + 1 .. link.b:
+      let rect = r.fSpans[i].rect
+      if rect.y != line.y:
+        drawFocusRing(c, line, t, 2)
+        line = rect
+      else:
+        line.w = rect.right - line.x
+    drawFocusRing(c, line, t, 2)
+
   c.popTranslate()
   c.popClip()
   procCall paint(Control(r), c)
@@ -368,6 +439,7 @@ method paint*(r: RichView, c: Canvas) =
 
 proc initRichView*(r: RichView, owner: Component = nil) =
   r.initScrollingControl(owner, scrollsChildren = false)
+  r.tabStop = true
   r.hScrollMode = sbmNever
   r.vScrollMode = sbmAuto
   Container(r).padding = spacing(12)
