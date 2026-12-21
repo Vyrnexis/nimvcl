@@ -385,3 +385,16 @@ proc newSaveDialog*(owner: Component = nil): SaveDialog {.discardable.} =
 proc newSelectFolderDialog*(owner: Component = nil): SelectFolderDialog {.discardable.} =
   new result
   result.initComponent(owner)
+
+proc filterItems*(d: OpenDialog | SaveDialog): seq[string] =
+  ## Lines in the form "Images|png;jpg", using SDL file filter patterns.
+  for (label, pattern) in d.filters: result.add label & "|" & pattern
+
+proc `filterItems=`*(d: OpenDialog | SaveDialog, values: seq[string]) =
+  var filters: seq[(string, string)]
+  for line in values:
+    let sep = line.find('|')
+    if sep <= 0 or sep == line.high:
+      raise newException(ValueError, "Expected a label and pattern, e.g. Images|png;jpg")
+    filters.add (line[0 ..< sep], line[sep + 1 .. ^1])
+  d.filters = filters

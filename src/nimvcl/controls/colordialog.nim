@@ -651,3 +651,18 @@ proc pickColor*(color: var Color, title = "Choose Color", showAlpha = true,
     color = dlg.chosenColor
     return true
   false
+
+type PresetOwner = ColorPicker | ColorSwatchGrid | ColorDialog
+
+proc presetColors*[T: PresetOwner](c: T): seq[string] =
+  ## One hex colour per line in form files and the string list editor.
+  for value in c.presets: result.add value.toHex
+
+proc `presetColors=`*[T: PresetOwner](c: T, values: seq[string]) =
+  var colors: seq[Color]
+  for text in values:
+    var color: Color
+    if not parseColorText(text, 255, false, color):
+      raise newException(ValueError, "Invalid preset colour " & text)
+    colors.add color
+  c.presets = colors
