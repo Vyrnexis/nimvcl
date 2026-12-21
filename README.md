@@ -163,8 +163,9 @@ Then `nimble install nimvcl`, or work from a clone
   - Headless runs: the tests use SDL's `offscreen` video driver; on macOS that
     driver cannot create windows, so use `SDL_VIDEO_DRIVER=dummy` there (what
     CI does; `scripts/test.sh` keeps a driver you already set).
-  - Not verified: native file dialogs, clipboard, IME, HiDPI scaling and popup
-    windows on those systems (all go through SDL3).
+  - Verified on Windows 11: native file dialogs and HiDPI scaling (100–150%).
+    Not yet verified: clipboard, IME and popup windows on Windows, and all GUI
+    checks on macOS.
   - Install SDL3, SDL3_ttf and SDL3_image:
     - Windows: the official release zips from
       [libsdl-org](https://github.com/libsdl-org) (put the DLLs next to the

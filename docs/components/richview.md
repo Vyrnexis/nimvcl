@@ -51,7 +51,7 @@ view.onLinkClick = proc(sender: Control, href: string) =
 
 | Event | Signature | Description |
 |---|---|---|
-| `onLinkClick` | `proc(sender: Control, href: string)` | Fired when the user clicks a `rsLink` run with a non-empty `href` |
+| `onLinkClick` | `proc(sender: Control, href: string)` | Fired when the user clicks a `rsLink` run or activates the focused link with `Enter` or `Space` |
 
 ## Methods
 
@@ -63,6 +63,7 @@ view.onLinkClick = proc(sender: Control, href: string) =
 ## Tips
 
 * Hovering a link switches the cursor to `crHand` and tints the link text.
+* When the document contains links, `Tab` focuses the `RichView`, arrow keys move the focus ring between links (scrolling them into view), and `Enter` or `Space` fires `onLinkClick`.
 * `RichView` subclasses `ScrollingControl` with `hScrollMode = sbmNever` and `vScrollMode = sbmAuto`: long code lines soft-wrap to the viewport width.
 * Explicit `\n` characters inside a `RichRun.text` force a line break within the same block.
 
