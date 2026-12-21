@@ -128,6 +128,7 @@ type
     returnType*: string                  ## events: the result type, "" for none
     enumNames*: seq[string]              ## pkEnum: values by ordinal; pkSet: elements by bit
     stored*: bool                        ## written to form files when not default
+    available*: proc(o: Obj): bool {.closure.}  ## Optional per-instance inspector filter.
     hidden*: bool                        ## not listed by the object inspector (edited through another property's dialog)
     defaultWhen*: string                 ## default while this bool property is true
     inherited*: proc(o: Obj): PropValue {.closure.}   ## with `defaultWhen`: the value taken from the parent while the flag is true (an own value equal to the class default but not to this is stored)
@@ -369,7 +370,9 @@ macro eventSignature(T: typedesc): untyped =
         params.add newTree(nnkObjConstr, bindSym"EventParam",
                            newTree(nnkExprColonExpr, ident"name", newLit(d[j].strVal)),
                            newTree(nnkExprColonExpr, ident"typeName", newLit(d[^2].repr)))
-  result = newTree(nnkTupleConstr, prefix(params, "@"), ret)
+  let args = if params.len == 0: quote do: newSeq[EventParam]()
+             else: prefix(params, "@")
+  result = newTree(nnkTupleConstr, args, ret)
 
 proc propInfo*[C, V](name: string, cat: PropCategory, typeName: string,
                      getter: proc(c: C): V, setter: proc(c: C, v: V)): PropInfo =

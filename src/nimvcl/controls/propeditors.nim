@@ -963,6 +963,23 @@ proc moveItem*(d: CollectionDlgForm, delta: int) =
 
 proc attachEditors*(ins: ObjectInspector, host: PropEditorHost)
 
+proc inheritInspectorContext*(dest, source: ObjectInspector) =
+  ## Propagates host callbacks and lists from `source` to an embedded inspector
+  ## `dest` (object choices, event handlers, validation/name checks, font
+  ## families and colour/font picker overrides). `designer` is intentionally
+  ## left nil so edits on transient collection items do not push stale entries
+  ## onto the form designer's undo stack.
+  if dest == nil or source == nil: return
+  dest.onGetChoices = source.onGetChoices
+  dest.onGetHandlers = source.onGetHandlers
+  dest.knownHandlers = source.knownHandlers
+  dest.onCreateHandler = source.onCreateHandler
+  dest.onPropertyChanging = source.onPropertyChanging
+  dest.onGetFontFamilies = source.onGetFontFamilies
+  dest.onEditColor = source.onEditColor
+  dest.onEditFont = source.onEditFont
+  dest.designer = nil
+
 proc relabelList(d: CollectionDlgForm) =
   ## Updates the visible list labels in place without re-entering `d.insp`.
   let its = d.itemsOf
@@ -972,9 +989,11 @@ proc relabelList(d: CollectionDlgForm) =
   d.syncing = false
 
 proc newCollectionDlg*(host: PropEditorHost, target: Obj, collection: PropInfo,
-                       title = ""): CollectionDlgForm =
+                       title = "", source: ObjectInspector = nil): CollectionDlgForm =
   ## The dialog without showing it. `collection` is a `pkCollection` property
-  ## of `target`.
+  ## of `target`. When `source` is provided, its host context (choices, event
+  ## handlers, validation/name checks, font families, picker overrides) is
+  ## propagated to the embedded item inspector without attaching `designer`.
   assert collection.kind == pkCollection
   result = newCollectionDlgForm()
   let d = result
@@ -985,6 +1004,7 @@ proc newCollectionDlg*(host: PropEditorHost, target: Obj, collection: PropInfo,
   d.coll = collection
   d.fit()
   attachEditors(d.insp, host)
+  inheritInspectorContext(d.insp, source)
   # an edit in the item inspector: relabel the list, tell the application
   let inner = d.insp.onPropertyChanged
   d.insp.onPropertyChanged = proc(s: Control, t: Obj, prop: string) =
@@ -1082,7 +1102,7 @@ proc editExtra*(ins: ObjectInspector, host: PropEditorHost, target: Obj, prop: s
       try: ins.setValue(prop, PropValue(kind: pkImages, imgs: d.commit))
       except IOError, OSError: ins.reportError(getCurrentExceptionMsg())
   of pkCollection:
-    let d = newCollectionDlg(host, target, info, title)
+    let d = newCollectionDlg(host, target, info, title, source = ins)
     discard host.run(d)
     ins.refresh()
   else: discard

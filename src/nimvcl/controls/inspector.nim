@@ -46,7 +46,8 @@
 
 import std/[strutils, algorithm, sets, math]
 import ./common, ./scrolling, ./edit, ./combobox, ./listbox, ./viewsupport,
-       ./colordialog, ./fontdialog
+       ./colordialog, ./fontdialog, ./imagelist, ./menus, ./toolbar, ./actions,
+       ./pagecontrol
 import ../core/form
 import ./designsurface
 import ../graphics/font
@@ -114,6 +115,7 @@ type
     fEditStart: string          ## what the editor showed when it opened (see `editorState`)
     fChoices: seq[Obj]          ## objects behind the entries of an object combo
     fColorEdit: bool
+    fImageList: ImageList       ## linked image list while editing `imageIndex`
     fHasSeedColor: bool
     fSeedColor: Color
     fExtraAccepted: bool
@@ -240,11 +242,13 @@ proc commonProps(ins: ObjectInspector): seq[PropInfo] =
   if first == nil: return
   for p in first.propsOf:
     if p.hidden: continue
+    if p.available != nil and not p.available(ins.fTargets[0]): continue
     if p.name == "name" and ins.fTargets.len > 1: continue   # one name for several objects
     var ok = true
     for i in 1 ..< ins.fTargets.len:
       let q = infoFor(ins.fTargets[i], p.name)
-      if q == nil or q.kind != p.kind or q.typeName != p.typeName:
+      if q == nil or q.kind != p.kind or q.typeName != p.typeName or
+         (q.available != nil and not q.available(ins.fTargets[i])):
         ok = false
         break
     if ok: result.add p
@@ -415,6 +419,23 @@ proc inspect*(ins: ObjectInspector, o: Obj) =
   else: ins.inspect([o])
 
 proc inspect*(ins: ObjectInspector, o: Component) = ins.inspect(Obj(o))
+
+func target*(ins: ObjectInspector): Component =
+  ## The single `Component` currently inspected, or nil when none, several, or
+  ## a non-`Component` object is inspected.
+  if ins.fTargets.len == 1 and ins.fTargets[0] of Component:
+    Component(ins.fTargets[0])
+  else:
+    nil
+
+proc `target=`*(ins: ObjectInspector, v: Component) =
+  ## Sets the single inspected component via `inspect`. Self-inspection (and
+  ## inspecting a descendant control of the inspector) is ignored.
+  if v != nil and v of Control and
+     (Control(v) == Control(ins) or ins.isAncestorOf(Control(v))):
+    return
+  if ins.target == v and (v != nil or ins.fTargets.len == 0): return
+  ins.inspect(v)
 
 proc refresh*(ins: ObjectInspector) =
   ## Re-reads the values (after the target changed behind the inspector's back).
@@ -741,6 +762,8 @@ proc endEditor(ins: ObjectInspector, refocus: bool) =
   let e = ins.editorOf
   ins.fEditKind = ekNone
   ins.fEditRow = -1
+  ins.fColorEdit = false
+  ins.fImageList = nil
   if e != nil:
     if ins.fEditCombo != nil and ins.fEditCombo.droppedDown: ins.fEditCombo.closeUp()
     e.visible = false
@@ -775,6 +798,14 @@ proc comboValue(ins: ObjectInspector, row: Row, v: var PropValue): string =
     let i = c.itemIndex
     if i < 0 or i > ins.fChoices.len: return "pick an object from the list"
     v = if i == 0: pvObject(nil) else: pvObject(ins.fChoices[i - 1], objectName(ins.fChoices[i - 1]))
+  of pkInt:
+    if ins.fImageList != nil:
+      if c.itemIndex >= 0:
+        v = pvInt(c.itemIndex - 1)
+      else:
+        return parseText(row.info, c.text, v)
+    else:
+      return "unsupported editor"
   of pkColor, pkEvent:
     return parseText(row.info, c.text, v)
   of pkString:
@@ -816,26 +847,139 @@ proc visitObjects(o: Obj, want: ClassInfo, seen: var HashSet[Obj], found: var se
   if o of Component:
     for c in Component(o).components: visitObjects(c, want, seen, found)
 
+proc isFocusableChoice(o: Obj): bool =
+  ## True when `o` is a Control whose `focusTarget` can take keyboard focus.
+  if not (o of Control): return false
+  canTakeFocus(Control(o).focusTarget)
+
+proc allowedChoice(ins: ObjectInspector, info: PropInfo, o: Obj): bool =
+  ## Property-specific filtering applied on top of class matching for `pkObject`
+  ## drop-down choices.
+  case info.name
+  of "focusControl", "activeControl":
+    if o in ins.fTargets: return false
+    if not isFocusableChoice(o): return false
+  of "activePage":
+    if not (o of TabSheet): return false
+    for t in ins.fTargets:
+      if t of PageControl and Control(o).parent != Container(t):
+        return false
+  of "target":
+    for t in ins.fTargets:
+      if t of ObjectInspector:
+        if o == t: return false
+        if o of Control and ObjectInspector(t).isAncestorOf(Control(o)):
+          return false
+  else: discard
+  true
+
 proc choicesFor(ins: ObjectInspector, info: PropInfo): seq[Obj] =
   ## Named objects of the form of the first target that can be assigned to `info`.
   if ins.fTargets.len == 0: return
+  let want = classByName(info.typeName)
+  var listed = initHashSet[Obj]()
+  template accept(cand: Obj) =
+    let o = cand
+    let ci = classOf(o)
+    if o != nil and ci != nil and objectName(o).len > 0 and
+       (want == nil or ci.isA(want)) and
+       ins.allowedChoice(info, o) and
+       not listed.containsOrIncl(o):
+      result.add o
   if ins.onGetChoices != nil:
-    let want = classByName(info.typeName)
-    var listed = initHashSet[Obj]()
     for o in ins.onGetChoices(ins, ins.fTargets[0], info.name):
-      let ci = classOf(o)
-      if o != nil and ci != nil and objectName(o).len > 0 and (want == nil or ci.isA(want)) and
-         not listed.containsOrIncl(o):
-        result.add o
+      accept(o)
     return
   var top: Obj = ins.fTargets[0]
-  while top != nil and top of Control and Control(top).parent != nil:
-    top = Control(top).parent
-  while top != nil and top of Component and Component(top).owner != nil and
-        not (top of Form):
-    top = Component(top).owner
+  while top != nil and not (top of Form):
+    if top of Control and Control(top).parent != nil:
+      top = Control(top).parent
+    elif top of Component and Component(top).owner != nil:
+      top = Component(top).owner
+    else:
+      break
   var seen = initHashSet[Obj]()
-  visitObjects(top, classByName(info.typeName), seen, result)
+  var raw: seq[Obj]
+  visitObjects(top, want, seen, raw)
+  for o in raw: accept(o)
+
+proc objectChoices*(ins: ObjectInspector, prop: string): seq[Obj] =
+  ## The named objects offered in the drop-down of an object-reference property
+  ## `prop` (`focusControl`, `activeControl`, `activePage`, `images`, `target`,
+  ## ...), after class matching and property-specific scoping.
+  if ins.fTargets.len == 0: return
+  let info = infoFor(ins.fTargets[0], prop)
+  if info == nil or info.kind != pkObject: return
+  ins.choicesFor(info)
+
+proc linkedImageList*(o: Obj): ImageList =
+  ## The `ImageList` that `o`'s `imageIndex` refers to, or nil when none is
+  ## linked. Checks parent menus (`MainMenu`/`PopupMenu`/`MenuItem`), parent
+  ## `ToolBar`, parent `ActionList`, `o`'s own registered `images` property
+  ## (`Button`, `DockPanel`, ...), and a linked `Action`'s `ActionList`.
+  if o == nil: return nil
+  if o of MenuItem:
+    let m = MenuItem(o)
+    result = m.images
+    if result != nil: return
+    var ow = m.owner
+    while ow != nil and result == nil:
+      if ow of MainMenu: result = MainMenu(ow).images
+      elif ow of PopupMenu: result = PopupMenu(ow).images
+      elif ow of MenuItem: result = MenuItem(ow).images
+      ow = ow.owner
+    if result != nil: return
+    if m.action != nil and m.action.list != nil:
+      return m.action.list.images
+    return nil
+  if o of ToolButton:
+    let tb = ToolButton(o)
+    if tb.parent != nil and tb.parent of ToolBar:
+      result = ToolBar(tb.parent).images
+      if result != nil: return
+    if tb.owner != nil and tb.owner of ToolBar:
+      result = ToolBar(tb.owner).images
+      if result != nil: return
+    if tb.action != nil and tb.action.list != nil:
+      return tb.action.list.images
+    return nil
+  if o of Action:
+    let a = Action(o)
+    if a.list != nil: return a.list.images
+    if a.owner != nil and a.owner of ActionList:
+      return ActionList(a.owner).images
+    return nil
+  let ci = classOf(o)
+  if ci != nil:
+    let p = ci.findProp("images")
+    if p != nil and p.kind == pkObject:
+      let v = p.get(o)
+      if v.kind == pkObject and v.obj != nil and v.obj of ImageList:
+        return ImageList(v.obj)
+  if o of Control:
+    let act = Control(o).action
+    if act != nil and act.list != nil:
+      return act.list.images
+  nil
+
+proc linkedImageList*(ins: ObjectInspector): ImageList =
+  ## The common non-nil `ImageList` shared by all current targets of `ins` for
+  ## `imageIndex`, or nil when no target is selected, any target has none, or
+  ## targets use different image lists.
+  if ins.fTargets.len == 0: return nil
+  result = linkedImageList(ins.fTargets[0])
+  if result == nil: return nil
+  for i in 1 ..< ins.fTargets.len:
+    if linkedImageList(ins.fTargets[i]) != result: return nil
+
+proc isImageIndexProp(info: PropInfo): bool =
+  info.kind == pkInt and info.name == "imageIndex"
+
+proc imageIndexLabel(il: ImageList, idx: int): string =
+  if idx < 0: return "-1 (none)"
+  let img = if il != nil: il.image(idx) else: nil
+  if img != nil and img.source.len > 0: $idx & ": " & img.source
+  else: $idx
 
 proc isFamilyProp(info: PropInfo): bool =
   info.kind == pkString and info.name.endsWith(".family")
@@ -987,6 +1131,8 @@ proc beginEdit*(ins: ObjectInspector, row: int, openList = true): bool {.discard
   if isFamilyProp(r.info):
     let c = ins.fEditCombo
     ins.fColorEdit = false
+    ins.fImageList = nil
+    c.autoComplete = true
     c.dropStyle = lbStandard
     c.style = csDropDown
     var items = ins.fontFamilyItems
@@ -1001,6 +1147,36 @@ proc beginEdit*(ins: ObjectInspector, row: int, openList = true): bool {.discard
     if openList: c.dropDown()
     ins.invalidate()
     return true
+  if isImageIndexProp(r.info):
+    let il = ins.linkedImageList()
+    if il != nil:
+      let c = ins.fEditCombo
+      ins.fColorEdit = false
+      ins.fImageList = il
+      c.autoComplete = false
+      c.dropStyle = lbOwnerDraw
+      c.style = csDropDown
+      var items = @[imageIndexLabel(il, -1)]
+      for k in 0 ..< il.count:
+        items.add imageIndexLabel(il, k)
+      c.items = items
+      if mixed:
+        c.itemIndex = -1
+        c.text = ""
+      elif v.i >= -1 and v.i < il.count:
+        c.itemIndex = v.i + 1
+      else:
+        c.itemIndex = -1
+        c.text = $v.i
+      ins.fEditKind = ekCombo
+      ins.fEditStart = ins.editorState
+      ins.layoutEditor()
+      c.visible = true
+      c.setFocus()
+      c.edit.selectAll()
+      if openList: c.dropDown()
+      ins.invalidate()
+      return true
   case r.info.kind
   of pkString, pkInt, pkFloat:
     ins.fEditKind = ekText
@@ -1013,6 +1189,8 @@ proc beginEdit*(ins: ObjectInspector, row: int, openList = true): bool {.discard
   of pkBool, pkEnum, pkColor, pkObject, pkEvent:
     let c = ins.fEditCombo
     ins.fColorEdit = r.info.kind == pkColor
+    ins.fImageList = nil
+    c.autoComplete = true
     c.dropStyle = if ins.fColorEdit: lbOwnerDraw else: lbStandard
     case r.info.kind
     of pkBool:
@@ -1121,6 +1299,18 @@ proc drawColorSwatch(c: Canvas, r: RectF, col: Color, t: Theme) =
   c.fillRect(r, col)
   c.frameRect(r, t.borderStrong, 1)
 
+proc drawImageThumb(c: Canvas, box: RectF, il: ImageList, index: int, t: Theme) =
+  c.fillRect(box, t.surface)
+  let img = if il != nil: il.image(index) else: nil
+  if img != nil:
+    let iw = max(il.width, 1'f32)
+    let ih = max(il.height, 1'f32)
+    let s = min(box.w / iw, box.h / ih)
+    let w = iw * s
+    let h = ih * s
+    c.drawImage(img, rectF(box.x + (box.w - w) / 2, box.y + (box.h - h) / 2, w, h))
+  c.frameRect(box, t.border, 1)
+
 method paint*(ins: ObjectInspector, c: Canvas) =
   let t = ins.theme
   let enabled = ins.isEnabled
@@ -1200,6 +1390,12 @@ method paint*(ins: ObjectInspector, c: Canvas) =
           if row.info.kind == pkColor:
             c.drawColorSwatch(rectF(tx, vr.y + 5, 14, vr.h - 10), v.color, t)
             tx += 20
+          elif isImageIndexProp(row.info):
+            let il = ins.linkedImageList()
+            if il != nil and v.i >= 0 and il.image(v.i) != nil:
+              let sz = vr.h - 8
+              c.drawImageThumb(rectF(tx, vr.y + 4, sz, sz), il, v.i, t)
+              tx += sz + 6
           elif isSetElement(row.info):
             drawCheckGlyph(c, rectF(tx, vr.y + (vr.h - CheckSize) / 2, CheckSize, CheckSize),
                            if v.b: cbChecked else: cbUnchecked, t, enabled)
@@ -1463,14 +1659,33 @@ proc initObjectInspector*(ins: ObjectInspector, owner: Component = nil) =
       if not ins.commitEdit(refocus = false): ins.endEditor(refocus = false)
   cb.onDrawItem = proc(s: Control, cv: Canvas, index: int, rect: RectF,
                                 state: ItemStates) =
-    if not ins.fColorEdit: return
+    if not ins.fColorEdit and ins.fImageList == nil: return
     let t = ins.theme
     if isSelected in state: cv.fillRect(rect, t.selection)
     elif isHot in state: cv.fillRect(rect, t.hover)
-    if index in 0 ..< Palette.len:
-      cv.drawColorSwatch(rectF(rect.x + 6, rect.y + 4, 14, rect.h - 8), Palette[index][1], t)
-      cv.textRect(Palette[index][0], ins.font, rectF(rect.x + 26, rect.y, rect.w - 30, rect.h),
-                  if isSelected in state: t.selectionText else: t.text, taLeft, vaCenter)
+    if ins.fColorEdit:
+      if index in 0 ..< Palette.len:
+        cv.drawColorSwatch(rectF(rect.x + 6, rect.y + 4, 14, rect.h - 8), Palette[index][1], t)
+        cv.textRect(Palette[index][0], ins.font, rectF(rect.x + 26, rect.y, rect.w - 30, rect.h),
+                    if isSelected in state: t.selectionText else: t.text, taLeft, vaCenter)
+    elif ins.fImageList != nil:
+      let il = ins.fImageList
+      let imgIdx = index - 1
+      let boxSize = max(rect.h - 4, 12'f32)
+      let box = rectF(rect.x + 6, rect.y + (rect.h - boxSize) / 2, boxSize, boxSize)
+      if imgIdx >= 0:
+        cv.drawImageThumb(box, il, imgIdx, t)
+      else:
+        cv.fillRect(box, t.surface)
+        cv.frameRect(box, t.border, 1)
+      let tx = box.right + 8
+      let txt = imageIndexLabel(il, imgIdx)
+      let tc =
+        if isSelected in state: t.selectionText
+        elif imgIdx < 0: t.textMuted
+        else: t.text
+      cv.textRect(txt, ins.font, rectF(tx, rect.y, max(rect.right - tx - 4, 0), rect.h),
+                  tc, taLeft, vaCenter)
   ins.fEditCombo = cb
   # a double click on an editor (it covers the value cell) acts on the row
   let dbl = proc(s: Control) =
@@ -1490,3 +1705,5 @@ registerClass(ObjectInspector, parent = ScrollingControl, kids = noKids()):
   category Appearance:
     sortedFlat: bool
     splitX: float32
+  category Data:
+    target: Component
