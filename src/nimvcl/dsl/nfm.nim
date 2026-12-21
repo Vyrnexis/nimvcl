@@ -31,7 +31,7 @@
 ## `formToNfm`, `nfmToFormMacro`.
 
 import std/syncio
-import std/[strutils, tables, os, sets, hashes, math, times]
+import std/[strutils, tables, os, sets, hashes, math]
 import ../graphics/[color, image]
 import ../core/[component, control, form, timer]
 import ../controls/[common, menus, listview, actions, flowpanel, docking, inspector, toolbar, checkbox, button, radiobutton, toggleswitch, trayicon]
@@ -119,25 +119,27 @@ proc enumList(info: PropInfo): string =
   parts.join(", ")
 
 type AncestorEntry = object
-  mtime: Time
-  size: int64
+  source: string
   root: NfmNode
 
-var ancestorCache: Table[string, AncestorEntry]
+const ancestorCacheLimit = 64
+var ancestorCache: OrderedTable[string, AncestorEntry]
 
 proc parseCached(path: string): NfmNode =
-  ## The parsed (and legacy-renamed) form file `path`, kept while its
-  ## modification time and size stay the same: an inherited form is rebuilt from
-  ## its ancestor on every save. The tree is only read by the loader.
+  ## Reuse the parsed and legacy-renamed tree while the file contents match.
+  ## Reading the source also detects edits that leave file metadata unchanged.
   let key = absolutePath(path)
-  if not fileExists(path): discard readFile(path)     # raises IOError like a plain read
-  let info = getFileInfo(path)
+  let source = readFile(path)
   if ancestorCache.hasKey(key):
     let e = ancestorCache[key]
-    if e.mtime == info.lastWriteTime and e.size == info.size: return e.root
-  result = parseFormText(readFile(path), path)
+    if e.source == source: return e.root
+  result = parseFormText(source, path)
   legacyNames(result)
-  ancestorCache[key] = AncestorEntry(mtime: info.lastWriteTime, size: info.size, root: result)
+  if ancestorCache.len >= ancestorCacheLimit and not ancestorCache.hasKey(key):
+    for oldest in ancestorCache.keys:
+      ancestorCache.del(oldest)
+      break
+  ancestorCache[key] = AncestorEntry(source: source, root: result)
 
 proc loadPicture(opt: NfmOptions, baseDir, file: string, v: NfmValue,
                  path: string): Image =

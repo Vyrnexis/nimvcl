@@ -2,9 +2,9 @@
 ## descendant form, run-time `loadNfm` of one, and `formToNfm` writing only the
 ## differences from the ancestor.
 
-import std/[unittest, strutils, tables, os]
+import std/[unittest, strutils, tables, os, tempfiles, times]
 import nimvcl
-import nimvcl/dsl/nfm
+import nimvcl/dsl/nfm {.all.}
 import nimvcl/controls/inspector
 
 const dir = currentSourcePath().parentDir / "nfm" / "inherit"
@@ -192,19 +192,43 @@ suite "formToNfm of an inherited form":
     check formToNfm(f) == "(.nif27)\n(form :D D\n  (ancestor \"base.nif\"))\n"
 
 suite "the parsed ancestor is cached (Q9)":
-  test "a change of the ancestor file is seen by the next save":
-    let tmp = getTempDir() / ("nimvcl_q9_" & $getCurrentProcessId())
-    createDir tmp
+  test "a same-size change with unchanged mtime is seen by the next save":
+    let tmp = createTempDir("nimvcl_q9_", "")
     defer: removeDir tmp
-    writeFile(tmp / "base.nif", "(.nif27)\n(form :Base Form\n  (width 300)\n  (height 200))\n")
+    let basePath = tmp / "base.nif"
+    let base = "(.nif27)\n(form :Base Form\n  (width 300)\n  (height 200))\n"
+    writeFile(basePath, base)
+    setLastModificationTime(basePath, fromUnix(1_700_000_000))
+    let before = getFileInfo(basePath)
     let desc = "(.nif27)\n(form :D D\n  (ancestor \"base.nif\"))\n"
     let f = loadNfm(desc, nil, nil, tmp / "d.nif")
     check f.width == 300
     check formToNfm(f) == desc                     # parsed once, cached
     check formToNfm(f) == desc
-    writeFile(tmp / "base.nif", "(.nif27)\n(form :Base Form\n  (width 640)\n  (height 200))\n")
+    writeFile(basePath, base.replace("300", "640"))
+    setLastModificationTime(basePath, before.lastWriteTime)
+    let after = getFileInfo(basePath)
+    check after.lastWriteTime == before.lastWriteTime
+    check after.size == before.size
     check "(width 300)" in formToNfm(f)            # the form is 300 now, the ancestor says 640
     check loadNfm(desc, nil, nil, tmp / "d.nif").width == 640
+
+  test "inserting at capacity evicts the oldest cached ancestor":
+    let tmp = createTempDir("nimvcl_cache_", "")
+    defer: removeDir tmp
+    for i in 0 ..< ancestorCacheLimit:
+      let path = tmp / ($i & ".nif")
+      writeFile(path, "(.nif27)\n(form :Base Form)\n")
+      discard parseCached(path)
+    let oldest = tmp / "0.nif"
+    let newest = tmp / "new.nif"
+    check ancestorCache.len == ancestorCacheLimit
+    check ancestorCache.hasKey(oldest)
+    writeFile(newest, "(.nif27)\n(form :Base Form)\n")
+    discard parseCached(newest)
+    check ancestorCache.len == ancestorCacheLimit
+    check not ancestorCache.hasKey(oldest)
+    check ancestorCache.hasKey(newest)
 
 suite "designer and inspector with inherited components":
   test "inherited components cannot be deleted or renamed; new ones can":
