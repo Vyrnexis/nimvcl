@@ -1,16 +1,21 @@
 ## Read-only, side-by-side source comparison. Both halves share one pair
 ## of scroll bars and the same aligned rows, even for unequal line lengths.
-import std/strutils
+import std/[algorithm, strutils, tables]
 import ../graphics/context
 import ./[common, scrolling, button, highlight, linediff, codemodel, textutil]
 export linediff
 
 type
+  LongLine = ref object
+    offsets: seq[int]
+    tokens: seq[Token]
+
   DiffView* = ref object of ScrollingControl
     data: LineDiff
     captions: array[bool, string]
     lexer: Highlighter
     states: array[bool, seq[LexState]]
+    longLines: array[bool, Table[int, LongLine]]
     prevBtn, nextBtn: Button
     current, columns: int
     cell, rowH, gutter: float32
@@ -18,6 +23,8 @@ type
 const
   Header = 66'f32
   TabSize = 4
+  IndexStride = 256  # A multiple of TabSize, so tabs never skip an index.
+  LongLineBytes = 4096
 
 func comparison*(v: DiffView): lent LineDiff = v.data
 func changeCount*(v: DiffView): int = v.data.changes.len
@@ -42,7 +49,7 @@ proc metrics(v: DiffView) =
   v.gutter = float32(($max(v.data.left.len, v.data.right.len)).len + 3) * v.cell
   # Each pane shows half the viewport. One pixel of horizontal motion
   # in both panes consumes two pixels of the combined content width.
-  v.setContentSize(2 * (v.gutter + float32(v.columns + 1) * v.cell),
+  v.setContentSize(2 * (v.gutter.float64 + float64(v.columns + 1) * v.cell),
                    Header + float64(v.data.rows.len) * v.rowH)
   if oldHeight > 0 and oldHeight != v.rowH:
     v.scrollTo(v.scrollPosX, top / oldHeight * v.rowH)
@@ -66,18 +73,35 @@ proc selectChange(v: DiffView, index: int) =
 proc nextChange*(v: DiffView) = v.selectChange(v.current)
 proc previousChange*(v: DiffView) = v.selectChange(v.current - 2)
 
+func advance(line: string, i, col: var int) =
+  if line[i] == '\t': col = (col div TabSize + 1) * TabSize
+  else: inc col
+  i = nextBoundary(line, i)
+
 proc prepare(v: DiffView, right: bool, lines: seq[string]) =
   # Keep the incoming lexer state per source line. Filler rows never
   # participate in multiline comments or strings.
   v.states[right].setLen(0)
+  v.longLines[right].clear()
   var state: LexState
   var tokens: seq[Token]
-  for line in lines:
-    v.columns = max(v.columns, visualWidth(line, TabSize))
+  for idx in 0 ..< lines.len:
+    template line: untyped = lines[idx]
     if v.lexer != nil:
       v.states[right].add state
       tokens.setLen(0)
       state = v.lexer.lexLine(line, state, tokens)
+    if line.len < LongLineBytes:
+      v.columns = max(v.columns, visualWidth(line, TabSize))
+    else:
+      # Preserve lexical context even when a string/comment starts offscreen.
+      let cached = LongLine(tokens: move(tokens))
+      var i, col: int
+      while i < line.len:
+        if col mod IndexStride == 0: cached.offsets.add i
+        advance(line, i, col)
+      v.columns = max(v.columns, col)
+      v.longLines[right][idx] = cached
 
 proc setComparison*(v: DiffView, data: sink LineDiff, leftCaption = "Old",
                     rightCaption = "New", lexer: Highlighter = nil) =
@@ -120,18 +144,23 @@ method doKeyDown*(v: DiffView, key: var Key, shift: ShiftState) =
   key = Key(0)
 
 proc drawLine(v: DiffView, c: Canvas, box: RectF, line: string, spans: seq[DiffSpan],
-              state: LexState, strong: Color, styles: SyntaxStyles) =
+              cached: LongLine, tokens: openArray[Token], strong: Color, styles: SyntaxStyles) =
   let font = v.theme.monoFont
-  var tokens: seq[Token]
-  if v.lexer != nil: discard v.lexer.lexLine(line, state, tokens)
-  let offset = float32(v.scrollPosX / 2)
-  var i = colAtVisual(line, int(offset / v.cell), TabSize)
-  var col = visualCol(line, i, TabSize)
-  var token, span: int
+  let offset = v.scrollPosX / 2
+  let first = max(0, int(offset / v.cell) - 2)
+  let limit = int((offset + box.w) / v.cell) + 3
+  var i, col: int
+  if cached != nil:
+    let slot = min(first div IndexStride, cached.offsets.high)
+    i = cached.offsets[slot]
+    col = slot * IndexStride
+  while i < line.len and col < first:
+    advance(line, i, col)
+  var token = upperBound(tokens, i, proc(t: Token, pos: int): int = cmp(t.stop, pos))
+  var span = upperBound(spans, i, proc(s: DiffSpan, pos: int): int = cmp(s.stop, pos))
   c.pushClip(box)
-  while i < line.len:
-    let x = box.x + float32(col) * v.cell - offset
-    if x >= box.right: break
+  while i < line.len and col < limit:
+    let x = box.x + float32(col.float64 * v.cell - offset)
     while token < tokens.len and tokens[token].stop <= i: inc token
     while span < spans.len and spans[span].stop <= i: inc span
     let marked = span < spans.len and spans[span].first <= i
@@ -142,10 +171,9 @@ proc drawLine(v: DiffView, c: Canvas, box: RectF, line: string, spans: seq[DiffS
     let start = i
     let firstCol = col
     if line[i] == '\t':
-      col = (col div TabSize + 1) * TabSize
-      inc i
+      advance(line, i, col)
     else:
-      while i < stop and line[i] != '\t' and col - firstCol < 128:
+      while i < stop and line[i] != '\t' and col < min(limit, firstCol + 128):
         i = nextBoundary(line, i)
         inc col
     if marked:
@@ -157,6 +185,17 @@ proc drawLine(v: DiffView, c: Canvas, box: RectF, line: string, spans: seq[DiffS
       c.drawText(if '\0' in run: run.replace("\0", "␀") else: run,
                  font, x, box.y + 2, styles[kind].color)
   c.popClip()
+
+proc drawSource(v: DiffView, c: Canvas, box: RectF, line: string, spans: seq[DiffSpan],
+                right: bool, idx: int, strong: Color, styles: SyntaxStyles) =
+  let cached = v.longLines[right].getOrDefault(idx)
+  if cached != nil:
+    v.drawLine(c, box, line, spans, cached, cached.tokens, strong, styles)
+  else:
+    var tokens: seq[Token]
+    if v.lexer != nil:
+      discard v.lexer.lexLine(line, v.states[right][idx], tokens)
+    v.drawLine(c, box, line, spans, nil, tokens, strong, styles)
 
 method paint*(v: DiffView, c: Canvas) =
   let t = v.theme
@@ -194,12 +233,11 @@ method paint*(v: DiffView, c: Canvas) =
                  if row.changed: tint else: t.textMuted)
       if half <= v.gutter: continue
       let box = rectF(x + v.gutter, y, half - v.gutter, v.rowH)
-      let state = if v.lexer == nil: 0 else: v.states[right][idx]
       let strong = mix(t.surface, tint, 0.38)
       if right:
-        v.drawLine(c, box, v.data.right[idx], row.rightSpans, state, strong, styles)
+        v.drawSource(c, box, v.data.right[idx], row.rightSpans, right, idx, strong, styles)
       else:
-        v.drawLine(c, box, v.data.left[idx], row.leftSpans, state, strong, styles)
+        v.drawSource(c, box, v.data.left[idx], row.leftSpans, right, idx, strong, styles)
     c.popClip()
   c.fillRect(rectF(half, 38, 1, max(0'f32, vp.h - 38)), t.border)
   procCall paint(Control(v), c)

@@ -1,4 +1,5 @@
-import std/[assertions, strutils]
+import std/[assertions, monotimes, strutils, times]
+from sdl3 import renderReadPixels, convertSurface, destroySurface, PIXELFORMAT_RGBA32
 import nimvcl
 import nimvcl/graphics/context
 
@@ -72,3 +73,38 @@ block initialLayout:
   view.setTexts(repeat("x\n", 100), "")
   doAssert view.vScrollBar.largeChange <= view.viewport.h - 66
   window.close()
+
+block longLine:
+  let prefix = repeat("ééé\t", 300_000)
+  let tail = "# " & repeat("ééé\t", 32)
+  proc endPixels(prefix: string): seq[byte] =
+    let base = prefix & tail
+    var data = lineDiff(base & "old", base & "new")
+    # Automatic word diffs skip huge lines. Supply identical end spans.
+    data.rows[0].leftSpans = @[(base.len, base.len + 3)]
+    data.rows[0].rightSpans = data.rows[0].leftSpans
+    v.setComparison(move(data), lexer = newNimHighlighter())
+    discard f.paintIfDirty()
+    let start = getMonoTime()
+    for fraction in [0.5, 1.0]:
+      v.scrollTo(v.maxScrollX * fraction, 0)
+      doAssert f.paintIfDirty()
+    doAssert (getMonoTime() - start).inMilliseconds < 200
+    doAssert v.scrollPosX == v.maxScrollX and v.maxScrollX > 0
+    # Compare the painted row in both panes, excluding the scroll bars.
+    f.ui.invalidateAll()
+    f.ui.paintFrame(clear = true, present = false)
+    let raw = renderReadPixels(f.win.renderer, nil)
+    doAssert raw != nil
+    defer: destroySurface(raw)
+    let surf = convertSurface(raw, PIXELFORMAT_RGBA32)
+    doAssert surf != nil
+    defer: destroySurface(surf)
+    let scale = v.renderCtx.scale
+    let width = int(v.viewport.w * scale) * 4
+    for y in int(66 * scale) ..< int((66 + v.scrollLineSize.h) * scale):
+      let pos = result.len
+      result.setLen(pos + width)
+      copyMem(addr result[pos], addr surf.pixels[y * surf.pitch], width)
+  let reference = endPixels("")
+  doAssert endPixels(prefix) == reference
