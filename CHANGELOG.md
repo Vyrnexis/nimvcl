@@ -7,6 +7,12 @@ between minor versions.
 
 ## Unreleased
 
+## [0.9.1] - 2026-12-21
+
+### Added
+
+- Form designer support for colour controls, colour and font dialogs, file and folder dialogs, TrayIcon, DiffView, FindBar, ObjectInspector, DockSite and DockPanel. Named panels placed directly inside a site become tabs at runtime. Runtime layout changes still use `saveLayout`.
+
 ## [0.9.0] - 2026-12-20
 
 ### Added
