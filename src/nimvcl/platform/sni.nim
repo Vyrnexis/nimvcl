@@ -124,6 +124,7 @@ type
     separator*: bool
     checkbox*: bool
     checked*: bool
+    radio*: bool             ## when `checkbox` is set, export toggle-type "radio"
     submenu*: bool           ## opens a submenu, even while it has no children
     children*: seq[SniMenuItem]
     iconPng*: seq[byte]      ## PNG file bytes sent as `icon-data`; empty: no icon
@@ -137,6 +138,7 @@ type
   SniObj = object
     onActivate*: proc ()                    ## left click on the icon
     onMenuItemClick*: proc (id: int32)
+    onAboutToShow*: proc (id: int32): bool  ## before AboutToShow reply; true when menu changed
     conn: SniConn
     fBusName: string
     fId, fTitle: string
@@ -221,6 +223,25 @@ func argbFromRgba*(rgba: openArray[byte]): seq[byte] =
     result[i + 2] = rgba[i + 1]
     result[i + 3] = rgba[i + 2]
 
+proc sniPixmaps*(img: Image, maxDim = SniIconSize): seq[SniPixmap] =
+  ## Converts an in-memory `Image` into an `IconPixmap` list, smoothly scaled
+  ## down to at most `maxDim`. Does not mutate or free `img`; empty when nil.
+  if img == nil or img.surface == nil or img.width <= 0 or img.height <= 0:
+    return
+  let scaled =
+    try: scaledImage(img, maxDim)
+    except ImageError: return
+  let w = scaled.width
+  let h = scaled.height
+  if w <= 0 or h <= 0 or scaled.surface == nil:
+    return
+  var rgba = newSeq[byte](w * h * 4)
+  let surf = scaled.surface
+  let pixels = cast[ptr UncheckedArray[byte]](surf.pixels)
+  for y in 0 ..< h:
+    copyMem(addr rgba[y * w * 4], addr pixels[y * int(surf.pitch)], w * 4)
+  @[SniPixmap(width: int32(w), height: int32(h), data: argbFromRgba(rgba))]
+
 proc loadSniPixmaps*(path: string): seq[SniPixmap] =
   ## Loads an image file as the `IconPixmap` list, smoothly scaled down to at
   ## most `SniIconSize`; empty when it cannot be read.
@@ -229,16 +250,31 @@ proc loadSniPixmaps*(path: string): seq[SniPixmap] =
   let img =
     try: loadImageScaled(path, SniIconSize)
     except ImageError: return
-  let w = img.width
-  let h = img.height
-  if w <= 0 or h <= 0:
+  sniPixmaps(img, SniIconSize)
+
+proc menuIconPng*(img: Image, maxDim = SniMenuIconSize): seq[byte] =
+  ## Encodes an in-memory `Image` as PNG bytes (for `SniMenuItem.iconPng`),
+  ## smoothly scaled down to at most `maxDim`. Does not mutate or free `img`;
+  ## empty when nil or encoding fails.
+  if img == nil or img.surface == nil or img.width <= 0 or img.height <= 0:
     return
-  var rgba = newSeq[byte](w * h * 4)
-  let surf = img.surface
-  let pixels = cast[ptr UncheckedArray[byte]](surf.pixels)
-  for y in 0 ..< h:
-    copyMem(addr rgba[y * w * 4], addr pixels[y * int(surf.pitch)], w * 4)
-  @[SniPixmap(width: int32(w), height: int32(h), data: argbFromRgba(rgba))]
+  let scaled =
+    try: scaledImage(img, maxDim)
+    except ImageError: return
+  if scaled.surface == nil:
+    return
+  let io = ioFromDynamicMem()
+  if io == nil:
+    return
+  defer: discard closeIO(io)
+  if not sdl3_image.savePNG_IO(scaled.surface, io, false):
+    return
+  let size = getIOSize(io)
+  if size <= 0 or seekIO(io, 0, IOWhence.IO_SEEK_SET) != 0:
+    return
+  var data = newSeq[byte](int(size))
+  if readIO(io, addr data[0], csize_t(data.len)) == csize_t(data.len):
+    result = data
 
 proc loadMenuIconPng*(path: string, maxDim = SniMenuIconSize): seq[byte] =
   ## Loads an image file, smoothly scaled down to at most `maxDim`, and returns
@@ -248,18 +284,7 @@ proc loadMenuIconPng*(path: string, maxDim = SniMenuIconSize): seq[byte] =
   let img =
     try: loadImageScaled(path, maxDim)
     except ImageError: return
-  let io = ioFromDynamicMem()
-  if io == nil:
-    return
-  defer: discard closeIO(io)
-  if not sdl3_image.savePNG_IO(img.surface, io, false):
-    return
-  let size = getIOSize(io)
-  if size <= 0 or seekIO(io, 0, IOWhence.IO_SEEK_SET) != 0:
-    return
-  var data = newSeq[byte](int(size))
-  if readIO(io, addr data[0], csize_t(data.len)) == csize_t(data.len):
-    result = data
+  menuIconPng(img, maxDim)
 
 # ---------------------------------------------------------------- appending
 
@@ -417,7 +442,7 @@ proc addMenuValue(it: var Iter, s: Sni, id: int32, name: string) =
   of "type": str(if item.separator: "separator" else: "standard")
   of "icon-data":
     variant(it, "ay", v): v.addBytes(item.iconPng)
-  of "toggle-type": str("checkmark")
+  of "toggle-type": str(if item.radio: "radio" else: "checkmark")
   of "toggle-state":
     variant(it, "i", v): v.addI32(int32(ord(item.checked)))
   else: str("")
@@ -712,11 +737,33 @@ proc handleMenu(s: Sni, msg: DBusMessage, member: string, args: var Iter,
     s.reply(msg, it):
       container(it, TArray, "i", errors): discard
   of "AboutToShow":
+    let id = args.readI32()
+    var needsUpdate = false
+    let cb = s.onAboutToShow
+    if cb != nil:
+      let revBefore = s.revision
+      needsUpdate = cb(id) or s.revision != revBefore
+      if s.conn.p == nil: return
     s.reply(msg, it):
-      it.addBool(false)
+      it.addBool(needsUpdate)
   of "AboutToShowGroup":
+    var tooMany = false
+    let requested = args.readI32Array(MaxGroupRequestIds, tooMany)
+    if tooMany:
+      s.replyError(msg, ErrInvalidArgs, "too many ids")
+      return
+    let ids = groupIds(s.items, requested)
+    var updated: seq[int32]
+    let cb = s.onAboutToShow
+    if cb != nil:
+      for id in ids:
+        let revBefore = s.revision
+        if cb(id) or s.revision != revBefore:
+          updated.add id
+        if s.conn.p == nil: return
     s.reply(msg, it):
-      container(it, TArray, "i", updates): discard
+      container(it, TArray, "i", updates):
+        for id in updated: updates.addI32(id)
       container(it, TArray, "i", errors): discard
   else:
     s.replyError(msg, ErrUnknownMethod, "unknown method")
@@ -851,7 +898,7 @@ proc setTitle*(s: Sni, title: string) =
   api.flush(s.conn.p)
 
 proc setPixmaps*(s: Sni, pixmaps: seq[SniPixmap]) =
-  if s == nil or s.conn.p == nil: return
+  if s == nil or s.conn.p == nil or s.pixmaps == pixmaps: return
   s.pixmaps = pixmaps
   s.emit(ItemPath, ItemIface, "NewIcon")
   api.flush(s.conn.p)

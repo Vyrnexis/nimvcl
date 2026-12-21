@@ -5,6 +5,17 @@
 ## and is the only backend that reports left clicks (`onClick`). Otherwise
 ## SDL3's tray API is used.
 ##
+## Icon resolution order: a valid `images[imageIndex]`
+## (default `imageIndex = -1`), then `picture`, then `iconPath` (file fallback).
+## Changes to `images` update an active icon live; `images = nil`, `destroy`
+## and `releaseResources` detach the listener.
+##
+## Menu source: attach a `PopupMenu` via `popupMenu` to adapt its visible items
+## (captions with `&` mnemonics stripped, separators, submenus, check/radio and
+## enabled states, menu item icons, `MenuItem.onClick` and linked `Action`s),
+## or use the direct `addItem`/`addSubmenu`/`addSeparator` API when `popupMenu`
+## is nil.
+##
 ## Menu entry callbacks fired by SDL/GTK are marshalled back onto the UI thread
 ## via `runOnUi` using an integer item ID lookup table so the `{.cdecl.}`
 ## callback never touches GC-managed Nim state directly.
@@ -13,7 +24,9 @@ import std/tables
 import sdl3 except Color
 from sdl3_image import nil
 import ../platform/[events, sni]
-import ../core/[component, application, timer]
+import ../graphics/image
+import ../core/[component, control, design, form, input, application, timer]
+import ./[common, imagelist, menus]
 
 const
   PollIntervalMs = 100
@@ -29,11 +42,15 @@ else:
       cdecl, importc: "SDL_CreateTray", dynlib: sdl3.LibName.}
 
 type
+  TrayClickEvent* = proc ()
+    ## Left click callback on a `TrayIcon` (StatusNotifierItem backend only).
+
   TrayMenuItem* = ref object
     caption*: string
     enabled*: bool
     checked*: bool
     isCheckbox*: bool
+    isRadio*: bool
     isSeparator*: bool
     onClick*: proc ()
     isSubmenu*: bool
@@ -43,25 +60,38 @@ type
     fHandle: TrayEntry
     fSubmenu: TrayMenu             ## SDL backend only
     fIconPath: string
-    fIconPng: seq[byte]            ## encoded once, when the path is set
+    fIconPng: seq[byte]            ## encoded once, when the path or image is set
+    fIconImageId: uint64           ## adapted MenuItem icon cache key (0: none)
+    fIconImageGen: uint32          ## adapted MenuItem icon cache generation
+    fSourceItem: MenuItem          ## source MenuItem when adapted from `popupMenu`
     fOwner: TrayIcon
 
   TrayIcon* = ref object of Component
     fTooltip: string
     fIconPath: string
-    fVisible: bool
+    fPicture: Image
+    fImages: ImageListRef
+    fImageIndex: int
+    fPopupMenu: PopupMenu
+    fPopupImages: ImageListRef     ## subscription to `fPopupMenu.images`
+    fPopupItems: seq[TrayMenuItem] ## adapted entries while `fPopupMenu != nil`
+    fVisible: bool                 ## true while a native tray icon is active
+    fPendingShow: bool             ## `visible = true` deferred until owner form shows
+    fDesignMode: bool              ## inert in a form designer (see `prepareForDesign`)
     fTray: Tray
     fMenu: TrayMenu
-    fItems: seq[TrayMenuItem]
+    fItems: seq[TrayMenuItem]      ## manual items (used while `fPopupMenu == nil`)
     fSni: Sni
     fPoll: Timer
     fMenuDirty: bool
-    onClick*: proc ()   ## left click on the icon (StatusNotifierItem backend only)
+    onClick*: TrayClickEvent       ## left click on the icon (StatusNotifierItem backend only)
 
 var
   itemRegistry: Table[int, TrayMenuItem]
   nextItemId = 1
   nextSeparatorId = SeparatorIdBase
+  pendingVisibleTrays: seq[TrayIcon]
+  livePopupTrays: seq[TrayIcon]
 
 proc dispatchTrayItem*(itemId: int) {.nimcall.} =
   ## Executes a tray menu item's `onClick` handler on the UI thread.
@@ -102,6 +132,11 @@ proc attachNativeEntry(menu: TrayMenu, item: TrayMenuItem) =
   else:
     setTrayEntryCallback(item.fHandle, trayEntryCallback, cast[pointer](item.fId))
 
+func activeItems(t: TrayIcon): seq[TrayMenuItem] =
+  if t == nil: @[]
+  elif t.fPopupMenu != nil: t.fPopupItems
+  else: t.fItems
+
 proc snapshot(items: seq[TrayMenuItem]): seq[SniMenuItem] =
   for item in items:
     result.add SniMenuItem(
@@ -111,6 +146,7 @@ proc snapshot(items: seq[TrayMenuItem]): seq[SniMenuItem] =
       separator: item.isSeparator,
       checkbox: item.isCheckbox,
       checked: item.checked,
+      radio: item.isRadio,
       submenu: item.isSubmenu,
       children: snapshot(item.children),
       iconPng: item.fIconPng)
@@ -118,13 +154,19 @@ proc snapshot(items: seq[TrayMenuItem]): seq[SniMenuItem] =
 proc syncMenu(t: TrayIcon) =
   if t.fSni != nil and t.fMenuDirty:
     t.fMenuDirty = false
-    t.fSni.setItems(snapshot(t.fItems))
+    t.fSni.setItems(snapshot(t.activeItems))
+
+proc initTrayIcon*(t: TrayIcon, owner: Component = nil) =
+  ## Initialises a `TrayIcon` component (for subclass constructors).
+  t.initComponent(owner)
+  t.fImageIndex = -1
 
 proc newTrayIcon*(owner: Component = nil, tooltip = "",
                   iconPath = ""): TrayIcon {.discardable.} =
-  ## Creates a `TrayIcon` component. Call `show` to create the native tray icon.
+  ## Creates a `TrayIcon` component. Call `show` (or set `visible = true`) to
+  ## create the native tray icon.
   new result
-  result.initComponent(owner)
+  result.initTrayIcon(owner)
   result.fTooltip = tooltip
   result.fIconPath = iconPath
 
@@ -134,11 +176,31 @@ func tooltip*(t: TrayIcon): string =
 func iconPath*(t: TrayIcon): string =
   if t == nil: "" else: t.fIconPath
 
+func picture*(t: TrayIcon): Image =
+  if t == nil: nil else: t.fPicture
+
+func images*(t: TrayIcon): ImageList =
+  if t == nil: nil else: t.fImages.list
+
+func imageIndex*(t: TrayIcon): int =
+  if t == nil: -1 else: t.fImageIndex
+
+func popupMenu*(t: TrayIcon): PopupMenu =
+  if t == nil: nil else: t.fPopupMenu
+
+func resolvedImage*(t: TrayIcon): Image =
+  ## Effective in-memory icon image: `images[imageIndex]`, else `picture`,
+  ## else nil (in which case `iconPath` is used as a file fallback).
+  if t == nil: return nil
+  let il = t.fImages.list
+  if il != nil: result = il.image(t.fImageIndex)
+  if result == nil: result = t.fPicture
+
 func visible*(t: TrayIcon): bool =
-  if t == nil: false else: t.fVisible
+  if t == nil: false else: t.fVisible or t.fPendingShow
 
 func items*(t: TrayIcon): seq[TrayMenuItem] =
-  if t == nil: @[] else: t.fItems
+  t.activeItems
 
 func itemId*(item: TrayMenuItem): int =
   if item == nil: 0 else: item.fId
@@ -154,6 +216,40 @@ func sniBusName*(t: TrayIcon): string =
   ## D-Bus name of the StatusNotifierItem, "" when that backend is not in use.
   if t == nil: "" else: t.fSni.busName
 
+proc resolvedSniPixmaps(t: TrayIcon): seq[SniPixmap] =
+  let img = t.resolvedImage()
+  if img != nil:
+    return sniPixmaps(img)
+  if t.fIconPath.len > 0:
+    return loadSniPixmaps(t.fIconPath)
+
+proc withResolvedSdlSurface(t: TrayIcon, body: proc(surf: ptr Surface)) =
+  ## Passes the resolved SDL surface to `body`. Surfaces backed by an `Image`
+  ## remain owned by that `Image` (never destroyed here); surfaces loaded from
+  ## `iconPath` are destroyed right after `body` returns.
+  let img = t.resolvedImage()
+  if img != nil and img.surface != nil:
+    body(img.surface)
+    return
+  if t.fIconPath.len > 0:
+    let surf = sdl3_image.load(t.fIconPath.cstring)
+    if surf != nil:
+      try: body(surf)
+      finally: destroySurface(surf)
+      return
+  body(nil)
+
+proc refreshIcon(t: TrayIcon) =
+  if t == nil:
+    return
+  if t.fSni != nil:
+    t.fSni.setPixmaps(t.resolvedSniPixmaps())
+  if t.fTray != nil:
+    t.withResolvedSdlSurface(proc(surf: ptr Surface) =
+      setTrayIcon(t.fTray, surf))
+
+proc syncPopupMenu(t: TrayIcon)
+
 proc poll*(t: TrayIcon) =
   ## Answers pending tray requests and applies menu item changes. Runs
   ## automatically while `Application` processes events; call it only when
@@ -162,27 +258,46 @@ proc poll*(t: TrayIcon) =
     return
   GC_ref(t)                     # a menu callback may destroy the icon and drop the
   defer: GC_unref(t)            # last reference to it while it is being polled
+  if t.fPopupMenu != nil:
+    t.syncPopupMenu()
   t.syncMenu()
   t.fSni.poll()
+  if t.fPopupMenu != nil:
+    t.syncPopupMenu()
   t.syncMenu()      # a handler may have changed the menu
 
 proc setIcon*(t: TrayIcon, iconPath: string) =
-  ## Sets the tray icon from an image file (PNG/SVG/etc. via `sdl3_image.load`).
-  ## The temporary SDL surface is destroyed immediately after updating the tray.
+  ## Sets the fallback tray icon file path (PNG/SVG/etc. via `sdl3_image.load`).
+  ## Used when neither `picture` nor `images[imageIndex]` resolves to an `Image`.
+  ## Any temporary SDL surface loaded from disk is destroyed immediately.
   if t == nil:
     return
   t.fIconPath = iconPath
-  if t.fSni != nil:
-    t.fSni.setPixmaps(loadSniPixmaps(iconPath))
-  if t.fTray == nil:
+  t.refreshIcon()
+
+proc `picture=`*(t: TrayIcon, value: Image) =
+  ## Sets the in-memory tray icon `Image` used when the list entry is missing.
+  if t == nil:
     return
-  if iconPath.len == 0:
-    setTrayIcon(t.fTray, nil)
+  t.fPicture = value
+  t.refreshIcon()
+
+proc `images=`*(t: TrayIcon, value: ImageList) =
+  ## Sets the `ImageList` used with `imageIndex` (takes precedence over `picture`).
+  ## Subscribes for live updates; nil detaches.
+  if t == nil or value == t.fImages.list:
     return
-  let surf = sdl3_image.load(iconPath.cstring)
-  if surf != nil:
-    setTrayIcon(t.fTray, surf)
-    destroySurface(surf)
+  let tray = t
+  t.fImages.attach(value, proc() =
+    tray.refreshIcon())
+  t.refreshIcon()
+
+proc `imageIndex=`*(t: TrayIcon, value: int) =
+  ## Selects an icon from `images` (-1 or out of range uses `picture` or `iconPath`).
+  if t == nil or value == t.fImageIndex:
+    return
+  t.fImageIndex = value
+  t.refreshIcon()
 
 proc setTooltip*(t: TrayIcon, text: string) =
   ## Updates the tray icon's hover tooltip.
@@ -201,6 +316,8 @@ proc setIcon*(item: TrayMenuItem, iconPath: string) =
   if item == nil or item.isSeparator:
     return
   item.fIconPath = iconPath
+  item.fIconImageId = 0
+  item.fIconImageGen = 0
   item.fIconPng = loadMenuIconPng(iconPath)
   if item.fOwner != nil:
     item.fOwner.fMenuDirty = true
@@ -211,7 +328,8 @@ proc newEntry(caption: string, onClick: proc (), enabled: bool,
   inc nextItemId
   result = TrayMenuItem(caption: caption, enabled: enabled, onClick: onClick,
                         fId: id)
-  result.setIcon(iconPath)
+  if iconPath.len > 0:
+    result.setIcon(iconPath)
   itemRegistry[id] = result
 
 proc newSeparator(): TrayMenuItem =
@@ -225,16 +343,18 @@ func isOpenSubmenu(item: TrayMenuItem): bool =
 proc append(t: TrayIcon, item: TrayMenuItem) =
   item.fOwner = t
   t.fItems.add(item)
-  attachNativeEntry(t.fMenu, item)
-  t.fMenuDirty = true
-  t.syncMenu()
+  if t.fPopupMenu == nil:
+    attachNativeEntry(t.fMenu, item)
+    t.fMenuDirty = true
+    t.syncMenu()
 
 proc append(t: TrayIcon, parent, item: TrayMenuItem) =
   item.fOwner = t
   parent.children.add(item)
-  attachNativeEntry(parent.fSubmenu, item)
-  t.fMenuDirty = true
-  t.syncMenu()
+  if t.fPopupMenu == nil:
+    attachNativeEntry(parent.fSubmenu, item)
+    t.fMenuDirty = true
+    t.syncMenu()
 
 proc addItem*(t: TrayIcon, caption: string, onClick: proc (),
               enabled = true, iconPath = ""): TrayMenuItem {.discardable.} =
@@ -312,6 +432,7 @@ proc release(items: var seq[TrayMenuItem]) =
     release(item.children)
     item.fOwner = nil
     item.fSubmenu = nil
+    item.fSourceItem = nil
     if item.fHandle != nil:
       removeTrayEntry(item.fHandle)
       item.fHandle = nil
@@ -320,21 +441,216 @@ proc release(items: var seq[TrayMenuItem]) =
       item.fId = 0
   items.setLen(0)
 
+proc detachNative(items: seq[TrayMenuItem]) =
+  ## Removes native SDL entries without discarding item definitions or IDs.
+  for item in items:
+    detachNative(item.children)
+    item.fSubmenu = nil
+    if item.fHandle != nil:
+      removeTrayEntry(item.fHandle)
+      item.fHandle = nil
+
 proc clearMenu*(t: TrayIcon) =
-  ## Removes all items from the tray menu and unregisters their callbacks.
+  ## Removes all manual items from the tray menu and unregisters their callbacks.
   if t == nil:
     return
   release(t.fItems)
-  t.fMenuDirty = true
-  t.syncMenu()
+  if t.fPopupMenu == nil:
+    t.fMenuDirty = true
+    t.syncMenu()
 
 proc clearChildren*(t: TrayIcon, parent: TrayMenuItem) =
   ## Empties the submenu `parent` and unregisters the callbacks of its items.
   if t == nil or parent == nil:
     return
   release(parent.children)
+  if t.fPopupMenu == nil:
+    t.fMenuDirty = true
+    t.syncMenu()
+
+# --------------------------------------------------------- PopupMenu adapter
+
+func visibleChildren(root: MenuItem): seq[MenuItem] =
+  if root == nil: return
+  for child in root:
+    if child.visible:
+      result.add child
+
+func menuItemImage(m: MenuItem): Image =
+  let il = m.images
+  if il != nil: il.image(m.imageIndex) else: nil
+
+func isPopupCheckItem(m: MenuItem): bool =
+  not m.hasSubmenu and (m.checked or m.autoCheck or m.radioItem)
+
+proc clearPendingShow(t: TrayIcon) =
+  t.fPendingShow = false
+  let i = pendingVisibleTrays.find(t)
+  if i >= 0: pendingVisibleTrays.delete(i)
+
+proc registerLivePopup(t: TrayIcon) =
+  if t != nil and t notin livePopupTrays:
+    livePopupTrays.add t
+
+proc unregisterLivePopup(t: TrayIcon) =
+  let i = livePopupTrays.find(t)
+  if i >= 0: livePopupTrays.delete(i)
+
+proc attachPopupImages(t: TrayIcon) =
+  let pmImgs = if t.fPopupMenu != nil: t.fPopupMenu.images else: nil
+  if pmImgs == t.fPopupImages.list: return
+  let tray = t
+  t.fPopupImages.attach(pmImgs, proc() =
+    tray.syncPopupMenu())
+
+proc makePopupItemClick(t: TrayIcon, pm: PopupMenu, src: MenuItem,
+                        adapted: TrayMenuItem): proc () =
+  result = proc () =
+    if src == nil: return
+    src.click()
+    if t != nil and t.fPopupMenu == pm:
+      t.syncPopupMenu()
+      # Reassert checkbox state on SDL (native backends auto-toggle on click).
+      if adapted.fHandle != nil and adapted.isCheckbox:
+        setTrayEntryChecked(adapted.fHandle, adapted.checked)
+
+proc buildPopupItems(t: TrayIcon, pm: PopupMenu, root: MenuItem): seq[TrayMenuItem] =
+  for m in visibleChildren(root):
+    if m.isSeparator:
+      let sep = newSeparator()
+      sep.fOwner = t
+      sep.fSourceItem = m
+      result.add sep
+      continue
+    let sub = m.hasSubmenu
+    let chk = isPopupCheckItem(m)
+    let item = newEntry(displayText(m.caption), nil, m.enabled, "")
+    item.fOwner = t
+    item.fSourceItem = m
+    item.isSubmenu = sub
+    item.isCheckbox = chk
+    item.isRadio = chk and m.radioItem
+    item.checked = if chk: m.checked else: false
+    let img = menuItemImage(m)
+    if img != nil:
+      item.fIconImageId = img.id
+      item.fIconImageGen = img.generation
+      item.fIconPng = menuIconPng(img)
+    if sub:
+      item.children = buildPopupItems(t, pm, m)
+    else:
+      item.onClick = makePopupItemClick(t, pm, m, item)
+    result.add item
+
+func matchesPopupShape(adapted: seq[TrayMenuItem], root: MenuItem): bool =
+  let vis = visibleChildren(root)
+  if adapted.len != vis.len:
+    return false
+  for i, m in vis:
+    let item = adapted[i]
+    if item.fSourceItem != m or item.isSeparator != m.isSeparator:
+      return false
+    if not m.isSeparator:
+      let sub = m.hasSubmenu
+      let chk = isPopupCheckItem(m)
+      let rad = chk and m.radioItem
+      if item.isSubmenu != sub or item.isCheckbox != chk or item.isRadio != rad:
+        return false
+      if sub and not matchesPopupShape(item.children, m):
+        return false
+  true
+
+proc updatePopupInPlace(adapted: seq[TrayMenuItem], root: MenuItem, dirty: var bool) =
+  let vis = visibleChildren(root)
+  for i, m in vis:
+    if m.isSeparator: continue
+    let item = adapted[i]
+    let cap = displayText(m.caption)
+    if item.caption != cap:
+      item.caption = cap
+      dirty = true
+      if item.fHandle != nil:
+        setTrayEntryLabel(item.fHandle, cap.cstring)
+    if item.enabled != m.enabled:
+      item.enabled = m.enabled
+      dirty = true
+      if item.fHandle != nil:
+        setTrayEntryEnabled(item.fHandle, m.enabled)
+    let chk = if item.isCheckbox: m.checked else: false
+    if item.checked != chk:
+      item.checked = chk
+      dirty = true
+      if item.fHandle != nil:
+        setTrayEntryChecked(item.fHandle, chk)
+    let img = menuItemImage(m)
+    let imgId = if img != nil: img.id else: 0'u64
+    let imgGen = if img != nil: img.generation else: 0'u32
+    if item.fIconImageId != imgId or item.fIconImageGen != imgGen:
+      item.fIconImageId = imgId
+      item.fIconImageGen = imgGen
+      item.fIconPng = if img != nil: menuIconPng(img) else: @[]
+      dirty = true
+    if item.isSubmenu:
+      updatePopupInPlace(item.children, m, dirty)
+
+proc syncPopupMenu(t: TrayIcon) =
+  if t == nil or t.fPopupMenu == nil:
+    return
+  t.attachPopupImages()
+  let root = t.fPopupMenu.items
+  if matchesPopupShape(t.fPopupItems, root):
+    var dirty = false
+    updatePopupInPlace(t.fPopupItems, root, dirty)
+    if dirty:
+      t.fMenuDirty = true
+      t.syncMenu()
+    return
+  release(t.fPopupItems)
+  t.fPopupItems = buildPopupItems(t, t.fPopupMenu, root)
+  if t.fMenu != nil:
+    for item in t.fPopupItems:
+      attachNativeEntry(t.fMenu, item)
   t.fMenuDirty = true
   t.syncMenu()
+
+proc refreshMenu*(t: TrayIcon) =
+  ## Re-synchronises the tray menu from the attached `popupMenu` (if any).
+  ## Called automatically before SNI opens the menu, on poll ticks, on idle
+  ## while visible, and after adapted item clicks; call manually when driving
+  ## the tray without the event loop.
+  if t == nil or t.fPopupMenu == nil:
+    return
+  t.syncPopupMenu()
+
+proc `popupMenu=`*(t: TrayIcon, value: PopupMenu) =
+  ## Attaches a `PopupMenu` to drive the tray icon's context menu (nil detaches
+  ## and restores any manually added `TrayMenuItem`s).
+  if t == nil or value == t.fPopupMenu:
+    return
+  let hadPopup = t.fPopupMenu != nil
+  if hadPopup:
+    release(t.fPopupItems)
+    t.fPopupImages.detach()
+  else:
+    detachNative(t.fItems)
+  t.fPopupMenu = value
+  if value != nil:
+    t.attachPopupImages()
+    t.fPopupItems = buildPopupItems(t, value, value.items)
+    if t.fMenu != nil:
+      for item in t.fPopupItems:
+        attachNativeEntry(t.fMenu, item)
+    if t.available:
+      t.registerLivePopup()
+  else:
+    t.unregisterLivePopup()
+    if t.fMenu != nil:
+      for item in t.fItems:
+        attachNativeEntry(t.fMenu, item)
+  t.fMenuDirty = true
+  t.syncMenu()
+
+# ------------------------------------------------------------- SNI & lifecycle
 
 func findEntry(items: seq[TrayMenuItem], id: int): TrayMenuItem =
   for item in items:
@@ -345,19 +661,34 @@ func findEntry(items: seq[TrayMenuItem], id: int): TrayMenuItem =
       return child
 
 proc sniMenuClicked(t: TrayIcon, id: int32) =
-  let item = findEntry(t.fItems, int(id))
+  let item = findEntry(t.activeItems, int(id))
   if item != nil and item.enabled:
-    if item.isCheckbox:                 # SDL toggles checkboxes itself, too
+    if item.isCheckbox and item.fSourceItem == nil:  # SDL toggles checkboxes itself, too
       item.checked = not item.checked
       t.fMenuDirty = true
     dispatchTrayItem(item.fId)
+
+proc sniAboutToShow(t: TrayIcon): bool =
+  if t == nil or t.fPopupMenu == nil:
+    return false
+  let before = snapshot(t.fPopupItems)
+  if menuOpening != nil:
+    menuOpening()
+  if t.fPopupMenu != nil and t.fPopupMenu.onPopup != nil:
+    t.fPopupMenu.onPopup(t.fPopupMenu)
+  if t.fPopupMenu != nil:
+    t.syncPopupMenu()
+  t.syncMenu()
+  t.fPopupMenu != nil and snapshot(t.fPopupItems) != before
 
 proc showSni(t: TrayIcon): bool =
   let name =
     if Application.appId.len > 0: Application.appId
     elif t.fTooltip.len > 0: t.fTooltip
     else: "nimvcl"
-  t.fSni = newSni(name, t.fTooltip, loadSniPixmaps(t.fIconPath), snapshot(t.fItems))
+  if t.fPopupMenu != nil:
+    t.syncPopupMenu()
+  t.fSni = newSni(name, t.fTooltip, t.resolvedSniPixmaps(), snapshot(t.activeItems))
   if t.fSni == nil:
     return false
   t.fMenuDirty = false
@@ -366,42 +697,95 @@ proc showSni(t: TrayIcon): bool =
     if cb != nil: cb()
   t.fSni.onMenuItemClick = proc (id: int32) =
     t.sniMenuClicked(id)
+  t.fSni.onAboutToShow = proc (id: int32): bool =
+    t.sniAboutToShow()
   t.fPoll = newTimer(t, PollIntervalMs)
   t.fPoll.onTimer = proc (sender: Timer) =
     t.poll()
   t.fPoll.enabled = true
   true
 
+proc isInsideDesignScope(c: Control): bool =
+  if c == nil: return false
+  let h = c.host
+  if h != nil and h of UiRoot:
+    let ui = UiRoot(h)
+    for d in ui.designers:
+      if d == nil or d.scope == nil: continue
+      var x = c
+      while x != nil:
+        if x == Control(d.scope): return true
+        x = Control(x.parent)
+  false
+
+proc canShowNow(t: TrayIcon): bool =
+  ## True when setting `visible = true` may create the native tray icon now.
+  ## Returns false in design mode, or while owned by an unshown `Form`, a
+  ## detached `Control`/`Frame`, or anything inside an active `DesignHook`
+  ## scope (preventing the IDE designer or non-shown form loads from spawning
+  ## live tray icons).
+  if t == nil or t.fDesignMode: return false
+  var c = t.owner
+  while c != nil:
+    if c of Form:
+      let f = Form(c)
+      if not f.hasWindow: return false
+      if isInsideDesignScope(Control(f)): return false
+      return true
+    if c of Control:
+      let ctl = Control(c)
+      if isInsideDesignScope(ctl): return false
+      let r = ctl.root
+      if r of Form:
+        if not Form(r).hasWindow: return false
+        if isInsideDesignScope(r): return false
+        return true
+      return false
+    c = c.owner
+  true
+
 proc show*(t: TrayIcon) =
   ## Creates and displays the native system tray icon and its menu.
   ## Degrades gracefully (stays hidden, no error) if the platform cannot create
-  ## a tray icon (e.g. headless/offscreen video driver).
+  ## a tray icon (e.g. headless/offscreen video driver). Inert after
+  ## `prepareForDesign`.
   if t == nil:
     return
+  if t.fDesignMode:
+    t.fPendingShow = true
+    return
+  t.clearPendingShow()
   if t.fVisible and t.available:
     if t.fPoll != nil:
       t.fPoll.enabled = true      # `Application.shutdown` stops all timers
+    if t.fPopupMenu != nil:
+      t.syncPopupMenu()
+      t.registerLivePopup()
     return
+  if t.fPopupMenu != nil:
+    t.syncPopupMenu()
   initPlatform()
   when defined(linux):
     if t.showSni():
       t.fVisible = true
+      if t.fPopupMenu != nil:
+        t.registerLivePopup()
       return
-  var surf: ptr Surface = nil
-  if t.fIconPath.len > 0:
-    surf = sdl3_image.load(t.fIconPath.cstring)
   let tip = if t.fTooltip.len > 0: t.fTooltip.cstring else: nil
-  t.fTray = sdlCreateTray(surf, tip)
-  if surf != nil:
-    destroySurface(surf)
+  var tray: Tray = nil
+  t.withResolvedSdlSurface(proc(surf: ptr Surface) =
+    tray = sdlCreateTray(surf, tip))
+  t.fTray = tray
   if t.fTray == nil:
     t.fVisible = false
     t.fMenu = nil
     return
   t.fVisible = true
   t.fMenu = createTrayMenu(t.fTray)
-  for item in t.fItems:
+  for item in t.activeItems:
     attachNativeEntry(t.fMenu, item)
+  if t.fPopupMenu != nil:
+    t.registerLivePopup()
 
 proc detach(items: seq[TrayMenuItem]) =
   ## Forgets the native handles, which die with the tray.
@@ -412,10 +796,13 @@ proc detach(items: seq[TrayMenuItem]) =
 
 proc hide*(t: TrayIcon) =
   ## Hides (destroys) the native tray icon while keeping configured menu items
-  ## so a subsequent `show` restores them.
+  ## and linked `popupMenu`/`images`/`picture` so a subsequent `show` restores them.
   if t == nil:
     return
+  t.clearPendingShow()
+  t.unregisterLivePopup()
   detach(t.fItems)
+  detach(t.fPopupItems)
   if t.fPoll != nil:
     t.fPoll.free()
     if t.fPoll.owner != nil:
@@ -424,6 +811,7 @@ proc hide*(t: TrayIcon) =
   if t.fSni != nil:
     t.fSni.onActivate = nil
     t.fSni.onMenuItemClick = nil
+    t.fSni.onAboutToShow = nil
     t.fSni.close()
     t.fSni = nil
   if t.fTray != nil:
@@ -432,13 +820,53 @@ proc hide*(t: TrayIcon) =
   t.fMenu = nil
   t.fVisible = false
 
+proc prepareForDesign*(t: TrayIcon) =
+  ## Retains the requested `visible` state without creating a native tray icon
+  ## in a form designer.
+  if t == nil:
+    return
+  let want = t.visible
+  t.hide()
+  t.fDesignMode = true
+  t.fPendingShow = want
+
+proc `visible=`*(t: TrayIcon, value: bool) =
+  ## Shows or hides the tray icon. In design mode (`prepareForDesign`), or when
+  ## owned by an unshown `Form`, a detached `Control`, or a designed surface,
+  ## `visible = true` is recorded and deferred until the owning form is shown
+  ## at run time (never creating a native tray icon in the IDE designer).
+  if t == nil:
+    return
+  if t.fDesignMode:
+    t.fPendingShow = value
+    return
+  if value:
+    if t.fVisible and t.available:
+      t.clearPendingShow()
+      if t.fPoll != nil:
+        t.fPoll.enabled = true
+      return
+    if t.canShowNow():
+      t.show()
+    else:
+      t.fPendingShow = true
+      if t notin pendingVisibleTrays:
+        pendingVisibleTrays.add t
+  else:
+    t.hide()
+
 proc destroy*(t: TrayIcon) =
-  ## Hides the tray icon, clears all menu items, unregisters callbacks, and
-  ## detaches from the owner. Idempotent.
+  ## Hides the tray icon, clears all menu items, unregisters callbacks,
+  ## detaches `images` and `popupMenu`, and detaches from the owner. Idempotent.
   if t == nil:
     return
   t.hide()
   t.clearMenu()
+  release(t.fPopupItems)
+  t.fPopupImages.detach()
+  t.fPopupMenu = nil
+  t.fImages.detach()
+  t.fPicture = nil
   if t.owner != nil:
     removeComponent(t.owner, t)
 
@@ -455,3 +883,17 @@ proc simulateClick*(item: TrayMenuItem) =
 
 proc `tooltip=`*(t: TrayIcon, value: string) = t.setTooltip(value)
 proc `iconPath=`*(t: TrayIcon, value: string) = t.setIcon(value)
+
+proc idleTraySync() =
+  if pendingVisibleTrays.len > 0:
+    let pending = pendingVisibleTrays
+    for t in pending:
+      if t.fPendingShow and t.canShowNow():
+        t.show()
+  if livePopupTrays.len > 0:
+    let live = livePopupTrays
+    for t in live:
+      if t.available and t.fPopupMenu != nil:
+        t.syncPopupMenu()
+
+Application.addIdleHook("trayicon", idleTraySync)
