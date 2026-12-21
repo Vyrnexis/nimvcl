@@ -39,11 +39,6 @@ Each control should be registered in `props_std` (with design-time editors where
 
 ## Deferred Follow-ups
 
-Carried forward from the 0.9.0 codebase review:
+Remaining manual verification from the 0.9.0 review (all code follow-ups shipped in 0.9.3):
 
-- Optimize `DiffView` repaint cost on multi-megabyte lines.
-- Bound `minire`'s required-literal pre-scan on very large patterns.
-- Add keyboard access to `RichView` links.
-- Add eviction / finer invalidation to the ancestor form cache.
-- Reclaim closed-form menu IDs cleanly instead of holding up to 4,096 entries.
-- Verify Linux D-Bus edge cases on a live bus (malformed requests, failed `NameOwnerChanged` subscription) and Windows atomic save (`_commit`) on a real Windows host.
+- Verify Linux D-Bus edge cases on a live bus (malformed requests, failed `NameOwnerChanged` subscription).

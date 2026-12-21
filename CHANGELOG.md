@@ -7,6 +7,21 @@ between minor versions.
 
 ## Unreleased
 
+## [0.9.3] - 2026-12-21
+
+### Added
+
+- **RichView keyboard link access (`nimvcl/controls/richview`):** `RichView` now participates in Tab focus when it contains links, lets arrow keys navigate link runs (with auto-scroll and per-line focus rings), and activates links with `Enter` or `Space`.
+
+### Fixed
+
+- **Windows native file dialogs (`nimvcl/platform/dialogs`, `nimvcl/core/application`, `nimvcl/controls/dialogs`):** Avoid Nim heap/GC allocations inside SDL3's foreign-thread file dialog callback (`SDL_Windows_ShowFileDialog`) by marshalling replies on the C heap and draining them on the UI thread via `addQueuedHook`.
+- **HiDPI window clamping (`nimvcl/platform/window`, `nimvcl/core/form`):** Clamp resizable non-maximized windows (including title bar and frame borders) to the display's usable bounds on `show()` and scale changes so HiDPI scaling (e.g. 150% on Windows) cannot push windows off-screen.
+- **DiffView long-line repaint (`nimvcl/controls/diffview`):** Cache UTF-8 column offsets and syntax tokens for lines over 4 KB and clip rendering to the visible horizontal viewport.
+- **minire pre-scan bound (`nimvcl/controls/minire`):** Cap `requiredLiteral` at 1,024 bytecode instructions so very large regexes skip quadratic pre-scanning.
+- **Ancestor form cache (`nimvcl/dsl/nfm`):** Bound `ancestorCache` to 64 entries with FIFO eviction and validate hits against file contents so same-size, same-mtime edits are never served stale.
+- **Accessibility menu IDs (`nimvcl/core/accessibility`):** Prune `MenuItem` IDs as soon as they leave the live snapshot instead of retaining closed-form entries up to 4,096.
+
 ## [0.9.2] - 2026-12-21
 
 ### Added
