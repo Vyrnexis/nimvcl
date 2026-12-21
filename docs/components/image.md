@@ -23,6 +23,8 @@ pic.picture = gradient
 | Name | Type | Description |
 |---|---|---|
 | `picture` | `Image` | What to show. Set it again after changing pixels |
+| `images` | `ImageList` | Optional shared `ImageList` (used when `imageIndex` is valid) |
+| `imageIndex` | int | Index into `images` (`-1` falls back to `picture`) |
 | `stretch` | bool | Fill the whole control |
 | `proportional` | bool | Fit while keeping the aspect ratio (grows only with `stretch`) |
 | `center` | bool | Center when drawn at natural size |

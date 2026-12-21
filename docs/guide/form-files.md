@@ -692,11 +692,12 @@ instance that measures defaults).
 
 ## Limitations
 
-* The registry covers the stock controls. `DockSite` is not registered (its
-  layout is saved with `saveLayout`); the items of `TreeView`, `ListView` and
+* The registry covers the stock controls (including `DockSite` and `DockPanel`,
+  whose named panels become runtime tabs; dynamic docking layout changes are
+  saved with `saveLayout`). The items of `TreeView`, `ListView` and
   `StringGrid` are text lists (see "Item data").
-* `GridPanel` cell positions of children are not stored (no property for them
-  yet).
+* `GridPanel` child positions (`gridColumn`, `gridRow`, `gridColumnSpan`,
+  `gridRowSpan`) are stored on each child control.
 * A handler named in a file is bound at run time only for event types whose
   resolver you provide (`NotifyEvent` through a table).
 * `loadForm` does not use the registry (see "What `loadForm` imports"), so it relies on

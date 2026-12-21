@@ -24,6 +24,16 @@ newEdit(grid)                              # cell 1,1
 | `columns`, `rows` | `seq[GridSize]` | The tracks. `addColumn(size)` and `addRow(size)` append |
 | `padding` | `Spacing` | Space inside the panel |
 
+### Child placement properties
+
+Every child control placed inside a `GridPanel` exposes four layout properties
+(also persisted in `.nif` form files and editable in `ObjectInspector`):
+
+| Name | Type | Description |
+|---|---|---|
+| `gridColumn`, `gridRow` | int | Explicit 0-based cell (`-1` for automatic row-major placement) |
+| `gridColumnSpan`, `gridRowSpan` | int | Number of columns or rows the child spans (default `1`) |
+
 Track sizes:
 
 | Constructor | Meaning |

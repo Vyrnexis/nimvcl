@@ -191,6 +191,8 @@ whole word (Alt+W) and regular expression (Alt+R), a counter ("3 of 12",
 While it is open every match in view is highlighted. Typing searches as you type
 from the start of the current selection. The bar is a `FindBar` container
 (`ed.findBar`); it only reports through callbacks, `CodeEdit` does the work.
+A standalone `FindBar` placed on a form can also bind directly to a `CodeEdit`
+by setting `findBar.target = ed` (in code or in the Object Inspector).
 
 ## Markers
 

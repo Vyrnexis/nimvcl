@@ -49,7 +49,7 @@ action in the list. Other members:
 | `caption` | string | Text, with `&` mnemonic |
 | `hint` | string | Tooltip for controls |
 | `enabled`, `visible` | bool | Mirrored by every client |
-| `checked` | bool | Check state (check box, check tool button, menu item) |
+| `checked` | bool | Check state (check box, radio button, toggle switch, check tool button, menu item) |
 | `autoCheck` | bool | Executing toggles `checked` |
 | `groupIndex` | int | `> 0`: radio group within the list |
 | `shortcut` | Shortcut | Fires anywhere in the form |
@@ -63,8 +63,10 @@ action in the list. Other members:
 
 `client.action = a` works for a `MenuItem` and for any `Control`. The client
 mirrors the action now and after every later change. A click on the client runs
-the action. A `ToolButton` becomes a check button when the action is `autoCheck`
-or grouped.
+the action. A `Button` inherits its icon from `ActionList.images` and
+`action.imageIndex`; a `RadioButton` or `ToggleSwitch` synchronises its
+`checked` state with the action; and a `ToolButton` becomes a check button when
+the action is `autoCheck` or grouped.
 
 ### Releasing a client
 

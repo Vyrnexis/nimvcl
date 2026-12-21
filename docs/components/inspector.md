@@ -58,7 +58,8 @@ Click a value (or select the row and press Enter):
 | enum, bool | a drop-down `ComboBox`; a double click cycles to the next value |
 | colour | an editable combo: type `#rrggbb` or a palette name, or pick from the palette list; plus a "..." button and `Ctrl+Enter` to open `ColorDialog` (also on `font.color`) |
 | font | expandable into `family`, `size`, `style`, and `color`; plus a "..." button and `Ctrl+Enter` to open `FontDialog` |
-| reference to another object (`Label.focusControl`, `images`) | a combo of the named objects of the same form |
+| reference to another object (`Label.focusControl`, `images`, `target`) | a combo of compatible named objects on the same form (excluding invalid self-references and non-focusable controls for `focusControl`) |
+| `imageIndex` (when an `images` `ImageList` is linked) | a drop-down with thumbnail previews of the linked list's entries (`-1` for none) |
 | string list (`items`, `lines`, `tabs`), image (`picture`), image list (`ImageList.images`), collection (`columns`, `panels`, `pages`, `buttons`, menu `items`) | a "..." button that calls `onEditExtra`; `attachEditors` (below) opens ready-made dialogs. Delete on an image row clears it |
 | set element (`anchors.akLeft`) | a check box; one click toggles it |
 | event | an editable combo of handler names; a double click on an empty row asks `onCreateHandler` for a new name |

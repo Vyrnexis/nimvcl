@@ -30,12 +30,22 @@ tray.show()
 
 | Name | Type | Description |
 |---|---|---|
-| `tooltip` | string | Hover tooltip text (update with `setTooltip`) |
-| `iconPath` | string | Path to the icon image file (update with `setIcon`) |
+| `tooltip` | string | Hover tooltip text (update with `tooltip = ...` or `setTooltip`) |
+| `iconPath` | string | Path to the icon image file (update with `iconPath = ...` or `setIcon`) |
+| `picture` | `Image` | Single in-memory or form-embedded icon image |
+| `images` | `ImageList` | Shared `ImageList` for switching between state icons |
+| `imageIndex` | int | Index into `images` (`-1` for none) |
+| `popupMenu` | `PopupMenu` | Linked `PopupMenu` whose items mirror into the native tray menu |
 | `visible` | bool | True while the native tray icon is shown |
 | `available` | bool | True while a native backend (SNI or SDL3) is active |
 | `items` | `seq[TrayMenuItem]` | Top-level menu items |
 | `sniBusName` | string | D-Bus name when using StatusNotifierItem, or `""` |
+
+Icon resolution priority: a valid `images[imageIndex]` entry wins first, then
+`picture`, then `iconPath`. Changing `imageIndex`, `picture`, `iconPath` or the
+linked `ImageList` refreshes a visible tray icon immediately. Setting
+`popupMenu` mirrors that menu's items, submenus, separators, check states and
+actions into the native tray menu (and keeps them in sync).
 
 `TrayMenuItem` fields: `caption`, `enabled`, `checked`, `isCheckbox`,
 `isSeparator`, `isSubmenu`, `children`, `onClick`, plus read-only `itemId` and

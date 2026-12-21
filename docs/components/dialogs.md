@@ -126,7 +126,8 @@ if dlg.executeModal():
 | `title` | string | Dialog title |
 | `initialDir` | string | Where to start |
 | `filters` | `seq[(string, string)]` | `(label, "ext;ext")` pairs, `"*"` for all |
-| `multiSelect` | bool | Allow several files (Open) |
+| `filterItems` | `seq[string]` | Editable `"Label|ext;ext"` string list for form files and `ObjectInspector` (`OpenDialog`, `SaveDialog`) |
+| `multiSelect` | bool | Allow several files (`OpenDialog`, `SelectFolderDialog`) |
 | `files`, `fileName` | `seq[string]`, string | Result of the last successful run |
 | `isRunning` | bool | A dialog is open |
 
