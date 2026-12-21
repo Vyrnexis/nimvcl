@@ -222,7 +222,9 @@ nim c -r examples/inspector_demo.nim  # the object inspector bound to a small fo
 nim c -r examples/nif_demo.nim        # a form loaded from a .nif file at compile time
 nim c -r examples/designer_demo.nim   # design mode on a form
 nim c -r examples/dock_demo.nim       # docking: split, tab and float panels
-nim c -r examples/tray_demo.nim       # tray icon, notifications, ToggleSwitch, SegmentedControl, RichView
+nim c -r examples/pickers_demo.nim    # colour picker, swatch grid, colour and font dialogs
+nim c -r examples/diff_demo.nim       # side-by-side DiffView with change navigation
+nim c -r examples/tray_demo.nim       # tray icon (ImageList + PopupMenu), notifications, ToggleSwitch, SegmentedControl, RichView
 nim c -r examples/showcase.nim        # the component gallery
 ```
 

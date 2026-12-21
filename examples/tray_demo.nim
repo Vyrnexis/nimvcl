@@ -1,12 +1,22 @@
 ## A compact desktop & tray app built with the `form` macro.
 ##
 ## Demonstrates `ToggleSwitch`, `SegmentedControl`, `RichView`, `TrayIcon`
-## (with a submenu and left-click restore), `Notifier` (D-Bus desktop
-## notifications), and `Application.stayAliveWhenHidden`.
+## (sharing an `ImageList` for state icons and a `PopupMenu` for its native
+## menu), `Notifier` (D-Bus desktop notifications), and
+## `Application.stayAliveWhenHidden`.
 ##
 ##   nim c -r examples/tray_demo.nim
 
 import nimvcl
+
+proc makeStateIcon(fill: Color): Image =
+  result = newImage(24, 24)
+  for y in 0 ..< 24:
+    for x in 0 ..< 24:
+      let dx = x - 12
+      let dy = y - 12
+      if dx * dx + dy * dy <= 81:
+        result.setPixel(x, y, fill)
 
 proc welcomeDoc(): RichDocument =
   RichDocument(blocks: @[
@@ -54,6 +64,8 @@ form TrayDemoForm:
   constraints = constraints(minWidth = 460, minHeight = 340)
 
   var tray: TrayIcon
+  var trayIcons: ImageList
+  var trayMenu: PopupMenu
   var notifier: Notifier
   var pollTimer: Timer
 
@@ -131,15 +143,31 @@ form TrayDemoForm:
     self.pollTimer.onTimer = proc(s: Timer) = self.notifier.poll()
     self.pollTimer.enabled = true
 
+    self.trayIcons = newImageList(24, 24, self)
+    discard self.trayIcons.add(makeStateIcon(hex"#22c55e"))   # 0: Online
+    discard self.trayIcons.add(makeStateIcon(hex"#f59e0b"))   # 1: Busy
+
+    self.trayMenu = newPopupMenu(self)
+    discard self.trayMenu.addItem("Show window", proc(s: MenuItem) = self.bringToFront())
+    let statusSub = self.trayMenu.addItem("Status")
+    discard statusSub.addItem("Online", proc(s: MenuItem) =
+      self.tray.imageIndex = 0
+      self.status.caption = "Tray icon: Online")
+    discard statusSub.addItem("Busy", proc(s: MenuItem) =
+      self.tray.imageIndex = 1
+      self.status.caption = "Tray icon: Busy")
+    let themeSub = self.trayMenu.addItem("Theme")
+    discard themeSub.addItem("Light", proc(s: MenuItem) = self.darkSw.checked = false)
+    discard themeSub.addItem("Dark", proc(s: MenuItem) = self.darkSw.checked = true)
+    discard self.trayMenu.addItem("Send notification", proc(s: MenuItem) = self.sendTestNotification())
+    self.trayMenu.addSeparator()
+    discard self.trayMenu.addItem("Quit", proc(s: MenuItem) = Application.terminate())
+
     self.tray = newTrayIcon(self, tooltip = "nimvcl tray demo")
+    self.tray.images = self.trayIcons
+    self.tray.imageIndex = 0
+    self.tray.popupMenu = self.trayMenu
     self.tray.onClick = proc() = self.bringToFront()
-    self.tray.addItem("Show window", proc() = self.bringToFront())
-    let themeSub = self.tray.addSubmenu("Theme")
-    self.tray.addItem(themeSub, "Light", proc() = self.darkSw.checked = false)
-    self.tray.addItem(themeSub, "Dark", proc() = self.darkSw.checked = true)
-    self.tray.addItem("Send notification", proc() = self.sendTestNotification())
-    self.tray.addSeparator()
-    self.tray.addItem("Quit", proc() = Application.terminate())
     self.tray.show()
 
     self.onClose = proc(sender: Form, action: var CloseAction) =
