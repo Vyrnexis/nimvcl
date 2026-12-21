@@ -311,6 +311,9 @@ proc parseAlt(p: var Parser): seq[Instr] =
 proc requiredLiteral(prog: seq[Instr]): string =
   ## The longest run of literal characters that every match must pass
   ## through (no jump skips it), used to reject lines quickly.
+  # Each literal run scans the whole program, so bound the quadratic work.
+  const MaxLiteralScanInstructions = 1024
+  if prog.len > MaxLiteralScanInstructions: return ""
   var i = 0
   while i < prog.len:
     if prog[i].kind == ikRep:

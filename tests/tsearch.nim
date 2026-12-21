@@ -1,6 +1,6 @@
 ## Find / replace over a CodeModel, and the regex engine behind it.
 
-import std/[unittest, strutils, random, times]
+import std/[unittest, strutils, random, times, importutils]
 import nimvcl/controls/[codemodel, search, minire]
 
 proc rx(pat: string, ci = false): Regex = compileRegex(pat, ci)
@@ -235,6 +235,15 @@ suite "minire: required literal prefilter":
     check rmatch("foo\\d+bar", "x foo12bar") == "foo12bar"
     check rmatch("[a-z]+_end", "ab no_end") == "no_end"
     check rmatch("[a-z]+_end", "ab no_en") == "<none>"
+
+  test "large programs skip the prefilter and still match":
+    privateAccess(Regex)
+    check rx("a.end").required == "end"
+    let re = rx("a.".repeat(1024) & "end")
+    check re.required == ""
+    let hay = "ab".repeat(1024) & "end"
+    var m: RegexMatch
+    check re.findAt(hay, 0, m) and m.a == 0 and m.b == hay.len
 
 suite "minire: runaway patterns and empty loops":
   test "an exponential pattern finishes quickly (one budget per search)":
