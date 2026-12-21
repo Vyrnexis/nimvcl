@@ -843,3 +843,18 @@ suite "file drop":
     f.handleDropBegin()
     f.handleDropComplete()
     check batches == @[@["/tmp/solo.txt"]]
+
+suite "display clamping":
+  test "oversized HiDPI window shrinks and shifts inside usable bounds with borders":
+    # 1360x860 logical at 150% scale = 2040x1290 on a 1920x1040 usable screen
+    let c = clampWindowRect(100, 50, 2040, 1290, 0, 0, 1920, 1040, 48, 12, 12, 12)
+    check c.w == 1920 - 24
+    check c.h == 1040 - 60
+    check c.x == 12
+    check c.y == 48
+
+  test "window that already fits keeps its size and shifts only if off-screen":
+    let ok = clampWindowRect(100, 100, 800, 600, 0, 0, 1920, 1040, 32, 8, 8, 8)
+    check ok == (100, 100, 800, 600)
+    let offRight = clampWindowRect(1500, 100, 800, 600, 0, 0, 1920, 1040, 32, 8, 8, 8)
+    check offRight == (1920 - 8 - 800, 100, 800, 600)

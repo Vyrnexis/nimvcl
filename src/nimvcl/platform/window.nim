@@ -411,6 +411,44 @@ proc displayUsableBounds*(w: PlatformWindow): tuple[ok: bool, x, y, w, h: float3
   if not getDisplayUsableBounds(getDisplayForWindow(w.window), r): return
   (true, float32(r.x), float32(r.y), float32(r.w), float32(r.h))
 
+func clampWindowRect*(wx, wy, ww, wh, bx, by, bw, bh,
+                      top, left, bottom, right: int): tuple[x, y, w, h: int] =
+  ## Clamps a window's client rect `(wx, wy, ww, wh)` (in global window points)
+  ## so its outer frame including `(top, left, bottom, right)` borders fits
+  ## inside the usable display rect `(bx, by, bw, bh)`.
+  let maxW = max(bw - left - right, 1)
+  let maxH = max(bh - top - bottom, 1)
+  let cw = min(max(ww, 1), maxW)
+  let ch = min(max(wh, 1), maxH)
+  let minX = bx + left
+  let maxX = max(minX, bx + bw - right - cw)
+  let minY = by + top
+  let maxY = max(minY, by + bh - bottom - ch)
+  (clamp(wx, minX, maxX), clamp(wy, minY, maxY), cw, ch)
+
+proc clampToDisplay*(w: PlatformWindow): bool =
+  ## Keeps a non-maximized window (including its title bar and borders) inside
+  ## its display's usable area — e.g. when Windows HiDPI scaling enlarges a
+  ## window beyond the monitor. Returns true when the size or position changed.
+  if w.window == nil or w.popup or w.isMaximized or w.isMinimized: return false
+  let drv = $getCurrentVideoDriver()
+  if drv in ["wayland", "offscreen", "dummy"]: return false
+  let b = w.displayUsableBounds
+  if not b.ok or b.w <= 0 or b.h <= 0: return false
+  var wx, wy, ww, wh, top, left, bottom, right: cint
+  if not getWindowPosition(w.window, wx, wy): return false
+  if not getWindowSize(w.window, ww, wh): return false
+  discard getWindowBordersSize(w.window, top, left, bottom, right)
+  let c = clampWindowRect(int(wx), int(wy), int(ww), int(wh),
+                          int(b.x), int(b.y), int(b.w), int(b.h),
+                          int(top), int(left), int(bottom), int(right))
+  if c.w != int(ww) or c.h != int(wh):
+    discard setWindowSize(w.window, cint(c.w), cint(c.h))
+    result = true
+  if c.x != int(wx) or c.y != int(wy):
+    discard setWindowPosition(w.window, cint(c.x), cint(c.y))
+    result = true
+
 proc primaryScreenArea*(forcedScale, userZoom: float32): tuple[ok: bool, w, h: int] =
   ## Usable area of the primary display in logical px for a window with the
   ## given `forcedScale` / `userZoom`; ok = false when SDL knows no display.

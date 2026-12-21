@@ -382,7 +382,10 @@ proc rescale(f: Form, oldCoord: float32): bool =
   let w = f.fUi.win
   w.refreshScale()
   if abs(w.coordScale - oldCoord) <= 0.001'f32: return false
-  if not w.isMaximized: w.setLogicalSize(f.width, f.height)
+  if not w.isMaximized:
+    w.setLogicalSize(f.width, f.height)
+    if f.fBorderStyle == bsSizeable and w.clampToDisplay():
+      f.syncMetrics()
   f.applyConstraints()
   if closePopupsProc != nil: closePopupsProc(f)
   true
@@ -445,6 +448,9 @@ proc show*(f: Form) =
   f.syncMetrics()
   f.applyPosition()
   w.show()
+  if f.fBorderStyle == bsSizeable and f.fWindowState == wsNormal and
+     w.clampToDisplay():
+    f.syncMetrics()
   f.fShown = true
   f.fUi.hidden = false
   f.fUi.dirty = true
