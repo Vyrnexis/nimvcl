@@ -11,7 +11,7 @@ import ./component
 type
   Timer* = ref object of Component
     fInterval: int
-    fEnabled: bool
+    fEnabled, fDesignMode: bool
     fId: int
     fHandle: uint32
     onTimer*: TimerEvent
@@ -34,6 +34,7 @@ proc stop(t: Timer) =
 
 proc start(t: Timer) =
   t.stop()
+  if t.fDesignMode: return
   initPlatform()
   t.fId = nextId
   inc nextId
@@ -47,6 +48,11 @@ proc newTimer*(owner: Component = nil, interval = 1000): Timer {.discardable.} =
   new result
   result.initComponent(owner)
   result.fInterval = interval
+
+proc prepareForDesign*(t: Timer) =
+  ## Retain the requested enabled state without scheduling callbacks in a designer.
+  t.stop()
+  t.fDesignMode = true
 
 func interval*(t: Timer): int = t.fInterval
 proc `interval=`*(t: Timer, ms: int) =
