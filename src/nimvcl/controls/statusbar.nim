@@ -8,7 +8,9 @@
 ##
 ## Panel geometry is available as `panelRect(i)` (client coordinates).
 
-import ./common
+import ./[common, hint]
+import ../core/[application, form, input]
+import ../platform/events
 
 type
   StatusPanel* = ref object of RootObj
@@ -21,6 +23,32 @@ type
     fPanels: seq[StatusPanel]
     fSimple: bool
     fSizeGrip: bool
+    hintObserver: EventObserver
+    hintText: string
+
+func autoHint*(b: StatusBar): bool = b.hintObserver != nil
+
+proc `autoHint=`*(b: StatusBar, value: bool) =
+  ## Temporarily show the hovered control's hint without overwriting panel data.
+  if value == b.autoHint: return
+  if value:
+    b.hintObserver = proc(f: Form, pe: PlatformEvent) =
+      if f == nil or b.root != f: return
+      if pe.kind notin {ekMouseMove, ekWindowMouseLeave, ekWindowFocusLost}: return
+      let text = if pe.kind == ekMouseMove: hintFor(f.ui.hovered) else: ""
+      if text != b.hintText:
+        b.hintText = text
+        b.invalidate()
+    Application.addEventObserver(b.hintObserver)
+  else:
+    Application.removeEventObserver(b.hintObserver)
+    b.hintObserver = nil
+    b.hintText = ""
+    b.invalidate()
+
+method releaseResources*(b: StatusBar) =
+  b.autoHint = false
+  procCall releaseResources(Control(b))
 
 const GripSize = 14'f32
 
@@ -119,9 +147,9 @@ method paint*(b: StatusBar, c: Canvas) =
   let r = b.clientRect
   c.fillRect(r, bg)
   c.line(0, 0.5, r.w, 0.5, t.border, 1)
-  if b.fSimple or b.fPanels.len == 0:
+  if b.hintText.len > 0 or b.fSimple or b.fPanels.len == 0:
     let grip = if b.fSizeGrip: GripSize else: 0'f32
-    c.textRect(b.caption, b.font, rectF(t.spacing, 1, max(r.w - grip - t.spacing, 0), r.h - 1),
+    c.textRect((if b.hintText.len > 0: b.hintText else: b.caption), b.font, rectF(t.spacing, 1, max(r.w - grip - t.spacing, 0), r.h - 1),
                col, taLeft, vaCenter)
   else:
     var x = 0'f32                     # left edge of panel i (running sum: linear)
