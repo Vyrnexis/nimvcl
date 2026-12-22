@@ -1116,6 +1116,7 @@ proc `borderStyle=`*(x: DrawGrid, v: BorderStyle) =
 # --------------------------------------------------- design-time text forms
 
 func parseSizeList(v: string): seq[float32] =
+  result = @[]
   for part in v.split({',', ' ', ';'}):
     if part.len == 0: continue
     try: result.add float32(parseFloat(part))
@@ -1462,6 +1463,7 @@ proc cellLines*(g: StringGrid): seq[string] =
   ## by tab characters (what a form file stores for `cells`). Trailing empty
   ## cells and rows are left out; a tab or line break inside a cell is stored
   ## as a space.
+  result = @[]
   for r in 0 ..< min(g.fData.len, g.rowCount):
     var cells: seq[string]
     for c in 0 ..< min(g.fData[r].len, g.colCount):

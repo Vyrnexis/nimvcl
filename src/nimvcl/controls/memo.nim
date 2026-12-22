@@ -236,6 +236,7 @@ proc fitEnd(e: Memo, s: string, a: int, w: float32): int =
   s.len
 
 proc computeBreaks(e: Memo, s: string, w: float32): seq[int32] =
+  result = @[]
   var start = 0
   while true:
     let en = e.fitEnd(s, start, w)

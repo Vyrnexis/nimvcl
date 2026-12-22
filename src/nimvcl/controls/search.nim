@@ -210,6 +210,7 @@ iterator matches*(s: Searcher, m: CodeModel, a: CodePos = (0, 0),
 
 proc findAll*(s: Searcher, m: CodeModel, limit = 0): seq[Match] =
   ## All matches, at most `limit` (0 = unlimited).
+  result = @[]
   for mt in s.matches(m):
     result.add mt
     if limit > 0 and result.len >= limit: break

@@ -70,6 +70,7 @@ proc gridSizesToText*(v: seq[GridSize]): string =
 
 proc parseGridSizes*(s: string): seq[GridSize] =
   ## Inverse of `gridSizesToText`. Raises `ValueError` for a malformed entry.
+  result = @[]
   for part in s.split(','):
     let p = part.strip()
     if p.len == 0: continue

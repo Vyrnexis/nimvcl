@@ -604,6 +604,7 @@ proc initTabSheet*(s: TabSheet, owner: Component = nil) =
 # -------------------------------------------------------------- PageControl
 
 proc sheets*(p: PageControl): seq[TabSheet] =
+  result = @[]
   for c in p.children:
     if c of TabSheet: result.add TabSheet(c)
 

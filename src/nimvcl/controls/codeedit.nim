@@ -471,6 +471,7 @@ proc stickyAt(e: CodeEdit, firstRow: int): seq[int] =
   ## The pinned headers when `firstRow` is the top row. Pinned row k covers
   ## row `firstRow + k`: its header is above that row, and its block goes on to
   ## the row after it, so something of the block shows below the pinned rows.
+  result = @[]
   if not e.fStickyScroll or e.fFold == nil or e.fModel.lineCount == 0: return
   let rh = e.rowH
   let limit = min(e.fStickyMax, int(e.viewport.h / rh) - 1)
@@ -1019,6 +1020,7 @@ proc clearMarkers*(e: CodeEdit, kind: MarkerKind) =
   e.invalidate()
 
 proc markerLines*(e: CodeEdit, kind: MarkerKind): seq[int] =
+  result = @[]
   for m in e.fMarkers:
     if m.kind == kind: result.add m.line
 
@@ -1091,11 +1093,13 @@ proc clearDecorations*(e: CodeEdit, layer: string) =
 
 proc decorations*(e: CodeEdit, layer: string): seq[Decoration] =
   ## The decorations of `layer`, where the edits since `setDecorations` moved them.
+  result = @[]
   for l in e.fDecos:
     if l.layer == layer: return l.items
 
 proc decorationsAt*(e: CodeEdit, pos: CodePos): seq[Decoration] =
   ## Every decoration, of all layers, whose range contains `pos`.
+  result = @[]
   for l in e.fDecos:
     for d in l.items:
       let (a, b) = decoRange(e.fModel, d)
@@ -1910,6 +1914,7 @@ proc multiDelete(e: CodeEdit, word: bool) =
 
 proc multiTexts(e: CodeEdit): seq[string] =
   ## The selected text of every caret that has a selection, top to bottom.
+  result = @[]
   let (cs, _) = normalizeCarets(e.allCarets, 0)
   for s in cs:
     if not s.isEmpty: result.add e.fModel.textBetween(s.startPos, s.endPos)

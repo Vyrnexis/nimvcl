@@ -89,6 +89,7 @@ proc `padding=`*(r: RichView, v: float32) =
 
 proc tokenize(text: string): seq[string] =
   ## Splits `text` into words, whitespace runs, and explicit `\n` breaks.
+  result = @[]
   var i = 0
   while i < text.len:
     if text[i] == '\n':

@@ -314,6 +314,7 @@ func selected*(lb: ListBox, i: int): bool = i in lb.fSel
 func selCount*(lb: ListBox): int = lb.fSel.len
 
 proc selectedIndices*(lb: ListBox): seq[int] =
+  result = @[]
   for i in lb.fSel: result.add i
 
 proc `itemIndex=`*(lb: ListBox, i: int) =

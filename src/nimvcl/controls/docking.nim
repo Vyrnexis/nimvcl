@@ -228,6 +228,7 @@ func orientation*(s: DockSplit): Orientation = s.fOrient
 func weights*(s: DockSplit): seq[float32] = s.fWeights
 
 proc panels*(g: DockTabs): seq[DockPanel] =
+  result = @[]
   for c in g.children:
     if c of DockPanel: result.add DockPanel(c)
 
@@ -1474,6 +1475,7 @@ proc clampTabScroll(g: DockTabs, m: tuple[widths: seq[float32], total, avail: fl
 
 proc tabRects*(g: DockTabs): seq[RectF] =
   ## Rect of every tab (client coordinates of the group).
+  result = @[]
   let m = g.tabMetrics
   g.clampTabScroll(m)
   var x = 2'f32 - g.fTabScroll

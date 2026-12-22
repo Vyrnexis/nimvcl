@@ -45,6 +45,7 @@ proc drawChevron*(c: Canvas, center: PointF, expanded: bool, color: Color) =
 func imageIndexLines*(v: openArray[int]): seq[string] =
   ## Image indexes as a form file stores them, one entry per item; trailing
   ## "no image" (-1) entries are left out.
+  result = @[]
   var n = v.len
   while n > 0 and v[n - 1] < 0: dec n
   for i in 0 ..< n: result.add $max(v[i], -1)
@@ -60,10 +61,12 @@ func parseImageIndexLines*(v: openArray[string], count: int): seq[int] =
 
 func indexLines*(v: openArray[int]): seq[string] =
   ## Item indexes (the checked items) as text.
+  result = @[]
   for i in v: result.add $i
 
 func parseIndexLines*(v: openArray[string], count: int): seq[int] =
   ## The inverse: the valid, distinct indexes (below `count`), in order.
+  result = @[]
   for s in v:
     try:
       let i = parseInt(s.strip)

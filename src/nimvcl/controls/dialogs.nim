@@ -78,6 +78,7 @@ func btnCaption(b: MsgDlgBtn): string =
   of mbIgnore: "Ignore"
 
 func orderedButtons(bs: MsgDlgButtons): seq[MsgDlgBtn] =
+  result = @[]
   for b in [mbYes, mbNo, mbOK, mbAbort, mbRetry, mbIgnore, mbCancel]:
     if b in bs: result.add b
 
@@ -390,6 +391,7 @@ proc newSelectFolderDialog*(owner: Component = nil): SelectFolderDialog {.discar
 
 proc filterItems*(d: OpenDialog | SaveDialog): seq[string] =
   ## Lines in the form "Images|png;jpg", using SDL file filter patterns.
+  result = @[]
   for (label, pattern) in d.filters: result.add label & "|" & pattern
 
 proc `filterItems=`*(d: OpenDialog | SaveDialog, values: seq[string]) =

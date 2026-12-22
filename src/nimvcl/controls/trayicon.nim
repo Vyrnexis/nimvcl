@@ -138,6 +138,7 @@ func activeItems(t: TrayIcon): seq[TrayMenuItem] =
   else: t.fItems
 
 proc snapshot(items: seq[TrayMenuItem]): seq[SniMenuItem] =
+  result = @[]
   for item in items:
     result.add SniMenuItem(
       id: (if item.isSeparator: item.fSeparatorId else: int32(item.fId)),
@@ -217,6 +218,7 @@ func sniBusName*(t: TrayIcon): string =
   if t == nil: "" else: t.fSni.busName
 
 proc resolvedSniPixmaps(t: TrayIcon): seq[SniPixmap] =
+  result = @[]
   let img = t.resolvedImage()
   if img != nil:
     return sniPixmaps(img)
@@ -471,6 +473,7 @@ proc clearChildren*(t: TrayIcon, parent: TrayMenuItem) =
 # --------------------------------------------------------- PopupMenu adapter
 
 func visibleChildren(root: MenuItem): seq[MenuItem] =
+  result = @[]
   if root == nil: return
   for child in root:
     if child.visible:
@@ -515,6 +518,7 @@ proc makePopupItemClick(t: TrayIcon, pm: PopupMenu, src: MenuItem,
         setTrayEntryChecked(adapted.fHandle, adapted.checked)
 
 proc buildPopupItems(t: TrayIcon, pm: PopupMenu, root: MenuItem): seq[TrayMenuItem] =
+  result = @[]
   for m in visibleChildren(root):
     if m.isSeparator:
       let sep = newSeparator()
