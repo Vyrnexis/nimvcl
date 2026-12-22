@@ -338,6 +338,27 @@ suite "RasterSurface SDL3 sync and draw":
       closeSoftTarget(t2)
       closeSoftTarget(t1)
 
+  test "renderer teardown invalidates the cache and a reopened target gets all pixels":
+    let s = newRasterSurface(16, 16, rgb(20, 30, 40))
+    var first = openSoftTarget(16, 16)
+    doAssert s.syncTexture(first.renderer)
+    closeSoftTarget(first)
+    check s.texture == nil
+    check s.getPixel(1, 1) == rgb(20, 30, 40)
+    s.setPixel(2, 2, clWhite)
+    var second = openSoftTarget(16, 16)
+    defer: closeSoftTarget(second)
+    let c = beginFrame(second.ctx)
+    c.draw(s, 0, 0)
+    c.endFrame()
+    let img = readTargetRgba(second.renderer)
+    defer: destroySurface(img)
+    check surfacePixel(img, 1, 1) == rgb(20, 30, 40)
+    check surfacePixel(img, 2, 2) == clWhite
+    s.releaseTexture()
+    s.releaseTexture()
+    check s.texture == nil
+
   test "scoped destruction cleans up SDL texture before renderer close":
     var t = openSoftTarget(16, 16)
     try:

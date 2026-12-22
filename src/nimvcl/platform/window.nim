@@ -28,6 +28,7 @@ type
     popup*: bool               ## created through `createPlatformPopup`
     popupFallback*: bool       ## a popup emulated with a borderless top-level window
     backbuf: Texture           ## persistent render target (partial repaints), device px
+    bbRetry: bool               ## one more attempt after an allocation failure
     bbW, bbH: cint             ## size the backbuffer was last (re)built for
 
 func computeScales*(displayScale, pixelDensity, forcedScale,
@@ -144,6 +145,7 @@ proc dropBackbuffer*(w: PlatformWindow) =
   if w.backbuf != nil:
     destroyTexture(w.backbuf)
     w.backbuf = nil
+  w.bbRetry = false
   w.bbW = 0
   w.bbH = 0
 
@@ -272,6 +274,16 @@ proc present*(w: PlatformWindow) = discard renderPresent(w.renderer)
 
 proc hasBackbuffer*(w: PlatformWindow): bool = w.backbuf != nil
 
+when defined(nimvclBackbufferTest):
+  var backbufferFailures*: int
+
+proc allocateBackbuffer(renderer: Renderer, pw, ph: cint): Texture =
+  when defined(nimvclBackbufferTest):
+    if backbufferFailures > 0:
+      dec backbufferFailures
+      return nil
+  result = createTexture(renderer, PIXELFORMAT_ARGB8888, TEXTUREACCESS_TARGET, pw, ph)
+
 proc ensureBackbuffer*(w: PlatformWindow): bool =
   ## Makes sure a render-target texture the size of the window's output exists.
   ## True when it was (re)created, i.e. its content is undefined and the caller
@@ -281,11 +293,15 @@ proc ensureBackbuffer*(w: PlatformWindow): bool =
   var pw, ph: cint
   discard getCurrentRenderOutputSize(w.renderer, pw, ph)
   if pw <= 0 or ph <= 0: return false
-  if pw == w.bbW and ph == w.bbH: return false
+  # Retry on the next paint, then use direct painting until resize/reset
+  # for renderers without target texture support.
+  let sameSize = pw == w.bbW and ph == w.bbH
+  if sameSize and not w.bbRetry: return false
   w.dropBackbuffer()
   w.bbW = pw
   w.bbH = ph
-  w.backbuf = createTexture(w.renderer, PIXELFORMAT_ARGB8888, TEXTUREACCESS_TARGET, pw, ph)
+  w.backbuf = allocateBackbuffer(w.renderer, pw, ph)
+  w.bbRetry = w.backbuf == nil and not sameSize
   if w.backbuf != nil:
     discard setTextureBlendMode(w.backbuf, BLENDMODE_NONE)
     discard setTextureScaleMode(w.backbuf, SCALEMODE_NEAREST)

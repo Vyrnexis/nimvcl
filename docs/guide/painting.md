@@ -271,6 +271,12 @@ merged, and past `MaxDirtyRects` (32) the surface collapses to one full-size
 rectangle. `revision` grows with each change, so you can tell whether anything
 changed. The streaming texture is created on the first `draw` or `syncTexture`.
 
+Create, sync, draw and release GPU textures on the SDL main thread. Call
+`surf.releaseTexture()` before closing the renderer if you keep the surface.
+If the renderer closes first, SDL invalidates the cached texture. The next
+draw uploads all CPU pixels to the new renderer. Treat `surf.texture` as a
+borrowed handle and never retain it across renderer changes.
+
 | Name | Description |
 |---|---|
 | `newRasterSurface(w, h, fill = clTransparent)` | New surface; no texture until first drawn |

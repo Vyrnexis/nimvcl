@@ -37,9 +37,25 @@ type
   RasterSurface* = ref RasterSurfaceObj
     ## Mutable RGBA8 pixel buffer with dirty-rect tracking and lazy SDL3 texture.
 
+const RasterOwner = "nimvcl.raster.owner"
+
+proc forgetTexture(userdata, value: pointer) {.cdecl, raises: [].} =
+  # SDL also destroys textures when their renderer is closed. The slot is
+  # embedded in a non-copyable ref object and only touched on the UI thread.
+  let slot = cast[ptr RasterTex](value)
+  slot.handle = nil
+  slot.renderer = nil
+
+proc destroyCached(tex: Texture) =
+  if tex == nil: return
+  assert isMainThread(), "release raster textures on the SDL main thread"
+  # Detach the slot before releasing our reference, even when another
+  # consumer holds an SDL texture reference past this surface's lifetime.
+  discard clearProperty(getTextureProperties(tex), RasterOwner)
+  destroyTexture(tex)
+
 proc `=destroy`(t: RasterTex) =
-  if t.handle != nil:
-    destroyTexture(t.handle)
+  destroyCached(t.handle)
 
 proc `=copy`(a: var RasterTex, b: RasterTex) {.error.}
 proc `=copy`(a: var RasterSurfaceObj, b: RasterSurfaceObj) {.error.}
@@ -131,12 +147,9 @@ proc newRasterSurface*(w, h: int, fill: Color = clTransparent): RasterSurface =
 
 proc releaseTexture*(s: RasterSurface) =
   ## Destroys the cached SDL texture (if any) without clearing CPU pixels.
-  ## Call before destroying the owning `Renderer` if the surface outlives it.
-  if s == nil: return
-  if s.gpu.handle != nil:
-    destroyTexture(s.gpu.handle)
-    s.gpu.handle = nil
-  s.gpu.renderer = nil
+  ## Call on the SDL main thread, preferably before renderer teardown.
+  ## Closing the renderer first also invalidates the cached texture.
+  if s != nil: destroyCached(s.gpu.handle)
 
 func texture*(s: RasterSurface): Texture {.inline.} =
   ## The cached SDL streaming texture, or `nil` before first sync / after release.
@@ -263,10 +276,9 @@ proc syncTexture*(s: RasterSurface, renderer: Renderer): bool =
   s.lastUploadCount = 0
   let pitch = cint(s.width * 4)
 
+  assert isMainThread(), "sync raster textures on the SDL main thread"
   if s.gpu.handle != nil and s.gpu.renderer != renderer:
-    destroyTexture(s.gpu.handle)
-    s.gpu.handle = nil
-    s.gpu.renderer = nil
+    s.releaseTexture()
 
   if s.gpu.handle == nil:
     let tex = createTexture(renderer, RasterPixelFormat, TEXTUREACCESS_STREAMING,
@@ -276,6 +288,10 @@ proc syncTexture*(s: RasterSurface, renderer: Renderer): bool =
     discard setTextureBlendMode(tex, BLENDMODE_BLEND)
     discard setTextureScaleMode(tex, SCALEMODE_NEAREST)
     if not updateTexture(tex, nil, unsafeAddr s.pixels[0], pitch):
+      destroyTexture(tex)
+      return false
+    if not setPointerPropertyWithCleanup(getTextureProperties(tex), RasterOwner,
+        addr s.gpu, forgetTexture, nil):
       destroyTexture(tex)
       return false
     s.gpu.handle = tex
