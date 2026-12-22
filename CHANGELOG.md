@@ -7,6 +7,22 @@ between minor versions.
 
 ## Unreleased
 
+## [0.9.4] - 2026-12-22
+
+### Fixed
+
+- Sorting in a narrow Object Inspector no longer switches the active tab.
+- A segmented selector in toolbar overflow now offers a checked menu choice
+  for each segment. Custom controls can supply their own overflow entries.
+- A popup with its own scale keeps the requested logical size.
+- Converting a cleared picture to a form macro emits `nil`.
+
+### Changed
+
+- CodeEdit highlights lines up to 32 KiB by default. Longer lines stay
+  editable as plain text. Adjust `Highlighter.maxLineBytes` or set it to zero
+  to disable this limit.
+
 ## [0.9.3] - 2026-12-21
 
 ### Added
