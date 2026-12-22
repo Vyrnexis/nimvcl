@@ -7,6 +7,9 @@ between minor versions.
 
 ## Unreleased
 
+- Shutdown waits for active SDL posts. Late queued work and native dialog
+  replies no longer carry over into the next session.
+
 - Timer callbacks use distinct registrations so a delayed tick cannot block
   or rearm a replacement timer.
 

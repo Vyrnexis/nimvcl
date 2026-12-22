@@ -67,6 +67,15 @@ Rules:
   For ref graphs wrap them with `isolate(x)` and use `Application.queue`.
 * Order is kept per sending thread.
 
+## Shutdown and restart
+
+Stop or join your workers before shutting down the application. Once shutdown
+starts, NimVCL stops accepting posts and waits for in-flight SDL event pushes
+before it clears queued work. Jobs submitted during shutdown or before the
+next initialization are discarded. A native dialog reply from an older
+session cannot complete a new request. A worker still running after restart
+can submit new jobs, so cancel it at the source if its results are obsolete.
+
 ## Application.queue
 
 `Application.queue` is the general form (Delphi `TThread.Queue`). It is the

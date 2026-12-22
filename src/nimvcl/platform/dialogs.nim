@@ -17,6 +17,7 @@ when not (defined(gcOrc) or defined(gcArc) or defined(gcAtomicArc)):
 import std/[atomics, syncio]
 import sdl3
 import ./[events, window]
+import ../private/postgate
 
 type
   FileDialogKind* = enum fdkOpen, fdkSave, fdkFolder
@@ -39,6 +40,7 @@ type
     ## a foreign OS thread (e.g. `SDL_Windows_ShowFileDialog` on Windows) whose
     ## Nim thread-local allocator is not initialised, so the callback must not
     ## touch Nim's allocator, strings, seqs, or exceptions.
+    generation: uint64
     token: int
     done: FileDialogDone
     title: cstring
@@ -136,7 +138,7 @@ proc popAllReplies(): ptr CallbackBox =
 proc sdlCallback(userdata: pointer, filelist: cstringArray, filter: cint)
                 {.cdecl, gcsafe, raises: [].} =
   ## Runs on SDL's worker thread (a foreign OS thread on Windows): touch only
-  ## C heap memory and atomics, then wake the UI thread to convert and deliver.
+  ## C heap memory and synchronized scalar state, then wake the UI thread to convert and deliver.
   let reply = cast[ptr CallbackBox](userdata)
   if filelist != nil:
     var count = 0
@@ -152,6 +154,10 @@ proc sdlCallback(userdata: pointer, filelist: cstringArray, filter: cint)
           if arr[i] == nil: break
           inc reply.count
         reply.ok = reply.count == count
+  if not beginPost(reply.generation):
+    freeReply(reply)
+    return
+  defer: endPost()
   pushReply(reply)
   pushWake()
 
@@ -161,7 +167,12 @@ proc drainFileDialogReplies*() =
   var cur = popAllReplies()
   while cur != nil:
     let next = cur.next
-    var files: seq[string]
+    # A direct quitPlatform/initPlatform pair bypasses the Application hooks.
+    if cur.generation != currentGeneration():
+      freeReply(cur)
+      cur = next
+      continue
+    var files: seq[string] = @[]
     if cur.ok:
       files = newSeqOfCap[string](cur.count)
       for i in 0 ..< cur.count:
@@ -188,6 +199,7 @@ proc realShow(req: FileDialogRequest, token: int, done: FileDialogDone) =
   if box == nil:
     deliver(done, token, false, @[])
     return
+  box.generation = currentGeneration()
   box.token = token
   box.done = done
   template reject() =
@@ -259,6 +271,7 @@ proc simulateForeignDialogReply*(token: int, done: FileDialogDone,
   ## by Nim) to verify no Nim allocator/GC state is touched off the UI thread.
   let box = cast[ptr CallbackBox](c_calloc(1, csize_t(sizeof(CallbackBox))))
   doAssert box != nil
+  box.generation = currentGeneration()
   box.token = token
   box.done = done
   var list: ptr UncheckedArray[cstring] = nil

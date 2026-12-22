@@ -47,6 +47,7 @@ when not (defined(gcOrc) or defined(gcArc) or defined(gcAtomicArc)):
   {.error: "nimvcl: runOnUi and the file dialog callbacks hand values to the UI thread by moving them; they are only safe with --mm:orc, --mm:arc or --mm:atomicArc.".}
 import ../platform/[events, cursors, sdlutil]
 import ./theme, ./control, ./form, ./timer, ./input, ./popup
+import ../private/postgate
 export popup
 
 type
@@ -167,6 +168,11 @@ proc `appId=`*(a: TApplication, v: string) =
 # ---------------------------------------------------------------- queueing
 
 proc push(j: sink Job) =
+  if not beginPost(allowBeforeInit = true):
+    {.cast(gcsafe).}:
+      if j.drop != nil: j.drop(j.box)
+    return
+  defer: endPost()
   {.cast(gcsafe).}:
     withLock queueLock:
       queued.addLast j
@@ -174,7 +180,8 @@ proc push(j: sink Job) =
 
 proc queue*(a: TApplication, p: sink QueuedProc) =
   ## Runs `p` on the UI thread later. Safe to call from any thread; wakes the
-  ## loop. Only for closures created via helper procs (see the module comment)
+  ## loop. Work submitted during shutdown is discarded until the next init.
+  ## Only for closures created via helper procs (see the module comment)
   ## or called on the UI thread; from workers prefer the `data, handler` form.
   push Job(closure: move(p))
 
@@ -472,6 +479,7 @@ proc addShutdownHook*(hook: proc() {.nimcall.}) =
 proc shutdown*(a: TApplication) =
   ## Frees every form (renderer-bound resources first), stops timers, quits
   ## SDL_ttf and SDL. A later `init` starts them again.
+  closePosts()
   stopAllTimers()
   closeAllPopups(nil)
   for f in shutdownOrder(): f.freeWindow()
