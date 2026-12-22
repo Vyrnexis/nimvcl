@@ -358,6 +358,8 @@ suite "StatusNotifierItem live":
     tray.show()
     defer: tray.destroy()
     let name = tray.sniBusName
+    when defined(requireSessionBus):
+      require name.len > 0 and findExe("gdbus").len > 0
     if name.len == 0 or findExe("gdbus").len == 0:
       skip()
     else:
@@ -380,6 +382,8 @@ suite "StatusNotifierItem live":
 
       check call(name, menu, props & "GetAll", "com.canonical.dbusmenu").output.contains(
         "'Version': <uint32 3>")
+      let invalid = call(name, menu, "com.canonical.dbusmenu.GetLayout", "2147483647", "0", "[]")
+      check invalid.code != 0 and "InvalidArgs" in invalid.output
       let layout = call(name, menu, "com.canonical.dbusmenu.GetLayout", "0", "int32 -1", "[]")
       check layout.code == 0
       check "'children-display': <'submenu'>" in layout.output
