@@ -11,6 +11,8 @@ on:
       - 'NOTICE'
   pull_request:
     paths-ignore: *docs
+  schedule:
+    - cron: "0 4 * * 1"
   workflow_dispatch:
 
 concurrency:
@@ -18,9 +20,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  warnings:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: jiro4989/setup-nim-action@v2
+        with:
+          nim-version: '2.4.4'
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install dependencies
+        run: nimble install -d -y
+      - name: Check warning budget
+        run: python3 scripts/check_warnings.py
+
   linux:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     container: archlinux:latest
     env:
       SDL_VIDEO_DRIVER: offscreen
@@ -28,14 +44,23 @@ jobs:
     steps:
       - name: Install toolchain and SDL3
         run: |
-          pacman -Syu --noconfirm --needed git gcc nim nimble sdl3 sdl3_ttf sdl3_image noto-fonts graphviz
+          pacman -Syu --noconfirm --needed git gcc nim nimble sdl3 sdl3_ttf sdl3_image noto-fonts graphviz dbus python-dbus python-gobject glib2
       - uses: actions/checkout@v5
       - name: Install dependencies
         run: nimble install -d -y
+      - name: Check generated reference examples
+        run: bash scripts/check_doc_examples.sh
+      - name: Exercise a private D-Bus session
+        run: dbus-run-session -- python3 scripts/test_session_bus.py
+      - name: Verify notification subscription failure
+        run: dbus-run-session --config-file=scripts/limited-session.conf -- bash scripts/test.sh -d:requireSessionBus -d:limitedSessionBus tdbus
       - name: Build examples
         run: nimble examples
       - name: Test
         run: nimble test
+      - name: Test release build
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: nimble testRelease
       - name: Show failed test logs
         if: failure()
         run: for f in build/tests/run-*/*.log; do echo "=== $f"; tail -n 60 "$f"; done

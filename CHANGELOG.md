@@ -7,6 +7,11 @@ between minor versions.
 
 ## Unreleased
 
+- CI checks compiler warnings, generated examples and Linux D-Bus integration.
+  Weekly and manual Linux runs also exercise release builds.
+- The designer, toolbar and scaling guides describe container rules, overflow
+  menus and popup coordinates.
+
 - Raster surfaces retain CPU pixels when their renderer closes. The next draw
   rebuilds the texture. A failed backbuffer allocation gets one retry per size.
 - The benchmark reports median and tail timings after warmup. It compares
