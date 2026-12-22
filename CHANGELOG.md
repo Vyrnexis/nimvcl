@@ -10,6 +10,10 @@ between minor versions.
 - Accessibility snapshots include selectable segmented controls and visible
   Object Inspector rows, with named actions and stable row identities.
 - Clipped list and inspector text can be read on hover or keyboard focus.
+- Opt-in stronger theme boundaries via `withStrongBorders`,
+  `themeLightHighContrast`, and `themeDarkHighContrast`.
+- Showcase pages scroll cleanly at the 860×600 minimum window size without
+  clipping controls.
 
 ## [0.9.4] - 2026-12-22
 
