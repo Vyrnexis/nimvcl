@@ -2,7 +2,7 @@
 
 import std/[unittest]
 import nimvcl
-import nimvcl/controls/[menus, toolbar]
+import nimvcl/controls/[menus, toolbar, segmentedcontrol]
 
 proc ev(win: PlatformWindow, kind: EventKind, x = 0'f32, y = 0'f32,
         button = mbLeft): PlatformEvent =
@@ -23,6 +23,241 @@ proc setup(w: float32, n: int): tuple[f: Form, bar: ToolBar, btns: seq[ToolButto
 proc chevronPoint(bar: ToolBar): PointF =
   let o = bar.formOrigin
   pointF(o.x + bar.width - 4 - 8, o.y + bar.height / 2)
+
+proc tapKey(win: PlatformWindow, k: Key, shift: ShiftState = {}) =
+  Application.dispatch(PlatformEvent(kind: ekKeyDown, windowId: win.id, key: k, shift: shift))
+  Application.dispatch(PlatformEvent(kind: ekKeyUp, windowId: win.id, key: k, shift: shift))
+
+suite "toolbar overflow non-button controls (V2)":
+  test "segmented control overflows as named radio choices firing onChange once":
+    let f = newForm(nil, 200, 200)
+    f.show()
+    let bar = newToolBar(f)
+    let b1 = newToolButton(bar, "Open")
+    var btnClicks = 0
+    b1.onClick = proc(s: Control) = inc btnClicks
+    let b2 = newToolButton(bar, "Build")
+    b2.onClick = proc(s: Control) = inc btnClicks
+    let seg = newSegmentedControl(bar, @["Design", "Split", "Code"], itemIndex = 0)
+    seg.align = alCustom
+    seg.hint = "Switch view"
+    let ps = seg.preferredSize
+    seg.setBounds(0, 0, ps.w, ps.h)
+    var changes = 0
+    seg.onChange = proc(s: Control) = inc changes
+    layoutIfNeeded(f)
+    check bar.overflowCount == 1
+    let p = bar.showOverflowMenu()
+    check p != nil
+    let m = bar.overflowPopup
+    check m != nil
+    check m.items.count == 3
+    for i, name in ["Design", "Split", "Code"]:
+      check m.items[i].caption == name
+      check m.items[i].radioItem
+      check m.items[i].enabled
+      check m.items[i].checked == (i == 0)
+    # Pick "Code" -> index 2, exactly one onChange
+    let rCode = menuItemRect(p, m.items[2])
+    p.ui.win.click(rCode.x + rCode.w / 2, rCode.y + rCode.h / 2)
+    check seg.itemIndex == 2
+    check changes == 1
+    check btnClicks == 0
+    # Reopen: "Code" is checked; clicking it again fires no extra onChange
+    let p2 = bar.showOverflowMenu()
+    check p2 != nil
+    let m2 = bar.overflowPopup
+    check m2.items[2].checked and not m2.items[0].checked
+    let rCode2 = menuItemRect(p2, m2.items[2])
+    p2.ui.win.click(rCode2.x + rCode2.w / 2, rCode2.y + rCode2.h / 2)
+    check seg.itemIndex == 2
+    check changes == 1
+    # Pick "Split" (middle item) -> verifies each menu item captures its own index
+    let p3 = bar.showOverflowMenu()
+    check p3 != nil
+    let rSplit = menuItemRect(p3, bar.overflowPopup.items[1])
+    p3.ui.win.click(rSplit.x + rSplit.w / 2, rSplit.y + rSplit.h / 2)
+    check seg.itemIndex == 1
+    check changes == 2
+    let p4 = bar.showOverflowMenu()
+    require p4 != nil
+    let rDesign = menuItemRect(p4, bar.overflowPopup.items[0])
+    p4.ui.win.click(rDesign.x + rDesign.w / 2, rDesign.y + rDesign.h / 2)
+    check seg.itemIndex == 0
+    check changes == 3
+    f.freeWindow()
+
+  test "disabled segmented control emits disabled overflow items":
+    let f = newForm(nil, 180, 200)
+    f.show()
+    let bar = newToolBar(f)
+    discard newToolButton(bar, "First")
+    let seg = newSegmentedControl(bar, @["Design", "Split", "Code"], itemIndex = 0)
+    seg.align = alCustom
+    seg.enabled = false
+    let ps = seg.preferredSize
+    seg.setBounds(0, 0, ps.w, ps.h)
+    var changes = 0
+    seg.onChange = proc(s: Control) = inc changes
+    layoutIfNeeded(f)
+    let p = bar.showOverflowMenu()
+    check p != nil
+    let m = bar.overflowPopup
+    check m.items.count == 3
+    for i in 0 ..< m.items.count:
+      check not m.items[i].enabled
+    let r = menuItemRect(p, m.items[1])
+    p.ui.win.click(r.x + r.w / 2, r.y + r.h / 2)
+    check seg.itemIndex == 0
+    check changes == 0
+    f.freeWindow()
+
+  test "inert non-button children are suppressed; custom builder is opt-in":
+    let f = newForm(nil, 160, 200)
+    f.show()
+    let bar = newToolBar(f)
+    discard newToolButton(bar, "Keep1")
+    discard newToolButton(bar, "Keep2")
+    discard newToolButton(bar, "", tbsSeparator)
+    let lbl = newLabel(bar, "Status")
+    lbl.align = alCustom
+    lbl.setBounds(0, 0, 80, 24)
+    layoutIfNeeded(f)
+    check bar.overflowCount >= 2
+    check bar.showOverflowMenu() == nil      # only separator + inert Label overflowed
+    # Add an overflowed ToolButton too: verify ordinary ToolButton still works
+    let tb = newToolButton(bar, "More")
+    var tbClicks = 0
+    tb.onClick = proc(s: Control) = inc tbClicks
+    layoutIfNeeded(f)
+    let p1 = bar.showOverflowMenu()
+    check p1 != nil
+    check bar.overflowPopup.items.count == 1
+    check bar.overflowPopup.items[0].caption == "More"
+    # Opt-in builder adds custom entries for Label while keeping ToolButton normal
+    var customHits = 0
+    bar.onBuildOverflowMenu = proc(b: ToolBar, c: Control, menu: PopupMenu): bool =
+      if c == Control(lbl):
+        menu.addItem("Custom Status", proc(s: MenuItem) = inc customHits)
+        return true
+      false
+    let p2 = bar.showOverflowMenu()
+    check p2 != nil
+    let m2 = bar.overflowPopup
+    check m2.items.count == 2
+    check m2.items[0].caption == "Custom Status"
+    check m2.items[1].caption == "More"
+    let rMore = menuItemRect(p2, m2.items[1])
+    p2.ui.win.click(rMore.x + rMore.w / 2, rMore.y + rMore.h / 2)
+    check tbClicks == 1
+    check customHits == 0
+    let p3 = bar.showOverflowMenu()
+    let rCustom = menuItemRect(p3, bar.overflowPopup.items[0])
+    p3.ui.win.click(rCustom.x + rCustom.w / 2, rCustom.y + rCustom.h / 2)
+    check customHits == 1
+    check tbClicks == 1
+    f.freeWindow()
+
+  test "opt-in builder returning false can suppress segmented control":
+    let f = newForm(nil, 180, 200)
+    f.show()
+    let bar = newToolBar(f)
+    discard newToolButton(bar, "Keep")
+    let seg = newSegmentedControl(bar, @["Design", "Split", "Code"], itemIndex = 0)
+    seg.align = alCustom
+    let ps = seg.preferredSize
+    seg.setBounds(0, 0, ps.w, ps.h)
+    bar.onBuildOverflowMenu = proc(b: ToolBar, c: Control, menu: PopupMenu): bool = false
+    layoutIfNeeded(f)
+    check bar.overflowCount >= 1
+    check bar.showOverflowMenu() == nil
+    f.freeWindow()
+
+  test "shrinking while overflow menu is open closes the stale menu":
+    let f = newForm(nil, 280, 200)
+    f.show()
+    let bar = newToolBar(f)
+    for i in 0 ..< 10: discard newToolButton(bar, "Btn" & $i)
+    layoutIfNeeded(f)
+    let firstOver = bar.overflowCount
+    check firstOver > 0
+    check bar.showOverflowMenu() != nil
+    check topPopup(f) != nil
+    f.width = 120
+    layoutIfNeeded(f)
+    check bar.overflowCount > firstOver
+    check topPopup(f) == nil
+    f.freeWindow()
+
+  test "overflowed child leaves focus traversal and restores focus on resize":
+    let f = newForm(nil, 500, 200)
+    f.show()
+    let bar = newToolBar(f)
+    discard newToolButton(bar, "Open")
+    let seg = newSegmentedControl(bar, @["Design", "Split", "Code"], itemIndex = 0)
+    seg.align = alCustom
+    let ps = seg.preferredSize
+    seg.setBounds(0, 0, ps.w, ps.h)
+    let other = newEdit(f, "", 10, 60, 120, 24)
+    layoutIfNeeded(f)
+    check bar.overflowCount == 0
+    check seg in f.tabStops
+    check bar notin f.tabStops
+    seg.setFocus()
+    check seg.focused
+    # Shrink so seg overflows: leaves tabStops and loses focus
+    f.width = 100
+    layoutIfNeeded(f)
+    check bar.overflowCount >= 1
+    check seg notin f.tabStops
+    check not seg.focused
+    check bar in f.tabStops
+    # Widen back: tabStop and focus restore
+    f.width = 500
+    layoutIfNeeded(f)
+    check bar.overflowCount == 0
+    check seg in f.tabStops
+    check seg.focused
+    check bar notin f.tabStops
+    # Shrink again, then user explicitly focuses `other`: widening must not steal focus
+    f.width = 100
+    layoutIfNeeded(f)
+    other.setFocus()
+    check other.focused
+    f.width = 500
+    layoutIfNeeded(f)
+    check seg in f.tabStops
+    check other.focused
+    check not seg.focused
+    f.freeWindow()
+
+  test "keyboard-only access opens overflow menu and selects a segment":
+    let f = newForm(nil, 180, 200)
+    f.show()
+    let bar = newToolBar(f)
+    discard newToolButton(bar, "Open")
+    let seg = newSegmentedControl(bar, @["Design", "Split", "Code"], itemIndex = 0)
+    seg.align = alCustom
+    let ps = seg.preferredSize
+    seg.setBounds(0, 0, ps.w, ps.h)
+    var changes = 0
+    seg.onChange = proc(s: Control) = inc changes
+    layoutIfNeeded(f)
+    check bar.overflowCount >= 1
+    bar.setFocus()
+    check bar.focused
+    f.win.tapKey(keyEnter)
+    let p = topPopup(f)
+    check p != nil
+    let m = bar.overflowPopup
+    check hotMenuItem(p) == m.items[0]
+    p.ui.win.tapKey(keyDown)
+    check hotMenuItem(p) == m.items[1]
+    p.ui.win.tapKey(keyEnter)
+    check topPopup(f) == nil
+    check seg.itemIndex == 1
+    check changes == 1
+    f.freeWindow()
 
 suite "toolbar overflow":
   test "everything fits: no chevron, nothing hidden":

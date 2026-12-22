@@ -36,6 +36,8 @@ ToolBar:
 |---|---|---|
 | `images` | `ImageList` | Icons for `imageIndex` |
 | `flat` | bool | Buttons have no face until hovered (default true) |
+| `overflowMenu` | bool | Move children that do not fit into a chevron (`>>`) overflow menu instead of clipping (default true) |
+| `onBuildOverflowMenu` | `OverflowMenuBuilder` | Opt-in callback `(bar, child, menu): bool` for non-`ToolButton` children that overflow; return `true` when items were added, or `false` to suppress `child`. When nil, `SegmentedControl` emits radio-checked items via `addSegmentedOverflowItems` and other non-button controls are suppressed |
 | `color` | Color | Own background: the bar fill, with tool buttons shading it for hover and pressed; default `theme.surface`. Set it and `parentColor` turns off |
 | `font.color` | Color | Text color (VCL `Font.Color`); alpha 0 (the default) uses the theme's text color. `fontColor` is a shortcut |
 
@@ -63,9 +65,22 @@ ToolButton:
 
 `newToolButton(parent, caption, kind, glyph)`; `parent` is the bar.
 
+`addSegmentedOverflowItems(menu, seg, groupIndex = 1)` appends radio-checked
+menu items for each segment of a `SegmentedControl` (selecting one updates
+`itemIndex` and fires `onChange` once when changed).
+
+`showOverflowMenu(selectFirst = false)` opens the chevron overflow menu when
+children overflow (returning `nil` if nothing overflows or all overflowed entries
+were suppressed).
+
 ## Tips
 
-* Tool buttons never take keyboard focus.
+* Tool buttons never take keyboard focus. When overflow is active, the `>>`
+  chevron becomes a tab stop and opens the menu with `Enter`, `Space`, or `Down`.
+* Overflowed children leave tab focus traversal while hidden; if one held focus,
+  focus moves away and is restored when the bar widens enough to show it again
+  (unless focus moved elsewhere in the meantime). Resizing while the overflow
+  menu is open closes the stale popup.
 * Buttons are `alCustom` children that the bar places in order. Any control can
   sit on the bar if you set `align = alCustom`.
 * `glyph` is `proc(c: Canvas, r: RectF, color: Color)`: draw a vector icon in the
