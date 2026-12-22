@@ -19,6 +19,10 @@ a `Container` sized by the caller. It has its own `UiRoot` and `RenderContext`.
   display's usable bounds, then slides (`placePopup`). On Wayland clients do
   not know window positions, so only the anchor-relative position is used and
   the compositor constrains the popup.
+* Offsets are in the parent's logical coordinates (scaled by the parent's
+  `coordScale`), while popup dimensions use the popup's own effective scale
+  (inheriting the parent's `forcedScale` unless overridden, and `userZoom`).
+  See the [HiDPI and scaling contract](guide/theming.md#hidpi-and-scaling-contract).
 * Where the driver cannot create popups (SDL `offscreen`: "not supported") the
   platform layer creates a borderless always-on-top utility window at the same
   place (`PlatformWindow.popupFallback`). The logic is identical; this is what

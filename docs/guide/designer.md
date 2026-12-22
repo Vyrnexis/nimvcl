@@ -77,10 +77,15 @@ grey handles. Moving, resizing and the align commands act on the whole
 selection.
 
 Controls can only be dropped into containers that accept children:
-`Panel` (and subclasses such as `FlowPanel`), `GroupBox`, `TabSheet`,
-`TabControl`, `ScrollBox`, `ToolBar`, `DockSite` and `DockPanel`. Other controls such as a `Button` are
-selected as a unit and never entered. Set `designer.acceptsChildren` to change
-the rule. The scroll bars of a scrolling control are not design children.
+`Panel` (and subclasses such as `FlowPanel`, `GridPanel`, and `Frame`),
+`GroupBox`, `TabSheet`, `TabControl`, `ScrollBox`, `ToolBar`, `DockSite` and
+`DockPanel`. Other controls such as a `Button` are selected as a unit and never
+entered. Set `designer.acceptsChildren` to change the rule. Built-in structural
+rules (`defaultCanAccept`) also apply: `DockSite` accepts only `DockPanel` (no
+orphan `DockPanel` outside a `DockSite`), and `PageControl` accepts only
+`TabSheet` directly (other controls go into its active `TabSheet`). The scroll
+bars of a scrolling control and the drag overlay of a dock site are not design
+children.
 
 ### Resizing the design root
 
