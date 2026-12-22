@@ -2,7 +2,7 @@
 
 import std/[unittest, strutils, importutils]
 import nimvcl
-import nimvcl/controls/codeedit
+import nimvcl/controls/[codeedit, highlight]
 privateAccess(CodeEdit)
 
 # 0 module:   1 outer:   2 inner:   3..12 body   13 tail of outer
@@ -38,6 +38,16 @@ proc click(f: Form, e: CodeEdit, x, y: float32) =
 
 proc caretClear(e: CodeEdit): bool =
   e.caretRect.y >= e.viewport.y + float32(e.stickyHeaders.len) * e.rowHeight - 0.5
+
+type
+  UnguardedHl = ref object of Highlighter
+    overlongCalls: int
+
+method lexLine(h: UnguardedHl, line: string, state: LexState,
+               tokens: var seq[Token]): LexState =
+  if line.len > h.maxLineBytes: inc h.overlongCalls
+  h.emit(tokens, 0, line.len, tkKeyword)
+  state
 
 suite "sticky scroll":
   test "off by default; 5 lines":
@@ -194,3 +204,38 @@ suite "sticky scroll":
     e.scrollToRow(10_002)
     check e.stickyHeaders == @[10_000, 10_001]
     discard f.paintIfDirty()
+
+  test "far jump and sticky headers guard overlong lines for custom highlighters":
+    let dense = "x+".repeat(20_000)
+    var lines = newSeq[string](5500)
+    for i in 0 ..< lines.len:
+      if i mod 5 == 0: lines[i] = "proc p" & $i & "() ="
+      else: lines[i] = "  echo " & $i
+    lines[5201] = "  echo " & dense
+    let (f, e) = mk(lines.join("\n"))
+    let hl = UnguardedHl()
+    hl.maxLineBytes = 1024
+    e.foldKinds = {fkIndent}
+    e.highlighter = hl
+
+    e.gotoLine(5201, 0)
+    e.scrollToRow(5201)
+    check e.stickyHeaders == @[5200]
+    # Lowering maxLineBytes invalidates the cache (cleanCount == 0), so both
+    # sticky header 5200 (14 B) and visible line 5201 (40 KB) are overlong on a
+    # far jump past ExactAhead.
+    hl.maxLineBytes = 8
+    f.invalidate()
+    discard f.paintIfDirty()
+    check e.fApprox
+    check hl.overlongCalls == 0
+    check e.lineAt(5201) == "  echo " & dense
+    let k = e.fWinLines.find(5201)
+    require k >= 0
+    check e.fWinToks[k] == @[Token(start: 0, len: e.lineAt(5201).len, kind: tkText)]
+    # navigation remains responsive on the overlong line
+    e.caretPos = (5201, 0)
+    Application.dispatch(PlatformEvent(kind: ekKeyDown, windowId: f.win.id, key: keyEnd))
+    check e.caretCol == e.lineAt(5201).len
+    Application.dispatch(PlatformEvent(kind: ekKeyDown, windowId: f.win.id, key: keyHome))
+    check e.caretCol in [0, 2]

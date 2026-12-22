@@ -250,7 +250,15 @@ removes only that layer; `text =` and `loadFromFile` clear all layers.
   lines are painted from an approximate lex of the lines around them
   (`approximateHighlight` tells) until a background pass catches up; documents
   over 150,000 lines are not warmed up in the background and become exact only
-  when scrolled through. Folding is switched off above 500,000 lines (the
+  when scrolled through. Individual lines longer than `highlighter.maxLineBytes`
+  (default `DefaultMaxLexLineBytes`, 32 KiB; `<= 0` disables the guard) fall
+  back to a single plain `tkText` token covering the whole line without
+  splitting UTF-8 codepoints, preserving source bytes. The multiline state
+  policy is configurable via `highlighter.longLineStatePolicy`
+  (`llspPreserve` keeps the incoming state by default; `llspReset` resets it
+  to `0`). The same guard applies to cache fills, direct `lexLine` calls on
+  `NimHighlighter` / base `Highlighter`, far-jump approximate lexing and
+  sticky scroll headers. Folding is switched off above 500,000 lines (the
   region scan is a full pass per edit). Measured in release on a 2,000,000 line
   file: paint after a jump to the end 4 ms, wheel scrolling 4 ms per frame,
   typing in the middle 4 ms.

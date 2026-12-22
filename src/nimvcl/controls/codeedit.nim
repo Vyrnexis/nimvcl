@@ -120,7 +120,8 @@ export codemodel.CodePos, codemodel.Selection, codemodel.LineEnding, codemodel.L
        codemodel.CodeModel
 export search.SearchOptions, search.Match, search.RegexError
 export highlight.Highlighter, highlight.TokenKind, folding.FoldKind,
-       highlight.TokenStyle, highlight.SyntaxStyles, highlight.syntaxStylesFor
+       highlight.TokenStyle, highlight.SyntaxStyles, highlight.syntaxStylesFor,
+       highlight.DefaultMaxLexLineBytes, highlight.LongLineStatePolicy
 
 type
   MarkerKind* = enum
@@ -611,10 +612,10 @@ proc prepareTokens(e: CodeEdit, lines: openArray[int]) =
   var scratch: seq[Token]
   for l in max(0, lines[0] - ApproxLead) ..< lines[0]:
     scratch.setLen 0
-    state = e.fHl.lexLine(m.line(l), state, scratch)
+    state = e.fHl.lexLineGuarded(m.line(l), state, scratch)
   for l in lines:
     var toks: seq[Token]
-    state = e.fHl.lexLine(m.line(l), state, toks)
+    state = e.fHl.lexLineGuarded(m.line(l), state, toks)
     e.fWinLines.add l
     e.fWinToks.add toks
 
@@ -3421,7 +3422,7 @@ proc paintSticky(e: CodeEdit, c: Canvas, lines: openArray[int], bg, ink, gbg,
     var toks: seq[Token]
     if e.fHl == nil: toks = @[Token(start: 0, len: text.len, kind: tkText)]
     elif line <= exactTo: toks = e.fHl.tokens(line)
-    else: discard e.fHl.lexLine(text, LexState(0), toks)     # huge file, far jump
+    else: discard e.fHl.lexLineGuarded(text, LexState(0), toks)     # huge file, far jump
     e.drawTokens(c, text, toks, e.textX0, vp.y + float32(k) * rh + baseOff, enabled, textArea)
   c.popClip()
   c.fillRect(rectF(area.x, area.bottom - 1, area.w, 1), t.borderStrong)

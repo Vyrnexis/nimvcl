@@ -90,7 +90,7 @@ proc prepare(v: DiffView, right: bool, lines: seq[string]) =
     if v.lexer != nil:
       v.states[right].add state
       tokens.setLen(0)
-      state = v.lexer.lexLine(line, state, tokens)
+      state = v.lexer.lexLineGuarded(line, state, tokens)
     if line.len < LongLineBytes:
       v.columns = max(v.columns, visualWidth(line, TabSize))
     else:
@@ -194,7 +194,7 @@ proc drawSource(v: DiffView, c: Canvas, box: RectF, line: string, spans: seq[Dif
   else:
     var tokens: seq[Token]
     if v.lexer != nil:
-      discard v.lexer.lexLine(line, v.states[right][idx], tokens)
+      discard v.lexer.lexLineGuarded(line, v.states[right][idx], tokens)
     v.drawLine(c, box, line, spans, nil, tokens, strong, styles)
 
 method paint*(v: DiffView, c: Canvas) =

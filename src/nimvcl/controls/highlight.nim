@@ -18,6 +18,12 @@
 ##   so re-lexing stops paying as soon as the end state of the edited line
 ##   matches the one it had before (typing in a line costs one line, opening
 ##   a `"""` string costs the lines until it closes).
+## * Lines longer than `maxLineBytes` (default `DefaultMaxLexLineBytes`,
+##   32 KiB; `<= 0` disables the guard) skip tokenizing and emit a single
+##   plain `tkText` token spanning `0 ..< line.len`. Source bytes and UTF-8
+##   boundaries stay intact. `longLineStatePolicy` chooses whether multiline
+##   state is preserved across the overlong line (`llspPreserve`, default) or
+##   reset to `0` (`llspReset`).
 ## * `TokenStyle` / `SyntaxStyles` map kinds to a colour and font style;
 ##   `syntaxStylesFor(theme)` picks the light or the dark palette from the
 ##   theme and takes the text, muted and danger colours from the theme itself.
@@ -40,6 +46,15 @@ type
 
   LexState* = int
 
+  LongLineStatePolicy* = enum
+    llspPreserve
+      ## Keep the incoming multiline `LexState` unchanged when a line exceeds
+      ## `maxLineBytes` (default). Following lines remain inside an open
+      ## comment/string until an unguarded line closes it or the overlong line
+      ## shrinks back below the limit.
+    llspReset
+      ## Reset multiline `LexState` to `0` when a line exceeds `maxLineBytes`.
+
   Highlighter* = ref object of RootObj
     model: CodeModel
     listenerId: int
@@ -48,8 +63,15 @@ type
     lexed: seq[bool]
     clean: int                ## lines < clean are lexed with correct states
     relexed*: int             ## lines lexed so far (for tests and tuning)
+    fMaxLineBytes: int        ## custom byte limit when `fCustomMaxBytes` is true
+    fCustomMaxBytes: bool
+    fStatePolicy: LongLineStatePolicy
 
-const NoListener = -1
+const
+  NoListener = -1
+  DefaultMaxLexLineBytes* = 32 * 1024
+    ## Default per-line byte guard above which lexing falls back to a single
+    ## plain `tkText` token (32 KiB). Set `maxLineBytes = 0` to disable.
 let noTokens: seq[Token] = @[]
 
 func stop*(t: Token): int = t.start + t.len
@@ -65,12 +87,45 @@ proc emit*(h: Highlighter, tokens: var seq[Token], start, stop: int, kind: Token
     tokens.add Token(start: start, len: stop - start, kind: kind)
 
 
+func maxLineBytes*(h: Highlighter): int =
+  ## Per-line byte limit above which lexing falls back to plain `tkText`.
+  ## Returns `DefaultMaxLexLineBytes` until changed; `0` disables the guard.
+  if h.fCustomMaxBytes: h.fMaxLineBytes else: DefaultMaxLexLineBytes
+
+func longLineStatePolicy*(h: Highlighter): LongLineStatePolicy =
+  ## Policy applied to multiline `LexState` when a line exceeds `maxLineBytes`.
+  h.fStatePolicy
+
+func exceedsMaxLineBytes*(h: Highlighter, lineLen: int): bool {.inline.} =
+  ## True when `lineLen` exceeds the configured byte guard (when enabled).
+  let lim = h.maxLineBytes
+  lim > 0 and lineLen > lim
+
+proc fallbackLongLine*(h: Highlighter, line: string, state: LexState,
+                       tokens: var seq[Token]): LexState =
+  ## Emits a single plain `tkText` token spanning `0 ..< line.len` and returns
+  ## the next `LexState` according to `longLineStatePolicy`.
+  if line.len > 0:
+    h.emit(tokens, 0, line.len, tkText)
+  if h.fStatePolicy == llspReset: 0 else: state
+
 method lexLine*(h: Highlighter, line: string, state: LexState,
                 tokens: var seq[Token]): LexState {.base.} =
   ## Lexes `line` starting in `state`; appends the tokens and returns the end
   ## state. The base class makes the whole line `tkText`.
+  if h.exceedsMaxLineBytes(line.len):
+    return h.fallbackLongLine(line, state, tokens)
   h.emit(tokens, 0, line.len, tkText)
   state
+
+proc lexLineGuarded*(h: Highlighter, line: string, state: LexState,
+                     tokens: var seq[Token]): LexState =
+  ## Lexes `line`, applying the `maxLineBytes` plain-text fallback and
+  ## `longLineStatePolicy` before delegating to `lexLine`.
+  if h.exceedsMaxLineBytes(line.len):
+    h.fallbackLongLine(line, state, tokens)
+  else:
+    h.lexLine(line, state, tokens)
 
 method languageName*(h: Highlighter): string {.base.} = "text"
 
@@ -118,6 +173,22 @@ proc invalidateAll*(h: Highlighter) =
   ## Forgets every cached line (after a language option changed).
   h.resetCache()
 
+proc `maxLineBytes=`*(h: Highlighter, limit: int) =
+  ## Sets the per-line byte guard (`<= 0` disables it) and clears cached
+  ## tokens so the new limit applies everywhere.
+  let next = if limit <= 0: 0 else: limit
+  if h.maxLineBytes == next: return
+  h.fMaxLineBytes = next
+  h.fCustomMaxBytes = true
+  h.invalidateAll()
+
+proc `longLineStatePolicy=`*(h: Highlighter, policy: LongLineStatePolicy) =
+  ## Sets how multiline `LexState` transitions on overlong lines and clears
+  ## cached tokens so the new policy applies everywhere.
+  if h.fStatePolicy == policy: return
+  h.fStatePolicy = policy
+  h.invalidateAll()
+
 proc invalidateFrom*(h: Highlighter, line: int) =
   ## Forces re-lexing from `line` on (e.g. after an external state changed).
   let l = max(line, 0)
@@ -131,7 +202,7 @@ proc ensure(h: Highlighter, upTo: int) =
     let start = if k == 0: 0'i32 else: h.endState[k - 1]
     if not (h.lexed[k] and h.startUsed[k] == start):
       h.toks[k].setLen 0
-      h.endState[k] = int32(h.lexLine(h.model.line(k), LexState(start), h.toks[k]))
+      h.endState[k] = int32(h.lexLineGuarded(h.model.line(k), LexState(start), h.toks[k]))
       h.startUsed[k] = start
       h.lexed[k] = true
       inc h.relexed
