@@ -44,6 +44,49 @@ proc baseTheme(): Theme =
         font: font(DefaultFamily, DefaultFontSize),
         monoFont: font(MonoFamily, DefaultFontSize))
 
+func ensureContrast(c, bg: Color, minRatio: float32, darker: bool): Color =
+  ## Adjusts `c`'s OKLCH lightness monotonically (darker or lighter) until its
+  ## WCAG contrast against `bg` is at least `minRatio`, preserving hue/chroma.
+  if contrastRatio(c, bg) >= minRatio: return c
+  let lch = toOklch(c)
+  let limit = if darker: 0'f32 else: 1'f32
+  let extreme = toColor(Oklch(l: limit, c: lch.c, h: lch.h, alpha: lch.alpha))
+  if contrastRatio(extreme, bg) < minRatio: return extreme
+  var lo = lch.l
+  var hi = limit
+  for _ in 0 ..< 16:
+    let mid = (lo + hi) * 0.5'f32
+    let cand = toColor(Oklch(l: mid, c: lch.c, h: lch.h, alpha: lch.alpha))
+    if contrastRatio(cand, bg) >= minRatio:
+      hi = mid
+    else:
+      lo = mid
+  toColor(Oklch(l: hi, c: lch.c, h: lch.h, alpha: lch.alpha))
+
+proc withStrongBorders*(t: Theme): Theme =
+  ## Returns a copy of `t` with stronger boundary, focus ring, scrollbar thumb,
+  ## and disabled text contrast (at least 3.0:1 against `surface`/`window` for
+  ## `border`, `focusRing`, and `textDisabled`, and 4.5:1 for `borderStrong`),
+  ## while preserving `text`, `accent`, `danger`, and explicit control colors.
+  ## Token contrast ratios alone do not establish full accessibility conformance.
+  result = Theme()
+  result[] = t[]
+  let darker = relativeLuminance(result.surface) >= 0.5'f32
+  result.border = ensureContrast(
+    ensureContrast(result.border, result.surface, 3.0'f32, darker),
+    result.window, 3.0'f32, darker)
+  result.borderStrong = ensureContrast(
+    ensureContrast(result.borderStrong, result.surface, 4.5'f32, darker),
+    result.window, 4.5'f32, darker)
+  result.focusRing = ensureContrast(
+    ensureContrast(result.focusRing, result.surface, 3.0'f32, darker),
+    result.window, 3.0'f32, darker)
+  result.menuBorder = ensureContrast(result.menuBorder, result.menuBg, 3.0'f32, darker)
+  result.scrollThumb = ensureContrast(result.scrollThumb, result.scrollTrack, 3.0'f32, darker)
+  result.scrollThumbHover = ensureContrast(
+    result.scrollThumbHover, result.scrollTrack, 4.5'f32, darker)
+  result.textDisabled = ensureContrast(result.textDisabled, result.surface, 3.0'f32, darker)
+
 proc themeLight*(): Theme =
   result = baseTheme()
   result.name = "light"
@@ -109,6 +152,18 @@ proc themeDark*(): Theme =
   result.scrollTrack = hex"#262a33"
   result.scrollThumb = hex"#4f586a"
   result.scrollThumbHover = hex"#7a8499"
+
+proc themeLightHighContrast*(): Theme =
+  ## `themeLight()` with stronger borders, focus ring, scrollbar thumb, and
+  ## disabled text contrast.
+  result = withStrongBorders(themeLight())
+  result.name = "light-high-contrast"
+
+proc themeDarkHighContrast*(): Theme =
+  ## `themeDark()` with stronger borders, focus ring, scrollbar thumb, and
+  ## disabled text contrast.
+  result = withStrongBorders(themeDark())
+  result.name = "dark-high-contrast"
 
 var gTheme: Theme
 

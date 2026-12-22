@@ -36,6 +36,30 @@ t.font = font("sans", 15)
 Application.theme = t
 ```
 
+### Opt-in stronger boundaries
+
+The default `themeLight()` and `themeDark()` palettes use soft borders and muted
+disabled text. For stronger edges on inputs, grids, checkboxes, tabs, tree rows,
+menus, and scrollbars, opt in with `withStrongBorders(t)` or the convenience
+constructors `themeLightHighContrast()` and `themeDarkHighContrast()`:
+
+```nim
+Application.theme = themeLightHighContrast()
+Application.theme = themeDarkHighContrast()
+Application.theme = withStrongBorders(myCustomTheme)
+```
+
+`withStrongBorders` returns a copy of `t` with `border`, `focusRing`,
+`menuBorder`, `scrollThumb`, and `textDisabled` adjusted monotonically in OKLCH
+lightness (darker on light surfaces, lighter on dark surfaces) to at least
+`3.0:1` WCAG contrast against their background (`surface`/`window`, `menuBg`,
+`scrollTrack`), and `borderStrong` / `scrollThumbHover` to at least `4.5:1`.
+It preserves `text`, `accent`, `danger`, and explicit per-control app colors
+(`control.color`, `font.color`).
+
+Note: these token contrast ratios alone do not establish full accessibility
+conformance.
+
 Main tokens (all `Color` unless noted):
 
 | Token | Used for |
