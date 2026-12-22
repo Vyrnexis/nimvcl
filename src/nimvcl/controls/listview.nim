@@ -94,7 +94,8 @@
 
 import std/[sets, algorithm, strutils]
 import ../graphics/context
-import ./common, ./scrolling, ./edit, ./imagelist, ./viewsupport, ./indexset, ./rowview
+import ./common, ./scrolling, ./edit, ./imagelist, ./viewsupport, ./indexset,
+       ./rowview, ./hint
 export scrolling, imagelist, viewsupport.CheckBoxState, viewsupport.ItemState,
        viewsupport.ItemStates
 
@@ -166,6 +167,9 @@ type
     fSlow: SlowClick
     fDragScroll: DragScroll
     fType: TypeAhead
+    fShowClippedHints: bool
+    fCustomDefaultRows: HashSet[int]
+    fCustomDefaultCells: HashSet[(int, int)]
     slowClickDelay*: int
     onChange*: NotifyEvent
     onSelectItem*: ListSelectEvent
@@ -204,6 +208,8 @@ func extendedSelect*(lv: ListView): bool = lv.fExtended
 func showHeader*(lv: ListView): bool = lv.fShowHeader
 func gridLines*(lv: ListView): bool = lv.fGridLines
 func rowSelect*(lv: ListView): bool = lv.fRowSelect
+func showClippedHints*(lv: ListView): bool = lv.fShowClippedHints
+  ## Whether clipped captions/sub-items are exposed in a tooltip on hover and keyboard focus.
 func hotTrack*(lv: ListView): bool = lv.fHotTrack
 func checkboxes*(lv: ListView): bool = lv.fCheckboxes
 func readOnly*(lv: ListView): bool = lv.fReadOnly
@@ -232,15 +238,26 @@ proc invalidateView(lv: ListView) = (if lv != nil: lv.invalidate())
 
 proc refresh(lv: ListView)
 
+proc `showClippedHints=`*(lv: ListView, v: bool) =
+  lv.fShowClippedHints = v
+  if not v: lv.dismissHint()
+
+proc clearCustomDrawCache(lv: ListView) =
+  if lv.fCustomDefaultRows.len > 0: lv.fCustomDefaultRows.clear()
+  if lv.fCustomDefaultCells.len > 0: lv.fCustomDefaultCells.clear()
+
 proc `caption=`*(c: ListColumn, v: string) =
   c.fCaption = v
+  if c.fView != nil: c.fView.dismissHint()
   c.fView.invalidateView()
 proc `width=`*(c: ListColumn, v: float32) =
   var w = max(v, max(c.minWidth, 8))
   if c.maxWidth > 0: w = min(w, c.maxWidth)
   if w == c.fWidth: return
   c.fWidth = w
-  if c.fView != nil: c.fView.refresh()
+  if c.fView != nil:
+    c.fView.dismissHint()
+    c.fView.refresh()
 
 func itemsView(it: ListItem): ListView = it.fView
 
@@ -252,7 +269,9 @@ proc itemChecked*(lv: ListView, i: int): bool =
 proc caption*(it: ListItem): string = it.fCaption
 proc `caption=`*(it: ListItem, v: string) =
   it.fCaption = v
-  if not it.fScratch: it.fView.invalidateView()
+  if not it.fScratch and it.fView != nil:
+    it.fView.dismissHint()
+    it.fView.invalidateView()
 
 proc checked*(it: ListItem): bool =
   if it.fView == nil: it.fChecked
@@ -263,7 +282,9 @@ proc selected*(it: ListItem): bool =
 
 proc update*(it: ListItem) =
   ## Repaints after `subItems` were changed directly.
-  if not it.fScratch: it.fView.invalidateView()
+  if not it.fScratch and it.fView != nil:
+    it.fView.dismissHint()
+    it.fView.invalidateView()
 
 # -------------------------------------------------------------- metrics
 
@@ -589,6 +610,7 @@ method beforeLayout*(lv: ListView) =
   procCall beforeLayout(ScrollingControl(lv))
 
 method doResize*(lv: ListView) =
+  lv.dismissHint()
   procCall doResize(ScrollingControl(lv))
 
 proc beginUpdate*(lv: ListView) =
@@ -607,8 +629,114 @@ proc endUpdate*(lv: ListView) =
 
 func isUpdating*(lv: ListView): bool = lv.fUpdating > 0
 
+proc reportColumnAtX(lv: ListView, px: float32): int
+proc columnText*(it: ListItem, col: int): string
+
+proc isLineClipped(lv: ListView, text: string, startX, availRight: float32): bool =
+  if text.len == 0: return false
+  if '\n' in text: return true
+  let vp = lv.viewport
+  if startX < vp.x: return true
+  let availW = max(availRight - startX, 0'f32)
+  if availW <= 0: return true
+  if lv.canMeasure:
+    let ctx = lv.renderCtx
+    ctx.measureDevice(text, lv.font).w > availW * ctx.scale + 0.5'f32
+  else:
+    lv.textWidth(text, lv.font) > availW
+
+proc isCellAllowed(lv: ListView, i, col: int): bool =
+  if lv.onCustomDrawItem != nil and i notin lv.fCustomDefaultRows: return false
+  if lv.onCustomDrawSubItem != nil and lv.fStyle == vsReport and lv.fColumns.len > 0 and
+     (i, col) notin lv.fCustomDefaultCells:
+    return false
+  true
+
+proc cellTextRect(lv: ListView, i, col: int, cell: RectF): RectF =
+  if lv.fStyle == vsReport and lv.fColumns.len > 0 and col > 0:
+    let x = lv.columnLeft(col)
+    let w = lv.fColumns[col].fWidth
+    rectF(x + PadX, cell.y, max(w - 2 * PadX, 0), cell.h)
+  else:
+    lv.captionRectIn(i, cell)
+
+proc isCellClipped(lv: ListView, i, col: int, item: ListItem, cell: RectF): bool =
+  let text = if lv.fStyle == vsReport and col > 0: item.columnText(col) else: item.fCaption
+  if text.len == 0: return false
+  let tr = lv.cellTextRect(i, col, cell)
+  if lv.fStyle == vsIcon:
+    if tr.w <= 0: return true
+    if lv.canMeasure:
+      return lv.measure(text, lv.font, max(tr.w, 1'f32)).h > 2 * lv.lineH + 1
+    return false
+  let vp = lv.viewport
+  lv.isLineClipped(text, tr.x, min(tr.right, vp.right))
+
+proc cellHint*(lv: ListView, i: int, col = 0): string =
+  ## Full text for item `i` (and report column `col`) when clipped and eligible
+  ## for a tooltip ("" otherwise). Cells suppressed by custom draw are skipped.
+  result = ""
+  if not lv.fShowClippedHints or i < 0 or i >= lv.count: return
+  let c = if lv.fStyle == vsReport and lv.fColumns.len > 0: col else: 0
+  if lv.fStyle == vsReport and lv.fColumns.len > 0 and c notin 0 ..< lv.fColumns.len:
+    return
+  if not lv.isCellAllowed(i, c): return
+  let item = lv.getItem(i)
+  if item == nil: return
+  let cell = lv.itemRect(i)
+  if lv.isCellClipped(i, c, item, cell):
+    result = if lv.fStyle == vsReport and c > 0: item.columnText(c) else: item.fCaption
+
+proc rowHintText(lv: ListView, i: int): string =
+  result = ""
+  if not lv.fShowClippedHints or i < 0 or i >= lv.count: return
+  if lv.fStyle != vsReport or lv.fColumns.len == 0:
+    return lv.cellHint(i, 0)
+  let item = lv.getItem(i)
+  if item == nil: return
+  let cell = lv.itemRect(i)
+  var parts: seq[tuple[hdr, txt: string]] = @[]
+  for k in 0 ..< lv.fColumns.len:
+    if lv.isCellAllowed(i, k) and lv.isCellClipped(i, k, item, cell):
+      let txt = if k == 0: item.fCaption else: item.columnText(k)
+      parts.add (lv.fColumns[k].fCaption, txt)
+  if parts.len == 1:
+    result = parts[0].txt
+  elif parts.len > 1:
+    var lines: seq[string] = @[]
+    for p in parts:
+      if p.hdr.len > 0: lines.add p.hdr & ": " & p.txt
+      else: lines.add p.txt
+    result = lines.join("\n")
+
+proc tipTargetAt(lv: ListView, p: PointF): tuple[row, col: int] =
+  let vp = lv.viewport
+  if not vp.contains(p): return (-1, -1)
+  if lv.fStyle == vsReport and lv.fColumns.len > 0:
+    let row = int(floor((float64(p.y - vp.y) + lv.scrollPosY) / float64(lv.itemHeight)))
+    if row < 0 or row >= lv.count: return (-1, -1)
+    let col = lv.reportColumnAtX(p.x)
+    if col < 0: return (-1, -1)
+    return (row, col)
+  let row = lv.itemAt(p)
+  if row < 0: (-1, -1) else: (row, 0)
+
+method hasKeyboardHint*(lv: ListView): bool = lv.fShowClippedHints
+
+method clippedHint*(lv: ListView, local: PointF, keyboard: bool): tuple[text: string, anchor: RectF] =
+  if not lv.fShowClippedHints or lv.isEditing or lv.fDragging or lv.fResizeCol >= 0: return
+  if keyboard:
+    if lv.fIndex notin 0 ..< lv.count: return
+    result.anchor = lv.itemRect(lv.fIndex).intersect(lv.viewport)
+    if not result.anchor.isEmpty: result.text = lv.rowHintText(lv.fIndex)
+  else:
+    let (row, col) = lv.tipTargetAt(local)
+    if row >= 0: result.text = lv.cellHint(row, col)
+
 proc refreshData*(lv: ListView) =
   ## Virtual mode: the application's data changed (repaint, re-clamp).
+  lv.dismissHint()
+  lv.clearCustomDrawCache()
   lv.refresh()
   lv.scrollBy(0, 0)
 
@@ -675,6 +803,7 @@ proc hotUpdate(lv: ListView) =
     lv.invalidate()
 
 method contentScrolled*(lv: ListView) =
+  lv.dismissHint()
   procCall contentScrolled(ScrollingControl(lv))
   lv.fSlowIdx = -1
   lv.hotUpdate()
@@ -817,6 +946,8 @@ proc shiftIndices(lv: ListView, at, delta: int) =
 proc insertItem(lv: ListView, index: int, caption: string,
                 sub: openArray[string]): ListItem =
   if lv.fOwnerData: return nil
+  lv.dismissHint()
+  lv.clearCustomDrawCache()
   let i = min(max(index, 0), lv.fItems.len)
   result = ListItem(fView: lv, fIndex: i, fCaption: caption, imageIndex: -1,
                     subItems: @sub)
@@ -829,6 +960,8 @@ proc insertItem(lv: ListView, index: int, caption: string,
 
 proc deleteItem(lv: ListView, i: int) =
   if lv.fOwnerData or i < 0 or i >= lv.fItems.len: return
+  lv.dismissHint()
+  lv.clearCustomDrawCache()
   if lv.fEditIdx >= 0: lv.endEdit(cancel = true)   # no edit on a vanishing item
   let v = lv.fVer
   let wasSel = i in lv.fSel
@@ -855,6 +988,8 @@ proc deleteItem(lv: ListView, i: int) =
   lv.notify(v, SelSnap())
 
 proc clearItems(lv: ListView) =
+  lv.dismissHint()
+  lv.clearCustomDrawCache()
   if lv.fEditIdx >= 0: lv.endEdit(cancel = true)
   let v = lv.fVer
   let had = lv.fSel.len > 0 or lv.fIndex >= 0
@@ -908,12 +1043,16 @@ proc delete*(it: ListItem) =
 
 proc `ownerData=`*(lv: ListView, v: bool) =
   if v == lv.fOwnerData: return
+  lv.dismissHint()
+  lv.clearCustomDrawCache()
   lv.clearItems()
   lv.fOwnerData = v
   lv.refresh()
 
 proc `itemsCount=`*(lv: ListView, n: int) =
   ## Virtual mode: the number of items.
+  lv.dismissHint()
+  lv.clearCustomDrawCache()
   let newCount = max(n, 0)
   if not lv.fOwnerData:
     lv.fCount = newCount
@@ -951,6 +1090,8 @@ proc sortItems*(lv: ListView, cmp: proc(a, b: ListItem): int) =
   ## attached to their items. Virtual mode: sort your data and call
   ## `refreshData`.
   if lv.fOwnerData or lv.fItems.len < 2: return
+  lv.dismissHint()
+  lv.clearCustomDrawCache()
   let old = lv.fItems
   var order = newSeq[int](old.len)
   for i in 0 ..< order.len: order[i] = i
@@ -1007,10 +1148,14 @@ proc add*(l: ListColumns, caption = "", width = DefaultColumnWidth,
   result = ListColumn(fView: l.lv, fCaption: caption, minWidth: 20,
                       alignment: alignment, resizable: true)
   result.fWidth = max(width, 20)
+  l.lv.dismissHint()
+  l.lv.clearCustomDrawCache()
   l.lv.fColumns.add result
   l.lv.refresh()
 proc delete*(l: ListColumns, i: int) =
   if i in 0 ..< l.lv.fColumns.len:
+    l.lv.dismissHint()
+    l.lv.clearCustomDrawCache()
     l.lv.fColumns[i].fView = nil
     l.lv.fColumns.delete(i)
     if l.lv.fSortCol == i: l.lv.fSortCol = -1
@@ -1023,6 +1168,8 @@ proc move*(l: ListColumns, from0, to0: int) =
   ## (`ownerData`) `onData` fills the cells: it must follow the new order.
   let n = l.lv.fColumns.len
   if from0 notin 0 ..< n or to0 notin 0 ..< n or from0 == to0: return
+  l.lv.dismissHint()
+  l.lv.clearCustomDrawCache()
   if not l.lv.fOwnerData:
     for it in l.lv.fItems:
       var cells = newSeq[string](n)
@@ -1040,6 +1187,8 @@ proc move*(l: ListColumns, from0, to0: int) =
   if sc != nil: l.lv.fSortCol = l.lv.fColumns.find(sc)
   l.lv.refresh()
 proc clear*(l: ListColumns) =
+  l.lv.dismissHint()
+  l.lv.clearCustomDrawCache()
   for c in l.lv.fColumns: c.fView = nil
   l.lv.fColumns.setLen(0)
   l.lv.fSortCol = -1
@@ -1050,6 +1199,8 @@ iterator items*(l: ListColumns): ListColumn =
 # ---------------------------------------------------------- property setters
 
 proc `viewStyle=`*(lv: ListView, v: ListViewStyle) =
+  lv.dismissHint()
+  lv.clearCustomDrawCache()
   if lv.fEditIdx >= 0: lv.endEdit(cancel = true)
   lv.fStyle = v
   case v
@@ -1077,15 +1228,18 @@ proc `largeImages=`*(lv: ListView, v: ImageList) =
     lv.invalidate())
   lv.refresh()
 method releaseResources*(lv: ListView) =
+  lv.dismissHint()
   lv.fSlow.free()
   lv.fDragScroll.free()
   lv.smallImages = nil
   lv.largeImages = nil
   procCall releaseResources(ScrollingControl(lv))
 proc `itemHeight=`*(lv: ListView, v: float32) =
+  lv.dismissHint()
   lv.fItemHeight = max(v, 0)
   lv.refresh()
 proc `cellWidth=`*(lv: ListView, v: float32) =
+  lv.dismissHint()
   lv.fCellW = max(v, 0)
   lv.refresh()
 proc `showHeader=`*(lv: ListView, v: bool) =
@@ -1150,6 +1304,7 @@ proc beginEdit*(lv: ListView, i: int): bool {.discardable.} =
   var allow = true
   if lv.onEditing != nil: lv.onEditing(lv, item, allow)
   if not allow: return false
+  lv.dismissHint()
   lv.makeVisible(i)
   lv.fEditor.ensure(lv, proc(cancel: bool) = lv.endEdit(cancel))
   lv.fEditIdx = i
@@ -1197,6 +1352,7 @@ proc applyClick(lv: ListView, i: int, shift: ShiftState) =
 method doMouseDown*(lv: ListView, button: MouseButton, shift: ShiftState,
                     x, y: float32) =
   lv.cancelSlow()
+  lv.dismissHint()
   lv.fDownIdx = -1
   lv.fMouseX = x
   lv.fMouseY = y
@@ -1451,6 +1607,7 @@ method doKeyDown*(lv: ListView, key: var Key, shift: ShiftState) =
 
 method doExit*(lv: ListView) =
   lv.stopDrag()
+  lv.dismissHint()
   lv.fResizeCol = -1
   lv.fHdrDown = -1
   lv.cancelSlow()
@@ -1558,6 +1715,10 @@ method paint*(lv: ListView, c: Canvas) =
   let focused = lv.focused
   let rad = max(t.radius - 1, 2)
   let (first, last) = lv.rowRange
+  let trackCustomItem = lv.onCustomDrawItem != nil
+  let trackCustomSub = lv.onCustomDrawSubItem != nil
+  if trackCustomItem: lv.fCustomDefaultRows.clear()
+  if trackCustomSub: lv.fCustomDefaultCells.clear()
   c.pushClip(vp)
   var gridRows: seq[float32]
   for i in first ..< last:
@@ -1583,6 +1744,7 @@ method paint*(lv: ListView, c: Canvas) =
     if lv.onCustomDrawItem != nil: lv.onCustomDrawItem(lv, c, item, cell, st, def)
     if lv.fStyle == vsReport and lv.fGridLines: gridRows.add cell.bottom - 1
     if not def: continue
+    if trackCustomItem: lv.fCustomDefaultRows.incl i
     let col = lv.textColorOf(st, focused)
     if lv.fStyle != vsReport:
       lv.drawCaptionAndIcon(c, item, i, cell, st, focused, col, taLeft)
@@ -1601,6 +1763,7 @@ method paint*(lv: ListView, c: Canvas) =
       if lv.onCustomDrawSubItem != nil:
         lv.onCustomDrawSubItem(lv, c, item, k, cr, st, defCell)
       if not defCell: continue
+      if trackCustomSub: lv.fCustomDefaultCells.incl (i, k)
       if k == 0:
         lv.drawCaptionAndIcon(c, item, i, cell, st, focused, col, column.alignment)
       else:
@@ -1658,6 +1821,9 @@ proc initListView*(lv: ListView, owner: Component = nil) =
   lv.fType = initTypeAhead()
   lv.fSel = initIndexSet()
   lv.fChecks = initHashSet[int]()
+  lv.fCustomDefaultRows = initHashSet[int]()
+  lv.fCustomDefaultCells = initHashSet[(int, int)]()
+  lv.fShowClippedHints = true
   lv.padding = spacing(1)
   lv.viewStyle = vsReport
 

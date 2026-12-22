@@ -37,6 +37,7 @@ var
   gTimer: Timer
   gForm: Form
   gCtrl: Control
+  gKeyboard: bool
   gAnchor, gMouse: PointF
   gPopup: PopupWindow
   gHiddenAt: MonoTime
@@ -60,6 +61,19 @@ proc hintFor*(c: Control): string =
   while x != nil:
     if x.hint.len > 0: return x.hint
     x = Control(x.parent)
+
+method hasKeyboardHint*(c: Control): bool {.base.} =
+  ## Cheap eligibility check. Virtual rows are read only after the delay.
+  false
+
+method clippedHint*(c: Control, local: PointF, keyboard: bool): tuple[text: string, anchor: RectF] {.base.} =
+  ## Dynamic text for the pointed cell or keyboard selection. The anchor
+  ## is in client coordinates. Re-evaluated when the delay expires.
+  result = default(tuple[text: string, anchor: RectF])
+
+proc textAt(c: Control, p: PointF, keyboard: bool): tuple[text: string, anchor: RectF] =
+  if c.isEnabled: result = c.clippedHint(c.formToClient(p), keyboard)
+  if result.text.len == 0 and not keyboard: result.text = c.hintFor()
 
 proc hintTarget(f: Form, p: PointF): Control =
   ## The control a hint belongs to: the hovered one, except that a DISABLED
@@ -88,6 +102,7 @@ proc hideHint*() =
   ## Hides the hint and cancels a pending one.
   stopTimer()
   gCtrl = nil
+  gKeyboard = false
   gForm = nil          # never keep a (possibly closed) form alive
   if gPopup != nil:
     let p = gPopup
@@ -96,6 +111,10 @@ proc hideHint*() =
       closePopup(p)
       gHiddenAt = getMonoTime()
       gHasHidden = true
+
+proc dismissHint*(c: Control) =
+  ## Invalidate only this control's hint when rows or geometry change.
+  if gCtrl == c: hideHint()
 
 method paint*(h: HintPanel, c: Canvas) =
   let t = h.theme
@@ -114,7 +133,8 @@ method paint*(h: HintPanel, c: Canvas) =
 
 proc showNow() =
   if gForm == nil or gCtrl == nil or not gForm.visible or not gForm.hasWindow: return
-  let text = hintFor(gCtrl)
+  if not gShowHint or not gCtrl.isVisible or gCtrl.root != gForm: return
+  let (text, cell) = textAt(gCtrl, gMouse, gKeyboard)
   if text.len == 0 or topPopup(gForm) != nil: return
   let ctx = gForm.ctx
   let h = HintPanel(text: text)
@@ -134,7 +154,8 @@ proc showNow() =
     w = tw / ctx.scale
     ht = th / ctx.scale
   h.setBounds(0, 0, ceil(w) + 14, ceil(ht) + 9)
-  let anchor = rectF(gMouse.x, gMouse.y - 2, 1, 22)
+  let anchor = if gKeyboard: gCtrl.clientToForm(cell)
+               else: rectF(gMouse.x, gMouse.y - 2, 1, 22)
   try:
     gPopup = showPopup(gForm, h, anchor, plBelow, pkTooltip)
   except CatchableError:
@@ -154,7 +175,13 @@ proc startTimer(ms: int) =
     gTimer = newTimer(nil, ms)
     gTimer.onTimer = proc(t: Timer) =
       t.enabled = false
-      if gForm != nil and gCtrl != nil and hintTarget(gForm, gMouse) == gCtrl: showNow()
+      if gForm == nil or gCtrl == nil: return
+      if gKeyboard:
+        if gCtrl.focused: showNow()
+      elif hintTarget(gForm, gMouse) == gCtrl or
+          (gHasFallback and gForm.ui.root.controlAtPoint(gMouse) == gCtrl):
+        # A fallback window can deliver a late leave that clears hover.
+        showNow()
   gTimer.enabled = false
   gTimer.interval = max(ms, 1)
   gTimer.enabled = true
@@ -174,21 +201,31 @@ proc hintObserver(f: Form, pe: PlatformEvent) =
       return
     let p = pointF(f.win.toLogical(pe.x), f.win.toLogical(pe.y))
     let c = hintTarget(f, p)
-    let text = if c == nil: "" else: hintFor(c)
+    let text = if c == nil: "" else: textAt(c, p, false).text
     if text.len == 0 or topPopup(f) != nil:
       hideHint()
       return
     gMouse = p
     if hintVisible():
-      if c == gCtrl: return
+      if c == gCtrl and not gKeyboard and text == hintText(): return
       hideHint()
     let moved = abs(p.x - gAnchor.x) > 6 or abs(p.y - gAnchor.y) > 6
+    if gKeyboard: hideHint()
     if c != gCtrl or f != gForm or moved:
       gCtrl = c
       gForm = f
       gAnchor = p
       startTimer(if recentlyHidden(): gHintShortPause else: gHintPause)
-  of ekMouseDown, ekMouseWheel, ekKeyDown, ekWindowMouseLeave, ekWindowFocusLost,
+  of ekKeyDown:
+    hideHint()
+    let c = f.activeControl
+    if not gShowHint or c == nil or pe.key == keyEscape or topPopup(f) != nil: return
+    if not c.hasKeyboardHint(): return
+    gKeyboard = true
+    gCtrl = c
+    gForm = f
+    startTimer(min(gHintPause, gHintShortPause))
+  of ekMouseDown, ekMouseWheel, ekWindowMouseLeave, ekWindowFocusLost,
      ekWindowClose, ekTextInput:
     if pe.kind in {ekWindowMouseLeave, ekWindowFocusLost} and gHasFallback and
        not hintLeaveHidesFallback and
@@ -204,4 +241,6 @@ Application.addEventObserver(hintObserver)
 # Form.close()/freeWindow() called from code send no platform event: drop the
 # hint (and with it the reference to the form) once its form is gone.
 Application.addIdleHook("hint", proc() =
-  if gForm != nil and not (gForm.visible and gForm.hasWindow): hideHint())
+  if gForm != nil and (not gShowHint or not gForm.visible or not gForm.hasWindow or
+      gCtrl == nil or not gCtrl.isVisible or (gKeyboard and not gCtrl.focused)):
+    hideHint())

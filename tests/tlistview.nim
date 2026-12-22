@@ -2,7 +2,7 @@
 
 import std/[unittest, os, monotimes, times, strutils, sequtils]
 import nimvcl
-import nimvcl/controls/[scrolling, listbox, imagelist, listview]
+import nimvcl/controls/[scrolling, listbox, imagelist, listview, hint]
 
 proc feed(f: Form, kind: EventKind, x = 0'f32, y = 0'f32, button = mbLeft,
           clicks = 1, shift: ShiftState = {}) =
@@ -1100,3 +1100,133 @@ suite "listview design-time item data":
     lv.itemImages = @["1", "1"]
     lv.itemLines = @["x", "y", "z"]
     check lv.itemImages.len == 0
+
+proc tipText(f: Form): string =
+  let p = tooltipOf(f)
+  if p != nil and p.isOpen and p.content of HintPanel: HintPanel(p.content).text
+  else: ""
+
+proc waitTip(f: Form, want: string, ms = 1500): bool =
+  let t0 = getMonoTime()
+  while (getMonoTime() - t0).inMilliseconds < ms:
+    if tipText(f) == want: return true
+    Application.processMessages(10)
+  tipText(f) == want
+
+suite "listview clipped hints":
+  setup:
+    Application.init()
+    Application.forceScale = 0
+    Application.showHint = true
+    Application.hintPause = 60
+    hintLeaveHidesFallback = false
+  teardown:
+    hideHint()
+    closeAllPopups(nil)
+    for f in openForms(): f.freeWindow()
+
+  test "report hover and keyboard expose clipped caption, sub-items and Unicode":
+    let f = newShown()
+    let lv = newListView(f, 10, 10, 220, 160)
+    lv.itemHeight = 20
+    lv.columns.add("Name", 90)
+    lv.columns.add("Path", 90)
+    let longName = "very_long_component_filename_in_project.nim"
+    let longPath = "/home/vyrnexis/projects/日本語/résumé/file.nim"
+    lv.items.add("ok", "s")
+    lv.items.add(longName, "short")
+    lv.items.add("ok2", longPath)
+    lv.items.add(longName, longPath)
+    settle f
+    check lv.cellHint(0, 0) == "" and lv.cellHint(0, 1) == ""
+    check lv.cellHint(1, 0) == longName and lv.cellHint(1, 1) == ""
+    check lv.cellHint(2, 0) == "" and lv.cellHint(2, 1) == longPath
+    # hover column 0 of row 1
+    let p1 = lv.fpos(pointF(lv.columnLeft(0) + 12, lv.itemRect(1).y + 10))
+    f.feed(ekMouseMove, p1.x, p1.y)
+    check waitTip(f, longName)
+    # hover sub-item column 1 of row 2
+    lv.rowSelect = false
+    let p2 = lv.fpos(pointF(lv.columnLeft(1) + 12, lv.itemRect(2).y + 10))
+    f.feed(ekMouseMove, p2.x, p2.y)
+    check waitTip(f, longPath)
+    # keyboard focus across rows
+    lv.setFocus()
+    lv.itemIndex = 0
+    f.tap(keyDown) # row 1: single clipped cell
+    check waitTip(f, longName)
+    f.tap(keyDown) # row 2: single clipped sub-item
+    check waitTip(f, longPath)
+    f.tap(keyDown) # row 3: both columns clipped
+    check waitTip(f, "Name: " & longName & "\nPath: " & longPath)
+    f.tap(keyEscape)
+    check tipText(f) == ""
+    # editing hides and suppresses tooltip
+    f.tap(keyHome)
+    f.tap(keyDown)
+    check waitTip(f, longName)
+    check lv.beginEdit(1)
+    check tipText(f) == ""
+    lv.endEdit(cancel = true)
+    lv.releaseResources()
+
+  test "custom draw protects hidden text while defaultDraw preserves hints":
+    let f = newShown()
+    let lv = newListView(f, 10, 10, 220, 140)
+    lv.itemHeight = 20
+    lv.columns.add("Name", 80)
+    lv.columns.add("Secret", 80)
+    let longPub = "public_very_long_display_value_for_row.txt"
+    let longSecret = "super_secret_token_should_never_leak_123456"
+    lv.items.add(longPub, longSecret)
+    lv.onCustomDrawSubItem = proc(s: Control, cv: Canvas, it: ListItem,
+                                  col: int, r: RectF, st: ItemStates, def: var bool) =
+      if col == 1:
+        def = false
+        cv.textRect("••••••", lv.font, r, lv.theme.text, taLeft, vaCenter)
+    settle f
+    check lv.cellHint(0, 0) == longPub
+    check lv.cellHint(0, 1) == ""
+    let ps = lv.fpos(pointF(lv.columnLeft(1) + 12, lv.itemRect(0).y + 10))
+    f.feed(ekMouseMove, ps.x, ps.y)
+    Application.processMessages(120)
+    check tipText(f) == ""
+    lv.setFocus()
+    f.tap(keyDown)
+    check waitTip(f, longPub)
+    lv.releaseResources()
+
+  test "virtual rows recycled after scrolling and vsIcon overflow":
+    let f = newShown()
+    let lv = newListView(f, 10, 10, 220, 120)
+    lv.itemHeight = 20
+    lv.columns.add("Name", 80)
+    lv.ownerData = true
+    var gen = 0
+    lv.onData = proc(s: Control, it: ListItem) =
+      if gen == 0:
+        it.caption = "/virtual/lv0/very/long/path/item_" & $it.index & ".nim"
+      else:
+        it.caption = if it.index == 1: "short"
+                     else: "/virtual/lv1/recycled/path/item_" & $it.index & ".nim"
+    lv.itemsCount = 40
+    settle f
+    let p1 = lv.fpos(pointF(lv.columnLeft(0) + 12, lv.itemRect(1).y + 10))
+    f.feed(ekMouseMove, p1.x, p1.y)
+    check waitTip(f, "/virtual/lv0/very/long/path/item_1.nim")
+    lv.scrollTo(0, 60)
+    check tipText(f) == ""
+    gen = 1
+    lv.refreshData()
+    lv.scrollTo(0, 0)
+    check lv.cellHint(1, 0) == ""
+    check lv.cellHint(2, 0) == "/virtual/lv1/recycled/path/item_2.nim"
+    # vsIcon 2-line wrap overflow
+    lv.ownerData = false
+    lv.viewStyle = vsIcon
+    lv.items.add("short")
+    lv.items.add("a very long icon caption that definitely wraps past two lines in icon mode")
+    settle f
+    check lv.cellHint(0, 0) == ""
+    check lv.cellHint(1, 0).startsWith("a very long icon caption")
+    lv.releaseResources()

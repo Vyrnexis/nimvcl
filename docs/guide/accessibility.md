@@ -34,6 +34,16 @@ Queries on a snapshot: `findNode`, `isActionable`, `acceptsInput` (false for a
 form blocked by a modal dialog), `activateNode`, `focusNode`, `indexInParent` and
 `nodeAtPoint`.
 
+Segmented controls expose one tab per choice with a selected state and a
+default action. Importing the Object Inspector also registers its header,
+sort button and visible tree rows. Activating an expandable row toggles it.
+The snapshot omits password values and in-place inspector editor buffers.
+
+For virtual rows that move when sorted, use a stable, nonempty `keyName`
+instead of the row index. A builder-specific provider runs before providers
+registered with `registerA11yProvider`. Remove temporary registrations with
+`unregisterA11yProvider`. The AT-SPI bridge uses the same snapshot actions.
+
 ### Correcting what is inferred
 
 Nothing is stored on the controls. Per-control corrections go into the builder:

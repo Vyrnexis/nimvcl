@@ -28,6 +28,7 @@ lv.onSelectItem = proc(sender: Control, item: ListItem, selected: bool) =
 | `multiSelect`, `extendedSelect` | bool | Multi-select |
 | `checkboxes` | bool | A check box per item |
 | `showHeader`, `gridLines`, `rowSelect`, `hotTrack` | bool | Report look |
+| `showClippedHints` | bool | Expose clipped captions and sub-items in a tooltip on hover and keyboard focus (default true; cells suppressed by custom draw are skipped) |
 | `smallImages`, `largeImages` | `ImageList` | Icons; items use `imageIndex` |
 | `sortColumn`, `sortOrder` | int, `SortOrder` | Arrow in the header (you do the sorting) |
 | `readOnly` | bool | Disable in-place rename |
@@ -61,6 +62,7 @@ ListItem: `caption`, `subItems`, `imageIndex`, `checked`, `selected`, `data`, `t
 | `setSelection(indices, focus = -1)` | Replace the whole selection in one step |
 | `clearSelection()` | Select nothing |
 | `makeVisible(i)`, `itemAt(point)` | Scrolling and hit test |
+| `cellHint(i, col = 0)` | Complete text for item `i` (and report column `col`) when clipped and eligible for a tooltip ("" otherwise) |
 | `beginEdit(i)` / `endEdit(cancel)` | Rename |
 | `refreshData()` | Virtual mode: data changed |
 
@@ -103,6 +105,15 @@ ListItem: `caption`, `subItems`, `imageIndex`, `checked`, `selected`, `data`, `t
   item caption starting with what you typed; further keys within `typeAheadTimeout` ms
   (default 1000) extend the prefix. A space only counts inside a prefix, and
   Ctrl or Alt combinations are never type-ahead.
+* **Clipped text hints**: When `showClippedHints` (default `true`) and
+  `Application.showHint` are enabled, clipped captions and report sub-items
+  show their complete text in a tooltip on hover (per cell, including when
+  `rowSelect` is false) and after keyboard navigation (combining clipped
+  columns in the focused row). Escape and inline editing dismiss it. Scrolling,
+  column resizing and `refreshData()` hide stale tooltips so recycled virtual
+  rows always fetch fresh text. Cells where `onCustomDrawItem` or
+  `onCustomDrawSubItem` sets `defaultDraw = false` (or that have not yet
+  painted through default draw) are skipped to protect hidden or masked text.
 * Sorting is yours: handle `onColumnClick` and call `sortByColumn`.
 * Sub-item `k` is column `k + 1`; the caption is column 0.
 * Drag the right edge of a column header to resize it. (Dragging headers to

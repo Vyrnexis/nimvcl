@@ -3,7 +3,8 @@
 
 import std/[unittest, os, parsexml, streams, strutils, sequtils, unicode, importutils]
 import nimvcl/core/[control, form, layout]
-import nimvcl/controls/[common, button, checkbox, edit, label, panel, listbox, menus]
+import nimvcl/controls/[common, button, checkbox, edit, label, panel, listbox,
+                        menus, segmentedcontrol, toolbar, inspector]
 import nimvcl/core/accessibility
 import nimvcl/platform/atspi
 
@@ -530,3 +531,318 @@ suite "AT-SPI bridge (headless)":
     for _ in 0 ..< 3: b.pump()
     b.close()
     check not b.isAvailable
+
+suite "segmented control accessibility":
+  test "named choices, selection, focus, bounds, activation, and AT-SPI mapping":
+    let f = newForm(nil, 400, 200)
+    f.setBounds(40, 20, 400, 200)
+    let lbl = newLabel(f, "View mode:", 10, 10)
+    let seg = newSegmentedControl(f, @["Design", "Split", "Code"], itemIndex = 1,
+                                  left = 10, top = 36, width = 210, height = 28)
+    lbl.focusControl = seg
+    var changes = 0
+    seg.onChange = proc(s: Control) = inc changes
+    f.show()
+    layoutIfNeeded(f)
+    f.activeControl = seg
+
+    let b = newA11yBuilder()
+    let s1 = b.buildA11ySnapshot(f)
+    let segNode = s1.nodeOf(seg)
+    check segNode.role == arTabList
+    check segNode.name == "View mode:"
+    check segNode.value == "Split"
+    check not segNode.activatable
+
+    let tabs = s1.children(segNode)
+    check tabs.len == 3
+    check tabs.mapIt(it.name) == @["Design", "Split", "Code"]
+    check tabs.mapIt(it.role).allIt(it == arTab)
+    check tabs.mapIt(it.positionInSet) == @[1, 2, 3]
+    check tabs.allIt(it.setSize == 3)
+    check asSelected in tabs[1].states
+    check asFocused in tabs[1].states
+    check asSelected notin tabs[0].states
+    check asFocused notin tabs[0].states
+    check tabs.allIt(asFocusable in it.states and asShowing in it.states)
+    check tabs.allIt(it.activatable)
+
+    # AT-SPI role/state/attribute mapping
+    check atspiRoleOf(tabs[1]) == 37                      # page tab
+    let st = atspiStates(tabs[1])
+    check (st[0] and (1'u32 shl 22)) != 0                 # SELECTABLE
+    check (st[0] and (1'u32 shl 23)) != 0                 # SELECTED
+    check ("posinset", "2") in atspiAttributes(tabs[1])
+    check ("setsize", "3") in atspiAttributes(tabs[1])
+
+    # Accurate bounds + nodeAtPoint
+    let sr0 = seg.segmentRect(0)
+    let o0 = seg.clientToForm(sr0)
+    check tabs[0].windowBounds == o0
+    check tabs[0].bounds == rectF(f.left + o0.x, f.top + o0.y, o0.w, o0.h)
+    let mid2 = seg.clientToForm(seg.segmentRect(2))
+    check s1.nodeAtPoint(segNode.id, mid2.x + mid2.w / 2, mid2.y + mid2.h / 2,
+                         screen = false) == s1.findNode(tabs[2].id)
+
+    # Activation selects segment (including non-last index) and fires onChange once; stable IDs preserved
+    check s1.activateNode(tabs[0].id)
+    check seg.itemIndex == 0
+    check changes == 1
+    check s1.activateNode(tabs[2].id)
+    check seg.itemIndex == 2
+    check changes == 2
+    check s1.activateNode(tabs[2].id)
+    check changes == 2
+
+    f.activeControl = nil
+    let s2 = b.buildA11ySnapshot(f)
+    let tabs2 = s2.children(s2.nodeOf(seg))
+    check tabs2.mapIt(it.id) == tabs.mapIt(it.id)
+    check s2.nodeOf(seg).value == "Code"
+    check asSelected in tabs2[2].states
+    check tabs2.allIt(asFocused notin it.states)
+
+    # Empty label fallback
+    seg.items = @["One", "", "Three"]
+    let s3 = b.buildA11ySnapshot(f)
+    check s3.children(s3.nodeOf(seg)).mapIt(it.name) == @["One", "Item 2", "Three"]
+
+    # maxVirtualItems caps emitted items while setSize stays exact
+    b.maxVirtualItems = 2
+    let s4 = b.buildA11ySnapshot(f)
+    let capped = s4.children(s4.nodeOf(seg))
+    check capped.len == 2
+    check capped.allIt(it.setSize == 3)
+
+  test "disabled and modal-gated segmented control refuse activation":
+    let f = newForm(nil, 360, 160)
+    let seg = newSegmentedControl(f, @["A", "B", "C"], itemIndex = 0,
+                                  left = 10, top = 10, width = 180, height = 28)
+    f.show()
+    layoutIfNeeded(f)
+    seg.enabled = false
+    let s = buildA11ySnapshot(f)
+    let segNode = s.nodeOf(seg)
+    check asEnabled notin segNode.states
+    check asFocusable notin segNode.states
+    for ch in s.children(segNode):
+      check asEnabled notin ch.states
+      check asSensitive notin ch.states
+      check asFocusable notin ch.states
+      check asFocused notin ch.states
+      check not s.activateNode(ch.id)
+    check seg.itemIndex == 0
+
+    seg.enabled = true
+    let s2 = buildA11ySnapshot(f)
+    beginModalState()
+    try:
+      check not s2.activateNode(s2.children(s2.nodeOf(seg))[2].id)
+      check seg.itemIndex == 0
+    finally:
+      endModalState()
+
+  test "partial clipping and toolbar overflow keep accurate bounds, states, and ids":
+    # Partial clipping inside a narrow panel
+    let f = newForm(nil, 400, 200)
+    let pnl = newPanel(f, "", 10, 10, 100, 60)
+    let clipped = newSegmentedControl(pnl, @["Design", "Split", "Code"], itemIndex = 2,
+                                      left = 0, top = 10, width = 180, height = 28)
+    f.show()
+    layoutIfNeeded(f)
+    f.activeControl = clipped
+    let sc = buildA11ySnapshot(f)
+    let cTabs = sc.children(sc.nodeOf(clipped))
+    check cTabs.len == 3
+    check asShowing in cTabs[0].states
+    check asShowing in cTabs[1].states
+    check cTabs[1].windowBounds.right <= pnl.clientToForm(pnl.clientRect).right + 0.01'f32
+    check asShowing notin cTabs[2].states
+    check asFocused notin cTabs[2].states
+    check asSelected in cTabs[2].states
+    check cTabs[2].windowBounds.isEmpty
+    check cTabs[2].bounds.isEmpty
+
+    # ToolBar overflow: shrink to park SegmentedControl past bar right edge, then widen back
+    let f2 = newForm(nil, 360, 160)
+    let bar = newToolBar(f2)
+    let b1 = newToolButton(bar, "Run")
+    b1.autoSize = false
+    b1.width = 100
+    let seg = newSegmentedControl(bar, @["Design", "Split", "Code"], itemIndex = 1,
+                                  width = 180, height = 28)
+    seg.align = alCustom
+    f2.show()
+    layoutIfNeeded(f2)
+    check bar.overflowCount == 0
+    let b = newA11yBuilder()
+    let wide = b.buildA11ySnapshot(f2)
+    let wideSeg = wide.nodeOf(seg)
+    let wideIds = wide.children(wideSeg).mapIt(it.id)
+    check asShowing in wideSeg.states
+    check asFocusable in wideSeg.states
+    check wide.children(wideSeg).allIt(asShowing in it.states and asFocusable in it.states)
+
+    f2.setBounds(f2.left, f2.top, 160, 160)
+    layoutIfNeeded(f2)
+    check bar.overflowCount >= 1
+    let narrow = b.buildA11ySnapshot(f2)
+    let narrowSeg = narrow.nodeOf(seg)
+    let narrowTabs = narrow.children(narrowSeg)
+    check asShowing notin narrowSeg.states
+    check asFocusable notin narrowSeg.states
+    check narrowSeg.windowBounds.isEmpty
+    check narrowSeg.bounds.isEmpty
+    check narrowTabs.mapIt(it.id) == wideIds
+    check narrowTabs.allIt(asShowing notin it.states and asFocusable notin it.states and
+                           asFocused notin it.states and it.windowBounds.isEmpty and
+                           it.bounds.isEmpty)
+    check asSelected in narrowTabs[1].states
+    check narrow.nodeAtPoint(narrow.nodeOf(bar).id, 50, 14, screen = false) != narrow.findNode(narrowSeg.id)
+
+    f2.setBounds(f2.left, f2.top, 360, 160)
+    layoutIfNeeded(f2)
+    check bar.overflowCount == 0
+    let restored = b.buildA11ySnapshot(f2)
+    check asShowing in restored.nodeOf(seg).states
+    check asFocusable in restored.nodeOf(seg).states
+    check restored.children(restored.nodeOf(seg)).mapIt(it.id) == wideIds
+
+suite "provider registry and keyName ids":
+  test "per-builder provider overrides global provider and keyName ids are pruned":
+    privateAccess(A11yBuilder)
+    let fx = makeFixture()
+    let globalProv: A11yProvider = proc(c: Control, n: var A11yNode,
+                                        items: var seq[A11yVirtualItem]): bool =
+      if c == fx.caption:
+        n.role = arList
+        n.name = "global"
+        items = @[A11yVirtualItem(keyName: "row:alpha", role: arListItem, name: "Alpha"),
+                  A11yVirtualItem(keyName: "row:beta", role: arListItem, name: "Beta")]
+        return true
+      false
+    registerA11yProvider(globalProv)
+    defer: unregisterA11yProvider(globalProv)
+
+    let b = newA11yBuilder()
+    let s1 = b.buildA11ySnapshot(fx.f)
+    check s1.nodeOf(fx.caption).name == "global"
+    let firstIds = s1.children(s1.nodeOf(fx.caption)).mapIt(it.id)
+    check b.itemNameIds.len == 2
+
+    # Per-builder provider wins over global
+    b.addProvider(proc(c: Control, n: var A11yNode,
+                       items: var seq[A11yVirtualItem]): bool =
+      if c == fx.caption:
+        n.role = arGroup
+        n.name = "local"
+        return true
+      false)
+    check b.buildA11ySnapshot(fx.f).nodeOf(fx.caption).name == "local"
+
+    # Pruning removes keyName ids when owning control is freed
+    fx.caption.free()
+    discard b.buildA11ySnapshot(fx.f)
+    check b.itemNameIds.len == 0
+    check firstIds[0] != firstIds[1]
+
+suite "object inspector accessibility":
+  test "visible rows, stable keyName ids, collapse/expand, disabled, and no private text":
+
+    let f = newForm(nil, 420, 260)
+    f.setBounds(20, 20, 420, 260)
+    let ed = newEdit(f, "super-secret", 10, 10)
+    ed.name = "PassEdit"
+    ed.passwordChar = '*'
+    let ins = newObjectInspector(f, 10, 40, 280, 180)
+    ins.name = "ObjInsp"
+    ins.inspect(ed)
+    f.show()
+    layoutIfNeeded(f)
+    f.activeControl = ins
+
+    let b = newA11yBuilder()
+    b.includeHidden = true
+    let s1 = b.buildA11ySnapshot(f)
+    let inspNode = s1.nodeOf(ins)
+    check inspNode.role == arTree
+    check inspNode.name == "ObjInsp"
+
+    let allKids = s1.children(inspNode)
+    let propTab = allKids.filterIt(it.role == arTab and it.name == "Properties")[0]
+    let evTab = allKids.filterIt(it.role == arTab and it.name == "Events")[0]
+    let sortBtn = allKids.filterIt(it.role == arButton)[0]
+    check asSelected in propTab.states
+    check asSelected notin evTab.states
+    check sortBtn.name == "Groups"
+    check asPressed notin sortBtn.states
+
+    # Only visible rows are emitted, clipped inside viewport
+    let vpForm = ins.clientToForm(ins.viewport)
+    let rows1 = allKids.filterIt(it.role == arTreeItem)
+    check rows1.len > 0
+    check rows1.len < ins.rowCount
+    for r in rows1:
+      check asShowing in r.states
+      check r.windowBounds.y >= vpForm.y - 0.01'f32
+      check r.windowBounds.bottom <= vpForm.bottom + 0.01'f32
+
+    # Switch to Events and back via activation
+    check s1.activateNode(evTab.id)
+    check ins.tab == itEvents
+    check s1.activateNode(propTab.id)
+    check ins.tab == itProperties
+
+    # Toggle flat sort and confirm property row IDs stay stable across index shifts
+    let nameRowBefore = s1.children(s1.nodeOf(ins)).filterIt(it.role == arTreeItem and it.name == "name")
+    let nameIdBefore = if nameRowBefore.len > 0: nameRowBefore[0].id else: A11yNoId
+    check s1.activateNode(sortBtn.id)
+    check ins.sortedFlat
+    let sFlat = b.buildA11ySnapshot(f)
+    let flatKids = sFlat.children(sFlat.nodeOf(ins))
+    let sortBtnFlat = flatKids.filterIt(it.role == arButton)[0]
+    check sortBtnFlat.name == "A-Z"
+    check asPressed in sortBtnFlat.states
+    if nameIdBefore != A11yNoId:
+      let nameRowAfter = flatKids.filterIt(it.role == arTreeItem and it.name == "name")
+      if nameRowAfter.len > 0:
+        check nameRowAfter[0].id == nameIdBefore
+
+    # Back to grouped; collapse and expand first category preserving its id
+    check sFlat.activateNode(sortBtnFlat.id)
+    let sGrouped = b.buildA11ySnapshot(f)
+    let firstCat = sGrouped.children(sGrouped.nodeOf(ins)).filterIt(
+      it.role == arTreeItem and asExpanded in it.states)[0]
+    let catId = firstCat.id
+    let countExpanded = ins.rowCount
+    check sGrouped.activateNode(catId)
+    check ins.rowCount < countExpanded
+    let sCollapsed = b.buildA11ySnapshot(f)
+    let catAfter = sCollapsed.children(sCollapsed.nodeOf(ins)).filterIt(it.id == catId)[0]
+    check asExpanded notin catAfter.states
+    check sCollapsed.activateNode(catId)
+    check ins.rowCount == countExpanded
+
+    # Private/password text is never exposed in rows or in-place editor controls
+    check ins.selectProp("text")
+    ins.scrollTo(0, float64(ins.selectedRow) * 24.0)
+    discard ins.beginEdit("text")
+    let sSecret = b.buildA11ySnapshot(f)
+    for n in sSecret.nodes:
+      check "super-secret" notin n.value
+    let textRow = sSecret.children(sSecret.nodeOf(ins)).filterIt(
+      it.role == arTreeItem and it.name == "text")
+    check textRow.len == 1
+    check asPassword in textRow[0].states
+    check textRow[0].value == ""
+    ins.cancelEdit()
+
+    # Disabled inspector exposes disabled rows/header and refuses activation
+    ins.enabled = false
+    let sDis = b.buildA11ySnapshot(f)
+    for ch in sDis.children(sDis.nodeOf(ins)):
+      if ch.role in {arTab, arButton, arTreeItem}:
+        check asEnabled notin ch.states
+        check asFocusable notin ch.states
+        check asFocused notin ch.states
+        check not sDis.activateNode(ch.id)
