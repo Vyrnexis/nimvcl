@@ -10,6 +10,7 @@ import std/atomics
 import sdl3 except Color, Cursor
 import ../core/types
 import ./sdlutil
+import ../private/[postgate, timerregistry]
 
 export sdl3.Event
 
@@ -71,14 +72,17 @@ proc initPlatform*() =
     quitSdl()
     raise
   sdlInitialised = true
+  openPosts()
 
 proc quitPlatform*() =
   ## Quits SDL_ttf and SDL; a later `initPlatform` starts them again.
+  closePosts()
   if ttfInitialised:
     quitTtf()
     ttfInitialised = false
   if sdlInitialised:
     quitSdl()
+    clearTimers()
     sdlInitialised = false
     evWake = 0
     evTimer = 0
@@ -97,13 +101,17 @@ proc pushUser(kind: uint32, data: int): bool =
 proc pushWake*() =
   ## Wakes a blocked `waitPlatformEvent`. Safe from any thread. One wake event
   ## is queued at a time (until it is translated), however often this is called.
-  if evWake == 0 or wakePending.exchange(true): return
+  if not beginPost(): return
+  defer: endPost()
+  if wakePending.exchange(true): return
   {.cast(gcsafe).}:
     if not pushUser(evWake, 0): wakePending.store(false)
 
 proc tryPushTimerEvent*(id: int): bool =
   ## Safe from any thread (used by the SDL timer callback). False when the
   ## event could not be queued.
+  if not beginPost(): return false
+  defer: endPost()
   {.cast(gcsafe).}:
     result = pushUser(evTimer, id)
 

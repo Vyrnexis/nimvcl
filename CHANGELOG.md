@@ -7,6 +7,15 @@ between minor versions.
 
 ## Unreleased
 
+- Shutdown waits for active SDL posts. Late queued work and native dialog
+  replies no longer carry over into the next session.
+
+- Timer callbacks use distinct registrations so a delayed tick cannot block
+  or rearm a replacement timer.
+
+- Native file dialogs report a single failure if request or path allocation
+  fails, without delivering a partial selection.
+
 - Accessibility snapshots include selectable segmented controls and visible
   Object Inspector rows, with named actions and stable row identities.
 - Clipped list and inspector text can be read on hover or keyboard focus.
