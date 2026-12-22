@@ -7,6 +7,9 @@ between minor versions.
 
 ## Unreleased
 
+- Timer callbacks use distinct registrations so a delayed tick cannot block
+  or rearm a replacement timer.
+
 - Native file dialogs report a single failure if request or path allocation
   fails, without delivering a partial selection.
 

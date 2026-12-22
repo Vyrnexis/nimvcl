@@ -10,6 +10,7 @@ import std/atomics
 import sdl3 except Color, Cursor
 import ../core/types
 import ./sdlutil
+import ../private/timerregistry
 
 export sdl3.Event
 
@@ -79,6 +80,7 @@ proc quitPlatform*() =
     ttfInitialised = false
   if sdlInitialised:
     quitSdl()
+    clearTimers()
     sdlInitialised = false
     evWake = 0
     evTimer = 0
