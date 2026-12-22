@@ -47,11 +47,10 @@
 import std/[strutils, algorithm, sets, math]
 import ./common, ./scrolling, ./edit, ./combobox, ./listbox, ./viewsupport,
        ./colordialog, ./fontdialog, ./imagelist, ./menus, ./toolbar, ./actions,
-       ./pagecontrol
+       ./pagecontrol, ./hint
 import ../core/form
 import ./designsurface
-import ../graphics/font
-import ../graphics/image
+import ../graphics/[context, font, image]
 import ../dsl/props_std
 from ../dsl/nfmsyntax import formatNumber, validNfmName, validHandlerName, isReservedFieldName
 export props_std
@@ -62,6 +61,8 @@ type
   InspectorTab* = enum itProperties, itEvents
 
   HeaderPart = enum hpNone, hpProperties, hpEvents, hpToggle
+
+  TipTarget = enum ttNone, ttTitle, ttName, ttValue, ttRow
 
   HeaderLayout = object
     titleH, tabsH, topH: float32
@@ -131,6 +132,7 @@ type
     fExtraAccepted: bool
     fDragSplit: bool
     fHeaderFocus: HeaderPart
+    fShowClippedHints: bool
     fError: string
     fHandlers: seq[string]
     onPropertyChanged*: PropertyChangedEvent
@@ -239,6 +241,9 @@ func lastError*(ins: ObjectInspector): string = ins.fError
 func rowCount*(ins: ObjectInspector): int = ins.fRows.len
 func selectedRow*(ins: ObjectInspector): int = ins.fSel
 func splitX*(ins: ObjectInspector): float32 = ins.fSplit
+func showClippedHints*(ins: ObjectInspector): bool = ins.fShowClippedHints
+  ## Whether clipped inspector titles, names and values show in a tooltip on
+  ## hover and keyboard focus (never exposes hidden or password text).
 func knownHandlers*(ins: ObjectInspector): seq[string] = ins.fHandlers
 proc `knownHandlers=`*(ins: ObjectInspector, v: seq[string]) = ins.fHandlers = v
   ## Handler names offered by the events tab.
@@ -377,8 +382,13 @@ proc updateContent(ins: ObjectInspector) =
 proc cancelEdit*(ins: ObjectInspector, refocus = true)
 proc editorHasFocus(ins: ObjectInspector): bool
 
+proc `showClippedHints=`*(ins: ObjectInspector, v: bool) =
+  ins.fShowClippedHints = v
+  if not v: ins.dismissHint()
+
 proc rebuild*(ins: ObjectInspector) =
   ## Recomputes the rows (after targets, tab or grouping changed).
+  ins.dismissHint()
   let selKey = if ins.fSel in 0 ..< ins.fRows.len: ins.fRows[ins.fSel].key else: ""
   ins.cancelEdit(refocus = ins.editorHasFocus)
   ins.fRows.setLen 0
@@ -464,6 +474,7 @@ proc `sortedFlat=`*(ins: ObjectInspector, v: bool) =
   ins.rebuild()
 
 proc `splitX=`*(ins: ObjectInspector, v: float32) =
+  ins.dismissHint()
   ins.fSplit = clamp(v, 60, max(ins.width - 80, 60))
   ins.invalidate()
 
@@ -625,6 +636,148 @@ proc isBold*(ins: ObjectInspector, name: string): bool =
   ## Whether the value of `name` differs from a fresh instance (drawn bold).
   let i = ins.findRowByKey(name)
   i >= 0 and ins.fRows[i].kind == rkProp and ins.anyNonDefault(ins.fRows[i].info)
+
+proc boldFont(f: FontSpec): FontSpec
+proc isImageIndexProp(info: PropInfo): bool
+proc linkedImageList*(ins: ObjectInspector): ImageList
+
+proc isPasswordTarget(t: Obj): bool =
+  t of Edit and Edit(t).isPassword
+
+proc isSensitiveProp(ins: ObjectInspector, info: PropInfo): bool =
+  if info == nil or info.hidden: return true
+  if info.name == "text":
+    for t in ins.fTargets:
+      if isPasswordTarget(t): return true
+  false
+
+proc isClippedText(ins: ObjectInspector, text: string, fnt: FontSpec, availW: float32): bool =
+  if text.len == 0: return false
+  if '\n' in text: return true
+  if availW <= 0: return true
+  if ins.canMeasure:
+    let ctx = ins.renderCtx
+    ctx.measureDevice(text, fnt).w > availW * ctx.scale + 0.5'f32
+  else:
+    ins.textWidth(text, fnt) > availW
+
+proc titleText(ins: ObjectInspector): string =
+  if ins.fTargets.len == 1:
+    let ci = classOf(ins.fTargets[0])
+    result = (let n = objectName(ins.fTargets[0]); if n.len > 0: n else: "(unnamed)") &
+             ": " & (if ci != nil: ci.name else: "?") &
+             (if ins.fTargets[0] of Component and Component(ins.fTargets[0]).inherited:
+                " (inherited)" else: "")
+  elif ins.fTargets.len > 1:
+    result = $ins.fTargets.len & " objects selected"
+  else:
+    result = "(nothing selected)"
+
+proc titleHint*(ins: ObjectInspector): string =
+  ## Full header title text when clipped ("" otherwise).
+  result = ""
+  if not ins.fShowClippedHints: return
+  let hl = ins.headerLayout()
+  let txt = ins.titleText()
+  if ins.isClippedText(txt, boldFont(ins.font), hl.titleRect.w):
+    result = txt
+
+proc rowHint*(ins: ObjectInspector, i: int, valueSide = false): string =
+  ## Full text for row `i`'s name/category (`valueSide = false`) or value
+  ## (`valueSide = true`) when clipped and eligible for a tooltip ("" otherwise).
+  ## Hidden properties and `text` on password `Edit` targets are never exposed.
+  result = ""
+  if not ins.fShowClippedHints or i notin 0 ..< ins.fRows.len: return
+  let row = ins.fRows[i]
+  let rr = ins.rowRect(i)
+  let fnt = ins.font
+  let bold = boldFont(fnt)
+  if row.kind == rkCategory:
+    if valueSide: return
+    let txt = categoryName(row.cat)
+    if ins.isClippedText(txt, bold, max(rr.w - 28, 0)):
+      result = txt
+    return
+  if row.info == nil or row.info.hidden: return
+  if not valueSide:
+    let nr = ins.nameRect(i)
+    let nx = nr.x + 8 + float32(row.level) * 16 + IndentW
+    let leafName = row.info.name[row.info.name.rfind('.') + 1 .. ^1]
+    let nameFont = if ins.isOverridden != nil and ins.rowValue(i).overridden: bold else: fnt
+    if ins.isClippedText(leafName, nameFont, max(nr.right - nx - 4, 0)):
+      result = row.info.name
+    return
+  if ins.isSensitiveProp(row.info): return
+  let rv = ins.rowValue(i)
+  if rv.mixed: return
+  let v = rv.value
+  let vr = ins.valueRect(i)
+  let hasExtra = hasExtraButton(row.info)
+  var tx = vr.x + 6
+  if row.info.kind == pkColor:
+    tx += 20
+  elif isImageIndexProp(row.info):
+    let il = ins.linkedImageList()
+    if il != nil and v.i >= 0 and il.image(v.i) != nil:
+      tx += (vr.h - 8) + 6
+  elif isSetElement(row.info):
+    tx += CheckSize + 6
+  let txt = if isSetElement(row.info): (if v.b: "true" else: "false")
+            else: valueText(row.info, v)
+  let vf = if rv.modified: bold else: fnt
+  let availW = max(vr.right - tx - (if hasExtra: ExtraBtnReserve else: 4), 0)
+  if ins.isClippedText(txt, vf, availW):
+    result = txt
+
+proc rowKeyHint(ins: ObjectInspector, i: int): string =
+  result = ""
+  if not ins.fShowClippedHints or i notin 0 ..< ins.fRows.len: return
+  let row = ins.fRows[i]
+  if row.kind == rkCategory:
+    return ins.rowHint(i, valueSide = false)
+  let nh = ins.rowHint(i, valueSide = false)
+  let vh = ins.rowHint(i, valueSide = true)
+  if nh.len > 0 and vh.len > 0:
+    result = nh & ": " & vh
+  elif vh.len > 0:
+    result = vh
+  else:
+    result = nh
+
+proc rowAt(ins: ObjectInspector, y: float32): int
+
+proc tipTargetAt(ins: ObjectInspector, p: PointF): tuple[kind: TipTarget, row: int] =
+  let hl = ins.headerLayout()
+  if p.y < hl.topH:
+    if hl.titleRect.contains(p): return (ttTitle, -1)
+    return (ttNone, -1)
+  let i = ins.rowAt(p.y)
+  if i < 0: return (ttNone, -1)
+  if ins.fRows[i].kind == rkCategory:
+    return (ttName, i)
+  if ins.extraButtonRect(i).contains(p):
+    return (ttNone, -1)
+  if p.x >= ins.fSplit: (ttValue, i) else: (ttName, i)
+
+proc tipTextFor(ins: ObjectInspector, kind: TipTarget, row: int): string =
+  case kind
+  of ttTitle: ins.titleHint()
+  of ttName: ins.rowHint(row, valueSide = false)
+  of ttValue: ins.rowHint(row, valueSide = true)
+  of ttRow: ins.rowKeyHint(row)
+  of ttNone: ""
+
+method hasKeyboardHint*(ins: ObjectInspector): bool = ins.fShowClippedHints
+
+method clippedHint*(ins: ObjectInspector, local: PointF, keyboard: bool): tuple[text: string, anchor: RectF] =
+  if not ins.fShowClippedHints or ins.fEditKind != ekNone or ins.fDragSplit: return
+  if keyboard:
+    if ins.fHeaderFocus != hpNone or ins.fSel notin 0 ..< ins.rowCount: return
+    result.anchor = ins.rowRect(ins.fSel).intersect(ins.viewport)
+    if not result.anchor.isEmpty: result.text = ins.rowKeyHint(ins.fSel)
+  else:
+    let (kind, row) = ins.tipTargetAt(local)
+    result.text = ins.tipTextFor(kind, row)
 
 # ------------------------------------------------------------------ applying
 
@@ -1097,6 +1250,7 @@ proc openExtra*(ins: ObjectInspector, row: int): bool {.discardable.} =
   if row < 0 or row >= ins.fRows.len or ins.fTargets.len == 0: return false
   let r = ins.fRows[row]
   if r.kind != rkProp or not hasExtraButton(r.info): return false
+  ins.dismissHint()
   let hadInlineColor = ins.fEditKind == ekCombo and ins.fEditRow == row and
                        r.info.kind == pkColor
   let pendingText = if hadInlineColor: ins.fEditCombo.text else: ""
@@ -1180,6 +1334,7 @@ proc beginEdit*(ins: ObjectInspector, row: int, openList = true): bool {.discard
   if row < 0 or row >= ins.fRows.len or ins.fTargets.len == 0: return false
   let r = ins.fRows[row]
   if r.kind != rkProp: return false
+  ins.dismissHint()
   ins.endEditor(refocus = true)
   ins.selectRow row
   ins.fError = ""
@@ -1387,15 +1542,7 @@ method paint*(ins: ObjectInspector, c: Canvas) =
   let vp = ins.viewport
   let hl = ins.headerLayout()
   # --- title
-  var title = "(nothing selected)"
-  if ins.fTargets.len == 1:
-    let ci = classOf(ins.fTargets[0])
-    title = (let n = objectName(ins.fTargets[0]); if n.len > 0: n else: "(unnamed)") &
-            ": " & (if ci != nil: ci.name else: "?") &
-            (if ins.fTargets[0] of Component and Component(ins.fTargets[0]).inherited:
-               " (inherited)" else: "")
-  elif ins.fTargets.len > 1:
-    title = $ins.fTargets.len & " objects selected"
+  let title = ins.titleText()
   c.fillRect(rectF(1, 1, r.w - 2, hl.titleH - 1), t.surfaceAlt)
   if hl.titleRect.w > 0:
     c.textRect(title, bold, hl.titleRect,
@@ -1519,10 +1666,12 @@ method canFocus*(ins: ObjectInspector): bool = ins.isVisible and ins.isEnabled
 method scrollLineSize*(ins: ObjectInspector): SizeF = sizeF(20, RowH)
 
 method contentScrolled*(ins: ObjectInspector) =
+  ins.dismissHint()
   procCall contentScrolled(ScrollingControl(ins))
   ins.layoutEditor()
 
 method doResize*(ins: ObjectInspector) =
+  ins.dismissHint()
   procCall doResize(ScrollingControl(ins))
   ins.fSplit = clamp(ins.fSplit, 60, max(ins.width - 80, 60))
   ins.layoutEditor()
@@ -1537,6 +1686,7 @@ proc handleDouble(ins: ObjectInspector, i: int)
 
 method doMouseDown*(ins: ObjectInspector, button: MouseButton, shift: ShiftState,
                     x, y: float32) =
+  ins.dismissHint()
   if button == mbLeft:
     if ins.fEditKind != ekNone and y >= ins.viewport.y:
       let hitRow = ins.rowAt(y)
@@ -1646,6 +1796,7 @@ method doMouseUp*(ins: ObjectInspector, button: MouseButton, shift: ShiftState,
 
 method doMouseMove*(ins: ObjectInspector, shift: ShiftState, x, y: float32) =
   if ins.fDragSplit and ssLeft in shift:
+    ins.dismissHint()
     ins.splitX = x
     ins.layoutEditor()
   else:
@@ -1665,10 +1816,15 @@ method doMouseLeave*(ins: ObjectInspector) =
   procCall doMouseLeave(Control(ins))
 
 method doExit*(ins: ObjectInspector) =
+  ins.dismissHint()
   if ins.fHeaderFocus != hpNone:
     ins.fHeaderFocus = hpNone
     ins.invalidate()
   procCall doExit(ScrollingControl(ins))
+
+method releaseResources*(ins: ObjectInspector) =
+  ins.dismissHint()
+  procCall releaseResources(ScrollingControl(ins))
 
 method doKeyDown*(ins: ObjectInspector, key: var Key, shift: ShiftState) =
   procCall doKeyDown(Control(ins), key, shift)
@@ -1779,6 +1935,7 @@ proc initObjectInspector*(ins: ObjectInspector, owner: Component = nil) =
   ins.fSel = -1
   ins.fHot = -1
   ins.fEditRow = -1
+  ins.fShowClippedHints = true
   ins.fOpen = initHashSet[string]()
   # editors (children, hidden until used)
   let e = newEdit(ins)
@@ -1852,3 +2009,5 @@ registerClass(ObjectInspector, parent = ScrollingControl, kids = noKids()):
     splitX: float32
   category Data:
     target: Component
+
+include inspector_accessibility

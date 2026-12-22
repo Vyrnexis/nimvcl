@@ -1,8 +1,8 @@
 ## ObjectInspector (controls/inspector). Headless (offscreen SDL), events built by hand.
 
-import std/[unittest, strutils]
+import std/[unittest, strutils, monotimes, times]
 import nimvcl
-import nimvcl/controls/inspector
+import nimvcl/controls/[inspector, hint]
 from nimvcl/dsl/nfmsyntax import validNfmName
 
 proc feed(f: Form, kind: EventKind, x = 0'f32, y = 0'f32, button = mbLeft,
@@ -778,3 +778,112 @@ suite "inspector with a designer":
     check a.caption == "Y" and not d.canUndo
     host.freeWindow()
     r.f.freeWindow()
+
+proc tipText(f: Form): string =
+  let p = tooltipOf(f)
+  if p != nil and p.isOpen and p.content of HintPanel: HintPanel(p.content).text
+  else: ""
+
+proc waitTip(f: Form, want: string, ms = 1500): bool =
+  let t0 = getMonoTime()
+  while (getMonoTime() - t0).inMilliseconds < ms:
+    if tipText(f) == want: return true
+    Application.processMessages(10)
+  tipText(f) == want
+
+suite "inspector clipped hints":
+  setup:
+    Application.init()
+    Application.forceScale = 0
+    Application.showHint = true
+    Application.hintPause = 60
+    hintLeaveHidesFallback = false
+  teardown:
+    hideHint()
+    closeAllPopups(nil)
+    for f in openForms(): f.freeWindow()
+
+  test "clipped title, nested property name and value on hover and keyboard":
+    let r = rig()
+    r.ins.width = 210
+    r.ins.splitX = 80
+    let b = r.mkButton("veryLongDescriptiveButtonNameForTesting")
+    let longCap = "/home/vyrnexis/projects/日本語/résumé/very_long_caption_value.nim"
+    b.caption = longCap
+    r.ins.inspect(b)
+    r.ins.setExpanded("constraints", true)
+    r.f.settle
+    # clipped title
+    check r.ins.titleHint().startsWith("veryLongDescriptiveButtonNameForTesting")
+    # clipped value
+    let capRow = r.ins.indexOfProp("caption")
+    check capRow >= 0
+    check r.ins.rowHint(capRow, valueSide = true) == longCap
+    # clipped nested property name exposes full dotted name
+    let minWRow = r.ins.indexOfProp("constraints.minWidth")
+    check minWRow >= 0
+    r.ins.splitX = 62
+    check r.ins.rowHint(minWRow, valueSide = false) == "constraints.minWidth"
+    # hover clipped value
+    r.ins.selectProp("caption")
+    let vp = r.valuePoint("caption")
+    r.f.feed(ekMouseMove, vp.x, vp.y)
+    check waitTip(r.f, longCap)
+    # scrolling hides stale tooltip
+    r.ins.scrollBy(0, 24)
+    check tipText(r.f) == ""
+    # keyboard focus reveals clipped row (both name "caption" and value clip at splitX = 62)
+    r.ins.setFocus()
+    r.ins.selectProp("caption")
+    r.f.tap(keyUp)
+    r.f.tap(keyDown)
+    check r.ins.selectedProp() == "caption"
+    check waitTip(r.f, "caption: " & longCap)
+    r.f.tap(keyEscape)
+    check tipText(r.f) == ""
+    # widen name column so only value clips, then resize / splitX dismisses tooltip
+    r.ins.splitX = 95
+    r.f.tap(keyUp)
+    r.f.tap(keyDown)
+    check waitTip(r.f, longCap)
+    r.ins.splitX = 105
+    check tipText(r.f) == ""
+    r.ins.releaseResources()
+
+  test "never exposes password Edit text (single or multi-selection)":
+    let r = rig()
+    r.ins.width = 210
+    r.ins.splitX = 80
+    let pw = newEdit(r.f, "super_secret_password_value_that_definitely_clips_123456", 20, 440)
+    pw.password = true
+    pw.name = "pwEdit"
+    let plain = newEdit(r.f, "plain_public_value_that_definitely_clips_1234567890", 20, 480)
+    plain.name = "plainEdit"
+    # single password edit
+    r.ins.inspect(pw)
+    r.f.settle
+    let pwRow = r.ins.indexOfProp("text")
+    check pwRow >= 0
+    check r.ins.rowHint(pwRow, valueSide = true) == ""
+    let vp = r.valuePoint("text")
+    r.f.feed(ekMouseMove, vp.x, vp.y)
+    Application.processMessages(120)
+    check tipText(r.f) == ""
+    r.f.tap(keyUp)
+    r.f.tap(keyDown)
+    check r.ins.selectedProp() == "text"
+    check tipText(r.f) == ""
+    # custom passwordChar also protected
+    pw.passwordChar = '*'
+    check r.ins.rowHint(pwRow, valueSide = true) == ""
+    # non-password edit still exposes clipped value
+    r.ins.inspect(plain)
+    r.f.settle
+    let plRow = r.ins.indexOfProp("text")
+    check r.ins.rowHint(plRow, valueSide = true) == plain.text
+    # multi-selection containing a password edit stays protected
+    r.ins.inspect([Obj(plain), Obj(pw)])
+    r.f.settle
+    let mRow = r.ins.indexOfProp("text")
+    check r.ins.rowHint(mRow, valueSide = true) == ""
+    r.ins.releaseResources()

@@ -134,6 +134,7 @@ are the object's child nodes in the form file.
 | `sortedFlat` | bool | `true`: one alphabetical list; `false`: grouped by category |
 | `knownHandlers` | `seq[string]` | Handler names offered by the event editors |
 | `splitX` | float32 | Width of the name column |
+| `showClippedHints` | bool | Expose clipped titles, names and values in a tooltip on hover and keyboard focus (default true; never reveals hidden or password `Edit` text) |
 | `targets` | `seq[Obj]` | What is inspected (read-only) |
 | `designer` | `FormDesigner` | When set, edits go through `designer.setProps`: each edit (all targets together) is one undo step of the designer. Default nil: properties are set directly |
 | `lastError` | string | Why the last edit was rejected ("" when fine); shown at the bottom of the inspector until the next edit, `inspect` or Esc |
@@ -166,6 +167,7 @@ are the object's child nodes in the form file.
 | `beginEdit(name, openList = true)`, `openExtra(name)`, `commitEdit()`, `cancelEdit()` | Drive the inline editor or "..." picker dialog from code |
 | `setValue(name, value)` | Set a property of all targets as if edited (also a hidden one, or one on another tab) |
 | `valueTextOf(name)`, `isBold(name)`, `overridden(name)`, `rowCount`, `rowName(i)`, `indexOfProp(name)` | Inspect the grid (tests, accessibility) |
+| `rowHint(i, valueSide = false)`, `titleHint()` | Complete text for a clipped category/property name (full dotted name when nested), value, or header title ("" otherwise; skips hidden properties and password `Edit.text`) |
 | `rowRect(i)`, `nameRect(i)`, `valueRect(i)`, `extraButtonRect(i)` | Geometry of a row and its "..." button in client coordinates |
 
 ## Tips
@@ -174,5 +176,12 @@ are the object's child nodes in the form file.
   `ins.inspect(selected)` and saves with `formToNfm`.
 * `knownHandlers` can be filled by scanning the form's `.nim` file for procs
   with the right signature; `onCreateHandler` is where an IDE adds the stub.
+* **Clipped text hints**: When `showClippedHints` (default `true`) and
+  `Application.showHint` are enabled, clipped header titles, category labels,
+  property names (showing the full dotted path for nested sub-properties), and
+  values appear in a tooltip after hovering or after keyboard navigation
+  (Escape dismisses it). Scrolling, resizing, splitting, inline editing and
+  `rebuild()` dismiss stale tooltips. Hidden properties and `text` on password
+  `Edit` targets (including multi-selections containing one) are never exposed.
 * Dark and light themes work; the grid uses the theme's surface, selection and
   border colours.

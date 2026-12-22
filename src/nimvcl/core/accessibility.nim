@@ -33,7 +33,7 @@ import ./control, ./form, ./input
 import ../controls/[common, button, checkbox, radiobutton, toggleswitch, label,
                     edit, memo, panel, listbox, listview, treeview, grids,
                     pagecontrol, combobox, trackbar, progressbar, menus, toolbar,
-                    statusbar, scrollbar, imagectl, spinedit]
+                    statusbar, scrollbar, imagectl, spinedit, segmentedcontrol]
 
 export options, tables
 
@@ -91,6 +91,7 @@ type
     ## having a control per row). Give only the items worth exposing (e.g. the
     ## visible window of a huge list) with their real position and the total.
     key*: int                  ## stable key within the owning control (keeps the id)
+    keyName*: string           ## optional stable string key (overrides `key` when non-empty)
     role*: A11yRole            ## `arUnknown`: `arListItem`
     name*, description*, value*: string
     states*: set[A11yState]    ## `asVisible`/`asEnabled`/... are added when the owner has them
@@ -126,6 +127,7 @@ type
     includeHidden*: bool       ## keep invisible controls (without `asVisible`)
     ids: Table[Control, uint64]
     itemIds: Table[(Control, int), uint64]
+    itemNameIds: Table[(Control, string), uint64]
     menuIds: Table[MenuItem, uint64]
     nextId: uint64
 
@@ -142,6 +144,20 @@ proc newA11yBuilder*(): A11yBuilder =
   A11yBuilder(maxVirtualItems: 500, nextId: A11yRootId + 1)
 
 var gDefaultBuilder: A11yBuilder
+var gProviders: seq[A11yProvider]
+
+proc registerA11yProvider*(p: A11yProvider) =
+  ## Registers a toolkit-wide accessibility provider (for optional controls
+  ## such as `ObjectInspector` that `core/accessibility` does not import).
+  ## Per-builder `addProvider` callbacks run first and take precedence.
+  if p != nil and p notin gProviders:
+    gProviders.add p
+
+proc unregisterA11yProvider*(p: A11yProvider) =
+  ## Removes a provider previously registered with `registerA11yProvider`.
+  let i = gProviders.find(p)
+  if i >= 0:
+    gProviders.delete(i)
 
 proc defaultA11yBuilder*(): A11yBuilder =
   ## The builder used by `buildA11ySnapshot(form)` and `setA11yMeta(c, ...)`.
@@ -181,6 +197,12 @@ proc idFor(b: A11yBuilder, owner: Control, key: int): uint64 =
     result = b.allocId()
     b.itemIds[(owner, key)] = result
 
+proc idFor(b: A11yBuilder, owner: Control, key: string): uint64 =
+  result = b.itemNameIds.getOrDefault((owner, key), A11yNoId)
+  if result == A11yNoId:
+    result = b.allocId()
+    b.itemNameIds[(owner, key)] = result
+
 # ------------------------------------------------------------------ helpers
 
 proc stripMnemonic*(s: string): string =
@@ -213,6 +235,22 @@ func screenOrigin(f: Form): PointF =
   pointF(f.left, f.top)
 
 func offset(r: RectF, p: PointF): RectF = rectF(r.x + p.x, r.y + p.y, r.w, r.h)
+
+proc visibleInForm(c: Control, r: RectF): RectF =
+  ## `r` (client coordinates of `c`) clipped through every ancestor, in form
+  ## (root client) coordinates; empty when entirely clipped away.
+  result = r
+  var x = c
+  while true:
+    result = intersect(result, x.clientRect)
+    if result.isEmpty: return
+    let p = x.parent
+    if p == nil: return
+    result = x.clientToParent(result)
+    if x.align == alNone:      # scrolling children are clipped to the viewport
+      result = intersect(result, p.viewportRect())
+      if result.isEmpty: return
+    x = p
 
 proc labelTargets(c: Control, into: var Table[Control, string]) =
   ## Labels with a `focusControl` name the control they point at.
@@ -247,6 +285,7 @@ proc inferRole(c: Control): A11yRole =
   elif c of DrawGrid: arTable
   elif c of TabSheet: arTab
   elif c of TabBase: arTabList
+  elif c of SegmentedControl: arTabList
   elif c of TrackBar: arSlider
   elif c of ProgressBar: arProgressBar
   elif c of ScrollBar: arScrollBar
@@ -267,10 +306,20 @@ proc inferValue(c: Control): string =
   elif c of ProgressBar: $ProgressBar(c).position
   elif c of ScrollBar: $int(ScrollBar(c).position)
   elif c of StatusBar: StatusBar(c).simpleText
+  elif c of SegmentedControl:
+    let seg = SegmentedControl(c)
+    let list = seg.items
+    if seg.itemIndex in 0 ..< list.len: list[seg.itemIndex] else: ""
   else: ""
   # Memo text is left to a future Text interface (it can be huge).
 
-proc inferItems(b: A11yBuilder, c: Control): seq[A11yVirtualItem] =
+proc segmentAction(seg: SegmentedControl, idx: int): proc() {.closure.} =
+  # Give each closure its own `idx` rather than sharing the loop slot.
+  result = proc() =
+    if seg.isVisible and seg.isEnabled and idx < seg.items.len:
+      seg.itemIndex = idx
+
+proc inferItems(b: A11yBuilder, c: Control, focused: Control): seq[A11yVirtualItem] =
   let cap = max(b.maxVirtualItems, 0)
   if c of ListBox:
     let lb = ListBox(c)
@@ -289,6 +338,24 @@ proc inferItems(b: A11yBuilder, c: Control): seq[A11yVirtualItem] =
       var it = A11yVirtualItem(key: i, role: arListItem, name: li.caption,
                                positionInSet: i + 1, setSize: n)
       if lv.selected(i): it.states.incl asSelected
+      result.add it
+  elif c of SegmentedControl:
+    let seg = SegmentedControl(c)
+    let list = seg.items
+    let n = list.len
+    let segFocused = focused != nil and (c == focused or c.focusTarget == focused)
+    let segShown = not visibleInForm(seg, seg.clientRect).isEmpty
+    let canFocusSeg = seg.isEnabled and (segShown or seg.tabStop)
+    for i in 0 ..< min(n, cap):
+      let label = if list[i].len > 0: list[i] else: "Item " & $(i + 1)
+      var it = A11yVirtualItem(key: i, role: arTab, name: label,
+                               bounds: seg.segmentRect(i),
+                               positionInSet: i + 1, setSize: n)
+      if canFocusSeg: it.states.incl asFocusable
+      if i == seg.itemIndex:
+        it.states.incl asSelected
+        if segFocused: it.states.incl asFocused
+      it.action = segmentAction(seg, i)
       result.add it
 
 proc inferStates(c: Control, focused: Control): set[A11yState] =
@@ -351,16 +418,32 @@ proc addItems(w: var Walk, parentIdx: int, owner: Control,
   let p = w.snap.nodes[parentIdx]
   let inherited = p.states * {asVisible, asShowing, asEnabled, asSensitive}
   for i, it in items:
-    var n = A11yNode(id: w.b.idFor(owner, it.key), parentId: p.id,
+    let id =
+      if it.keyName.len > 0: w.b.idFor(owner, it.keyName)
+      else: w.b.idFor(owner, it.key)
+    var states = it.states + inherited
+    var winBounds = rectF(0, 0, 0, 0)
+    var screenBounds = rectF(0, 0, 0, 0)
+    if it.bounds.w > 0 and it.bounds.h > 0:
+      let vis = visibleInForm(owner, it.bounds)
+      if not vis.isEmpty:
+        winBounds = vis
+        screenBounds = vis.offset(w.origin)
+      else:
+        states.excl asShowing
+    if asEnabled notin inherited:
+      states.excl asFocusable
+      states.excl asFocused
+    if asShowing notin states:
+      states.excl asFocused
+    var n = A11yNode(id: id, parentId: p.id,
                      role: (if it.role == arUnknown: arListItem else: it.role),
                      name: it.name, description: it.description,
-                     value: it.value, states: it.states + inherited,
+                     value: it.value, states: states,
+                     bounds: screenBounds, windowBounds: winBounds,
                      positionInSet: (if it.positionInSet > 0: it.positionInSet else: i + 1),
                      setSize: (if it.setSize > 0: it.setSize else: items.len),
                      action: it.action, activatable: it.action != nil)
-    if it.bounds.w > 0 and it.bounds.h > 0:
-      n.windowBounds = owner.clientToForm(it.bounds)
-      n.bounds = n.windowBounds.offset(w.origin)
     w.addChild(parentIdx, n)
 
 proc addMenu(w: var Walk, parentIdx: int, m: MenuItem) =
@@ -402,6 +485,11 @@ proc walk(w: var Walk, c: Control, parentIdx: int) =
     if p(c, n, items):
       described = true
       break
+  if not described:
+    for p in gProviders:
+      if p(c, n, items):
+        described = true
+        break
   n.id = w.b.idFor(c)            # a provider must not change identity
   n.control = c
   if not described:
@@ -416,13 +504,22 @@ proc walk(w: var Walk, c: Control, parentIdx: int) =
     n.description = if n.name != c.hint: c.hint else: ""
     n.value = inferValue(c)
     n.activatable = c of ClickableControl
-    items = w.b.inferItems(c)
+    items = w.b.inferItems(c, w.focused)
   n.states = n.states + inferStates(c, w.focused)
   if c of Form:
     n.windowBounds = rectF(0, 0, c.width, c.height)
   else:
-    n.windowBounds = c.clientToForm(c.clientRect)
-  n.bounds = n.windowBounds.offset(w.origin)
+    let vis = visibleInForm(c, c.clientRect)
+    if not vis.isEmpty:
+      n.windowBounds = vis
+    else:
+      n.states.excl asShowing
+      if not c.tabStop:
+        n.states.excl asFocusable
+        n.states.excl asFocused
+  n.bounds =
+    if n.windowBounds.isEmpty: rectF(0, 0, 0, 0)
+    else: n.windowBounds.offset(w.origin)
 
   if ov.role.isSome: n.role = ov.role.get
   if ov.name.isSome: n.name = ov.name.get
@@ -451,6 +548,10 @@ proc dropIds(b: A11yBuilder, gone: seq[Control]) =
   for k in b.itemIds.keys:
     if not b.ids.hasKey(k[0]): goneItems.add k
   for k in goneItems: b.itemIds.del k
+  var goneNameItems: seq[(Control, string)]
+  for k in b.itemNameIds.keys:
+    if not b.ids.hasKey(k[0]): goneNameItems.add k
+  for k in goneNameItems: b.itemNameIds.del k
 
 proc prune(b: A11yBuilder, built: openArray[Form], seen: Table[Control, bool]) =
   ## Forgets ids of controls that left the built forms or were freed (their
