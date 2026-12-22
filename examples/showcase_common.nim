@@ -181,8 +181,14 @@ proc boldLabel*(parent: Container, text: string, left = 0'f32, top = 0'f32,
   result = newLabel(parent, text, left, top)
   result.font = font(size = size, style = {fsBold})
 
+const
+  MinPageWidth* = 810'f32
+  MinPageHeight* = 520'f32
+
 proc newPage*(ctx: Showcase, host: Container, title, subtitle: string): tuple[page, body: Panel] =
-  ## A page: big title, muted subtitle, and a `body` panel that fills the rest.
+  ## A page: big title, muted subtitle, and a scrollable `body` panel that
+  ## stays at least `MinPageWidth x MinPageHeight` so narrow viewports scroll
+  ## cleanly instead of clipping or overlapping controls.
   let page = newPanel(host)
   page.align = alClient
   page.borderStyle = pbNone
@@ -195,9 +201,18 @@ proc newPage*(ctx: Showcase, host: Container, title, subtitle: string): tuple[pa
   let s = ctx.mutedLabel(page, subtitle.replace("&", "&&"))
   s.align = alTop
   s.margins = spacing(0, 0, 0, 12)
-  let body = newPanel(page)
+  let scroll = newScrollBox(page)
+  scroll.align = alClient
+  scroll.autoContentSize = true
+  let body = newPanel(scroll, "", 0, 0, MinPageWidth, MinPageHeight)
   body.borderStyle = pbNone
-  body.align = alClient
+  body.align = alNone
+  proc fitBody(ctrl: Control) =
+    let w = max(scroll.width, MinPageWidth)
+    let h = max(scroll.height, MinPageHeight)
+    if body.width != w or body.height != h:
+      body.setBounds(0, 0, w, h)
+  scroll.onResize = fitBody
   (page, body)
 
 proc card*(parent: Container, caption: string, left, top, width, height: float32,
