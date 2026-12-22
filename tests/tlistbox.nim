@@ -2,7 +2,7 @@
 
 import std/[unittest, os, monotimes, times]
 import nimvcl
-import nimvcl/controls/[scrollbar, scrolling, scrollbox, listbox, indexset]
+import nimvcl/controls/[scrollbar, scrolling, scrollbox, listbox, indexset, hint]
 
 proc feed(f: Form, kind: EventKind, x = 0'f32, y = 0'f32, button = mbLeft,
           clicks = 1, shift: ShiftState = {}) =
@@ -546,3 +546,132 @@ suite "indexset":
     r.incl 0
     r.incl 1
     check r.remapped(@[2, 1, 0]).len == 2 and 2 in r.remapped(@[2, 1, 0])
+
+proc tipText(f: Form): string =
+  let p = tooltipOf(f)
+  if p != nil and p.isOpen and p.content of HintPanel: HintPanel(p.content).text
+  else: ""
+
+proc waitTip(f: Form, want: string, ms = 1500): bool =
+  let t0 = getMonoTime()
+  while (getMonoTime() - t0).inMilliseconds < ms:
+    if tipText(f) == want: return true
+    Application.processMessages(10)
+  tipText(f) == want
+
+suite "listbox clipped hints":
+  setup:
+    Application.init()
+    Application.forceScale = 0
+    Application.showHint = true
+    Application.hintPause = 60
+    hintLeaveHidesFallback = false
+  teardown:
+    hideHint()
+    closeAllPopups(nil)
+    for f in openForms(): f.freeWindow()
+
+  test "hover and keyboard show clipped long path, Unicode and multiline":
+    let f = newShown()
+    let lb = newListBox(f, LB.x, LB.y, 120, 120)
+    lb.itemHeight = 20
+    let longPath = "/home/vyrnexis/projects/deep/nested/folder/with/a/very/long/filename.nim"
+    let uni = "日本語ファイル名_résumé_naïve_📁_非常に長いテキスト"
+    let multi = "first\nsecond"
+    lb.items = @["ok", longPath, uni, multi]
+    settle f
+    check lb.itemHint(0) == ""
+    check lb.itemHint(1) == longPath
+    check lb.itemHint(2) == uni
+    check lb.itemHint(3) == multi
+    # hover short row: no tooltip
+    f.moveTo(rowX, rowY(0))
+    Application.processMessages(120)
+    check tipText(f) == ""
+    # hover clipped long path
+    f.moveTo(rowX, rowY(1))
+    check waitTip(f, longPath)
+    # hover clipped Unicode row
+    f.moveTo(rowX, rowY(2))
+    check waitTip(f, uni)
+    # hover back to short row hides tooltip
+    f.moveTo(rowX, rowY(0))
+    check tipText(f) == ""
+    # keyboard focus shows tooltip on focused clipped row
+    lb.setFocus()
+    lb.itemIndex = 1
+    f.tap(keyDown) # moves to Unicode row 2 and marks keyboard focus
+    check lb.itemIndex == 2
+    check waitTip(f, uni)
+    f.tap(keyDown) # multiline row 3
+    check waitTip(f, multi)
+    f.tap(keyEscape)
+    check tipText(f) == ""
+    f.tap(keyUp) # back to row 2
+    check waitTip(f, uni)
+    f.tap(keyHome) # short row 0 hides it
+    check tipText(f) == ""
+    lb.releaseResources()
+
+  test "horizontal scroll marks left-clipped row; owner-draw and toggles suppress":
+    let f = newShown()
+    let lb = newListBox(f, LB.x, LB.y, 120, 100)
+    lb.itemHeight = 20
+    lb.items = @["short", "/very/long/secret/path/that/overflows/horizontally.txt"]
+    lb.horizontalExtent = 300
+    settle f
+    check lb.itemHint(0) == ""
+    lb.scrollTo(40, 0)
+    check lb.itemHint(0) == "short"
+    lb.scrollTo(0, 0)
+    # owner-draw may mask sensitive text -> never expose raw itemText
+    lb.style = lbOwnerDraw
+    lb.onDrawItem = proc(s: Control, cv: Canvas, i: int, r: RectF, st: ItemStates) =
+      lb.drawItemText(cv, r, "••••••", st)
+    check lb.itemHint(1) == ""
+    lb.setFocus()
+    f.tap(keyDown)
+    f.tap(keyDown)
+    check tipText(f) == ""
+    lb.style = lbStandard
+    lb.onDrawItem = nil
+    check lb.itemHint(1).len > 0
+    lb.showClippedHints = false
+    check lb.itemHint(1) == ""
+    lb.showClippedHints = true
+    f.moveTo(rowX, rowY(1))
+    Application.showHint = false
+    Application.processMessages(120)
+    check tipText(f) == ""
+    Application.showHint = true
+    lb.releaseResources()
+
+  test "virtual rows recycled after scrolling never show stale tooltips":
+    let f = newShown()
+    let lb = newListBox(f, LB.x, LB.y, 120, 82)
+    lb.itemHeight = 20
+    var gen = 0
+    lb.onData = proc(s: Control, i: int): string =
+      if gen == 0:
+        "/virtual/gen0/very/long/path/row_" & $i & "/document.nim"
+      else:
+        if i == 1: "tiny"
+        else: "/virtual/gen1/recycled/very/long/path/row_" & $i & "/other.nim"
+    lb.count = 40
+    settle f
+    f.moveTo(rowX, rowY(1))
+    check waitTip(f, "/virtual/gen0/very/long/path/row_1/document.nim")
+    # scrolling hides the stale tooltip immediately
+    lb.scrollTo(0, 60)
+    check tipText(f) == ""
+    # recycle backing data at same index
+    gen = 1
+    lb.scrollTo(0, 0)
+    check lb.itemHint(1) == ""
+    check lb.itemHint(2) == "/virtual/gen1/recycled/very/long/path/row_2/other.nim"
+    f.moveTo(rowX, rowY(1))
+    Application.processMessages(120)
+    check tipText(f) == ""
+    f.moveTo(rowX, rowY(2))
+    check waitTip(f, "/virtual/gen1/recycled/very/long/path/row_2/other.nim")
+    lb.releaseResources()

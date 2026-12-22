@@ -29,6 +29,7 @@ list.onChange = proc(sender: Control) =
 | `style` | `ListBoxStyle` | `lbStandard` or `lbOwnerDraw` (with `onDrawItem`) |
 | `topIndex` | int | First visible row |
 | `typeAheadTimeout` | int | Milliseconds before a typed prefix is forgotten (default 1000) |
+| `showClippedHints` | bool | Expose clipped item text in a tooltip on hover and keyboard focus (default true; skipped for `lbOwnerDraw`) |
 | `borderStyle` | `BorderStyle` | `bsSingle` (default) or `bsNone`: no border, no focus ring and square corners, so the control can sit flush in a panel |
 | `color` | Color | Own background: the list background; hover rows are a shade of it, selection keeps the theme colors. Set it and `parentColor` turns off |
 | `font.color` | Color | Text color (VCL `Font.Color`); alpha 0 (the default) uses the theme's text color. `fontColor` is a shortcut |
@@ -50,6 +51,7 @@ list.onChange = proc(sender: Control) =
 | `setSelected(i, v)`, `selectAll()`, `clearSelection()` | Change it |
 | `setSelection(indices, focus = -1)` | Replace the whole selection in one step: one `onChange`; `focus` (default: the first index) becomes the focused row and is scrolled into view; out-of-range indices are ignored |
 | `makeVisible(i)` | Scroll a row into view |
+| `itemHint(i)` | Complete item text when row `i` is clipped and eligible for a tooltip ("" otherwise) |
 | `indexAt(point)`, `itemRect(i)` | Hit testing |
 
 ## Tips
@@ -75,6 +77,12 @@ list.onChange = proc(sender: Control) =
   item starting with what you typed; further keys within `typeAheadTimeout` ms
   (default 1000) extend the prefix. A space only counts inside a prefix, and
   Ctrl or Alt combinations are never type-ahead.
+* **Clipped text hints**: When `showClippedHints` (default `true`) and
+  `Application.showHint` are enabled, clipped items show their complete text
+  in a tooltip after hovering or after keyboard navigation (Escape
+  dismisses it). Scrolling, resizing and item changes hide stale tooltips so
+  recycled virtual rows always fetch fresh text. Owner-drawn lists
+  (`lbOwnerDraw`) are skipped so custom-masked or hidden text is never exposed.
 * ListBox scrolls on its own. Wheel and keyboard scrolling work out of the box.
 
 [Back to the index](../README.md)

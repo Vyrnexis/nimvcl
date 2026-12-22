@@ -57,7 +57,7 @@
 
 import std/[algorithm, strutils]
 import ../graphics/context
-import ./common, ./scrolling, ./indexset, ./rowview
+import ./common, ./scrolling, ./indexset, ./rowview, ./hint
 export scrolling, rowview.nowMs, rowview.prefixIC, rowview.typeAheadChar
 
 type
@@ -83,6 +83,7 @@ type
     fUpdating: int                   ## beginUpdate nesting
     fUpdDirty: bool
     fMouseY: float32
+    fShowClippedHints: bool
     fType: TypeAhead
     fDragScroll: DragScroll
     onChange*: NotifyEvent
@@ -112,6 +113,8 @@ func extendedSelect*(lb: ListBox): bool = lb.fExtended
 func sorted*(lb: ListBox): bool = lb.fSorted
 func style*(lb: ListBox): ListBoxStyle = lb.fStyle
 func horizontalExtent*(lb: ListBox): float32 = lb.fExtent
+func showClippedHints*(lb: ListBox): bool = lb.fShowClippedHints
+  ## Whether clipped item text is exposed in a tooltip on hover and keyboard focus.
 func showFocusRect*(lb: ListBox): bool = lb.fShowFocusRect
   ## Whether a focused list draws the accent focus ring (default true). Lists
   ## embedded in other controls (a combo's drop-down) turn it off.
@@ -172,11 +175,57 @@ method beforeLayout*(lb: ListBox) =
   lb.refresh()
   procCall beforeLayout(ScrollingControl(lb))
 
+proc itemRect*(lb: ListBox, i: int): RectF
+proc indexAt*(lb: ListBox, p: PointF): int
+
+proc `showClippedHints=`*(lb: ListBox, v: bool) =
+  lb.fShowClippedHints = v
+  if not v: lb.dismissHint()
+
+proc isTextClipped(lb: ListBox, text: string, startX, availRight: float32): bool =
+  if text.len == 0: return false
+  if '\n' in text: return true
+  let vp = lb.viewport
+  if startX < vp.x: return true
+  let availW = max(availRight - startX, 0'f32)
+  if availW <= 0: return true
+  if lb.canMeasure:
+    let ctx = lb.renderCtx
+    ctx.measureDevice(text, lb.font).w > availW * ctx.scale + 0.5'f32
+  else:
+    lb.textWidth(text, lb.font) > availW
+
+proc itemHint*(lb: ListBox, i: int): string =
+  ## Full text for item `i` when clipped and eligible for a tooltip ("" otherwise).
+  ## Owner-drawn lists are skipped so custom-masked text is never exposed.
+  result = ""
+  if not lb.fShowClippedHints or i < 0 or i >= lb.count: return
+  if lb.fStyle == lbOwnerDraw and lb.onDrawItem != nil: return
+  let text = lb.itemText(i)
+  if text.len == 0: return
+  let vp = lb.viewport
+  let row = lb.itemRect(i)
+  let startX = row.x + ItemPadding
+  let availRight = min(row.right - ItemPadding, vp.right)
+  if lb.isTextClipped(text, startX, availRight):
+    result = text
+
+method hasKeyboardHint*(lb: ListBox): bool = lb.fShowClippedHints
+
+method clippedHint*(lb: ListBox, local: PointF, keyboard: bool): tuple[text: string, anchor: RectF] =
+  if not lb.fShowClippedHints or lb.fDragging: return
+  let row = if keyboard: lb.fIndex else: lb.indexAt(local)
+  if row notin 0 ..< lb.count: return
+  result.anchor = lb.itemRect(row).intersect(lb.viewport)
+  if not result.anchor.isEmpty: result.text = lb.itemHint(row)
+
 proc `itemHeight=`*(lb: ListBox, v: float32) =
+  lb.dismissHint()
   lb.fItemHeight = max(v, 0)
   lb.refresh()
 
 proc `horizontalExtent=`*(lb: ListBox, v: float32) =
+  lb.dismissHint()
   lb.fExtent = max(v, 0)
   lb.refresh()
 
@@ -251,8 +300,13 @@ proc updateHot(lb: ListBox) =
     lb.invalidate()
 
 method contentScrolled*(lb: ListBox) =
+  lb.dismissHint()
   procCall contentScrolled(ScrollingControl(lb))
   lb.updateHot()
+
+method doResize*(lb: ListBox) =
+  lb.dismissHint()
+  procCall doResize(ScrollingControl(lb))
 
 # --------------------------------------------------------------- selection
 
@@ -337,6 +391,7 @@ proc `multiSelect=`*(lb: ListBox, v: bool) =
 proc `extendedSelect=`*(lb: ListBox, v: bool) = lb.fExtended = v
 
 proc `style=`*(lb: ListBox, v: ListBoxStyle) =
+  lb.dismissHint()
   lb.fStyle = v
   lb.invalidate()
 
@@ -360,6 +415,7 @@ proc upperBound(lb: ListBox, s: string): int =
 proc insert*(lb: ListBox, index: int, s: string) =
   ## Inserts at `index` (clamped); on a `sorted` list the index is ignored.
   if lb.isVirtual: return
+  lb.dismissHint()
   let i = if lb.fSorted: lb.upperBound(s)
           else: min(max(index, 0), lb.fItems.len)
   lb.shiftIndices(i, 1)
@@ -376,6 +432,7 @@ proc add*(lb: ListBox, s: string) =
 
 proc delete*(lb: ListBox, i: int) =
   if lb.isVirtual or i < 0 or i >= lb.fItems.len: return
+  lb.dismissHint()
   let v = lb.fVer
   let wasSel = i in lb.fSel
   let wasFocus = lb.fIndex == i
@@ -394,6 +451,7 @@ proc clear*(lb: ListBox) =
   ## Removes all items. Does nothing in virtual mode (the count belongs to
   ## the data source: set `count`).
   if lb.isVirtual: return
+  lb.dismissHint()
   let v = lb.fVer
   let had = lb.fSel.len > 0 or lb.fIndex >= 0
   lb.fItems.setLen(0)
@@ -408,6 +466,7 @@ proc clear*(lb: ListBox) =
 
 proc clampToCount(lb: ListBox) =
   ## Drops selection / focus / anchor beyond the item count.
+  lb.dismissHint()
   let v = lb.fVer
   var changed = false
   if lb.fSel.truncate(lb.count): changed = true
@@ -436,6 +495,7 @@ proc `sorted=`*(lb: ListBox, v: bool) =
   if v == lb.fSorted: return
   lb.fSorted = v
   if not v or lb.isVirtual or lb.fItems.len == 0: return
+  lb.dismissHint()
   # stable sort, keeping selection / focus / anchor attached to their items
   var order = newSeq[int](lb.fItems.len)
   for i in 0 ..< order.len: order[i] = i
@@ -462,6 +522,7 @@ proc clear*(l: ItemList) = l.lb.clear()
 proc `[]`*(l: ItemList, i: int): string = l.lb.itemText(i)
 proc `[]=`*(l: ItemList, i: int, s: string) =
   if l.lb.isVirtual or i < 0 or i >= l.lb.fItems.len: return
+  l.lb.dismissHint()
   l.lb.fItems[i] = s
   l.lb.invalidate()
 proc indexOf*(l: ItemList, s: string): int =
@@ -506,6 +567,7 @@ method doMouseLeave*(lb: ListBox) =
 
 method doMouseDown*(lb: ListBox, button: MouseButton, shift: ShiftState,
                     x, y: float32) =
+  lb.dismissHint()
   if button == mbLeft:
     let i = lb.indexAt(pointF(x, y))
     if i >= 0:
@@ -622,10 +684,12 @@ method doKeyDown*(lb: ListBox, key: var Key, shift: ShiftState) =
 
 method doExit*(lb: ListBox) =
   lb.stopDrag()
+  lb.dismissHint()
   lb.invalidate()
   procCall doExit(Control(lb))
 
 method releaseResources*(lb: ListBox) =
+  lb.dismissHint()
   lb.fDragScroll.free()
   procCall releaseResources(ScrollingControl(lb))
 
@@ -706,6 +770,7 @@ proc initListBox*(lb: ListBox, owner: Component = nil) =
   lb.fType = initTypeAhead()
   lb.fSel = initIndexSet()
   lb.fShowFocusRect = true
+  lb.fShowClippedHints = true
   lb.padding = spacing(1)
 
 proc newListBox*(parent: Container = nil, left = 0'f32, top = 0'f32,
