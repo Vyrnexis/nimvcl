@@ -650,6 +650,102 @@ suite "ObjectInspector editors":
     check not r.ins.overridden("caption")
     r.f.settle                             # painting with the predicate set works
 
+proc rectsOverlap(a, b: RectF): bool =
+  a.x < b.right and b.x < a.right and a.y < b.bottom and b.y < a.bottom
+
+suite "ObjectInspector adaptive header (V1)":
+  test "tabs and toggle never overlap and click exclusively at narrow widths":
+    for w in [160'f32, 194, 257, 258, 340]:
+      let r = rig()
+      r.f.width = max(w + 40, 420)
+      r.ins.width = w
+      r.ins.inspect(r.mkButton())
+      r.f.settle
+      let tp = r.ins.tabRect(itProperties)
+      let te = r.ins.tabRect(itEvents)
+      let tg = r.ins.toggleRect()
+      check not tp.isEmpty and not te.isEmpty and not tg.isEmpty
+      check not rectsOverlap(tp, te)
+      check not rectsOverlap(tp, tg)
+      check not rectsOverlap(te, tg)
+      check tp.x >= 0 and tp.right <= w
+      check te.x >= 0 and te.right <= w
+      check tg.x >= 0 and tg.right <= w
+      check tp.bottom <= r.ins.padding.top
+      check te.bottom <= r.ins.padding.top
+      check tg.bottom <= r.ins.padding.top
+      # Clicking toggle changes only sorting, never the active tab
+      check r.ins.tab == itProperties
+      check not r.ins.sortedFlat
+      r.f.click(r.ins.clientToForm(pointF(tg.x + tg.w / 2, tg.y + tg.h / 2)))
+      check r.ins.sortedFlat
+      check r.ins.tab == itProperties
+      # Clicking Events tab changes only tab, never sorting
+      r.f.click(r.ins.clientToForm(pointF(te.x + te.w / 2, te.y + te.h / 2)))
+      check r.ins.tab == itEvents
+      check r.ins.sortedFlat
+      # Clicking Properties tab switches back without changing sorting
+      r.f.click(r.ins.clientToForm(pointF(tp.x + tp.w / 2, tp.y + tp.h / 2)))
+      check r.ins.tab == itProperties
+      check r.ins.sortedFlat
+      r.f.freeWindow()
+
+  test "scaled font adapts header height and keeps targets disjoint":
+    let r = rig()
+    let baseTop = r.ins.padding.top
+    r.ins.font = font(size = 22)
+    check r.ins.padding.top > baseTop
+    for w in [160'f32, 194, 258, 340]:
+      r.ins.width = w
+      r.ins.inspect(r.mkButton())
+      r.f.settle
+      let tp = r.ins.tabRect(itProperties)
+      let te = r.ins.tabRect(itEvents)
+      let tg = r.ins.toggleRect()
+      check not rectsOverlap(tp, te)
+      check not rectsOverlap(tp, tg)
+      check not rectsOverlap(te, tg)
+      let prevFlat = r.ins.sortedFlat
+      r.f.click(r.ins.clientToForm(pointF(tg.x + tg.w / 2, tg.y + tg.h / 2)))
+      check r.ins.sortedFlat != prevFlat
+      check r.ins.tab == itProperties
+    r.f.freeWindow()
+
+  test "keyboard accesses Properties, Events, and Groups toggle":
+    let r = rig()
+    let other = newEdit(r.f, "", 10, 615, 100, 22)
+    let b = r.mkButton()
+    r.ins.inspect(b)
+    r.ins.setFocus()
+    check r.ins.selectProp("align")          # first editable row
+    r.f.tap(keyTab, {ssShift})               # enters header toggle
+    r.f.tap(keyEnter)
+    check r.ins.sortedFlat
+    check r.ins.tab == itProperties
+    r.f.tap(keyLeft)                         # Events tab
+    r.f.tap(keyEnter)
+    check r.ins.tab == itEvents
+    check r.ins.sortedFlat
+    r.f.tap(keyLeft)                         # Properties tab
+    r.f.tap(keySpace)
+    check r.ins.tab == itProperties
+    r.f.tap(keyTab)                          # Events
+    r.f.tap(keyTab)                          # Toggle
+    r.f.tap(keySpace)
+    check not r.ins.sortedFlat
+    r.f.tap(keyTab)                          # back to rows
+    r.f.tap(keyDown)
+    check r.ins.selectedRow >= 0
+    # Shift+Tab past Properties leaves the inspector without trapping focus
+    check r.ins.selectProp("align")
+    r.f.tap(keyTab, {ssShift})               # Toggle
+    r.f.tap(keyTab, {ssShift})               # Events
+    r.f.tap(keyTab, {ssShift})               # Properties
+    r.f.tap(keyTab, {ssShift})               # exits inspector
+    check not r.ins.focused
+    check b.focused or other.focused
+    r.f.freeWindow()
+
 # Close the windows the rigs left open, so no render context is freed after SDL has quit.
 for f in openForms(): f.freeWindow()
 Application.shutdown()

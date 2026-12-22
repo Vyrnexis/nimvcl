@@ -231,3 +231,163 @@ suite "incremental re-lex fuzz":
             checkpoint "seed " & $seed & " step " & $step
           check got == want
           if got != want: break
+
+type
+  CountingHighlighter = ref object of Highlighter
+    calls: int
+
+method lexLine(h: CountingHighlighter, line: string, state: LexState,
+               tokens: var seq[Token]): LexState =
+  inc h.calls
+  h.emit(tokens, 0, line.len, tkKeyword)
+  stBlockComment or (1 shl 3)
+
+suite "long-line byte guard":
+  test "dense 1 MiB line falls back to one tkText token on direct and cached lex":
+    let dense = "x+".repeat(512 * 1024)
+    check dense.len == 1024 * 1024
+    let h = NimHighlighter()
+    check h.maxLineBytes == DefaultMaxLexLineBytes
+    check h.longLineStatePolicy == llspPreserve
+
+    var direct: seq[Token]
+    let st = h.lexLine(dense, stNone, direct)
+    check st == stNone
+    check direct.len == 1
+    check direct[0] == Token(start: 0, len: dense.len, kind: tkText)
+
+    let m = newCodeModel(dense)
+    let cached = newNimHighlighter(m)
+    let toks = cached.tokens(0)
+    check toks.len == 1
+    check toks[0] == Token(start: 0, len: dense.len, kind: tkText)
+    check m.line(0) == dense
+
+  test "exact boundary and disabling the guard invalidate the cache":
+    let m = newCodeModel("let x = 1")
+    let h = newNimHighlighter(m)
+    h.maxLineBytes = m.line(0).len
+    check h.tokens(0)[0].kind == tkKeyword
+    h.maxLineBytes = m.line(0).len - 1
+    check h.tokens(0).len == 1
+    check h.tokens(0)[0].kind == tkText
+    h.maxLineBytes = -5
+    check h.maxLineBytes == 0
+    check h.tokens(0)[0].kind == tkKeyword
+    h.maxLineBytes = 4
+    check h.tokens(0) == @[Token(start: 0, len: m.line(0).len, kind: tkText)]
+
+  test "multiline state policy: long comment crossing lines and nested depth":
+    let longInner = "comment ".repeat(8) & "]#"
+    let m = newCodeModel("#[ open\n" & longInner & "\nstill_comment\n]#\nlet a = 1")
+    let h = newNimHighlighter(m)
+    h.maxLineBytes = 16
+
+    check h.stateAtLineStart(1) == (stBlockComment or (1 shl 3))
+    check h.tokens(1) == @[Token(start: 0, len: longInner.len, kind: tkText)]
+    check h.stateAtLineEnd(1) == (stBlockComment or (1 shl 3))
+    check h.tokens(2) == @[Token(start: 0, len: m.line(2).len, kind: tkComment)]
+    check h.stateAtLineEnd(3) == stNone
+    check h.tokens(4)[0].kind == tkKeyword
+
+    h.longLineStatePolicy = llspReset
+    check h.tokens(1) == @[Token(start: 0, len: longInner.len, kind: tkText)]
+    check h.stateAtLineEnd(1) == stNone
+    check h.tokens(2) == @[Token(start: 0, len: m.line(2).len, kind: tkIdent)]
+
+    # nested depth 2 preserved vs reset on direct lex
+    let nested = stBlockComment or (2 shl 3)
+    var toks: seq[Token]
+    h.longLineStatePolicy = llspPreserve
+    check h.lexLine(longInner, nested, toks) == nested
+    toks.setLen 0
+    h.longLineStatePolicy = llspReset
+    check h.lexLine(longInner, nested, toks) == stNone
+
+  test "long triple-quoted string respects state policy":
+    let mid = "text ".repeat(8)
+    let m = newCodeModel("let s = \"\"\"start\n" & mid & "\nend\"\"\" & x")
+    let h = newNimHighlighter(m)
+    h.maxLineBytes = 16
+    check h.stateAtLineStart(1) == stTriple
+    check h.stateAtLineEnd(1) == stTriple
+    check h.tokens(2)[0].kind == tkString
+    check h.tokens(2)[^1].kind == tkIdent
+
+    h.longLineStatePolicy = llspReset
+    check h.stateAtLineEnd(1) == stNone
+    check h.tokens(2)[0].kind == tkKeyword
+
+  test "editing an overlong line back below the limit restores exact tokens":
+    let longLine = "let v = 1 # " & "x".repeat(40)
+    let m = newCodeModel("#[ open\n" & longLine & "\nlet after = 2")
+    let h = newNimHighlighter(m)
+    h.maxLineBytes = 20
+    check h.tokens(1) == @[Token(start: 0, len: longLine.len, kind: tkText)]
+    check h.tokens(2)[0].kind == tkComment
+
+    discard m.replace((1, 0), (1, longLine.len), "close ]#")
+    check h.tokens(1)[0].kind == tkComment
+    check h.stateAtLineEnd(1) == stNone
+    check h.tokens(2)[0].kind == tkKeyword
+
+  test "UTF-8 boundaries remain intact across the limit":
+    let line = "let s = \"é界😀\""
+    let h = NimHighlighter()
+    h.maxLineBytes = line.len
+    var exact: seq[Token]
+    discard h.lexLine(line, stNone, exact)
+    check exact[0].kind == tkKeyword
+    check exact[^1].kind == tkString
+
+    # limit falls inside a multi-byte rune offset, never truncating the line
+    h.maxLineBytes = line.len - 2
+    var fallback: seq[Token]
+    discard h.lexLine(line, stNone, fallback)
+    check fallback == @[Token(start: 0, len: line.len, kind: tkText)]
+
+  test "empty line and custom subclass are guarded by lexLineGuarded and cache":
+    let h = CountingHighlighter()
+    h.maxLineBytes = 8
+    var toks: seq[Token]
+    check h.fallbackLongLine("", stTriple, toks) == stTriple
+    check toks.len == 0
+    check h.calls == 0
+
+    let over = "123456789"
+    check h.lexLineGuarded(over, stTriple, toks) == stTriple
+    check toks == @[Token(start: 0, len: over.len, kind: tkText)]
+    check h.calls == 0
+
+    let m = newCodeModel(over & "\nok")
+    h.attach(m)
+    check h.tokens(0) == @[Token(start: 0, len: over.len, kind: tkText)]
+    check h.calls == 0
+    check h.tokens(1) == @[Token(start: 0, len: 2, kind: tkKeyword)]
+    check h.calls == 1
+
+    # base Highlighter.lexLine honors llspReset directly
+    let base = Highlighter()
+    base.maxLineBytes = 8
+    base.longLineStatePolicy = llspReset
+    toks.setLen 0
+    check base.lexLine(over, stTriple, toks) == stNone
+    check toks == @[Token(start: 0, len: over.len, kind: tkText)]
+
+  test "guarded incremental re-lex matches fresh full lex under edits":
+    for policy in [llspPreserve, llspReset]:
+      for seed in 1 .. 40:
+        var rng = initRand(seed)
+        let m = newCodeModel(rng.randomText(rng.rand(10 .. 50)))
+        let h = newNimHighlighter(m)
+        h.maxLineBytes = 12
+        h.longLineStatePolicy = policy
+        for _ in 0 ..< 10:
+          let a = m.snapPos((rng.rand(m.lineCount - 1), rng.rand(0 .. 20)))
+          let b = m.snapPos((rng.rand(m.lineCount - 1), rng.rand(0 .. 20)))
+          discard m.replace(a, b, rng.randomText(rng.rand(0 .. 8)))
+          discard h.tokens(rng.rand(m.lineCount - 1))
+          let fresh = newNimHighlighter(m)
+          fresh.maxLineBytes = 12
+          fresh.longLineStatePolicy = policy
+          check h.dumpAll(m) == fresh.dumpAll(m)

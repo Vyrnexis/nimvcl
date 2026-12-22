@@ -2,6 +2,7 @@ import std/[assertions, monotimes, strutils, times]
 from sdl3 import renderReadPixels, convertSurface, destroySurface, PIXELFORMAT_RGBA32
 import nimvcl
 import nimvcl/graphics/context
+import nimvcl/controls/highlight
 
 let f = newForm(nil, 720, 320)
 f.show()
@@ -77,13 +78,15 @@ block initialLayout:
 block longLine:
   let prefix = repeat("ééé\t", 300_000)
   let tail = "# " & repeat("ééé\t", 32)
-  proc endPixels(prefix: string): seq[byte] =
+  proc endPixels(prefix: string, limit: int): seq[byte] =
     let base = prefix & tail
     var data = lineDiff(base & "old", base & "new")
     # Automatic word diffs skip huge lines. Supply identical end spans.
     data.rows[0].leftSpans = @[(base.len, base.len + 3)]
     data.rows[0].rightSpans = data.rows[0].leftSpans
-    v.setComparison(move(data), lexer = newNimHighlighter())
+    let lexer = newNimHighlighter()
+    lexer.maxLineBytes = limit
+    v.setComparison(move(data), lexer = lexer)
     discard f.paintIfDirty()
     let start = getMonoTime()
     for fraction in [0.5, 1.0]:
@@ -106,5 +109,7 @@ block longLine:
       let pos = result.len
       result.setLen(pos + width)
       copyMem(addr result[pos], addr surf.pixels[y * surf.pitch], width)
-  let reference = endPixels("")
-  doAssert endPixels(prefix) == reference
+  # Compare like styling. The short reference must also use plain text
+  # when the guard skips syntax highlighting on the long line.
+  doAssert endPixels(prefix, DefaultMaxLexLineBytes) == endPixels("", 1)
+  doAssert endPixels(prefix, 0) == endPixels("", 0)

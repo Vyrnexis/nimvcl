@@ -831,7 +831,7 @@ proc nfmToFormMacro*(text: string, fileName = ""): string =
         let ci = classByName(n.className)
         let info = if ci != nil: ci.findProp(p.name) else: nil
         if info != nil and info.kind == pkImage and p.value.kind == nvString:
-          e = "loadImage(" & nimStr(p.value.text) & ")"   # read from disk at run time
+          e = if p.value.text.len == 0: "nil" else: "loadImage(" & nimStr(p.value.text) & ")"
         elif info != nil and info.kind == pkImages and p.value.kind == nvList:
           var parts: seq[string]
           for it in p.value.items: parts.add "loadImage(" & nimStr(it) & ")"

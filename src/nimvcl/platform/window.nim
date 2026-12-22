@@ -348,8 +348,11 @@ proc createPlatformPopup*(parent: PlatformWindow, offX, offY, logicalW, logicalH
   ## A menu that is not `focusable` leaves the keyboard focus (and the input
   ## method) with `parent`: keys and text then arrive on the parent window.
   let fs = parent.coordScale
-  let w = cint(round(max(logicalW * fs, 1'f32)))
-  let h = cint(round(max(logicalH * fs, 1'f32)))
+  # Offsets are parent-relative. Dimensions use the popup's own scale
+  # at the parent's pixel density (device pixels per window point).
+  let sizeScale = if forcedScale > 0: forcedScale * fs / parent.scale else: fs
+  let w = cint(round(max(logicalW * sizeScale, 1'f32)))
+  let h = cint(round(max(logicalH * sizeScale, 1'f32)))
   var kind = if style == psMenu: WINDOW_POPUP_MENU else: WINDOW_TOOLTIP
   if not focusable: kind = kind or WINDOW_NOT_FOCUSABLE
   var win = createPopupWindow(parent.window, cint(round(offX * fs)), cint(round(offY * fs)), w, h,

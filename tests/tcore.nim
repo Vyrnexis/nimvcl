@@ -582,6 +582,18 @@ suite "display scale and user zoom":
     check pw.pointSize == (50, 25)
     pw.destroy()
 
+  test "popup scale overrides preserve logical dimensions":
+    Application.userZoom = 1.25
+    let f = newForm(nil, 200, 100)
+    f.show()
+    for parentScale in [0'f32, 1, 2]:
+      f.win.forcedScale = parentScale
+      for scale in [1'f32, 1.25, 2]:
+        let pw = createPlatformPopup(f.win, 10, 10, 100, 40, psMenu, forcedScale = scale)
+        check near(pw.scale, scale)
+        check near(pw.logicalSize.w, 100) and near(pw.logicalSize.h, 40)
+        pw.destroy()
+
   test "forcedScale set directly on the window is picked up":
     let f = newForm(nil, 200, 100)
     f.show()

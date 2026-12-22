@@ -24,23 +24,32 @@
 ##
 ## Overflow: when the visible `alCustom` children do not fit the bar's width
 ## (and `overflowMenu` is on, the default), the ones that do not fit are hidden
-## (not drawn, not hit; separators at the boundary go too) and a chevron button
-## (>>) is shown at the right end. Pressing it opens a popup menu with the
-## hidden buttons (caption, else hint; icon, enabled and checked state);
-## choosing an entry clicks the button, so `onClick` / the linked action run
-## exactly as for a click. The set is recomputed on every layout, so resizing
-## the bar or changing buttons updates it. `overflowCount` and
+## (not drawn, not hit, excluded from tab focus traversal; separators at the
+## boundary go too) and a chevron button (>>) is shown at the right end.
+## Pressing it (or activating it via keyboard with Enter / Space / Down) opens
+## a popup menu: ordinary `ToolButton`s invoke `doClick` (with caption, else
+## hint; icon, enabled and checked state). Non-`ToolButton` children use
+## `onBuildOverflowMenu` when set; `SegmentedControl` children default to
+## radio-checked items via `addSegmentedOverflowItems`. Other non-button
+## children without a builder are suppressed so inert entries are never shown.
+## When a focused child overflows, focus moves away and is restored when the
+## bar widens enough to show it again (unless the user moved focus elsewhere).
+## The set is recomputed on every layout, so resizing the bar or changing
+## buttons updates it (and closes a stale open menu). `overflowCount` and
 ## `showOverflowMenu` let code query and open it.
 
 import ../graphics/image
 import ../core/[form, popup]
-import ./common, ./imagelist, ./menus
+import ./common, ./imagelist, ./menus, ./segmentedcontrol
 
 export image, imagelist
 
 type
   ToolButtonKind* = enum tbsButton, tbsCheck, tbsSeparator, tbsDivider
   GlyphProc* = proc(c: Canvas, r: RectF, color: Color)
+  OverflowMenuBuilder* = proc(bar: ToolBar, child: Control, menu: PopupMenu): bool
+    ## Opt-in callback that adds overflow menu items for a non-`ToolButton`
+    ## child. Return `true` if items were added, or `false` to suppress `child`.
 
   ToolButton* = ref object of ClickableControl
     fKind: ToolButtonKind
@@ -59,9 +68,16 @@ type
     fItemIdx: int            # layout: index of the next custom child
     fFirstHidden: int        # layout: custom children from this index are hidden
     fHiddenKids: seq[Control]
+    fSavedStops: seq[tuple[c: Control, tabStop: bool]]
+    fRestoreFocus: Control
+    fRestoreFallback: Control
     fChevron: RectF          # empty (w = 0) when nothing overflows
     fChevHot, fChevDown: bool
     fMenu: PopupMenu
+    onBuildOverflowMenu*: OverflowMenuBuilder
+      ## Optional opt-in builder for non-`ToolButton` children that overflow.
+      ## Return `true` if items were added for `child`; otherwise the child is
+      ## omitted from the overflow menu.
 
 const
   GlyphSize = 16'f32
@@ -301,17 +317,76 @@ proc setOverflowed(c: Control, v: bool) =
       b.fOverflowed = v
       b.invalidate()
 
+proc saveAndDisableTabStops(t: ToolBar, c: Control) =
+  var found = false
+  for i in 0 ..< t.fSavedStops.len:
+    if t.fSavedStops[i].c == c:
+      found = true
+      break
+  if not found:
+    t.fSavedStops.add (c, c.tabStop)
+  if c.tabStop: c.tabStop = false
+  if c of Container:
+    for ch in Container(c).children:
+      t.saveAndDisableTabStops(ch)
+
+proc restoreTabStops(t: ToolBar, c: Control) =
+  var i = 0
+  while i < t.fSavedStops.len:
+    if t.fSavedStops[i].c == c:
+      c.tabStop = t.fSavedStops[i].tabStop
+      t.fSavedStops.delete(i)
+      break
+    inc i
+  if c of Container:
+    for ch in Container(c).children:
+      t.restoreTabStops(ch)
+
+proc restoreAllTabStops(t: ToolBar) =
+  for item in t.fSavedStops:
+    item.c.tabStop = item.tabStop
+  t.fSavedStops.setLen(0)
+
+proc isInside(a, b: Control): bool =
+  b != nil and (a == b or a.isAncestorOf(b))
+
+proc unfocusIfInside(t: ToolBar, c: Control) =
+  let h = t.host
+  if not (h of UiRoot): return
+  let ui = UiRoot(h)
+  let fc = ui.focusedControl
+  if fc != nil and isInside(c, fc):
+    t.fRestoreFocus = fc
+    ui.focusControl(nil)
+    ui.focusNext(true)
+    t.fRestoreFallback = ui.focusedControl
+
+proc restoreOverflowFocus(t: ToolBar) =
+  let rf = t.fRestoreFocus
+  if rf == nil: return
+  for c in t.fHiddenKids:
+    if isInside(c, rf): return
+  let fallback = t.fRestoreFallback
+  t.fRestoreFocus = nil
+  t.fRestoreFallback = nil
+  let h = t.host
+  if not (h of UiRoot): return
+  let ui = UiRoot(h)
+  if rf.root == t.root and canTakeFocus(rf) and
+     (ui.focusedControl == nil or ui.focusedControl == fallback):
+    ui.focusControl(rf)
+
 proc planOverflow(t: ToolBar, available: RectF) =
   ## Decides which custom children do not fit (called once per layout pass,
   ## from the first `customAlign`, when the children's sizes are known).
-  var kids: seq[Control]
+  var kids: seq[Control] = @[]
   var total = 0'f32
   for c in t.children:
     if c.visible and c.align == alCustom:
       kids.add c
       total += c.margins.left + c.width + c.margins.right
   var chev = RectF()
-  var hidden: seq[Control]
+  var hidden: seq[Control] = @[]
   if t.fOverflowMenu and total > available.w + 0.01'f32:
     let limit = available.right - ChevronWidth
     var cum = available.x
@@ -326,13 +401,31 @@ proc planOverflow(t: ToolBar, available: RectF) =
     for i in fit ..< kids.len: hidden.add kids[i]
     chev = rectF(available.right - ChevronWidth, available.y, ChevronWidth, available.h)
   for i, c in kids: c.setOverflowed(i >= t.fFirstHidden)
-  if chev != t.fChevron or hidden.len != t.fHiddenKids.len:
+  let prevHidden = t.fHiddenKids
+  let hiddenChanged = hidden != prevHidden
+  if chev != t.fChevron or hiddenChanged:
     t.invalidate()
+  if hiddenChanged and t.fMenu != nil:
+    t.closeMenu()
+  for c in prevHidden:
+    if c notin hidden:
+      t.restoreTabStops(c)
+  for c in hidden:
+    if c notin prevHidden:
+      t.saveAndDisableTabStops(c)
   t.fChevron = chev
   t.fHiddenKids = hidden
   if hidden.len == 0:
     t.fChevHot = false
     t.fChevDown = false
+    let h = t.host
+    if t.focused and h of UiRoot:
+      UiRoot(h).focusControl(nil)
+  else:
+    for c in hidden:
+      if c notin prevHidden:
+        t.unfocusIfInside(c)
+  t.restoreOverflowFocus()
 
 method customAlign*(t: ToolBar, child: Control, available: RectF) =
   ## The layout pass hands over the visible custom children in order: one
@@ -352,9 +445,17 @@ method customAlign*(t: ToolBar, child: Control, available: RectF) =
 
 method afterLayout*(t: ToolBar) =
   procCall afterLayout(Container(t))
-  if t.fItemIdx == 0 and (t.fChevron.w > 0 or t.fHiddenKids.len > 0):
+  if t.fItemIdx == 0 and (t.fChevron.w > 0 or t.fHiddenKids.len > 0 or t.fSavedStops.len > 0):
+    t.closeMenu()
+    t.restoreAllTabStops()
     t.fChevron = RectF()              # no custom children left: nothing overflows
     t.fHiddenKids = @[]
+    t.fChevHot = false
+    t.fChevDown = false
+    let h = t.host
+    if t.focused and h of UiRoot:
+      UiRoot(h).focusControl(nil)
+    t.restoreOverflowFocus()
     t.invalidate()
 
 proc buttonText(c: Control, n: int): string =
@@ -363,9 +464,34 @@ proc buttonText(c: Control, n: int): string =
   elif c.name.len > 0: c.name
   else: "Button " & $(n + 1)
 
-proc showOverflowMenu*(t: ToolBar): PopupWindow {.discardable.} =
-  ## Opens the chevron menu below the chevron (nil when nothing overflows or
-  ## the form is not shown).
+proc segmentClick(seg: SegmentedControl, index: int): MenuItemEvent =
+  # Give every callback its own index, even after the loop has finished.
+  result = proc(sender: MenuItem) =
+    if seg.isVisible and seg.isEnabled and index < seg.items.len:
+      seg.itemIndex = index
+
+proc addSegmentedOverflowItems*(menu: PopupMenu, seg: SegmentedControl,
+                                groupIndex = 1): bool =
+  ## Appends radio-checked menu items for each segment of `seg`. Selecting an
+  ## item updates `seg.itemIndex` (firing `onChange` once when changed).
+  ## Returns `true` when at least one item was added.
+  if menu == nil or seg == nil: return false
+  let items = seg.items
+  if items.len == 0: return false
+  let cur = seg.itemIndex
+  let en = seg.isEnabled
+  for idx, label in items:
+    let cap = if label.len > 0: label else: "Item " & $(idx + 1)
+    let it = menu.addItem(cap, segmentClick(seg, idx))
+    it.enabled = en
+    it.radioItem = true
+    it.groupIndex = groupIndex
+    it.checked = (idx == cur)
+  true
+
+proc showOverflowMenu*(t: ToolBar, selectFirst = false): PopupWindow {.discardable.} =
+  ## Opens the chevron menu below the chevron (nil when nothing overflows,
+  ## all overflowed items were suppressed, or the form is not shown).
   if t.fHiddenKids.len == 0: return nil
   t.closeMenu()
   let r = t.root
@@ -375,31 +501,57 @@ proc showOverflowMenu*(t: ToolBar): PopupWindow {.discardable.} =
   t.fMenu = m
   let il = t.fImages.list
   if il != nil: m.images = il
-  var targets: seq[Control]           # parallel to the menu's items
+  var targets: seq[Control] = @[]     # parallel to the menu's items
   let h = proc(s: MenuItem) =
     let i = s.parent.indexOf(s)
     if i >= 0 and i < targets.len:
       let c = targets[i]
       if c != nil and c.isVisible and c.isEnabled: c.doClick()
   var pendingSep = false
+  var nextGroup = 1
   for i, c in t.fHiddenKids:
     if c.isBreak:
       pendingSep = m.items.count > 0
       continue
-    if pendingSep:
-      m.addSeparator()
-      targets.add nil
-      pendingSep = false
-    let it = m.addItem(buttonText(c, i), h)
-    targets.add c
-    it.enabled = c.isEnabled
     if c of ToolButton:
+      if pendingSep:
+        m.addSeparator()
+        targets.add nil
+        pendingSep = false
       let b = ToolButton(c)
+      let it = m.addItem(buttonText(c, i), h)
+      targets.add c
+      it.enabled = c.isEnabled
       if b.fKind == tbsCheck: it.checked = b.fDown
       if il != nil and b.listIcon: it.imageIndex = b.fImageIndex
+    elif t.onBuildOverflowMenu != nil or c of SegmentedControl:
+      var sepIdx = -1
+      if pendingSep:
+        sepIdx = m.items.count
+        m.addSeparator()
+        targets.add nil
+      let countBefore = m.items.count
+      let added =
+        if t.onBuildOverflowMenu != nil:
+          t.onBuildOverflowMenu(t, c, m)
+        else:
+          let g = nextGroup
+          inc nextGroup
+          addSegmentedOverflowItems(m, SegmentedControl(c), g)
+      if added and m.items.count > countBefore:
+        for _ in countBefore ..< m.items.count: targets.add nil
+        pendingSep = false
+      elif sepIdx >= 0:
+        m.items.delete(sepIdx)
+        targets.delete(sepIdx)
   let p = t.clientToForm(pointF(t.fChevron.right, t.fChevron.bottom))
-  result = m.popup(f, p.x, p.y)
-  if result != nil:
+  result = m.popup(f, p.x, p.y, selectFirst = selectFirst)
+  if result == nil:
+    t.closeMenu()
+    if t.fChevDown:
+      t.fChevDown = false
+      t.invalidate()
+  else:
     let prev = result.onClosed
     let bar = t
     result.onClosed = proc(q: PopupWindow) =
@@ -407,9 +559,24 @@ proc showOverflowMenu*(t: ToolBar): PopupWindow {.discardable.} =
       if bar.fChevDown:
         bar.fChevDown = false
         bar.invalidate()
-  elif t.fChevDown:
-    t.fChevDown = false
+
+method canFocus*(t: ToolBar): bool =
+  t.isVisible and t.isEnabled and t.fChevron.w > 0
+
+method isTabStop*(t: ToolBar): bool =
+  t.fChevron.w > 0
+
+method doKeyDown*(t: ToolBar, key: var Key, shift: ShiftState) =
+  procCall doKeyDown(Container(t), key, shift)
+  if key == Key(0) or t.fChevron.w <= 0: return
+  if shift * {ssCtrl, ssAlt, ssSuper} != {}: return
+  if key == keyEnter or key == keySpace or key == keyDown:
+    key = Key(0)
+    t.fChevDown = true
     t.invalidate()
+    if t.showOverflowMenu(selectFirst = true) == nil and t.fChevDown:
+      t.fChevDown = false
+      t.invalidate()
 
 method doMouseMove*(t: ToolBar, shift: ShiftState, x, y: float32) =
   let hot = t.fChevron.w > 0 and t.fChevron.contains(pointF(x, y))
@@ -458,6 +625,8 @@ method paint*(t: ToolBar, c: Canvas) =
     for dx in [-3'f32, 2]:                    # a double chevron, ">>"
       c.line(cx + dx - 1.5, cy - 4, cx + dx + 1.5, cy, col, 1.5)
       c.line(cx + dx + 1.5, cy, cx + dx - 1.5, cy + 4, col, 1.5)
+    if t.focusVisible:
+      drawFocusRing(c, cr, th, th.radius)
   procCall paint(Control(t), c)
 
 proc initToolBar*(t: ToolBar, owner: Component = nil) =

@@ -38,7 +38,10 @@ from .nif".
 
 * A title line (`okButton: Button`, or `3 objects selected`).
 * The tabs **Properties** and **Events**, and a button that switches between
-  rows grouped by category (collapsible) and one flat alphabetical list.
+  rows grouped by category (collapsible) and one flat alphabetical list. When
+  the inspector is narrow or uses a larger scaled font, the sort button moves
+  onto the title row so tabs and the toggle never overlap (and switches to
+  `"Grp"` when very tight).
 * One row per property: `name | value`. A value that differs from the default of
   a fresh object of the same class is drawn **bold**. Composite properties and
   sets have a chevron: `font` expands into `family`, `size`, `style`; `margins`,
@@ -77,10 +80,12 @@ have, with the same type; a value shows when they agree and the cell is blank wh
 they do not. An edit applies to every target.
 
 Keyboard: Up, Down, PageUp, PageDown, Home, End move the selection; Enter edits;
-Esc cancels; Tab applies and edits the next row (Shift+Tab: the previous one);
-Left and Right collapse and expand; Space toggles a check box; `Ctrl+Enter`
-opens the "..." picker dialog on colour, font, list, image, and collection rows
-(including while an inline colour editor is open).
+Esc cancels; Tab applies and edits the next row (Shift+Tab: the previous one,
+entering the header toggle, Events, and Properties from the top of the grid;
+Left/Right move between header controls, Enter/Space activate, Down/Esc return
+to the rows); Left and Right collapse and expand; Space toggles a check box;
+`Ctrl+Enter` opens the "..." picker dialog on colour, font, list, image, and
+collection rows (including while an inline colour editor is open).
 
 ## Property editor dialogs
 

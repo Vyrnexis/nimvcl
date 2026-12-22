@@ -9,7 +9,8 @@
 ## * `stPragma`: inside `{. ... .}` (a pragma split over several lines).
 ## Every other construct (normal and raw strings, characters, line comments)
 ## ends with its line. Unterminated strings are coloured to the end of the
-## line only.
+## line only. Lines exceeding `maxLineBytes` fall back to a single `tkText`
+## token using `longLineStatePolicy` (`llspPreserve` by default).
 
 import std/strutils
 import ./[codemodel, highlight]
@@ -178,6 +179,8 @@ method commentToken*(h: NimHighlighter): string = "#"
 
 method lexLine*(h: NimHighlighter, line: string, state: LexState,
                 tokens: var seq[Token]): LexState =
+  if h.exceedsMaxLineBytes(line.len):
+    return h.fallbackLongLine(line, state, tokens)
   let n = line.len
   var i = 0
   var st = state and 7

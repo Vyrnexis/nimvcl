@@ -467,6 +467,15 @@ suite "non-visual components":
     check "Timer" notin formToNfm(f)
 
 suite "converters":
+  test "an empty picture clears the image without loading an empty path":
+    let src = """(form :Demo Form
+      (object :cleared ImageControl (picture ""))
+      (object :normal ImageControl (picture "test.png")))"""
+    let code = nfmToFormMacro(src)
+    check "picture = nil" in code
+    check "loadImage(\"\")" notin code
+    check "picture = loadImage(\"test.png\")" in code
+
   test "nfmToFormMacro":
     let src = """(form :Login Form
   (caption "Sign in")
