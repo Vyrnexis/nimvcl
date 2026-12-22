@@ -61,6 +61,16 @@ export fontdialog.FontGroupBundled, fontdialog.FontGroupProject,
 type
   InspectorTab* = enum itProperties, itEvents
 
+  HeaderPart = enum hpNone, hpProperties, hpEvents, hpToggle
+
+  HeaderLayout = object
+    titleH, tabsH, topH: float32
+    titleRect: RectF
+    tabs: array[InspectorTab, RectF]
+    toggle: RectF
+    toggleInTitle: bool
+    toggleCompact: bool
+
   RowKind = enum rkCategory, rkProp
 
   Row = object
@@ -120,6 +130,7 @@ type
     fSeedColor: Color
     fExtraAccepted: bool
     fDragSplit: bool
+    fHeaderFocus: HeaderPart
     fError: string
     fHandlers: seq[string]
     onPropertyChanged*: PropertyChangedEvent
@@ -491,11 +502,66 @@ proc extraButtonRect*(ins: ObjectInspector, i: int): RectF =
   if vr.w < ExtraBtnW + ExtraBtnRightPad + 4: return rectF(0, 0, 0, 0)
   rectF(vr.right - ExtraBtnW - ExtraBtnRightPad, vr.y + 3, ExtraBtnW, vr.h - 6)
 
+proc headerLayout(ins: ObjectInspector): HeaderLayout =
+  let fnt = ins.font
+  let bold = fnt.bold
+  let lineH = ceil(ins.textHeight(bold))
+  let titleH = max(TitleH, lineH + 6'f32)
+  let tabsH = max(TabsH, lineH + 10'f32)
+  let topH = titleH + tabsH
+  const
+    pad = 4'f32
+    rightPad = 6'f32
+    tabGap = 4'f32
+  let propNatW = ceil(ins.textWidth("Properties", bold)) + 16'f32
+  let eventsNatW = ceil(ins.textWidth("Events", bold)) + 16'f32
+  let propPrefW = max(TabW, propNatW)
+  let eventsPrefW = max(TabW, eventsNatW)
+  let toggleNatW = max(ceil(ins.textWidth("Groups", fnt)),
+                       ceil(ins.textWidth("A-Z", fnt))) + 16'f32
+  let togglePrefW = max(ToggleW, toggleNatW)
+  result = HeaderLayout(titleH: titleH, tabsH: tabsH, topH: topH)
+  if ins.width >= pad + propPrefW + eventsPrefW + tabGap + togglePrefW + rightPad:
+    result.titleRect = rectF(8, 1, max(ins.width - 16'f32, 0'f32), titleH - 1)
+    result.tabs[itProperties] = rectF(pad, titleH, propPrefW, tabsH)
+    result.tabs[itEvents] = rectF(pad + propPrefW, titleH, eventsPrefW, tabsH)
+    result.toggle = rectF(ins.width - rightPad - togglePrefW, titleH + 4,
+                          togglePrefW, max(tabsH - 8'f32, 0'f32))
+  else:
+    let toggleW = min(togglePrefW, max(floor(ins.width - rightPad - pad), 0'f32))
+    result.toggleCompact = toggleW < toggleNatW - 4'f32
+    result.toggle = rectF(ins.width - rightPad - toggleW, 2,
+                          toggleW, max(titleH - 4'f32, 0'f32))
+    result.toggleInTitle = true
+    result.titleRect = rectF(8, 1, max(result.toggle.x - 12'f32, 0'f32), titleH - 1)
+    let avail = max(ins.width - 2 * pad, 0'f32)
+    var w0 = 0'f32
+    var w1 = 0'f32
+    if propPrefW + eventsPrefW <= avail:
+      w0 = propPrefW
+      w1 = eventsPrefW
+    elif propNatW + eventsNatW <= avail:
+      let extra = floor((avail - (propNatW + eventsNatW)) / 2'f32)
+      w0 = propNatW + extra
+      w1 = max(avail - w0, 0'f32)
+    else:
+      let totalNat = propNatW + eventsNatW
+      let ratio = if totalNat > 0: propNatW / totalNat else: 0.5'f32
+      let lo = floor(avail * 0.35'f32)
+      let hi = max(ceil(avail * 0.65'f32), lo)
+      w0 = clamp(floor(avail * ratio), lo, hi)
+      w1 = max(avail - w0, 0'f32)
+    result.tabs[itProperties] = rectF(pad, titleH, w0, tabsH)
+    result.tabs[itEvents] = rectF(pad + w0, titleH, w1, tabsH)
+
+method padding*(ins: ObjectInspector): Spacing =
+  spacing(0, ins.headerLayout().topH, 0, 0)
+
 proc tabRect*(ins: ObjectInspector, t: InspectorTab): RectF =
-  rectF(4 + float32(ord(t)) * TabW, TitleH, TabW, TabsH)
+  ins.headerLayout().tabs[t]
 
 proc toggleRect*(ins: ObjectInspector): RectF =
-  rectF(ins.width - ToggleW - 6, TitleH + 4, ToggleW, TabsH - 8)
+  ins.headerLayout().toggle
 
 proc isExpanded*(ins: ObjectInspector, name: string): bool =
   if name.startsWith("cat:"):
@@ -1319,6 +1385,7 @@ method paint*(ins: ObjectInspector, c: Canvas) =
   let r = ins.clientRect
   c.fillRoundRect(r, t.radius, if enabled: t.surface else: t.surfaceAlt)
   let vp = ins.viewport
+  let hl = ins.headerLayout()
   # --- title
   var title = "(nothing selected)"
   if ins.fTargets.len == 1:
@@ -1329,21 +1396,34 @@ method paint*(ins: ObjectInspector, c: Canvas) =
                " (inherited)" else: "")
   elif ins.fTargets.len > 1:
     title = $ins.fTargets.len & " objects selected"
-  c.fillRect(rectF(1, 1, r.w - 2, TitleH - 1), t.surfaceAlt)
-  c.textRect(title, bold, rectF(8, 1, r.w - 16, TitleH - 1),
-             if ins.fTargets.len > 0: t.text else: t.textMuted, taLeft, vaCenter)
+  c.fillRect(rectF(1, 1, r.w - 2, hl.titleH - 1), t.surfaceAlt)
+  if hl.titleRect.w > 0:
+    c.textRect(title, bold, hl.titleRect,
+               if ins.fTargets.len > 0: t.text else: t.textMuted, taLeft, vaCenter)
   # --- tabs
-  c.line(1, TopH, r.w - 1, TopH, t.border, 1)
+  c.line(1, hl.topH, r.w - 1, hl.topH, t.border, 1)
   for tb in InspectorTab:
-    let tr = ins.tabRect(tb)
+    let tr = hl.tabs[tb]
     let active = tb == ins.fTab
     c.textRect(if tb == itProperties: "Properties" else: "Events", if active: bold else: fnt,
                tr, if active: t.text else: t.textMuted, taCenter, vaCenter)
-    if active: c.fillRect(rectF(tr.x + 6, TopH - 2, tr.w - 12, 2), t.accent)
-  let tg = ins.toggleRect
+    if active and tr.w > 12:
+      c.fillRect(rectF(tr.x + 6, hl.topH - 2, tr.w - 12, 2), t.accent)
+    elif active and tr.w > 0:
+      c.fillRect(rectF(tr.x, hl.topH - 2, tr.w, 2), t.accent)
+    let hpart = if tb == itProperties: hpProperties else: hpEvents
+    if ins.focused and ins.fHeaderFocus == hpart:
+      drawFocusRing(c, tr.inflate(-1), t, 3)
+  let tg = hl.toggle
+  let toggleText =
+    if ins.fFlat: "A-Z"
+    elif hl.toggleCompact: "Grp"
+    else: "Groups"
   c.fillRoundRect(tg, 4, if ins.fFlat: t.selection else: t.hover)
-  c.textRect(if ins.fFlat: "A-Z" else: "Groups", fnt, tg,
+  c.textRect(toggleText, fnt, tg,
              if ins.fFlat: t.selectionText else: t.text, taCenter, vaCenter)
+  if ins.focused and ins.fHeaderFocus == hpToggle:
+    drawFocusRing(c, tg, t, 4)
   # --- rows
   c.pushClip(vp)
   let firstRow = max(int(floor(ins.scrollPosY / float64(RowH))), 0)
@@ -1471,10 +1551,18 @@ method doMouseDown*(ins: ObjectInspector, button: MouseButton, shift: ShiftState
     if ins.fEditKind != ekNone:
       if not ins.commitEdit(): ins.endEditor(refocus = true)
     ins.setFocus()
-    if y < TopH:
-      for tb in InspectorTab:
-        if ins.tabRect(tb).contains(pointF(x, y)): ins.tab = tb
-      if ins.toggleRect.contains(pointF(x, y)): ins.sortedFlat = not ins.fFlat
+    let hl = ins.headerLayout()
+    if ins.fHeaderFocus != hpNone:
+      ins.fHeaderFocus = hpNone
+      ins.invalidate()
+    if y < hl.topH:
+      if hl.toggle.contains(pointF(x, y)):
+        ins.sortedFlat = not ins.fFlat
+      else:
+        for tb in InspectorTab:
+          if hl.tabs[tb].contains(pointF(x, y)):
+            ins.tab = tb
+            break
     elif abs(x - ins.fSplit) <= 3 and y >= ins.viewport.y:
       ins.fDragSplit = true
     else:
@@ -1499,9 +1587,12 @@ method doMouseDown*(ins: ObjectInspector, button: MouseButton, shift: ShiftState
             ins.beginEdit(i)
   elif button == mbRight:
     ins.setFocus()
+    if ins.fHeaderFocus != hpNone:
+      ins.fHeaderFocus = hpNone
+      ins.invalidate()
     if ins.fEditKind != ekNone:
       if not ins.commitEdit(): ins.endEditor(refocus = true)
-    if y >= TopH:
+    if y >= ins.headerLayout().topH:
       let i = ins.rowAt(y)
       if i >= 0: ins.selectRow i
   procCall doMouseDown(Control(ins), button, shift, x, y)
@@ -1549,7 +1640,7 @@ method doMouseUp*(ins: ObjectInspector, button: MouseButton, shift: ShiftState,
   ins.fDragSplit = false
   procCall doMouseUp(Control(ins), button, shift, x, y)
   if button == mbRight and ins.onContextMenu != nil:
-    let i = if y >= TopH: ins.rowAt(y) else: -1
+    let i = if y >= ins.headerLayout().topH: ins.rowAt(y) else: -1
     ins.onContextMenu(ins, (if i >= 0 and ins.fRows[i].kind == rkProp: ins.fRows[i].key else: ""),
                       pointF(x, y))
 
@@ -1573,6 +1664,12 @@ method doMouseLeave*(ins: ObjectInspector) =
     ins.invalidate()
   procCall doMouseLeave(Control(ins))
 
+method doExit*(ins: ObjectInspector) =
+  if ins.fHeaderFocus != hpNone:
+    ins.fHeaderFocus = hpNone
+    ins.invalidate()
+  procCall doExit(ScrollingControl(ins))
+
 method doKeyDown*(ins: ObjectInspector, key: var Key, shift: ShiftState) =
   procCall doKeyDown(Control(ins), key, shift)
   if key == Key(0) or ins.fEditKind != ekNone: return
@@ -1584,6 +1681,46 @@ method doKeyDown*(ins: ObjectInspector, key: var Key, shift: ShiftState) =
     return
   if shift * {ssCtrl, ssAlt, ssSuper} != {}: return
   let n = ins.fRows.len
+  if ins.fHeaderFocus != hpNone:
+    var handled = true
+    case key
+    of keyLeft:
+      if ins.fHeaderFocus > hpProperties:
+        ins.fHeaderFocus = pred(ins.fHeaderFocus)
+        ins.invalidate()
+    of keyRight:
+      if ins.fHeaderFocus < hpToggle:
+        ins.fHeaderFocus = succ(ins.fHeaderFocus)
+        ins.invalidate()
+    of keyEnter, keySpace:
+      case ins.fHeaderFocus
+      of hpProperties: ins.tab = itProperties
+      of hpEvents: ins.tab = itEvents
+      of hpToggle: ins.sortedFlat = not ins.fFlat
+      of hpNone: discard
+    of keyDown, keyEscape:
+      ins.fHeaderFocus = hpNone
+      ins.invalidate()
+    of keyTab:
+      if ssShift in shift:
+        if ins.fHeaderFocus > hpProperties:
+          ins.fHeaderFocus = pred(ins.fHeaderFocus)
+          ins.invalidate()
+        else:
+          ins.fHeaderFocus = hpNone
+          ins.invalidate()
+          handled = false
+      else:
+        if ins.fHeaderFocus < hpToggle:
+          ins.fHeaderFocus = succ(ins.fHeaderFocus)
+          ins.invalidate()
+        else:
+          ins.fHeaderFocus = hpNone
+          ins.invalidate()
+          if n == 0: handled = false
+    else: handled = false
+    if handled: key = Key(0)
+    return
   var handled = true
   if key == keyDown: ins.selectRow min(ins.fSel + 1, n - 1)
   elif key == keyUp: ins.selectRow max(ins.fSel - 1, 0)
@@ -1611,9 +1748,17 @@ method doKeyDown*(ins: ObjectInspector, key: var Key, shift: ShiftState) =
       if r.expandable and r.expanded == (key == keyLeft):
         ins.setExpanded(r.key, key == keyRight)
       else: handled = false
-  elif key == keyTab and ins.fSel in 0 ..< n:
-    let nx = ins.nextEditable(ins.fSel, if ssShift in shift: -1 else: 1)
-    if nx >= 0: ins.beginEdit(nx, openList = false)
+  elif key == keyTab:
+    if ssShift in shift:
+      let nx = if ins.fSel in 0 ..< n: ins.nextEditable(ins.fSel, -1) else: -1
+      if nx >= 0: ins.beginEdit(nx, openList = false)
+      else:
+        ins.fHeaderFocus = hpToggle
+        ins.invalidate()
+    elif ins.fSel in 0 ..< n:
+      let nx = ins.nextEditable(ins.fSel, 1)
+      if nx >= 0: ins.beginEdit(nx, openList = false)
+      else: handled = false
     else: handled = false
   else: handled = false
   if handled: key = Key(0)
