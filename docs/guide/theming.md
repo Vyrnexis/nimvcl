@@ -189,20 +189,53 @@ if contrastRatio(fg, bg) < 4.5:                # AA for body text
 | `contrastRatio(a, b)` | 1 to 21 |
 | `bestContrast(bg, dark = clBlack, light = clWhite)` | Whichever of `dark` or `light` contrasts more with `bg` (`dark` on a tie) |
 
-## HiDPI
+## HiDPI and scaling contract
 
-Sizes are logical pixels. nimvcl follows `SDL_GetWindowDisplayScale()` across
-Wayland, macOS, X11, and Windows, separating window coordinate scaling from
-pixel density so text, shapes, popups, and menus stay sharp at 1x, 1.5x, 2x,
-and fractional desktop scales.
+nimvcl distinguishes three coordinate units (`platform/window.nim`):
 
-- **`Application.userZoom`** (`0.5`–`3.0`, default `1.0`): application-level
-  zoom multiplied on top of the OS display scale. Changing it live rescales
-  open windows while preserving their logical size.
-- **`Application.forceScale`**: overrides the render scale for headless
-  testing (0 restores the OS scale).
-- **`primaryScreenArea()`**: returns the primary display's usable bounds in
-  logical pixels for sizing new windows.
+- **Window points:** SDL window units.
+- **Logical px:** nimvcl layout and control units (`points / coordScale`).
+- **Device pixels:** rendered pixels (`logical px * scale`).
+
+`computeScales(displayScale, pixelDensity, forcedScale, userZoom)` derives
+both factors (with non-positive `pixelDensity` falling back to `1`,
+non-positive `displayScale` falling back to `pixelDensity`, and non-positive
+`userZoom` falling back to `1`):
+
+| Mode | `coordScale` (points per logical px) | `scale` (device px per logical px) |
+|---|---|---|
+| Normal (`forcedScale <= 0`) | `(displayScale / pixelDensity) * userZoom` | `coordScale * pixelDensity` (`displayScale * userZoom`) |
+| Forced (`forcedScale > 0`) | `forcedScale / pixelDensity` | `forcedScale` (`userZoom` ignored) |
+
+- **Compositor-scaled platforms (Wayland, macOS):** SDL reports points already
+  scaled by the display, so `pixelDensity` tracks `displayScale`; in normal mode
+  `coordScale = userZoom` and `scale = displayScale * userZoom`.
+- **Device-pixel platforms (X11, Windows):** SDL points are device pixels
+  (`pixelDensity = 1`), so `coordScale = scale = displayScale * userZoom`.
+
+Runtime controls and lifecycle:
+
+- **`Application.userZoom`** (clamped to `0.5`–`3.0`, default `1.0`; `<= 0`
+  resets to `1.0`): application-level zoom multiplied on top of the OS display
+  scale. Ignored while `Application.forceScale > 0`.
+- **`Application.forceScale`** (default `0`): overrides the render scale for
+  headless testing (`0` restores the OS display scale).
+- **Live scale changes:** when `coordScale` changes by more than `0.001`, open
+  non-maximized windows keep their logical size (re-clamped to the display for
+  `bsSizeable` windows), re-apply `constraints`, and close open popups.
+  Maximized windows keep their pixel size and re-derive their logical size.
+- **Popups (`createPlatformPopup`):** offsets are in parent logical coordinates
+  scaled by the parent's `coordScale`. Popup dimensions use the popup's own
+  effective scale at the parent's pixel density:
+  `forcedScale * parent.coordScale / parent.scale` when an explicit
+  `forcedScale > 0` is passed, or `parent.coordScale` otherwise. Popups inherit
+  the parent's `forcedScale` (unless overridden) and `userZoom`; drivers without
+  native popups (`popupFallback`) use the same sizing and offset math.
+- **Display bounds:** `primaryScreenArea()` returns the primary display's usable
+  bounds in logical pixels (accounting for `forceScale` and `userZoom`).
+  `clampToDisplay()` clamps rects in logical coordinates on non-Wayland
+  platforms and returns its input unchanged on Wayland or when SDL knows no
+  display.
 
 ## In your own controls
 

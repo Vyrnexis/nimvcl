@@ -89,6 +89,7 @@ proc ins(k: InstrKind, c = '\0', x = 0, y = 0, cls = 0, lazy = false): Instr =
   Instr(kind: k, c: c, x: x, y: y, cls: cls, lazy: lazy)
 
 proc utf8Instrs(r: int): seq[Instr] =
+  result = @[]
   for ch in Rune(r).toUTF8: result.add ins(ikChar, ch)
 
 proc parseAlt(p: var Parser): seq[Instr]
@@ -180,6 +181,7 @@ proc splitFrag(prefX, prefY: int, lazy: bool): Instr =
   if lazy: ins(ikSplit, x = prefY, y = prefX) else: ins(ikSplit, x = prefX, y = prefY)
 
 proc repeatFrag(a: seq[Instr], lo, hi: int, lazy: bool): seq[Instr] =
+  result = @[]
   if a.len == 1 and a[0].kind in {ikChar, ikAny, ikClass}:
     return @[ins(ikRep, x = lo, y = hi, lazy = lazy), a[0]]
   for _ in 1 .. lo: result.add a
@@ -200,6 +202,7 @@ proc repeatFrag(a: seq[Instr], lo, hi: int, lazy: bool): seq[Instr] =
     result.add tail
 
 proc parseAtom(p: var Parser): seq[Instr] =
+  result = @[]
   let c = p.s[p.i]
   case c
   of '(':
@@ -261,6 +264,7 @@ proc parseAtom(p: var Parser): seq[Instr] =
     result = utf8Instrs(int(r))
 
 proc parseSeq(p: var Parser): seq[Instr] =
+  result = @[]
   while p.i < p.s.len and p.s[p.i] notin {'|', ')'}:
     var a = p.parseAtom()
     # quantifier

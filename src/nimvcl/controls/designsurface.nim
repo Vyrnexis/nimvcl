@@ -823,11 +823,13 @@ proc samePropValue(a, b: PropValue): bool =
   false
 
 proc unchangedProp*(q: PropInfo, t: Obj, old, value: PropValue): bool =
-  ## Whether assigning `value` to property `q` of `t` (whose current value is
-  ## `old`) would change nothing, so the edit can be skipped and need not be
-  ## recorded for undo. Assigning the same inherited colour or font preserves
-  ## inheritance. Clearing an event bound from code still counts as a change
-  ## even when the recorded handler name was already empty.
+  ## Shared by the inspector and the designer. Returns `true` when assigning
+  ## `value` to property `q` of `t` (whose current value is `old`) would change
+  ## nothing, including `int`/`float` equivalents, so callers can skip the
+  ## setter and record no undo step. Skipping an equal colour or font keeps its
+  ## `parentColor`/`parentFont` inheritance flag instead of creating an explicit
+  ## override. Clearing an event bound from code still counts as a change even
+  ## when the recorded handler name was already empty.
   if not samePropValue(old, value): return false
   # An event bound from code (no handler name) still needs `""` to clear it.
   if q.kind == pkEvent and value.handler.len == 0 and q.isAssigned != nil and q.isAssigned(t):

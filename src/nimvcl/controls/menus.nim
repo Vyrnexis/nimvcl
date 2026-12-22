@@ -890,6 +890,7 @@ proc `popupMenu=`*(c: Control, m: PopupMenu) =
 # --------------------------------------------------------------- MainMenu
 
 func visibleIndices(m: MainMenu): seq[int] =
+  result = @[]
   for i in 0 ..< m.fRoot.count:
     if not m.fRoot[i].fHidden: result.add i
 
@@ -1087,6 +1088,7 @@ proc overflowing*(m: MainMenu): bool = m.layoutBar().hidden.len > 0
 
 proc overflowItems*(m: MainMenu): seq[MenuItem] =
   ## The top items in the overflow popup, in order.
+  result = @[]
   for i in m.layoutBar().hidden: result.add m.fRoot[i]
 
 proc overflowRect*(m: MainMenu): RectF =

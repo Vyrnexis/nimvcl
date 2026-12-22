@@ -656,6 +656,7 @@ type PresetOwner = ColorPicker | ColorSwatchGrid | ColorDialog
 
 proc presetColors*[T: PresetOwner](c: T): seq[string] =
   ## One hex colour per line in form files and the string list editor.
+  result = @[]
   for value in c.presets: result.add value.toHex
 
 proc `presetColors=`*[T: PresetOwner](c: T, values: seq[string]) =

@@ -4,7 +4,19 @@
 import std/unittest
 import nimvcl/platform/dbus
 
+when defined(requireSessionBus):
+  import std/importutils
+
 suite "D-Bus Notifier":
+  when defined(requireSessionBus):
+    test "owner tracking reflects the bus subscription limit":
+      privateAccess(Notifier)
+      let notifier = newNotifier("SubscriptionTest")
+      defer: notifier.close()
+      check notifier.ownerTracked == (not defined(limitedSessionBus))
+      when defined(limitedSessionBus):
+        check not signalTrusted(notifier.ownerTracked, ":1.42", ":1.42")
+
   test "NotifyAction and Notifier fields and callbacks":
     let act = NotifyAction(id: "open", label: "Open App")
     check act.id == "open"
@@ -44,7 +56,10 @@ suite "D-Bus Notifier":
 
   test "dbusAvailable returns cleanly without crashing":
     let avail = dbusAvailable()
-    check avail in {false, true}
+    when defined(requireSessionBus):
+      check avail
+    else:
+      discard avail
 
   test "nil Notifier operations are safe no-ops":
     var n: Notifier = nil

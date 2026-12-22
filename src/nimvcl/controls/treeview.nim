@@ -530,6 +530,7 @@ func selCount*(tv: TreeView): int = tv.fSel.len
 
 proc selectedNodes*(tv: TreeView): seq[TreeNode] =
   ## The selected nodes in tree order.
+  result = @[]
   if tv.fSel.len == 0: return
   if tv.fSel.len == 1:
     for n in tv.fSel: result.add n

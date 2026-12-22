@@ -73,6 +73,40 @@ menu items for each segment of a `SegmentedControl` (selecting one updates
 children overflow (returning `nil` if nothing overflows or all overflowed entries
 were suppressed).
 
+## Overflow example
+
+Non-`ToolButton` controls placed on the bar with `align = alCustom` overflow
+behind the `>>` chevron when the bar narrows. `SegmentedControl` automatically
+produces radio-checked items via `addSegmentedOverflowItems`; other non-button
+controls are suppressed unless you provide `onBuildOverflowMenu`:
+
+```nim
+let bar = newToolBar(form)
+discard newToolButton(bar, "Open")
+
+let viewSwitch = newSegmentedControl(bar, @["Design", "Split", "Code"], itemIndex = 0)
+viewSwitch.align = alCustom
+let ps = viewSwitch.preferredSize
+viewSwitch.setBounds(0, 0, ps.w, ps.h)
+
+let status = newLabel(bar, "Ready")
+status.align = alCustom
+status.setBounds(0, 0, 80, 24)
+
+# Optional: handle non-ToolButton children explicitly.
+bar.onBuildOverflowMenu = proc(b: ToolBar, child: Control, menu: PopupMenu): bool =
+  if child == Control(viewSwitch):
+    return addSegmentedOverflowItems(menu, viewSwitch, groupIndex = 1)
+  if child == Control(status):
+    menu.addItem("Print status", proc(s: MenuItem) = echo status.caption)
+    return true
+  false   # suppress any other non-button child
+
+# Query or open the overflow menu programmatically after layout:
+if bar.overflowCount > 0:
+  discard bar.showOverflowMenu(selectFirst = true)
+```
+
 ## Tips
 
 * Tool buttons never take keyboard focus. When overflow is active, the `>>`

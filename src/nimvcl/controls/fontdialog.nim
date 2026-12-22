@@ -80,6 +80,7 @@ proc defaultFontFamilies*(): seq[string] =
 proc filterFontFamilyItems(allItems: seq[string], query: string): seq[string] =
   ## Filters grouped family items by case-insensitive substring `query`,
   ## keeping group headers only when their group has at least one match.
+  result = @[]
   let q = query.strip.toLowerAscii
   if q.len == 0: return allItems
   var pendingHeader = ""

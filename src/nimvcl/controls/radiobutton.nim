@@ -23,6 +23,7 @@ func isUsable(c: Control): bool = c.isVisible and c.isEnabled
 
 proc groupMembers*(r: RadioButton): seq[RadioButton] =
   ## The radio buttons of `r`'s group (same parent), in child order.
+  result = @[]
   let p = r.parent
   if p == nil: return @[r]
   for ch in p.children:

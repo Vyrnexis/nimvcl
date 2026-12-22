@@ -67,6 +67,7 @@ iterator matches(a, b: seq[string], limit: int): Match =
     yield (lastA + i, lastB + i)
 
 proc words(line: string): seq[string] =
+  result = @[]
   var i = 0
   while i < line.len:
     let start = i

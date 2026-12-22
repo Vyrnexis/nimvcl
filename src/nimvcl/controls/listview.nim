@@ -815,6 +815,7 @@ func selected*(lv: ListView, i: int): bool = i in lv.fSel
 func selCount*(lv: ListView): int = lv.fSel.len
 
 proc selectedIndices*(lv: ListView): seq[int] =
+  result = @[]
   for i in lv.fSel: result.add i
 
 proc `itemIndex=`*(lv: ListView, i: int) =
@@ -1839,6 +1840,7 @@ proc itemLines*(lv: ListView): seq[string] =
   ## The items as text, one line per item: the caption, then the sub-items,
   ## separated by tab characters (what a form file stores for `items`). Empty
   ## in owner-data mode.
+  result = @[]
   if lv.fOwnerData: return
   for i in 0 ..< lv.count:
     let it = lv.getItem(i)

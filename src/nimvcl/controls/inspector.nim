@@ -253,6 +253,7 @@ proc infoFor(o: Obj, name: string): PropInfo =
   if ci == nil: nil else: ci.findProp(name)
 
 proc commonProps(ins: ObjectInspector): seq[PropInfo] =
+  result = @[]
   if ins.fTargets.len == 0: return
   let first = classOf(ins.fTargets[0])
   if first == nil: return
@@ -1094,6 +1095,7 @@ proc allowedChoice(ins: ObjectInspector, info: PropInfo, o: Obj): bool =
 
 proc choicesFor(ins: ObjectInspector, info: PropInfo): seq[Obj] =
   ## Named objects of the form of the first target that can be assigned to `info`.
+  result = @[]
   if ins.fTargets.len == 0: return
   let want = classByName(info.typeName)
   var listed = initHashSet[Obj]()
