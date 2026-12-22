@@ -7,6 +7,9 @@ between minor versions.
 
 ## Unreleased
 
+- Native file dialogs report a single failure if request or path allocation
+  fails, without delivering a partial selection.
+
 - Accessibility snapshots include selectable segmented controls and visible
   Object Inspector rows, with named actions and stable row identities.
 - Clipped list and inspector text can be read on hover or keyboard focus.
