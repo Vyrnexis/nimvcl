@@ -78,7 +78,7 @@ selection.
 
 Controls can only be dropped into containers that accept children:
 `Panel` (and subclasses such as `FlowPanel`), `GroupBox`, `TabSheet`,
-`TabControl` and `ScrollBox`. Other controls (a `Button`, a `ToolBar`...) are
+`TabControl`, `ScrollBox`, `ToolBar`, `DockSite` and `DockPanel`. Other controls such as a `Button` are
 selected as a unit and never entered. Set `designer.acceptsChildren` to change
 the rule. The scroll bars of a scrolling control are not design children.
 
