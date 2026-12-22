@@ -7,6 +7,11 @@ between minor versions.
 
 ## Unreleased
 
+- Raster surfaces retain CPU pixels when their renderer closes. The next draw
+  rebuilds the texture. A failed backbuffer allocation gets one retry per size.
+- The benchmark reports median and tail timings after warmup. It compares
+  changing partial uploads with a full redraw outside the timed section.
+
 - Shutdown waits for active SDL posts. Late queued work and native dialog
   replies no longer carry over into the next session.
 
