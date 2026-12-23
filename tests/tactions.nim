@@ -606,3 +606,66 @@ suite "actions":
     x.f.click(cb)
     check cb.action == nil
     check not a.checked
+
+  test "standalone DataModule actions update with active clients only":
+    actionUpdateIntervalMs = 0
+    defer: actionUpdateIntervalMs = 100
+    let x = fixture()
+    let dm = newDataModule()
+    defer: dm.free()
+    let acts = newActionList(dm)
+    let a = newAction(acts, "Shared")
+    var updates = 0
+    a.onUpdate = proc(s: Action) = inc updates
+
+    # No clients: automatic update skips the standalone list.
+    updateActions()
+    check updates == 0
+    # Explicit update still works.
+    acts.update()
+    check updates == 1
+    a.update()
+    check updates == 2
+
+    # Linking a live control on an open form activates automatic updates.
+    let btn = newButton(x.f, "Go")
+    btn.action = a
+    Application.processMessages(0)
+    check updates == 3
+    updateActions()
+    check updates == 4
+
+    # Unlinking stops automatic updates again.
+    btn.action = nil
+    updateActions()
+    check updates == 4
+
+    # Re-linking and closing the form stops automatic updates.
+    btn.action = a
+    updateActions()
+    check updates == 5
+    x.f.freeWindow()
+    updateActions()
+    check updates == 5
+
+  test "standalone DataModule actions linked only to menu items update on menu open":
+    actionUpdateIntervalMs = 0
+    defer: actionUpdateIntervalMs = 100
+    let x = fixture()
+    let dm = newDataModule()
+    defer: dm.free()
+    let acts = newActionList(dm)
+    let a = newAction(acts, "SharedMenu")
+    var updates = 0
+    a.onUpdate = proc(s: Action) =
+      inc updates
+      s.enabled = updates mod 2 == 1
+    let mi = x.file.addItem("x")
+    mi.action = a
+    # Idle update skips standalone list with only an unowned menu client.
+    updateActions()
+    check updates == 0
+    # Opening the menu refreshes it right before displaying.
+    x.mm.openDropdown(0)
+    check updates == 1
+    check mi.enabled
