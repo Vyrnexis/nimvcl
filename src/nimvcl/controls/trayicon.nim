@@ -41,6 +41,22 @@ else:
   proc sdlCreateTray(icon: ptr Surface, tooltip: cstring): Tray {.
       cdecl, importc: "SDL_CreateTray", dynlib: sdl3.LibName.}
 
+type PendingLink = object
+  ## Links a tray icon that waits for its form into `pendingTrays`, without
+  ## keeping it alive: a form that is never shown can still be collected.
+  tray: pointer                    ## the `TrayIcon` this is a field of; nil: not linked
+  prev, next: ptr PendingLink
+
+var pendingTrays: ptr PendingLink  # the most recent first
+
+proc unlink(l: PendingLink) =
+  if l.tray == nil: return
+  if l.prev != nil: l.prev.next = l.next else: pendingTrays = l.next
+  if l.next != nil: l.next.prev = l.prev
+
+proc `=destroy`(l: PendingLink) = unlink(l)
+proc `=copy`(a: var PendingLink, b: PendingLink) {.error.}
+
 type
   TrayClickEvent* = proc ()
     ## Left click callback on a `TrayIcon` (StatusNotifierItem backend only).
@@ -77,6 +93,7 @@ type
     fPopupItems: seq[TrayMenuItem] ## adapted entries while `fPopupMenu != nil`
     fVisible: bool                 ## true while a native tray icon is active
     fPendingShow: bool             ## `visible = true` deferred until owner form shows
+    fPending: PendingLink
     fDesignMode: bool              ## inert in a form designer (see `prepareForDesign`)
     fTray: Tray
     fMenu: TrayMenu
@@ -90,7 +107,6 @@ var
   itemRegistry: Table[int, TrayMenuItem]
   nextItemId = 1
   nextSeparatorId = SeparatorIdBase
-  pendingVisibleTrays: seq[TrayIcon]
   livePopupTrays: seq[TrayIcon]
 
 proc dispatchTrayItem*(itemId: int) {.nimcall.} =
@@ -488,8 +504,8 @@ func isPopupCheckItem(m: MenuItem): bool =
 
 proc clearPendingShow(t: TrayIcon) =
   t.fPendingShow = false
-  let i = pendingVisibleTrays.find(t)
-  if i >= 0: pendingVisibleTrays.delete(i)
+  unlink(t.fPending)
+  t.fPending.tray = nil
 
 proc registerLivePopup(t: TrayIcon) =
   if t != nil and t notin livePopupTrays:
@@ -854,8 +870,12 @@ proc `visible=`*(t: TrayIcon, value: bool) =
       t.show()
     else:
       t.fPendingShow = true
-      if t notin pendingVisibleTrays:
-        pendingVisibleTrays.add t
+      if t.fPending.tray == nil:
+        t.fPending.tray = cast[pointer](t)
+        t.fPending.prev = nil
+        t.fPending.next = pendingTrays
+        if pendingTrays != nil: pendingTrays.prev = addr t.fPending
+        pendingTrays = addr t.fPending
   else:
     t.hide()
 
@@ -889,9 +909,14 @@ proc `tooltip=`*(t: TrayIcon, value: string) = t.setTooltip(value)
 proc `iconPath=`*(t: TrayIcon, value: string) = t.setIcon(value)
 
 proc idleTraySync() =
-  if pendingVisibleTrays.len > 0:
-    let pending = pendingVisibleTrays
-    for t in pending:
+  if pendingTrays != nil:
+    var pending: seq[TrayIcon] = @[]     # showing one changes the list
+    var l = pendingTrays
+    while l != nil:
+      pending.add cast[TrayIcon](l.tray)
+      l = l.next
+    for i in countdown(pending.high, 0):
+      let t = pending[i]
       if t.fPendingShow and t.canShowNow():
         t.show()
   if livePopupTrays.len > 0:

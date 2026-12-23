@@ -61,6 +61,8 @@ between minor versions.
 - A control whose click hides or closes its form no longer gets `onMouseEnter`
   again afterwards.
 - Freeing a `DockPanel` directly removes it from its dock site.
+- A form with a visible `TrayIcon` that is never shown is no longer kept in
+  memory.
 
 ## [0.10.0] - 2026-12-23
 
