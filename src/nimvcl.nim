@@ -13,7 +13,7 @@ when not defined(gcDestructors):
 import nimvcl/graphics/[color, geometry, font, image, context, canvas, rastersurface]
 import nimvcl/platform/[sdlutil, events, window, dbus]
 import nimvcl/core/[types, component, theme, control, layout, input, form,
-                    timer, application, host]
+                    timer, datamodule, application, host]
 import nimvcl/controls/[common, label, button, checkbox, radiobutton, panel,
                         paintbox, bevel, imagectl, edit, frame,
                         scrollbar, scrolling, scrollbox, listbox, menus, hint,
@@ -32,7 +32,7 @@ import nimvcl/platform/atspi
 import nimvcl/dsl/formmacro
 
 export color, geometry, font, image, context, canvas, rastersurface, sdlutil, events, window, dbus
-export types, component, theme, control, layout, input, form, timer,
+export types, component, theme, control, layout, input, form, timer, datamodule,
        application, host
 export common, label, button, checkbox, radiobutton, panel, paintbox, bevel,
        imagectl, edit, frame, scrollbar, scrolling, scrollbox, listbox, menus,

@@ -462,7 +462,9 @@ macro loadForm*(name: untyped, path: static[string], body: untyped = nil): untyp
 
   var fields, creates, actionProps, assigns, decls, classChecks, rebinds: seq[string]
   var counter = 0
-  let isFrame = (if root.inherited: anc.baseClass else: root.className) == "Frame"
+  let baseKind = if root.inherited: anc.baseClass else: root.className
+  let isFrame = baseKind == "Frame"
+  let isDataModule = baseKind == "DataModule"
 
   proc errStmt(msg: string): string = "{.error: " & nimStr(msg) & ".}"
 
@@ -583,6 +585,9 @@ macro loadForm*(name: untyped, path: static[string], body: untyped = nil): untyp
         target & ")): nfmMake(" & c.className & ", " & target & ")\n" &
         "  elif compiles(" & ctor & "(" & target & ")): " & ctor & "(" & target & ")\n" &
         "  else: " & ctor & "(owner = " & target & ")"
+      if isDataModule:
+        creates.add "when " & sym & " is Control:\n  " &
+          errStmt(pos & ": DataModule cannot hold visual control `" & c.className & "`")
       if c.name.len > 0:
         fields.add "  " & c.name & "*: " & c.className
         creates.add "self." & c.name & " = " & sym
