@@ -3560,16 +3560,20 @@ method paint*(e: CodeEdit, c: Canvas) =
       if dc.kind == dkBackground:
         decoSpan(dc, line, plainText):
           c.fillRect(rectF(xa, y, xb - xa, rh), dc.col)
-    # matches of the find bar
+    # matches of the find bar: in order and disjoint, so one walk along the line
     while mi < matches.len and matches[mi].a.line < line: inc mi
-    var mj = mi
-    while mj < matches.len and matches[mj].a.line == line:
-      let mt = matches[mj]
-      let xa = x0 + e.xOfCol(plainText, mt.a.col)
-      let xb = x0 + e.xOfCol(plainText, mt.b.col)
+    var walk: Walk
+    while mi < matches.len and matches[mi].a.line == line:
+      let mt = matches[mi]
+      inc mi
+      e.walkTo(plainText, walk, mt.a.col)
+      let xa = x0 + walk.x
+      if xa > textArea.right: break           # the rest is out of view
+      e.walkTo(plainText, walk, mt.b.col)
+      let xb = x0 + walk.x
+      if xb < textArea.x: continue
       c.fillRect(rectF(xa, y + 1, max(xb - xa, 2), rh - 2), matchCol.withAlpha(70))
       c.frameRect(rectF(xa, y + 1, max(xb - xa, 2), rh - 2), matchCol.withAlpha(150), 1)
-      inc mj
     # selection
     if showSel and line >= selA.line and line <= selB.line:
       let lo = if line == selA.line: selA.col else: 0

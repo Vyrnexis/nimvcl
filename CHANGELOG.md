@@ -44,6 +44,8 @@ between minor versions.
 - Markdown: underscores inside words, backslashes before letters, code spans with
   several backticks and links with parentheses are read as CommonMark does, in the
   viewer and in the highlighter.
+- `CodeEdit` paints a very long line with many search matches in one pass over
+  the line instead of one per match.
 
 ## [0.10.0] - 2026-12-23
 
