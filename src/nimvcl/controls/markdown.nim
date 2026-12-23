@@ -219,15 +219,20 @@ proc parseInlineRuns*(text: string, baseStyles: set[RichRunStyle] = {}): seq[Ric
         addRun(result, text[i + 1 ..< close], baseStyles + {rsCode})
         i = close + 1
         continue
-    if c == '[':
-      let rb = findClosing(text, i + 1, "]", cache.bracket)
+    let image = c == '!' and i + 1 < text.len and text[i + 1] == '['
+    if c == '[' or image:
+      let labelStart = i + 1 + ord(image)
+      let rb = findClosing(text, labelStart, "]", cache.bracket)
       if rb > i and rb + 1 < text.len and text[rb + 1] == '(':
         let rp = findClosing(text, rb + 2, ")", cache.paren)
         if rp > rb + 1:
           flushPlain()
-          let label = text[i + 1 ..< rb]
+          let label = text[labelStart ..< rb]
           let href = text[rb + 2 ..< rp].strip()
-          addRun(result, if label.len > 0: label else: href, baseStyles + {rsLink}, href)
+          if image:
+            addRun(result, label, baseStyles)
+          else:
+            addRun(result, if label.len > 0: label else: href, baseStyles + {rsLink}, href)
           i = rp + 1
           continue
     if (c == '*' or c == '_') and i + 2 < text.len and text[i + 1] == c and text[i + 2] == c:

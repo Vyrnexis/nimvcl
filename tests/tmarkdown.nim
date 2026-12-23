@@ -177,3 +177,10 @@ suite "Markdown delimiter and fence regressions":
       for i in 1..3: check hl.tokens(i)[0].kind == tkString
       check hl.tokens(4)[0].kind == tkPreproc
       check hl.tokens(5)[0].kind == tkKeyword
+
+  test "images become plain alt text and adjacent links remain clickable":
+    let runs = parseInlineRuns("![shot](image.png) [Docs](guide.md)")
+    check runs.len == 2
+    check runs[0].text == "shot "
+    check runs[0].href == ""
+    check runs[1].href == "guide.md"
