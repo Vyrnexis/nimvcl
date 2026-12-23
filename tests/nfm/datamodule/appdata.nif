@@ -1,0 +1,20 @@
+(.nif27)
+(form :AppData DataModule
+  (width 360)
+  (height 220)
+  (onCreate dataCreated)
+  (onDestroy dataDestroyed)
+  (object :SharedActions ActionList
+    (designLeft 24)
+    (designTop 24)
+    (object :ActSave Action
+      (caption "Save")
+      (onExecute saveExecute)))
+  (object :SharedImages ImageList
+    (designLeft 120)
+    (designTop 24))
+  (object :RefreshTimer Timer
+    (designLeft 216)
+    (designTop 24)
+    (interval 2500)
+    (enabled (false))))

@@ -33,7 +33,7 @@
 import std/syncio
 import std/[strutils, tables, os, sets, hashes, math]
 import ../graphics/[color, image]
-import ../core/[component, control, form, timer]
+import ../core/[component, control, form, timer, datamodule]
 import ../controls/[common, frame, menus, listview, actions, flowpanel, docking, inspector, toolbar, checkbox, button, radiobutton, toggleswitch, trayicon]
 import ./props_std
 import ./nfmsyntax {.all.}
@@ -305,6 +305,10 @@ proc buildTree(node: NfmNode, parent, rootOwner: Obj, file: string, opt: NfmOpti
                 elif rootOwner != nil and rootOwner of Component: Component(rootOwner)
                 else: nil
     obj = ci.createObject(owner, parent)
+    if parent != nil and parent of DataModule and obj of Control:
+      Control(obj).free()
+      raise nfmError(file, node.line, node.col,
+                     "DataModule cannot hold visual control `" & node.className & "`")
     if opt.designMode and obj of TrayIcon: TrayIcon(obj).prepareForDesign()
     if opt.designMode and obj of Timer: Timer(obj).prepareForDesign()
   except PropError as e:
@@ -582,6 +586,33 @@ proc loadRoot(root: NfmNode, owner: Component, options: NfmOptions,
   Form(o).notifyCreated()
   Form(o)
 
+proc loadDataModule*(text: string, owner: Component = nil,
+                     options: NfmOptions = nil, fileName = ""): DataModule =
+  ## Parses `text` and builds a `DataModule` root through the registry.
+  let root = parseFormText(text, fileName)
+  legacyNames(root)
+  let o = buildNfm(root, owner, options, fileName)
+  if o == nil or not (o of DataModule):
+    if o != nil and owner != nil and o of Component: owner.removeComponent(Component(o))
+    raise nfmError(fileName, root.line, root.col,
+                   "the root object `" & root.className & "` is not a DataModule")
+  DataModule(o).notifyCreated()
+  DataModule(o)
+
+proc loadNfmDesignRoot*(text: string, owner: Component = nil,
+                        options: NfmOptions = nil, fileName = ""): Component =
+  ## Parses `text` and builds a `Form`, `Frame`, or `DataModule` root.
+  let root = parseFormText(text, fileName)
+  legacyNames(root)
+  let o = buildNfm(root, owner, options, fileName)
+  if o == nil or not (o of Form or o of Frame or o of DataModule):
+    if o != nil and owner != nil and o of Component: owner.removeComponent(Component(o))
+    raise nfmError(fileName, root.line, root.col,
+                   "the root object `" & root.className & "` is not a Form, Frame, or DataModule")
+  if o of Form: Form(o).notifyCreated()
+  elif o of DataModule: DataModule(o).notifyCreated()
+  Component(o)
+
 proc loadNfmRoot*(text: string, owner: Component = nil, options: NfmOptions = nil,
                   fileName = ""): Container =
   ## Parses `text` and builds a `Form` or `Frame` root through the registry.
@@ -831,7 +862,7 @@ proc objectToNfm*(o: Obj, rootName = ""): string =
   if n == nil: raise newException(PropError, "object is not of a registered class")
   writeNifForm(n)
 
-proc formToNfmNode*(f: Container, kids: openArray[Obj], rootName = ""): NfmNode =
+proc formToNfmNode*(f: Component, kids: openArray[Obj], rootName = ""): NfmNode =
   ## The syntax tree `formToNfm` writes, for a form whose children are not
   ## where the form keeps them (a designer that shows them in a panel of its
   ## own): the root's own properties are the form's, its children are `kids`

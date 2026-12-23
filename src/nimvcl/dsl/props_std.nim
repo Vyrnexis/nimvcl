@@ -19,7 +19,7 @@
 
 import std/[strutils, unicode]
 import ../graphics/[color, font, image, canvas]
-import ../core/[types, component, control, form, timer]
+import ../core/[types, component, control, form, timer, datamodule]
 import ../controls/[common, label, button, checkbox, radiobutton, panel, paintbox,
                     bevel, imagectl, edit, frame, scrollbar, scrolling, scrollbox,
                     listbox, menus, progressbar, trackbar, spinedit, splitter,
@@ -778,6 +778,14 @@ registerClass(Timer, parent = Component):
   category Events:
     onTimer: TimerEvent
 
+registerClass(DataModule, parent = Component):
+  category Layout:
+    width: float32
+    height: float32
+  category Events:
+    onCreate: DataModuleEvent
+    onDestroy: DataModuleEvent
+
 registerClass(ImageList, parent = Component,
               create = newImageList(16, 16, asOwner(owner, parent))):
   category Appearance:
@@ -927,6 +935,7 @@ block:
     classByName(cls).defaultEvent = event
   setDefaultEvent "Control", "onClick"
   setDefaultEvent "Form", "onCreate"
+  setDefaultEvent "DataModule", "onCreate"
   for cls in ["Edit", "Memo", "ComboBox", "ListBox", "CheckBox", "RadioButton",
               "ToggleSwitch", "SegmentedControl", "TrackBar", "ScrollBar", "SpinEdit"]:
     setDefaultEvent cls, "onChange"
