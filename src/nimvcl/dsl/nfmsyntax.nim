@@ -538,6 +538,7 @@ proc legacyNames(n: NfmNode) =
         continue
       n.props[i].name = "font.color"
     inc i
+  for item in n.overrides: legacyNames(item)
   for c in n.children: legacyNames(c)
 
 proc newNfmNode*(name, className: string): NfmNode =
@@ -584,8 +585,30 @@ proc nimStr(s: string): string =
 proc isEventProp(name: string): bool =
   name.len > 2 and name.startsWith("on") and name[2] in {'A'..'Z'}
 
+type
+  NimNameScope = object
+    selfExpr*: string
+    rootNames*: HashSet[string]
+    localNames*: HashSet[string]
+    hasFallback*: bool
+    fallbackSelf*: string
+    fallbackRoots*: HashSet[string]
+    fallbackNames*: HashSet[string]
+
+proc resolveIdent(scope: NimNameScope, id: string): string =
+  if id in scope.rootNames:
+    return scope.selfExpr
+  if id in scope.localNames:
+    return scope.selfExpr & "." & id
+  if scope.hasFallback:
+    if id in scope.fallbackRoots:
+      return scope.fallbackSelf
+    if id in scope.fallbackNames:
+      return scope.fallbackSelf & "." & id
+  id
+
 proc nimExpr(cls, prop: string, v: NfmValue,
-             names: HashSet[string]): tuple[prop, expr: string] =
+             scope: NimNameScope): tuple[prop, expr: string] =
   ## The Nim expression for a property value, and the (possibly renamed)
   ## property it is assigned to. A few properties have a text form that is not
   ## their Nim type: `shortcut`, `columns`/`rows` of a `GridPanel`, `lines` of a
@@ -604,7 +627,7 @@ proc nimExpr(cls, prop: string, v: NfmValue,
       result.expr = nimStr(v.text)
     else: result.expr = nimStr(v.text)
   of nvIdent:
-    result.expr = if v.text in names: "self." & v.text else: v.text
+    result.expr = resolveIdent(scope, v.text)
   of nvColor: result.expr = "hex(" & nimStr(v.text) & ")"
   of nvSet: result.expr = "{" & v.items.join(", ") & "}"
   of nvList:
@@ -632,3 +655,7 @@ proc nimExpr(cls, prop: string, v: NfmValue,
       var parts: seq[string]
       for s in v.items: parts.add nimStr(s)
       result.expr = "@[" & parts.join(", ") & "]"
+
+proc nimExpr(cls, prop: string, v: NfmValue,
+             names: HashSet[string]): tuple[prop, expr: string] =
+  nimExpr(cls, prop, v, NimNameScope(selfExpr: "self", localNames: names))

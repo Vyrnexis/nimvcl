@@ -1,0 +1,14 @@
+(.nif27)
+(form :ScopedCard Frame
+  (width 240)
+  (height 120)
+  (object :TitleLabel Label
+    (caption "Source")
+    (anchorRightControl ScopedCard)
+    (anchorRightSide asrBottom)
+    (anchorRightSpace 8))
+  (object :ApplyButton Button
+    (caption "Apply"))
+  (object :SharedMenu PopupMenu
+    (object :LocalItem MenuItem
+      (caption "Local"))))

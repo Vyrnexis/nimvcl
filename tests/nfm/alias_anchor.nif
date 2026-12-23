@@ -1,0 +1,13 @@
+(.nif27)
+(form :OriginalAnchorForm Form
+  (width 400)
+  (height 240)
+  (object :NameEdit Edit
+    (left 20)
+    (top 20)
+    (width 100)
+    (height 24)
+    (anchors (set akLeft akTop akRight))
+    (anchorRightControl OriginalAnchorForm)
+    (anchorRightSide asrBottom)
+    (anchorRightSpace 16)))

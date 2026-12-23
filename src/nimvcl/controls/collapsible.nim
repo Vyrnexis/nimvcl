@@ -12,12 +12,15 @@ type
     fExpandedHeight: float32
     onToggle*: NotifyEvent
 
+  Accordion* = ref object of Container
+    fAllowMultiple: bool
+    fSyncing: bool
+
 func expanded*(p: CollapsiblePanel): bool = p.fExpanded
 func headerHeight*(p: CollapsiblePanel): float32 = p.fHeaderHeight
+func expandedHeight*(p: CollapsiblePanel): float32 = p.fExpandedHeight
 
 proc applyCollapseState(p: CollapsiblePanel) =
-  for ch in p.children:
-    ch.visible = p.fExpanded
   if p.fExpanded:
     if p.fExpandedHeight > p.fHeaderHeight:
       p.height = p.fExpandedHeight
@@ -28,11 +31,54 @@ proc applyCollapseState(p: CollapsiblePanel) =
   p.requestLayout()
   p.invalidate()
 
+proc `expanded=`*(p: CollapsiblePanel, v: bool)
+
+proc enforceExclusivity(a: Accordion, keep: CollapsiblePanel = nil) =
+  if a.fAllowMultiple or a.fSyncing: return
+  a.fSyncing = true
+  defer: a.fSyncing = false
+  var winner = keep
+  for ch in a.children:
+    if ch of CollapsiblePanel:
+      let sec = CollapsiblePanel(ch)
+      if sec.fExpanded:
+        if winner == nil:
+          winner = sec
+        elif sec != winner:
+          sec.expanded = false
+
+method viewportRect*(p: CollapsiblePanel): RectF =
+  if p.fExpanded: p.clientRect else: rectF(0, 0, 0, 0)
+
+method doResize*(p: CollapsiblePanel) =
+  procCall doResize(Container(p))
+  if p.fExpanded and p.height > p.fHeaderHeight:
+    p.fExpandedHeight = p.height
+
+method parentChanged*(p: CollapsiblePanel) =
+  procCall parentChanged(Container(p))
+  if p.fExpanded and p.parent != nil and p.parent of Accordion:
+    Accordion(p.parent).enforceExclusivity(p)
+    p.parent.requestLayout()
+
 proc `expanded=`*(p: CollapsiblePanel, v: bool) =
   if v == p.fExpanded: return
   p.fExpanded = v
+  p.setChildrenHidden(not v)
   p.applyCollapseState()
+  if p.parent != nil and p.parent of Accordion:
+    if v: Accordion(p.parent).enforceExclusivity(p)
+    p.parent.requestLayout()
   if p.onToggle != nil: p.onToggle(p)
+
+proc `expandedHeight=`*(p: CollapsiblePanel, v: float32) =
+  let h = max(p.fHeaderHeight, v)
+  if h == p.fExpandedHeight: return
+  p.fExpandedHeight = h
+  if p.fExpanded:
+    p.height = h
+  p.requestLayout()
+  p.invalidate()
 
 proc `headerHeight=`*(p: CollapsiblePanel, v: float32) =
   let h = max(20'f32, v)
@@ -40,6 +86,7 @@ proc `headerHeight=`*(p: CollapsiblePanel, v: float32) =
   p.fHeaderHeight = h
   p.padding = spacing(6, h + 4, 6, 6)
   if not p.fExpanded: p.height = h
+  elif p.fExpandedHeight < h: p.fExpandedHeight = h
   p.requestLayout()
   p.invalidate()
 
@@ -74,18 +121,20 @@ proc newCollapsiblePanel*(parent: Container = nil, caption = "Section",
   result.initCollapsiblePanel(parent)
   result.caption = caption
   result.fExpandedHeight = max(height, result.fHeaderHeight + 24'f32)
-  result.placeControl(parent, left, top, width, height)
-  result.expanded = expanded
+  result.fExpanded = expanded
+  result.setChildrenHidden(not expanded)
+  let initH = if expanded: height else: result.fHeaderHeight
+  result.placeControl(parent, left, top, width, initH)
 
 # ------------------------------------------------------------------ Accordion
 
-type
-  Accordion* = ref object of Container
-    fAllowMultiple: bool
-    fSyncing: bool
-
 func allowMultiple*(a: Accordion): bool = a.fAllowMultiple
-proc `allowMultiple=`*(a: Accordion, v: bool) = a.fAllowMultiple = v
+proc `allowMultiple=`*(a: Accordion, v: bool) =
+  if v == a.fAllowMultiple: return
+  a.fAllowMultiple = v
+  if not v:
+    a.enforceExclusivity()
+    a.requestLayout()
 
 proc sections*(a: Accordion): seq[CollapsiblePanel] =
   result = @[]
@@ -96,24 +145,15 @@ proc expandSection*(a: Accordion, index: int) =
   let secs = a.sections
   if index < 0 or index >= secs.len: return
   a.fSyncing = true
+  defer: a.fSyncing = false
   for i, s in secs:
     if i == index: s.expanded = true
     elif not a.fAllowMultiple: s.expanded = false
-  a.fSyncing = false
   a.requestLayout()
 
 proc addSection*(a: Accordion, caption: string, expanded = false): CollapsiblePanel {.discardable.} =
   result = newCollapsiblePanel(a, caption, expanded = expanded)
   result.align = alTop
-  let sec = result
-  sec.onToggle = proc(s: Control) =
-    if a.fSyncing: return
-    if sec.expanded and not a.fAllowMultiple:
-      a.fSyncing = true
-      for other in a.sections:
-        if other != sec: other.expanded = false
-      a.fSyncing = false
-    a.requestLayout()
 
 proc initAccordion*(a: Accordion, owner: Component = nil) =
   a.initContainer(owner)

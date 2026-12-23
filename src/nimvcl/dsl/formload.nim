@@ -117,7 +117,10 @@ type AncestorInfo = object
   ## of ancestor files.
   typeName: string                    ## the Nim type of the direct ancestor (its root name)
   baseClass, baseName: string         ## class and name of the first non-inherited root
+  rootNames: HashSet[string]          ## root names across the ancestor chain (resolve to `self`)
   classes: Table[string, string]      ## every named object of the ancestors -> class
+  frameDefs: Table[string, tuple[path: string, root: NfmNode]]
+    ## linked Frame instances in ancestors -> resolved definition
   files: seq[string]                  ## the ancestor files (for `staticRead`)
   events: seq[tuple[target, className, event, handler: string]]
     ## every event bound in the ancestor chain (the last binding of an event
@@ -145,6 +148,7 @@ proc collectAncestors(root: NfmNode, dir, shownFile: string, site: NimNode,
     error("loadForm: the root object of the ancestor `" & root.ancestor &
           "` has no name (its Nim type is named after it)", site)
   if depth == 0: info.typeName = a.name
+  info.rootNames.incl a.name
   if a.inherited:
     collectAncestors(a, apath.parentDir, root.ancestor, site, info, depth + 1)
     for n in walk(a):
@@ -154,6 +158,13 @@ proc collectAncestors(root: NfmNode, dir, shownFile: string, site: NimNode,
     info.baseName = a.name
     for n in walk(a):
       if n.name.len > 0: info.classes[n.name] = n.className
+  for n in walk(a):
+    if n.frameSource.len > 0:
+      var def: tuple[path: string, root: NfmNode] = ("", nil)
+      try: def = frameDefinition(n, apath)
+      except NfmError as err: error("loadForm: " & err.msg, site)
+      if def.path notin info.files: info.files.add def.path
+      info.frameDefs[n.name] = def
   # the events this file binds (a later binding of the same event replaces an earlier one)
   for n in walk(a):
     let isRoot = n == a
@@ -169,6 +180,18 @@ proc collectAncestors(root: NfmNode, dir, shownFile: string, site: NimNode,
             found = true
         if not found:
           info.events.add (target: target, className: cls, event: p.name, handler: p.value.text)
+    for item in n.overrides:
+      if item.name.len == 0: continue
+      let otarget = target & "." & item.name
+      for p in item.props:
+        if p.name.isEventProp and p.value.kind == nvIdent:
+          var found = false
+          for e in info.events.mitems:
+            if e.target == otarget and e.event == p.name:
+              e.handler = p.value.text
+              found = true
+          if not found:
+            info.events.add (target: otarget, className: item.className, event: p.name, handler: p.value.text)
 
 type
   HandlerDef = object
@@ -486,7 +509,40 @@ macro loadForm*(name: untyped, path: static[string], body: untyped = nil): untyp
               formName & ", " & handler & ", " &
               $handlerExported(callerDefs, handler, formName) & ")"
 
-  proc genProps(n: NfmNode, target: string, assigns: var seq[string]) =
+  var rootNames = anc.rootNames
+  if root.name.len > 0: rootNames.incl root.name
+  let hostScope = NimNameScope(selfExpr: "self", rootNames: rootNames, localNames: names)
+
+  proc makeFrameScope(frameRoot: NfmNode, frameTarget, instanceName: string): NimNameScope =
+    result = NimNameScope(
+      selfExpr: frameTarget,
+      hasFallback: true,
+      fallbackSelf: "self",
+      fallbackRoots: rootNames,
+      fallbackNames: names)
+    if frameRoot.name.len > 0:
+      result.rootNames.incl frameRoot.name
+    for ch in walk(frameRoot):
+      if ch != frameRoot and ch.name.len > 0:
+        result.localNames.incl ch.name
+    if instanceName.len > 0 and instanceName notin result.localNames:
+      result.rootNames.incl instanceName
+
+  proc checkFrameOverrides(instance, frameRoot: NfmNode) =
+    for item in instance.overrides:
+      var found = false
+      for ch in walk(frameRoot):
+        if ch != frameRoot and ch.name == item.name:
+          if ch.className != item.className:
+            error("loadForm: " & nfmPos(file, item.line, item.col) &
+                  ": wrong class for " & item.name, site)
+          found = true
+          break
+      if not found:
+        error("loadForm: " & nfmPos(file, item.line, item.col) &
+              ": unknown frame child " & item.name, site)
+
+  proc genProps(n: NfmNode, target: string, assigns: var seq[string], scope: NimNameScope) =
     # a file written before a property depended on another (`tabIndex` ahead of
     # `tabs`) is applied in the order the registry would write it
     var propNames: seq[string]
@@ -514,7 +570,7 @@ macro loadForm*(name: untyped, path: static[string], body: untyped = nil): untyp
           errStmt(pos & ": `" & n.className & "` has no property `" & p.name &
                   "`, or the value does not fit it")
       else:
-        let (pn, e) = nimExpr(n.className, p.name, p.value, names)
+        let (pn, e) = nimExpr(n.className, p.name, p.value, scope)
         let access = target & "." & pn
         # image properties: the file bytes are embedded in the program
         var imgBranch = ""
@@ -533,7 +589,7 @@ macro loadForm*(name: untyped, path: static[string], body: untyped = nil): untyp
         # an identifier equal to a component name is that component only when
         # the property takes an object (`align = center` stays the enum value)
         var plainBranch = ""
-        if p.value.kind == nvIdent and p.value.text in names:
+        if p.value.kind == nvIdent and e != p.value.text:
           plainBranch = "\n  elif compiles((" & access & " = " & p.value.text &
                         ")):\n    " & access & " = " & p.value.text
         assigns.add "when compiles(" & access & "):\n" &
@@ -548,12 +604,24 @@ macro loadForm*(name: untyped, path: static[string], body: untyped = nil): untyp
     if isRoot and n.name.len > 0:
       assigns.add "self.name = " & nimStr(n.name)
     # Link clients only after the action list and its actions are configured.
-    if n.className in ["ActionList", "Action"]: genProps(n, target, actionProps)
-    else: genProps(n, target, assigns)
+    if n.className in ["ActionList", "Action"]: genProps(n, target, actionProps, hostScope)
+    else: genProps(n, target, assigns, hostScope)
     for c in n.children:
       if c.inherited:
         # an object of the ancestor: a field the base type already has
         genNode(c, "self." & c.name, false)
+        if c.overrides.len > 0:
+          if not anc.frameDefs.hasKey(c.name):
+            error("loadForm: " & nfmPos(file, c.line, c.col) & ": `" & c.name &
+                  "` is not a linked Frame in the ancestor", site)
+          let def = anc.frameDefs[c.name]
+          checkFrameOverrides(c, def.root)
+          let fScope = makeFrameScope(def.root, "self." & c.name, c.name)
+          for item in c.overrides:
+            if item.className in ["ActionList", "Action"]:
+              genProps(item, "self." & c.name & "." & item.name, actionProps, fScope)
+            else:
+              genProps(item, "self." & c.name & "." & item.name, assigns, fScope)
         continue
       inc counter
       let sym = "ch" & $counter
@@ -561,14 +629,18 @@ macro loadForm*(name: untyped, path: static[string], body: untyped = nil): untyp
         try:
           let def = frameDefinition(c, formPath)
           let typ = def.root.name
-          anc.files.add(def.path)
+          if def.path notin anc.files: anc.files.add(def.path)
           fields.add "  " & c.name & "*: " & typ
           creates.add "let " & sym & " = new" & typ & "(" & target & ")"
           creates.add "self." & c.name & " = " & sym
           creates.add sym & ".name = " & nimStr(c.name)
-          genProps(c, sym, assigns)
+          genProps(c, sym, assigns, hostScope)
+          let fScope = makeFrameScope(def.root, sym, c.name)
           for item in c.overrides:
-            genProps(item, sym & "." & item.name, assigns)
+            if item.className in ["ActionList", "Action"]:
+              genProps(item, sym & "." & item.name, actionProps, fScope)
+            else:
+              genProps(item, sym & "." & item.name, assigns, fScope)
         except NfmError as err:
           error("loadForm: " & err.msg, site)
         continue
@@ -645,7 +717,7 @@ macro loadForm*(name: untyped, path: static[string], body: untyped = nil): untyp
   if body.kind != nnkNilLit:
     # Roots participate in NIF references, but only children generate fields.
     if root.name notin anc.classes: names.excl root.name
-    names.excl anc.baseName
+    for rn in anc.rootNames: names.excl rn
     for stmt in result:
       if stmt.kind == nnkTypeSection:
         let obj = stmt[0][2][0]  # TypeDef -> RefTy -> ObjectTy

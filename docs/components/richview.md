@@ -60,6 +60,40 @@ view.onLinkClick = proc(sender: Control, href: string) =
 | `ensureLayout()` | Recomputes word-wrapped layout if the document or viewport width changed |
 | `linkAt(x, y)` | Returns the `href` at client coordinates `(x, y)`, or `""` |
 
+## Rendering Markdown (`parseMarkdown`)
+
+`nimvcl/controls/markdown` (re-exported by `nimvcl`) converts Markdown strings
+into a `RichDocument` via `parseMarkdown(src: string): RichDocument`, and also
+exports `parseInlineRuns(text, baseStyles = {}): seq[RichRun]`:
+
+````nim
+let view = newRichView(form, left = 16, top = 16, width = 420, height = 280)
+view.document = parseMarkdown("""
+# Guide
+
+Read the [Layout guide](../guide/layout.md) or use `setAnchorSide`.
+
+- **Bold**, *italic*, and ***both*** inline spans
+- Escaped characters like \*literal\*
+
+```nim
+echo "hello"
+```
+""")
+view.onLinkClick = proc(sender: Control, href: string) =
+  echo "link clicked: ", href
+````
+
+`parseMarkdown` supports ATX headings (`#`–`######`), paragraphs, unordered and
+ordered lists, blockquotes (rendered in italic), horizontal rules (which end
+the current paragraph), fenced code blocks (`` ``` `` or `~~~`), inline
+`` `code` ``, `**bold**`, `*italic*`, `***bold italic***`, `[label](href)`
+links, and backslash escapes.
+
+`onLinkClick` receives the raw `href` string; `RichView` does not open files
+or web URLs itself. Inline image syntax (`![alt](path)`) is not rendered as an
+embedded image.
+
 ## Tips
 
 * Hovering a link switches the cursor to `crHand` and tints the link text.

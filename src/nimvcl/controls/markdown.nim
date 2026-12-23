@@ -15,10 +15,6 @@ type
   MarkdownHighlighter* = ref object of Highlighter
     ## Markdown headings, emphasis, links, lists, quotes and fenced code blocks.
 
-const
-  MdFenceBacktick = 1
-  MdFenceTilde = 2
-
 proc newMarkdownHighlighter*(m: CodeModel = nil): MarkdownHighlighter =
   ## Create a Markdown lexer, optionally attached to an existing document.
   result = MarkdownHighlighter()
@@ -32,18 +28,17 @@ func skipSpaces(s: string, start: int): int =
     inc result
 
 func fenceKind(line: string): int =
-  ## Returns `MdFenceBacktick` / `MdFenceTilde` if `line` starts with 3+ fence
-  ## characters (after optional leading spaces), else 0.
-  let i = skipSpaces(line, 0)
-  if i + 2 >= line.len: return 0
-  let ch = line[i]
-  if ch != '`' and ch != '~': return 0
-  var n = 0
-  while i + n < line.len and line[i + n] == ch:
-    inc n
-  if n >= 3:
-    return if ch == '`': MdFenceBacktick else: MdFenceTilde
-  0
+  ## Keep the run length and marker in LexState, including longer outer fences.
+  let start = skipSpaces(line, 0)
+  if start >= line.len or line[start] notin {'`', '~'}: return 0
+  var stop = start
+  while stop < line.len and line[stop] == line[start]: inc stop
+  let count = stop - start
+  result = if count < 3: 0 else: count * 2 + ord(line[start] == '~')
+
+func closesFence(line: string, opening, candidate: int): bool =
+  if candidate < opening or (candidate and 1) != (opening and 1): return false
+  result = skipSpaces(line, skipSpaces(line, 0) + candidate div 2) == line.len
 
 func isHorizontalRule(line: string): bool =
   let i = skipSpaces(line, 0)
@@ -82,10 +77,18 @@ func listPrefixLen(line: string): int =
       return j + 2
   0
 
-proc findClosing(s: string, start: int, delim: string): int =
+type ClosingCache = object
+  bracket, paren: int
+  stars, underscores: array[1..3, int]
+
+proc findClosing(s: string, start: int, delim: string, cached: var int): int =
   ## Finds `delim` starting at `start`, skipping backslash-escaped characters.
   ## Returns -1 when not found.
+  # Starts for each delimiter only advance within one inline scan. Reuse
+  # both the next match and an exhausted search on malformed input.
+  if cached == -1 or cached >= start: return cached
   result = -1
+  defer: cached = result
   var i = start
   while i + delim.len <= s.len:
     if s[i] == '\\' and i + 1 < s.len:
@@ -95,8 +98,15 @@ proc findClosing(s: string, start: int, delim: string): int =
       return i
     inc i
 
+proc emphasisEnd(cache: var ClosingCache, s: string, start: int, delim: string): int =
+  if delim[0] == '*':
+    result = findClosing(s, start, delim, cache.stars[delim.len])
+  else:
+    result = findClosing(s, start, delim, cache.underscores[delim.len])
+
 proc lexInline(h: MarkdownHighlighter, line: string, startPos: int,
                tokens: var seq[Token], baseKind: TokenKind) =
+  var cache = ClosingCache()
   var i = startPos
   while i < line.len:
     let c = line[i]
@@ -111,9 +121,9 @@ proc lexInline(h: MarkdownHighlighter, line: string, startPos: int,
         i = close + 1
         continue
     if c == '[':
-      let rb = findClosing(line, i + 1, "]")
+      let rb = findClosing(line, i + 1, "]", cache.bracket)
       if rb > i and rb + 1 < line.len and line[rb + 1] == '(':
-        let rp = findClosing(line, rb + 2, ")")
+        let rp = findClosing(line, rb + 2, ")", cache.paren)
         if rp > rb + 1:
           h.emit(tokens, i, i + 1, tkPunct)
           if rb > i + 1:
@@ -126,13 +136,13 @@ proc lexInline(h: MarkdownHighlighter, line: string, startPos: int,
           continue
     if (c == '*' or c == '_') and i + 1 < line.len and line[i + 1] == c:
       let delim = $c & $c
-      let close = findClosing(line, i + 2, delim)
+      let close = emphasisEnd(cache, line, i + 2, delim)
       if close > i + 2:
         h.emit(tokens, i, close + 2, tkKeyword)
         i = close + 2
         continue
     if c == '*' or c == '_':
-      let close = findClosing(line, i + 1, $c)
+      let close = emphasisEnd(cache, line, i + 1, $c)
       if close > i + 1 and line[i + 1] != ' ':
         h.emit(tokens, i, close + 1, tkDocComment)
         i = close + 1
@@ -147,8 +157,8 @@ method lexLine*(h: MarkdownHighlighter, line: string, state: LexState,
   if line.len == 0:
     return state
   let fk = fenceKind(line)
-  if state in [MdFenceBacktick, MdFenceTilde]:
-    if fk == state:
+  if state != 0:
+    if closesFence(line, state, fk):
       h.emit(tokens, 0, line.len, tkPreproc)
       return 0
     h.emit(tokens, 0, line.len, tkString)
@@ -190,6 +200,7 @@ proc parseInlineRuns*(text: string, baseStyles: set[RichRunStyle] = {}): seq[Ric
   ## [label](href), and backslash escapes) into `RichRun` spans.
   result = @[]
   var i = 0
+  var cache = ClosingCache()
   var plain = ""
   template flushPlain() =
     if plain.len > 0:
@@ -208,20 +219,25 @@ proc parseInlineRuns*(text: string, baseStyles: set[RichRunStyle] = {}): seq[Ric
         addRun(result, text[i + 1 ..< close], baseStyles + {rsCode})
         i = close + 1
         continue
-    if c == '[':
-      let rb = findClosing(text, i + 1, "]")
+    let image = c == '!' and i + 1 < text.len and text[i + 1] == '['
+    if c == '[' or image:
+      let labelStart = i + 1 + ord(image)
+      let rb = findClosing(text, labelStart, "]", cache.bracket)
       if rb > i and rb + 1 < text.len and text[rb + 1] == '(':
-        let rp = findClosing(text, rb + 2, ")")
+        let rp = findClosing(text, rb + 2, ")", cache.paren)
         if rp > rb + 1:
           flushPlain()
-          let label = text[i + 1 ..< rb]
+          let label = text[labelStart ..< rb]
           let href = text[rb + 2 ..< rp].strip()
-          addRun(result, if label.len > 0: label else: href, baseStyles + {rsLink}, href)
+          if image:
+            addRun(result, label, baseStyles)
+          else:
+            addRun(result, if label.len > 0: label else: href, baseStyles + {rsLink}, href)
           i = rp + 1
           continue
     if (c == '*' or c == '_') and i + 2 < text.len and text[i + 1] == c and text[i + 2] == c:
       let delim = $c & $c & $c
-      let close = findClosing(text, i + 3, delim)
+      let close = emphasisEnd(cache, text, i + 3, delim)
       if close > i + 3:
         flushPlain()
         for r in parseInlineRuns(text[i + 3 ..< close], baseStyles + {rsBold, rsItalic}):
@@ -230,7 +246,7 @@ proc parseInlineRuns*(text: string, baseStyles: set[RichRunStyle] = {}): seq[Ric
         continue
     if (c == '*' or c == '_') and i + 1 < text.len and text[i + 1] == c:
       let delim = $c & $c
-      let close = findClosing(text, i + 2, delim)
+      let close = emphasisEnd(cache, text, i + 2, delim)
       if close > i + 2:
         flushPlain()
         for r in parseInlineRuns(text[i + 2 ..< close], baseStyles + {rsBold}):
@@ -238,7 +254,7 @@ proc parseInlineRuns*(text: string, baseStyles: set[RichRunStyle] = {}): seq[Ric
         i = close + 2
         continue
     if c == '*' or c == '_':
-      let close = findClosing(text, i + 1, $c)
+      let close = emphasisEnd(cache, text, i + 1, $c)
       if close > i + 1 and text[i + 1] != ' ':
         flushPlain()
         for r in parseInlineRuns(text[i + 1 ..< close], baseStyles + {rsItalic}):
@@ -274,7 +290,7 @@ proc parseMarkdown*(src: string): RichDocument =
   for line in lines:
     let fk = fenceKind(line)
     if inFence != 0:
-      if fk == inFence:
+      if closesFence(line, inFence, fk):
         result.blocks.add RichBlock(kind: rbCodeBlock, code: codeLines.join("\n"))
         codeLines.setLen 0
         inFence = 0

@@ -43,11 +43,16 @@
 ## work without any menu item; linked menu items only DISPLAY the shortcut.
 ## Actions of a list without a form owner keep firing through their menu items.
 ##
-## `onUpdate`: the application calls `updateActions()` (every ActionList owned
-## by an open form) from an idle hook, i.e. once after each batch of events and
-## right before a menu opens, never continuously. Use it to compute `enabled`
-## or `checked` from application state. Setting a property to its current value
-## costs nothing, so an `onUpdate` can assign unconditionally.
+## `onUpdate`: the application calls `updateActions()` from an idle hook (once
+## after each batch of events) and right before a menu opens, never
+## continuously. It updates every `ActionList` owned by an open form, plus any
+## standalone list (such as one inside a `DataModule` without a form owner)
+## that has a live control client on an open form or a form-owned menu client
+## on an open form. Before a menu opens, standalone lists with any linked menu
+## item client also update. Standalone lists without an active client do not
+## update automatically; call `list.update()` or `action.update()` explicitly
+## when needed. Setting a property to its current value costs nothing, so an
+## `onUpdate` can assign unconditionally.
 ##
 ## Lifetime: links are strong references (action <-> client). Unlink with
 ## `client.action = nil`, or `free(action)` (unlinks all clients and removes it
@@ -544,19 +549,58 @@ var
   gHasUpdated: bool
   gWake: Timer
 
-proc updateActions*() =
-  ## Runs `onUpdate` of every action of every ActionList of an open form.
-  ## Called by the application's idle hook (at most every
-  ## `actionUpdateIntervalMs`) and before menus open. Lists with nothing to run
-  ## are skipped, so a form without update handlers costs a few comparisons,
-  ## not a walk over its components.
+proc controlHasOpenForm(c: Control): bool =
+  var x = c
+  while x != nil:
+    if x of Form:
+      return Form(x).hasWindow
+    x = x.parent
+  false
+
+proc anyOpenForm(): bool =
+  for f in openForms():
+    if f.hasWindow: return true
+  false
+
+proc hasActiveClient(l: ActionList, includeUnownedMenus: bool): bool =
+  var openKnown = false
+  var hasOpen = false
+  for a in l.fActions:
+    for lk in a.fLinks:
+      if lk.ctl != nil and controlHasOpenForm(lk.ctl):
+        return true
+      if lk.item != nil:
+        let f = formOf(lk.item)
+        if f != nil and f.hasWindow:
+          return true
+        if includeUnownedMenus:
+          if not openKnown:
+            openKnown = true
+            hasOpen = anyOpenForm()
+          if hasOpen:
+            return true
+  false
+
+proc updateActionsImpl(includeUnownedMenus: bool) =
   gLastUpdate = getMonoTime()
   gHasUpdated = true
   let lists = gLists          # a handler may create or free lists
   for l in lists:
     if not l.hasUpdateHandler: continue
     let f = formOf(l)
-    if f != nil and f.hasWindow: l.update()
+    if (f != nil and f.hasWindow) or l.hasActiveClient(includeUnownedMenus):
+      l.update()
+
+proc updateActions*() =
+  ## Runs `onUpdate` of every action of every ActionList owned by an open form,
+  ## and of standalone lists (e.g. on a `DataModule` without a form owner) that
+  ## have an active control or form-owned menu client on an open form.
+  ## Called by the application's idle hook (at most every
+  ## `actionUpdateIntervalMs`) and before menus open (which also updates
+  ## standalone lists linked to unowned menu items). Lists with nothing to run
+  ## are skipped, so a form without update handlers costs a few comparisons,
+  ## not a walk over its components.
+  updateActionsImpl(includeUnownedMenus = false)
 
 proc idleUpdate() =
   ## Throttled `updateActions`: mouse moves and key batches arrive many times a
@@ -579,7 +623,7 @@ block:
   let prev = menus.menuOpening
   menus.menuOpening = proc() =
     if prev != nil: prev()
-    updateActions()
+    updateActionsImpl(includeUnownedMenus = true)
 
 # `loadForm` (dsl/formload) builds objects that are not `newT(parent: Container)`
 # controls with `nfmMake(T, parent)`, found in the scope of the calling module.

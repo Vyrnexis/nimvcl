@@ -11,11 +11,11 @@
 
 import std/strutils
 
-const propDeps*: array[13, (string, seq[string])] = [
+const propDeps*: array[17, (string, seq[string])] = [
   ("tabIndex", @["tabs"]),                       # a page must exist before it is selected
   ("itemIndex", @["items"]),                     # ... likewise a list row
   ("text", @["itemIndex"]),                      # an edit text overrides the selected row's
-  ("value", @["minValue", "maxValue"]),          # values are clamped to the range
+  ("value", @["minValue", "maxValue", "decimals"]), # values are clamped and rounded to range/precision
   ("position", @["min", "max", "pageSize"]),
   ("cells", @["colCount", "rowCount"]),          # grid cells outside the grid are dropped
   ("colWidths", @["colCount", "defaultColWidth"]),
@@ -23,6 +23,10 @@ const propDeps*: array[13, (string, seq[string])] = [
   ("itemImages", @["items"]),                    # per-item data needs the items
   ("itemSelectedImages", @["items"]),
   ("checkedItems", @["items", "itemImages", "propagateChecks"]),
+  ("checkedIndexLines", @["items"]),             # checked indices need the items
+  ("valueLines", @["labels"]),                   # keep chart values ordered after labels
+  ("expandedHeight", @["headerHeight", "height"]), # preserve intended height over collapsed height
+  ("expanded", @["headerHeight", "expandedHeight", "height"]),
   ("imageIndex", @["images"]),
   ("textRole", @["font"])]                       # the role replaces an own font colour
 

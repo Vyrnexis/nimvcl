@@ -292,3 +292,71 @@ suite "inherited objects keep their place":
     feed(ekMouseUp, x0 + 60, y0 + 200)
     check ok.parent == Container(panel)
     f.freeWindow()
+
+suite "designer rootAlias and inherited parent anchors (R16)":
+  test "rootAlias maps designer body references to the logical root without conflicts":
+    let tmp = createTempDir("nimvcl_r16_", "")
+    defer: removeDir tmp
+    let basePath = tmp / "f1.nif"
+    let descPath = tmp / "f2.nif"
+    let baseText = """(.nif27)
+(form :Form1 Form
+  (width 320)
+  (height 200)
+  (object :Button1 Button
+    (left 16)
+    (top 16)
+    (anchorRightControl Form1)
+    (anchorRightSide asrBottom)
+    (anchorRightSpace 12)))
+"""
+    let descText = """(.nif27)
+(form :Form2 Form2
+  (ancestor "f1.nif"))
+"""
+    writeFile(basePath, baseText)
+    writeFile(descPath, descText)
+
+    # Non-designer inherited round-trip keeps unchanged parent anchor omitted
+    let plainDesc = loadNfmFile(descPath)
+    defer: plainDesc.free()
+    check formToNfm(plainDesc) == descText
+
+    # Designer reparents children into a body Panel and rewrites parent anchors to body
+    let f1 = loadNfmFile(basePath)
+    defer: f1.free()
+    let body1 = newPanel(nil, "", 0, 0, 320, 200)
+    defer: body1.free()
+    let b1 = Button(f1.findComponent("Button1"))
+    f1.removeControl(b1)
+    body1.insertControl(b1)
+    discard b1.setAnchorSide(akRight, Control(body1), asrBottom, 12)
+    let f1Out = writeNifForm(formToNfmNode(f1, @[Obj(b1)], rootAlias = Obj(body1)))
+    check f1Out.count("(anchorRightControl Form1)") == 1
+    check "(anchorRightControl nil)" notin f1Out
+
+    # Inherited form in designer: unchanged parent anchor emits nothing
+    let f2 = loadNfmFile(descPath)
+    defer: f2.free()
+    let body2 = newPanel(nil, "", 0, 0, 320, 200)
+    defer: body2.free()
+    let b2 = Button(f2.findComponent("Button1"))
+    f2.removeControl(b2)
+    body2.insertControl(b2)
+    discard b2.setAnchorSide(akRight, Control(body2), asrBottom, 12)
+    let unchOut = writeNifForm(formToNfmNode(f2, @[Obj(b2)], rootAlias = Obj(body2)))
+    check unchOut == descText
+    check "anchorRightControl" notin unchOut
+
+    # Inherited form in designer: newly added parent anchor emits one Form2 assignment
+    discard b2.setAnchorSide(akLeft, Control(body2), asrTop, 8)
+    let addedOut = writeNifForm(formToNfmNode(f2, @[Obj(b2)], rootAlias = Obj(body2)))
+    check addedOut.count("(anchorLeftControl Form2)") == 1
+    check "(anchorRightControl" notin addedOut
+
+    # Inherited form in designer: cleared parent anchor emits only nil
+    b2.clearAnchorSide(akLeft)
+    b2.clearAnchorSide(akRight)
+    let clearedOut = writeNifForm(formToNfmNode(f2, @[Obj(b2)], rootAlias = Obj(body2)))
+    check clearedOut.count("(anchorRightControl nil)") == 1
+    check "(anchorRightControl Form2)" notin clearedOut

@@ -31,19 +31,154 @@ block calendarAndDateEdit:
   de.stepDay(-1)
   doAssert de.dateIso == "2026-12-31"
 
+  # clamp at 0001-01-01 and 9999-12-31 without wrapping within the same year
+  cal.setDate(9999, 12, 31)
+  cal.nextMonth()
+  doAssert cal.dateIso == "9999-12-31"
+  k = keyRight
+  cal.doKeyDown(k, {})
+  doAssert cal.dateIso == "9999-12-31"
+  cal.doMouseDown(mbLeft, {}, cal.width - 10, 10)
+  doAssert cal.dateIso == "9999-12-31"
+  cal.setDate(9999, 12, 15)
+  cal.nextMonth()
+  doAssert cal.dateIso == "9999-12-31"
+
+  cal.setDate(1, 1, 1)
+  cal.prevMonth()
+  doAssert cal.dateIso == "0001-01-01"
+  k = keyLeft
+  cal.doKeyDown(k, {})
+  doAssert cal.dateIso == "0001-01-01"
+  cal.doMouseDown(mbLeft, {}, 10, 10)
+  doAssert cal.dateIso == "0001-01-01"
+  cal.setDate(1, 1, 15)
+  cal.prevMonth()
+  doAssert cal.dateIso == "0001-01-01"
+
+  de.dateIso = "9999-12-31"
+  de.stepDay(1)
+  doAssert de.dateIso == "9999-12-31"
+  de.stepDay(1000)
+  doAssert de.dateIso == "9999-12-31"
+  de.button.doClick()
+  doAssert de.dateIso == "9999-12-31"
+  de.dateIso = "0001-01-01"
+  de.stepDay(-1)
+  doAssert de.dateIso == "0001-01-01"
+  de.stepDay(-1000)
+  doAssert de.dateIso == "0001-01-01"
+  k = keyDown
+  de.edit.onKeyDown(de.edit, k, {})
+  doAssert de.dateIso == "0001-01-01"
+
+  # DateEdit keeps exact child count across two save/load cycles
+  var savedDate = formToNfm(f)
+  for cycle in 1 .. 2:
+    let loadedDate = loadNfm(savedDate)
+    defer: loadedDate.free()
+    let de2 = DateEdit(loadedDate.findComponent("Date1"))
+    doAssert de2 != nil and de2.children.len == 2 and de2.dateIso == "0001-01-01"
+    de2.stepDay(1)
+    doAssert de2.dateIso == "0001-01-02"
+    de2.stepDay(-1)
+    savedDate = formToNfm(loadedDate)
+
 block collapsibleAndAccordion:
   let f = newForm(width = 400, height = 400)
   defer: f.free()
   let acc = newAccordion(f, 10, 10, 260, 300)
   acc.name = "Acc1"
   let s1 = acc.addSection("General", expanded = true)
+  s1.name = "SecGeneral"
   let s2 = acc.addSection("Advanced", expanded = false)
+  s2.name = "SecAdvanced"
   doAssert s1.expanded and not s2.expanded
   s2.toggle()
   doAssert s2.expanded and not s1.expanded
-  acc.allowMultiple = true
+  # replacing public onToggle must not break exclusivity
+  var customToggles = 0
+  s1.onToggle = proc(s: Control) = inc customToggles
+  s2.onToggle = proc(s: Control) = inc customToggles
   s1.toggle()
+  doAssert s1.expanded and not s2.expanded and customToggles >= 2
+  acc.allowMultiple = true
+  s2.toggle()
   doAssert s1.expanded and s2.expanded
+  # switching allowMultiple false collapses extra open sections
+  acc.allowMultiple = false
+  doAssert (if s1.expanded: 1 else: 0) + (if s2.expanded: 1 else: 0) == 1
+
+  # direct construction (and NIF load) with allowMultiple false enforces exclusivity
+  let accDirect = newAccordion(f, 280, 10, 110, 200)
+  accDirect.name = "AccDirect"
+  let d1 = newCollapsiblePanel(accDirect, "One", expanded = true)
+  d1.name = "Direct1"
+  let d2 = newCollapsiblePanel(accDirect, "Two", expanded = true)
+  d2.name = "Direct2"
+  doAssert (if d1.expanded: 1 else: 0) + (if d2.expanded: 1 else: 0) == 1
+
+  # collapsing preserves child visible flags and expandedHeight across save/reload
+  let cp = newCollapsiblePanel(f, "Details", expanded = true, 10, 220, 240, 220)
+  cp.name = "DetailsPanel"
+  let visBtn = newButton(cp, "Shown", 10, 40, 80, 24)
+  visBtn.name = "VisBtn"
+  let hidBtn = newButton(cp, "Hidden", 10, 72, 80, 24)
+  hidBtn.name = "HidBtn"
+  hidBtn.visible = false
+  let overlapBtn = newButton(cp, "Overlap", 10, 8, 80, 20)
+  overlapBtn.name = "OverlapBtn"
+  cp.expanded = false
+  doAssert cp.height == cp.headerHeight
+  doAssert cp.expandedHeight == 220'f32
+  doAssert visBtn.visible and not hidBtn.visible
+  doAssert cp.viewportRect().isEmpty
+  doAssert cp.controlAtPoint(pointF(20, 14)) == nil
+  cp.expanded = true
+  doAssert cp.height == 220'f32
+  doAssert visBtn.visible and not hidBtn.visible
+  cp.expanded = false
+  doAssert visBtn.visible and not hidBtn.visible
+
+  let savedCp = formToNfm(f)
+  let loadedCp = loadNfm(savedCp)
+  defer: loadedCp.free()
+  let cp2 = CollapsiblePanel(loadedCp.findComponent("DetailsPanel"))
+  doAssert cp2 != nil and not cp2.expanded
+  let vis2 = Button(cp2.findComponent("VisBtn"))
+  let hid2 = Button(cp2.findComponent("HidBtn"))
+  doAssert vis2 != nil and hid2 != nil
+  doAssert cp2.height == cp2.headerHeight
+  doAssert not vis2.isVisible and not vis2.canFocus()
+  doAssert cp2.expandedHeight == 220'f32
+  doAssert vis2.visible and not hid2.visible
+  cp2.expanded = true
+  doAssert vis2.isVisible and vis2.canFocus()
+  doAssert cp2.height == 220'f32
+  doAssert vis2.visible and not hid2.visible
+
+  # NIF with two expanded sections under allowMultiple=false enforces exclusivity on load
+  const twoExpandedNif = """
+(form :Form1 Form
+  (width 400.0)
+  (height 400.0)
+  (object :AccLoad Accordion
+    (allowMultiple (false))
+    (object :SecA CollapsiblePanel
+      (align alTop)
+      (expanded (true)))
+    (object :SecB CollapsiblePanel
+      (align alTop)
+      (expanded (true)))))
+"""
+  let loadedAcc = loadNfm(twoExpandedNif)
+  defer: loadedAcc.free()
+  let accLoad = Accordion(loadedAcc.findComponent("AccLoad"))
+  doAssert accLoad != nil
+  let secA = CollapsiblePanel(accLoad.findComponent("SecA"))
+  let secB = CollapsiblePanel(accLoad.findComponent("SecB"))
+  doAssert secA != nil and secB != nil
+  doAssert (if secA.expanded: 1 else: 0) + (if secB.expanded: 1 else: 0) == 1
 
 block feedbackShapesAndCharts:
   let f = newForm(width = 500, height = 400)
@@ -73,6 +208,13 @@ block feedbackShapesAndCharts:
   ch.addPoint("Q2", 25'f32)
   doAssert ch.labels == @["Q1", "Q2"]
   doAssert ch.values == @[10'f32, 25'f32]
+  # invalid/non-finite chart valueLines are rejected atomically
+  var badChartVal = false
+  try:
+    ch.valueLines = @["12.5", "NaN"]
+  except ValueError:
+    badChartVal = true
+  doAssert badChartVal and ch.values == @[10'f32, 25'f32]
 
   # NIF serialization round-trip
   let saved = formToNfm(f)
@@ -83,4 +225,7 @@ block feedbackShapesAndCharts:
   let loaded = loadNfm(saved)
   defer: loaded.free()
   doAssert Shape(loaded.findComponent("Dot1")).shape == skCircle
-  doAssert SimpleChart(loaded.findComponent("Chart1")).title == "Sales"
+  let ch2 = SimpleChart(loaded.findComponent("Chart1"))
+  doAssert ch2.title == "Sales"
+  doAssert ch2.labels == @["Q1", "Q2"]
+  doAssert ch2.values == @[10'f32, 25'f32]

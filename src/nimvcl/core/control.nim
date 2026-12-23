@@ -41,6 +41,7 @@
 import std/assertions
 import ../graphics/[geometry, color, font, canvas]
 import ./types, ./component, ./theme
+from ./datamodule import DataModule
 export types, component, theme
 
 type
@@ -100,6 +101,7 @@ type
     layoutInitialized*: bool    ## false until the first layout recorded a size
     designSize*: SizeF          ## size the anchored children were designed for
     designSet*: bool            ## `designSize` valid (explicit size or first layout)
+    fChildrenHidden: bool
     fScrollX, fScrollY: float32 ## scroll offset applied to alNone children
     onPaintOver*: PaintEvent    ## painted after the children (still clipped to
                                 ## the client rect); used by the form designer
@@ -205,10 +207,10 @@ proc `host=`*(c: Control, h: RootHost) =
   c.fHost = h
 
 func isVisible*(c: Control): bool =
-  ## `visible` of the control and all its ancestors.
+  ## Visible throughout the parent chain, outside collapsed content.
   var x = c
   while x != nil:
-    if not x.fVisible: return false
+    if not x.fVisible or (x.fParent != nil and x.fParent.fChildrenHidden): return false
     x = x.fParent
   true
 
@@ -750,6 +752,17 @@ proc notifyVisibility*(c: Control) =
     for ch in Container(c).fChildren:
       if ch.fVisible: notifyVisibility(ch)
 
+proc setChildrenHidden*(c: Container, hidden: bool) =
+  ## Suppresses focus and visibility of collapsed content without changing
+  ## individual children's persisted visibility.
+  if c.fChildrenHidden == hidden: return
+  c.fChildrenHidden = hidden
+  let h = c.host
+  for child in c.children:
+    if child.fVisible:
+      child.notifyVisibility()
+      if hidden and h != nil: h.controlLost(child)
+
 # `visible`, `visible=`, `caption=` and `bringToFront` are methods: a `Form`
 # overrides them (window shown, title, raise), so they behave the same when
 # reached through a `Control` reference.
@@ -881,10 +894,29 @@ proc `parentColor=`*(c: Control, v: bool) =
 
 # ----------------------------------------------------------------- tree edit
 
-proc removeControl*(c: Container, child: Control) =
+proc clearAnchorRefs(par: Container, child: Control) =
+  ## Clears incoming sibling anchor references to `child` and outgoing anchor
+  ## references owned by `child`.
+  for sib in par.fChildren:
+    if sib == child: continue
+    for k in Anchor:
+      if sib.fAnchorSides[k].control == child:
+        sib.fAnchorSides[k].control = nil
+  for k in Anchor:
+    child.fAnchorSides[k].control = nil
+
+proc removeControl*(c: Container, child: Control, preserveAnchors = false) =
   ## Detaches `child` from `c` (no-op when it is not a child).
+  ## By default clears incoming sibling anchor references to `child` and
+  ## outgoing anchor references on `child`. Pass `preserveAnchors = true`
+  ## only when transiently moving siblings together into another container
+  ## (such as a form designer reparenting a form's children into its design
+  ## body) and the caller remaps parent references and keeps referenced
+  ## siblings together.
   let i = c.fChildren.find(child)
   if i < 0: return
+  if not preserveAnchors:
+    clearAnchorRefs(c, child)
   let h = c.host
   if h != nil: h.controlLost(child)      # still attached here
   c.invalidate(child.visualRect)
@@ -896,11 +928,15 @@ proc removeControl*(c: Container, child: Control) =
 
 proc insertControl*(c: Container, child: Control, index = -1) =
   ## Adds `child` at `index` (default: append = topmost), re-parenting it from
-  ## its previous parent. Both containers are marked for relayout.
+  ## its previous parent. Both containers are marked for relayout. Cross-parent
+  ## moves clear incoming and outgoing anchor references; same-parent reordering
+  ## preserves them.
   if child == nil: return
   doAssert child != Control(c) and not child.isAncestorOf(c),
     "insertControl: would create a cycle"
-  if child.fParent != nil: child.fParent.removeControl(child)
+  let sameParent = child.fParent == c
+  if child.fParent != nil:
+    child.fParent.removeControl(child, preserveAnchors = sameParent)
   let at = if index < 0 or index > c.fChildren.len: c.fChildren.len else: index
   c.fChildren.insert(child, at)
   child.fParent = c
@@ -916,9 +952,11 @@ proc releaseTree(c: Component) =
   ## it owns that are not controls (timers, action lists, menus).
   if c of Container:
     for k in Container(c).fChildren: releaseTree(k)
-  let owned = c.components              # copy: a release may edit the owner
-  for x in owned:
-    if not (x of Control): releaseTree(x)
+  # A DataModule runs its destroy handler before releasing its own children.
+  if not (c of DataModule):
+    let owned = c.components            # copy: a release may edit the owner
+    for x in owned:
+      if not (x of Control): releaseTree(x)
   if c.actionLink != nil: c.actionLink.release()
   c.releaseResources()
 
@@ -930,14 +968,9 @@ proc free*(c: Control) =
   ## `ImageList` (its change listeners) holds on to a removed control. Do not use `c` afterwards; to
   ## only move a control use `parent=`. Forms are closed, not freed.
   if c.fParent != nil:
-    let par = c.fParent
-    for sib in par.fChildren:
-      if sib == c: continue
-      for k in Anchor:
-        if sib.fAnchorSides[k].control == c:
-          sib.fAnchorSides[k].control = nil
-    par.removeControl(c)
-  for k in Anchor: c.fAnchorSides[k].control = nil
+    c.fParent.removeControl(c)
+  else:
+    for k in Anchor: c.fAnchorSides[k].control = nil
   if c.owner != nil: c.owner.removeComponent(c)
   releaseTree(c)
 

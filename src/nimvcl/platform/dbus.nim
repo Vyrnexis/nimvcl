@@ -104,11 +104,17 @@ type
     onAction*: NotifyActionCallback
     onClosed*: NotifyClosedCallback
     conn: NotifConn
-    owner: string       ## unique name owning org.freedesktop.Notifications ("" = unknown); resolved at connect and kept by NameOwnerChanged
-    ownerTracked: bool  ## the NameOwnerChanged subscription succeeded; without it `owner` could go stale, so no signal is trusted
+    owner: string          ## unique name owning org.freedesktop.Notifications ("" = unknown); resolved at connect and kept by NameOwnerChanged
+    notifSubscribed: bool  ## the notification signal match rule succeeded
+    ownerTracked: bool     ## the NameOwnerChanged subscription succeeded; without it `owner` could go stale, so no signal is trusted
     closed: bool
 
   Notifier* = ref NotifierObj
+
+when defined(nimvclDbusTest):
+  var
+    failMatchRule*: int    ## 0 = none, 1 = 1st AddMatch, 2 = 2nd, -1 = all
+    matchAttempts*: int
 
 var api: DBusApi
 
@@ -200,32 +206,50 @@ proc dbusAvailable*(): bool =
   closeConn(conn)
   true
 
+proc addMatch(conn: DBusConnection, rule: cstring): bool =
+  when defined(nimvclDbusTest):
+    inc matchAttempts
+    if failMatchRule == -1 or failMatchRule == matchAttempts:
+      return false
+  var err: DBusError
+  api.errorInit(addr err)
+  api.busAddMatch(conn, rule, addr err)
+  result = api.errorIsSet(addr err) == 0
+  api.errorFree(addr err)
+
+func notificationsSubscribed*(n: Notifier): bool =
+  ## True when the `org.freedesktop.Notifications` signal subscription succeeded.
+  n != nil and n.notifSubscribed
+
+func ownerTrackingActive*(n: Notifier): bool =
+  ## True when the `NameOwnerChanged` subscription succeeded.
+  n != nil and n.ownerTracked
+
+func callbacksActive*(n: Notifier): bool =
+  ## True when `n` is open and both D-Bus match subscriptions succeeded so
+  ## `onAction` and `onClosed` can be delivered safely.
+  n != nil and not n.closed and n.conn.p != nil and
+    n.notifSubscribed and n.ownerTracked
+
 proc resolveOwner(n: Notifier): string
 
 proc newNotifier*(appName: string, appIcon = ""): Notifier =
   ## Creates a desktop notifier connected to the D-Bus session bus (if
   ## available). Never raises when D-Bus is unavailable.
   ##
-  ## The notification service is identified by its unique bus name, kept
-  ## current through a `NameOwnerChanged` subscription. If that subscription
-  ## cannot be established the owner could go stale after a daemon restart, so
-  ## the notifier fails closed: `notify` still works, but `onAction` and
-  ## `onClosed` are never called.
+  ## Both the notification signal subscription and the `NameOwnerChanged`
+  ## subscription are tracked independently. If either fails, `notify` still
+  ## works in degraded mode, `callbacksActive` returns false, and `onAction` /
+  ## `onClosed` are never called (fail closed).
   new result
   result.appName = appName
   result.appIcon = appIcon
   let conn = openSessionConn()
   if conn != nil:
-    var err: DBusError
-    api.errorInit(addr err)
-    api.busAddMatch(conn, NotifMatchRule.cstring, addr err)
-    api.errorFree(addr err)
+    result.notifSubscribed = addMatch(conn, NotifMatchRule.cstring)
     # follow owner changes (a restarted daemon has a new unique name) before
     # the first lookup, so a change in between is not missed
-    api.errorInit(addr err)
-    api.busAddMatch(conn, OwnerMatchRule.cstring, addr err)
-    result.ownerTracked = api.errorIsSet(addr err) == 0
-    api.errorFree(addr err)
+    result.ownerTracked = addMatch(conn, OwnerMatchRule.cstring)
     result.conn.p = conn
     result.owner = result.resolveOwner()    # blocks here once, never inside `poll`
 
@@ -376,7 +400,7 @@ proc poll*(n: Notifier) =
       if $path == NotifObjectPath:
         # an unknown owner (service not on the bus yet) trusts nobody: the
         # signal is dropped, and NameOwnerChanged sets the owner when it appears
-        trusted = signalTrusted(n.ownerTracked, $sender, n.owner)
+        trusted = n.notifSubscribed and signalTrusted(n.ownerTracked, $sender, n.owner)
       elif $path == BusPath and $sender == BusName and
            api.messageIsSignal(msg, BusName.cstring, "NameOwnerChanged".cstring) != 0:
         var iter: DBusMessageIter

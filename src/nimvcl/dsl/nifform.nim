@@ -418,7 +418,7 @@ proc readObject(c: var NifCtx, s: Sx, isRoot, inheritedTree: bool): NfmNode =
       c.fail(e.pos, "expected a property `(name value)` or an `(object ...)`, got " & describe(e))
     case e.text
     of "frameSource":
-      if isRoot or result.className != "Frame" or result.name.len == 0 or
+      if isRoot or result.inherited or result.className != "Frame" or result.name.len == 0 or
          result.frameSource.len > 0 or e.kids.len != 1 or e.kids[0].kind != sxStr:
         c.fail(e.pos, "frameSource requires a named Frame instance and one NIF path")
       result.frameSource = e.kids[0].text.replace('\\', '/')
@@ -444,9 +444,10 @@ proc readObject(c: var NifCtx, s: Sx, isRoot, inheritedTree: bool): NfmNode =
       c.fail(e.pos, "`(form` is only allowed as the root object")
     else:
       c.readProp(e, "", result.props)
-  if result.frameSource.len > 0 and result.children.len > 0:
+  if (result.frameSource.len > 0 or result.overrides.len > 0) and result.children.len > 0:
     c.fail(s.pos, "a linked Frame accepts overrides, not local children")
-  if result.overrides.len > 0 and result.frameSource.len == 0:
+  if result.overrides.len > 0 and result.frameSource.len == 0 and
+     not (result.inherited and result.className == "Frame"):
     c.fail(s.pos, "override requires a frameSource")
 
 proc stripBom(text: string): string =

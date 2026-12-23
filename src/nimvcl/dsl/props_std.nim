@@ -320,11 +320,12 @@ registerClass(CheckListBox, parent = Control):
   category Data:
     items: seq[string]
     itemIndex: int
+    checkedIndexLines: seq[string]
   category Events:
     onChange: NotifyEvent
     onCheckChange: NotifyEvent
 
-registerClass(RadioGroup, parent = GroupBox):
+registerClass(RadioGroup, parent = GroupBox, kids = noKids()):
   category Data:
     items: seq[string]
     itemIndex: int
@@ -333,15 +334,16 @@ registerClass(RadioGroup, parent = GroupBox):
   category Events:
     onChange: NotifyEvent
 
-registerClass(CheckGroup, parent = GroupBox):
+registerClass(CheckGroup, parent = GroupBox, kids = noKids()):
   category Data:
     items: seq[string]
+    checkedIndexLines: seq[string]
   category Layout:
     columns: int
   category Events:
     onChange: NotifyEvent
 
-registerClass(FileNameEdit, parent = Container):
+registerClass(FileNameEdit, parent = Container, kids = noKids()):
   category Data:
     fileName: string
     placeholder: string
@@ -351,7 +353,7 @@ registerClass(FileNameEdit, parent = Container):
   category Events:
     onChange: NotifyEvent
 
-registerClass(DirectoryEdit, parent = Container):
+registerClass(DirectoryEdit, parent = Container, kids = noKids()):
   category Data:
     directory: string
     placeholder: string
@@ -359,7 +361,7 @@ registerClass(DirectoryEdit, parent = Container):
   category Events:
     onChange: NotifyEvent
 
-registerClass(FloatSpinEdit, parent = Container):
+registerClass(FloatSpinEdit, parent = Container, kids = noKids()):
   category Data:
     value: float32
     minValue: float32
@@ -378,13 +380,15 @@ registerClass(CalendarView, parent = Control):
   category Events:
     onChange: NotifyEvent
 
-registerClass(DateEdit, parent = Container):
+registerClass(DateEdit, parent = Container, kids = noKids()):
   category Data:
     dateIso: string
   category Events:
     onChange: NotifyEvent
 
 registerClass(CollapsiblePanel, parent = Container):
+  category Layout:
+    expandedHeight: float32
   category Appearance:
     caption: string
     expanded: bool
@@ -424,6 +428,7 @@ registerClass(SimpleChart, parent = Control):
     barColor: Color
   category Data:
     labels: seq[string]
+    valueLines: seq[string]
 
 registerClass(Bevel, parent = Control):
   category Appearance:

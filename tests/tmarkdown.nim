@@ -151,3 +151,36 @@ unclosed fence
     f.layout()
     check rv.document.blocks.len == 2
     f.free()
+
+suite "Markdown delimiter and fence regressions":
+  test "unmatched link starts share one suffix search":
+    let line = repeat('[', 32000) & "]"
+    let model = newCodeModel()
+    model.setText(line)
+    let hl = newMarkdownHighlighter(model)
+    assertContiguous(line, hl.tokens(0))
+    let doc = parseMarkdown(line & "\n" & line)
+    check doc.blocks[0].runs[0].text == line & " " & line
+
+  test "only a bare matching fence of sufficient length closes the block":
+    for marker in ["`", "~"]:
+      let opening = repeat(marker, 4)
+      let body = repeat(marker, 3) & "\n" & opening & "nim\n# code"
+      let source = opening & "text\n" & body & "\n" & opening & marker & "  \n# End"
+      let doc = parseMarkdown(source)
+      check doc.blocks.len == 2
+      check doc.blocks[0].code == body
+      check doc.blocks[1].kind == rbHeading
+      let model = newCodeModel()
+      model.setText(source)
+      let hl = newMarkdownHighlighter(model)
+      for i in 1..3: check hl.tokens(i)[0].kind == tkString
+      check hl.tokens(4)[0].kind == tkPreproc
+      check hl.tokens(5)[0].kind == tkKeyword
+
+  test "images become plain alt text and adjacent links remain clickable":
+    let runs = parseInlineRuns("![shot](image.png) [Docs](guide.md)")
+    check runs.len == 2
+    check runs[0].text == "shot "
+    check runs[0].href == ""
+    check runs[1].href == "guide.md"

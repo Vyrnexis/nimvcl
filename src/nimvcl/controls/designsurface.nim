@@ -125,9 +125,17 @@ type
     ownedProp: string            ## when `name` is a `defaultWhen` flag, the governed prop
     ownedBefore: PropValue       ## own value before enabling the flag (restored on undo)
 
+  AnchorBackup = object
+    owner: Control
+    kind: Anchor
+    target: Control
+    side: AnchorSideRef
+    space: float32
+
   DesignOp = ref object
     items: seq[OpItem]
     props: seq[PropEdit]
+    anchors: seq[AnchorBackup]
 
   FormDesigner* = ref object of DesignHook
     grid*: float32              ## grid size in px (default 8; < 2 = no snapping)
@@ -397,6 +405,13 @@ proc createDropTarget(d: FormDesigner, p: PointF, className: string): Container 
   d.containerAt(d.scope, p, @[], proc(par: Container): bool =
     d.canAcceptClass(par, className))
 
+proc nestedFrameChild(c: Control): bool =
+  ## A host can override a direct frame child, but cannot save changes
+  ## through a second frame boundary.
+  if c == nil: return false
+  let frame = enclosingLinkedFrame(c.parent)
+  frame != nil and enclosingLinkedFrame(frame.parent) != nil
+
 proc handleMask*(d: FormDesigner, c: Control): set[DesignHandle] =
   ## The handles `c` shows: all eight, the free edge of an aligned control,
   ## none for tiles and `alClient` controls. The design root has the right,
@@ -404,7 +419,7 @@ proc handleMask*(d: FormDesigner, c: Control): set[DesignHandle] =
   ## owned by an `align`.
   if c == Control(d.scope):
     return if c.align in {alNone, alCustom}: {dhE, dhS, dhSE} else: {}
-  if c.isTile: return {}
+  if c.isTile or c.nestedFrameChild(): return {}
   if c.parent != nil:
     if c.parent of GridPanel: return {}
     if c.parent of FlowPanel: return {dhE, dhS, dhSE}
@@ -678,6 +693,29 @@ proc applyPlacement(d: FormDesigner, c: Control, pl: Placement) =
      (pl.parent of FlowPanel or pl.parent of GridPanel):
     pl.parent.syncLayout()
 
+proc addAnchorBackup(op: DesignOp, owner: Control, kind: Anchor,
+                     target: Control, side: AnchorSideRef, space: float32) =
+  for ab in op.anchors:
+    if ab.owner == owner and ab.kind == kind: return
+  op.anchors.add AnchorBackup(owner: owner, kind: kind, target: target,
+                              side: side, space: space)
+
+proc captureAnchorRefs(op: DesignOp, c: Control) =
+  ## Records incoming sibling anchor references to `c` and outgoing anchor
+  ## references owned by `c` so undo restores them after `c` returns to its
+  ## original parent.
+  if c == nil or c.isTile or c.parent == nil: return
+  for sib in c.parent.children:
+    if sib == c: continue
+    for k in Anchor:
+      let s = sib.anchorSide(k)
+      if s.control == c:
+        op.addAnchorBackup(sib, k, s.control, s.side, s.space)
+  for k in Anchor:
+    let s = c.anchorSide(k)
+    if s.control != nil:
+      op.addAnchorBackup(c, k, s.control, s.side, s.space)
+
 proc replaceRef(d: FormDesigner, op: DesignOp, old, nw: Control) =
   ## `nw` stands in for `old` (a control rebuilt by `restore`) everywhere the
   ## history or the selection mention it, also as the parent of a placement.
@@ -696,6 +734,9 @@ proc replaceRef(d: FormDesigner, op: DesignOp, old, nw: Control) =
         if pe.target == RootRef(old): pe.target = nw
         if pe.before.kind == pkObject and pe.before.obj == RootRef(old): pe.before.obj = nw
         if pe.after.kind == pkObject and pe.after.obj == RootRef(old): pe.after.obj = nw
+      for ab in o.anchors.mitems:
+        if ab.owner == old: ab.owner = nw
+        if ab.target == old: ab.target = nw
   for c in d.fSel.mitems:
     if c == old: c = nw
 
@@ -771,10 +812,11 @@ proc freeDetached(op: DesignOp, inUndo: bool) =
       c.free()
 
 proc record(d: FormDesigner, op: DesignOp) =
-  if op.items.len == 0 and op.props.len == 0: return
+  if op.items.len == 0 and op.props.len == 0 and op.anchors.len == 0: return
   if d.fGroup != nil:                  # inside beginGroup: one step in the end
     d.fGroup.items.add op.items
     d.fGroup.props.add op.props
+    d.fGroup.anchors.add op.anchors
     return
   d.fUndo.add op
   if d.undoLimit > 0 and d.fUndo.len > d.undoLimit:
@@ -886,6 +928,9 @@ proc undo*(d: FormDesigner): bool =
       elif not it.c.moved(it.after): d.applyPlacement(it.c, it.before)
     else:
       d.detachItem(op, i)
+  for ab in op.anchors:
+    if ab.owner != nil:
+      discard ab.owner.setAnchorSide(ab.kind, ab.target, ab.side, ab.space)
   for i in countdown(op.props.high, 0): d.applyEdit(op.props[i], true)
   d.fRedo.add op
   d.afterHistory(op, true)
@@ -933,6 +978,7 @@ proc setProps*(d: FormDesigner, targets: openArray[Obj], name: string,
   d.beginGroup()
   try:
     for t in targets:
+      if t of Control and Control(t).nestedFrameChild(): continue
       let ci = classOf(t)
       let q = if ci == nil: nil else: findProp(ci, name)
       if q == nil: continue
@@ -956,6 +1002,21 @@ proc setProps*(d: FormDesigner, targets: openArray[Obj], name: string,
   finally:
     d.endGroup()
     d.refresh()
+
+proc layoutAndRecord*(d: FormDesigner, c: Container) =
+  ## Runs `c.layout()` and records any bounds changes of `c`'s children as part
+  ## of the current undo step (or current `beginGroup` step).
+  if d == nil or c == nil: return
+  var items: seq[OpItem] = @[]
+  for ch in c.children:
+    items.add d.item(ch)
+  c.layout()
+  let op = DesignOp()
+  for i in 0 ..< items.len:
+    d.finish(items[i])
+    if not samePlacement(items[i].before, items[i].after):
+      op.items.add items[i]
+  d.record op
 
 proc setProp*(d: FormDesigner, target: Obj, name: string, value: PropValue) =
   ## `setProps` for one object.
@@ -1002,7 +1063,7 @@ proc removeNonVisual*(d: FormDesigner, comp: Component) =
 # ------------------------------------------------------------- operations
 
 proc movable(d: FormDesigner, c: Control): bool =
-  if c == Control(d.scope): return false
+  if c == Control(d.scope) or c.nestedFrameChild(): return false
   if c.isTile:
     # the tile of a component from the ancestor form stays where the ancestor put it
     let comp = NonVisualTile(c).component
@@ -1023,6 +1084,7 @@ proc applyAll(d: FormDesigner, targets: seq[Control],
   ## Runs `change` for each control and records one undo step.
   let op = DesignOp()
   for i, c in targets:
+    if c.nestedFrameChild(): continue
     var it = d.item(c)
     change(c, i)
     d.finish(it)
@@ -1085,7 +1147,7 @@ proc setTabOrder*(d: FormDesigner, controls: openArray[Control]) =
   ## undo step (a control that already has its number is left out).
   let op = DesignOp()
   for i, c in controls:
-    if c.tabOrder == i: continue
+    if c.tabOrder == i or c.nestedFrameChild(): continue
     let pl = d.placementOf(c)
     op.items.add OpItem(c: c, hasBefore: true, hasAfter: true, before: pl,
                         after: pl, hasTab: true, tabBefore: c.tabOrder, tabAfter: i)
@@ -1094,13 +1156,13 @@ proc setTabOrder*(d: FormDesigner, controls: openArray[Control]) =
 
 proc bringToFront*(d: FormDesigner) =
   ## Raises the selection above its siblings (one undo step).
-  var sel = d.sameParentSel().filterIt(not it.isTile)
+  var sel = d.sameParentSel().filterIt(not it.isTile and enclosingLinkedFrame(it.parent) == nil)
   sel.sort(proc(a, b: Control): int = cmp(a.parent.children.find(a),
                                            b.parent.children.find(b)))
   d.applyAll(sel, proc(c: Control, i: int) = c.bringToFront())
 
 proc sendToBack*(d: FormDesigner) =
-  var sel = d.sameParentSel().filterIt(not it.isTile)
+  var sel = d.sameParentSel().filterIt(not it.isTile and enclosingLinkedFrame(it.parent) == nil)
   sel.sort(proc(a, b: Control): int = cmp(b.parent.children.find(b),
                                            a.parent.children.find(a)))
   d.applyAll(sel, proc(c: Control, i: int) = c.sendToBack())
@@ -1183,6 +1245,8 @@ proc deleteSelection*(d: FormDesigner): bool =
   if not allow: return false
   let op = DesignOp()
   let parent = sel[0].groupOf
+  for c in sel:
+    op.captureAnchorRefs(c)
   for c in sel:
     var it = d.item(c)
     it.hasAfter = false
@@ -1500,6 +1564,9 @@ proc commitMove(d: FormDesigner) =
       for c in d.fMoveSet:
         if c.parent != nil and c.parent != tgt and c.parent notin oldParents:
           oldParents.add c.parent
+      for c in d.fMoveSet:
+        if c.parent != tgt:
+          op.captureAnchorRefs(c)
       for k, c in d.fMoveSet:
         if tgt of GridPanel: GridPanel(tgt).clearCell(c)
         let idx = min(d.fLayoutInsertIdx + k, tgt.children.len)
@@ -1515,6 +1582,11 @@ proc commitMove(d: FormDesigner) =
       d.record op
       d.updateCursor(d.fLast)
       return
+  for c in d.fMoveSet:
+    if not c.isTile:
+      let tgt = if target != nil: target else: c.parent
+      if tgt != c.parent and d.canAccept(tgt, c):
+        op.captureAnchorRefs(c)
   var oldParents: seq[Container]
   for i, c in d.fMoveSet:
     let g = d.fGhosts[i]
@@ -1524,7 +1596,9 @@ proc commitMove(d: FormDesigner) =
     else:
       let oldP = c.parent
       let tgt = if target != nil: target else: c.parent
-      if not d.canAccept(tgt, c): continue
+      # Same-parent drags are position-only overrides (matching keyboard nudge
+      # and updateMove preview); only reparenting requires canAccept.
+      if tgt != c.parent and not d.canAccept(tgt, c): continue
       let loc = d.localOf(tgt, pointF(g.x, g.y))
       if tgt != c.parent:
         if oldP != nil and oldP notin oldParents: oldParents.add oldP

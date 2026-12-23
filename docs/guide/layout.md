@@ -51,6 +51,76 @@ ok.anchors = {akRight, akBottom}             # sticks to the bottom-right corner
 * only right: the control moves right,
 * neither: it keeps its proportional center.
 
+### Side-to-side anchoring (`AnchorSides`)
+
+For Lazarus-style layouts where edges attach directly to a sibling or the
+parent container with a fixed gap, configure `AnchorSides` with
+`setAnchorSide(kind, target, side = asrTop, space = 0'f32)` (or the individual
+properties `anchorLeftControl`/`anchorLeftSide`/`anchorLeftSpace`, and matching
+`Top`, `Right`, and `Bottom` properties):
+
+| `AnchorSideRef` | Meaning on horizontal (`akLeft`/`akRight`) | Meaning on vertical (`akTop`/`akBottom`) |
+|---|---|---|
+| `asrTop` | Target's left edge | Target's top edge |
+| `asrBottom` | Target's right edge | Target's bottom edge |
+| `asrCenter` | Target's horizontal center | Target's vertical center |
+
+```nim
+let f = newForm(width = 400, height = 300)
+f.name = "AnchorForm"
+
+let lbl = newLabel(f, "Name:", 16, 20, 60, 24)
+lbl.name = "NameLabel"
+let ed = newEdit(f, "", 0, 0, 100, 24)
+ed.name = "NameEdit"
+let okBtn = newButton(f, "OK", 0, 0, 80, 28)
+okBtn.name = "OkButton"
+let cancelBtn = newButton(f, "Cancel", 0, 0, 80, 28)
+cancelBtn.name = "CancelButton"
+
+# Edit sits 8 px right of NameLabel, stretched to 16 px from Form right,
+# and vertically centered on NameLabel.
+ed.anchors = {akLeft, akTop, akRight}
+doAssert ed.setAnchorSide(akLeft, lbl, asrBottom, 8)
+doAssert ed.setAnchorSide(akRight, f, asrBottom, 16)
+doAssert ed.setAnchorSide(akTop, lbl, asrCenter, 0)
+
+# CancelButton sticks 16 px inside the bottom-right corner of Form.
+cancelBtn.anchors = {akRight, akBottom}
+doAssert cancelBtn.setAnchorSide(akRight, f, asrBottom, 16)
+doAssert cancelBtn.setAnchorSide(akBottom, f, asrBottom, 16)
+
+# OkButton sits 8 px left of CancelButton (declared before CancelButton;
+# the topological solver resolves dependencies regardless of child order).
+okBtn.anchors = {akRight, akTop}
+doAssert okBtn.setAnchorSide(akRight, cancelBtn, asrTop, 8)
+doAssert okBtn.setAnchorSide(akTop, cancelBtn, asrTop, 0)
+
+f.layout()
+# ed.left == 84, ed.width == 300, ed.top == 20
+# cancelBtn.left == 304, cancelBtn.top == 256
+# okBtn.left == 216, okBtn.top == 256
+```
+
+Use `anchorSide(kind)` to inspect an edge, `hasAnchorSides()` to check whether
+any edge targets a control, and `clearAnchorSide(kind)` / `clearAnchorSides()`
+to clear targets. `AnchorSides` persist in `.nif` files (`anchorLeftControl`,
+`anchorLeftSide`, `anchorLeftSpace`, ...).
+
+**Cycle and parent rules.** `setAnchorSide` returns `false` (leaving the edge
+unchanged) and `wouldCreateAnchorCycle(kind, target)` returns `true` for:
+
+* self-anchors (`a.setAnchorSide(akLeft, a)`),
+* direct or indirect same-axis cycles (`b -> a` then `a -> b`, or
+  `b -> a`, `c -> b` then `a -> c`),
+* unrelated controls that are neither the control's parent nor a sibling in the
+  same parent container.
+
+Anchoring the orthogonal axis is allowed: if `c` already depends on `a`
+horizontally (`akLeft`), `a.setAnchorSide(akTop, c, asrBottom, 4)` succeeds
+because the axes are independent. Freeing a target clears references pointing
+to it on siblings.
+
 ### The design-size baseline
 
 As in Delphi, anchors work from the size the form was *designed* at. A control

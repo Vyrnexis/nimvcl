@@ -1,9 +1,11 @@
 ## Form files (NIF): run-time loader, `loadForm`, `formToNfm`, converters, and
 ## the importer for legacy `.nfm` files.
 
-import std/[unittest, strutils, tables, os, osproc]
+import std/[unittest, strutils, tables, os, osproc, tempfiles]
 import nimvcl
 import nimvcl/dsl/[nfm, props_std]
+import nimvcl/core/timer {.all.}
+import nimvcl/controls/actions {.all.}
 
 const
   here = currentSourcePath().parentDir
@@ -15,6 +17,7 @@ loadForm Sample, "nfm/sample.nif"
 loadForm NonVis, "nfm/nonvisual.nif"
 loadForm EnumName, "nfm/enumname.nif"
 loadForm TextRole, "nfm/textrole.nif"
+loadForm AliasAnchorForm, "nfm/alias_anchor.nif"
 
 var clicks, exits: int
 proc okClick(self: Sample, sender: Control) = inc clicks
@@ -726,3 +729,149 @@ suite "NIF numeric edge cases":
       let f = loadNfm(src, options = opt)
       check opt.warnings.len == 1
       check f.width > 0 and f.width < 1e30'f32
+
+suite "aliased loadForm root references (V20)":
+  test "root anchor compiles as self when Nim type name differs from NIF root":
+    let f = newAliasAnchorForm()
+    defer: f.free()
+    check f.name == "OriginalAnchorForm"
+    check f.NameEdit.anchorRightControl == Control(f)
+    f.layout()
+    check f.NameEdit.left == 284'f32    # 400 - 100 - 16
+    let macroSrc = nfmToFormMacro(readFile(here / "nfm" / "alias_anchor.nif"))
+    check "anchorRightControl = self\n" in macroSrc
+    check "self.OriginalAnchorForm" notin macroSrc
+
+suite "failed builds and wrong root types release services (V21)":
+  test "ownerless failed builds and wrong roots leave timer and action registrations unchanged":
+    Application.init()
+    let timersBefore = timer.registry.len
+    let listsBefore = actions.gLists.len
+
+    # 1. Later property failure after enabled timer and action list with owner = nil
+    let nextTimerId = timer.nextId
+    var fired = false
+    let failPropSrc = """(.nif27)
+(form :BadPropForm Form
+  (object :T Timer
+    (interval 50)
+    (enabled (true)))
+  (object :Acts ActionList
+    (object :Act1 Action
+      (caption "Run")))
+  (object :B Button
+    (bogusProp 1)))
+"""
+    expect NfmError:
+      discard loadNfm(failPropSrc)
+    check timer.registry.len == timersBefore
+    check actions.gLists.len == listsBefore
+    for id in nextTimerId ..< timer.nextId:
+      check not dispatchTimer(id)
+    check not fired
+
+    # 2. Mid-buildTree failure (duplicate name) after ActionList with owner = nil
+    let dupSrc = """(.nif27)
+(form :DupForm Form
+  (object :Acts ActionList
+    (object :Act1 Action))
+  (object :B Button)
+  (object :B Button))
+"""
+    expect NfmError:
+      discard loadNfm(dupSrc)
+    check timer.registry.len == timersBefore
+    check actions.gLists.len == listsBefore
+
+    # 3. Failed loadDataModule (invalid property and disallowed visual Control)
+    let badDmProp = """(.nif27)
+(form :BadDm DataModule
+  (object :T Timer (enabled (true)))
+  (object :Acts ActionList (object :Act1 Action))
+  (bogusProp 1))
+"""
+    expect NfmError:
+      discard loadDataModule(badDmProp)
+    check timer.registry.len == timersBefore
+    check actions.gLists.len == listsBefore
+
+    let badDmControl = """(.nif27)
+(form :BadDm2 DataModule
+  (object :Acts ActionList (object :Act1 Action))
+  (object :Btn Button))
+"""
+    expect NfmError:
+      discard loadDataModule(badDmControl)
+    check timer.registry.len == timersBefore
+    check actions.gLists.len == listsBefore
+
+    # 4. Wrong root type: DataModule passed to loadNfm (must release services and skip onDestroy)
+    var dmDestroyed = false
+    let dmResolver = proc(handler, eventType: string): RootRef =
+      if handler == "onDmDestroy" and eventType == "DataModuleEvent":
+        HandlerBox[DataModuleEvent](fn: proc(s: DataModule) = dmDestroyed = true)
+      else: nil
+    let dmSrc = """(.nif27)
+(form :SharedDm DataModule
+  (onDestroy onDmDestroy)
+  (object :T Timer (enabled (true)))
+  (object :Acts ActionList (object :Act1 Action)))
+"""
+    expect NfmError:
+      discard loadNfm(dmSrc, options = newNfmOptions(true, dmResolver))
+    check not dmDestroyed
+    check timer.registry.len == timersBefore
+    check actions.gLists.len == listsBefore
+
+    # 5. Wrong root type: Form passed to loadDataModule, DataModule to loadNfmRoot,
+    #    Timer and ActionList to loadNfmDesignRoot
+    let formSrc = """(.nif27)
+(form :LiveForm Form
+  (object :T Timer (enabled (true)))
+  (object :Acts ActionList (object :Act1 Action)))
+"""
+    expect NfmError:
+      discard loadDataModule(formSrc)
+    check timer.registry.len == timersBefore
+    check actions.gLists.len == listsBefore
+
+    expect NfmError:
+      discard loadNfmRoot(dmSrc)
+    check timer.registry.len == timersBefore
+    check actions.gLists.len == listsBefore
+
+    expect NfmError:
+      discard loadNfmDesignRoot("(.nif27)\n(form :T Timer (enabled (true)))\n")
+    check timer.registry.len == timersBefore
+    check actions.gLists.len == listsBefore
+
+    expect NfmError:
+      discard loadNfmDesignRoot("(.nif27)\n(form :Acts ActionList (object :Act1 Action))\n")
+    check timer.registry.len == timersBefore
+    check actions.gLists.len == listsBefore
+
+    # 6. Supplied owner also cleans up services on wrong root type
+    let owner = newComponent()
+    expect NfmError:
+      discard loadNfm(dmSrc, owner = owner)
+    check owner.components.len == 0
+    check timer.registry.len == timersBefore
+    check actions.gLists.len == listsBefore
+
+    # 7. Linked frame with Timer + ActionList cleans up live + snapshot services on host failure
+    let dir = createTempDir("nimvcl_v21_frame_", "")
+    defer: removeDir dir
+    writeFile(dir / "svc_card.nif", """(.nif27)
+(form :SvcCard Frame
+  (object :T Timer (enabled (true)))
+  (object :Acts ActionList (object :Act1 Action)))
+""")
+    let badHost = """(.nif27)
+(form :BadHost Form
+  (object :C1 Frame (frameSource "svc_card.nif"))
+  (object :B Button (bogusProp 1)))
+"""
+    expect NfmError:
+      discard loadNfm(badHost, fileName = dir / "host.nif")
+    check timer.registry.len == timersBefore
+    check actions.gLists.len == listsBefore

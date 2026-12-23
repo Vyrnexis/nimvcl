@@ -1,0 +1,29 @@
+(.nif27)
+(form :ScopedHost Form
+  (width 560)
+  (height 200)
+  (object :FirstCard Frame
+    (frameSource "scoped_card.nif")
+    (left 12)
+    (override :TitleLabel Label
+      (caption "First")
+      (anchorLeftControl ApplyButton)
+      (popupMenu SharedMenu))
+    (override :ApplyButton Button
+      (popupMenu HostMenu)))
+  (object :SecondCard Frame
+    (frameSource "scoped_card.nif")
+    (left 270)
+    (override :TitleLabel Label
+      (anchorRightControl SecondCard)
+      (popupMenu HostMenu)))
+  (object :ApplyButton Button
+    (left 12)
+    (top 150)
+    (caption "HostApply"))
+  (object :SharedMenu PopupMenu
+    (object :HostSharedItem MenuItem
+      (caption "HostShared")))
+  (object :HostMenu PopupMenu
+    (object :HostOnlyItem MenuItem
+      (caption "HostOnly"))))

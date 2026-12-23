@@ -5,13 +5,25 @@ All notable changes to nimvcl are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Before 1.0 the API can still change
 between minor versions.
 
-## Unreleased
+## [0.10.0] - 2026-12-23
+
+- Compound controls save their public state without duplicating private children.
+  Checked rows, chart data, numeric precision and expanded panel heights survive
+  form round trips.
+- Anchor dependencies resolve independently on each axis. Detaching a control
+  clears sibling references and designer undo restores them.
+- DataModules finish teardown even if a destroy handler raises. Shared action
+  lists update when their clients are active.
+- Markdown rendering handles mismatched fences, malformed links and image
+  descriptions. Native dialogs reject incomplete SDL property setup, and Linux
+  notification clients can detect failed signal subscriptions.
 
 - Live-linked reusable `Frame`s: embed a `.nif`-backed `Frame` unit in a host
   form with compile-time `loadForm`, scoped child names, and inheritance-style
   property overrides.
 - Non-visual `DataModule` container for shared `ActionList`, `ImageList`,
-  `Timer`, and services, supported by `loadForm`, `loadNfm`, and the designer.
+  `Timer`, and services, supported by `loadForm`, `loadDataModule`,
+  `loadNfmDesignRoot`, and the designer.
 - Lazarus-style `AnchorSides` (`anchorLeft`/`Top`/`Right`/`Bottom` with
   sibling/parent target, edge, and spacing), cycle detection, topological
   layout solver, and NIF persistence.

@@ -64,131 +64,178 @@ proc snap(v: float32): float32 {.inline.} = round(v)
 proc place(ch: Control, x, y, w, h: float32) =
   ch.setBounds(snap(x), snap(y), snap(w), snap(h))
 
-proc applyAnchors(ch: Control, base: SizeF, cw, chh: float32) =
+proc applyAnchors(ch: Control, base: SizeF, cw, chh: float32,
+                  doX = true, doY = true) =
   ## Positions `ch` from its DESIGN rect plus the total size change since
-  ## `base` (never incrementally: no rounding drift).
+  ## `base` (never incrementally: no rounding drift). Each axis can be updated
+  ## independently so an explicit `AnchorSide` on one axis preserves ordinary
+  ## anchoring on the other.
   let dw = cw - base.w
   let dh = chh - base.h
   var
-    l = ch.designRect.x
-    t = ch.designRect.y
-    w = ch.designRect.w
-    h = ch.designRect.h
-  let a = ch.anchors
-  if ch.autoSize:                  # the size is owned by preferredSize
+    l = ch.left
+    t = ch.top
     w = ch.width
     h = ch.height
-  if akLeft in a and akRight in a:
-    if not ch.autoSize: w += dw
-  elif akRight in a: l += dw
-  elif akLeft notin a: l += dw / 2
-  if akTop in a and akBottom in a:
-    if not ch.autoSize: h += dh
-  elif akBottom in a: t += dh
-  elif akTop notin a: t += dh / 2
+  let a = ch.anchors
+  if doX:
+    l = ch.designRect.x
+    w = if ch.autoSize: ch.width else: ch.designRect.w
+    if akLeft in a and akRight in a:
+      if not ch.autoSize: w += dw
+    elif akRight in a: l += dw
+    elif akLeft notin a: l += dw / 2
+  if doY:
+    t = ch.designRect.y
+    h = if ch.autoSize: ch.height else: ch.designRect.h
+    if akTop in a and akBottom in a:
+      if not ch.autoSize: h += dh
+    elif akBottom in a: t += dh
+    elif akTop notin a: t += dh / 2
   ch.place(l, t, w, h)
+
+proc hasHorizontalAnchorSides(ch: Control): bool {.inline.} =
+  let a = ch.anchors
+  (akLeft in a and ch.anchorSide(akLeft).control != nil) or
+  (akRight in a and ch.anchorSide(akRight).control != nil)
+
+proc hasVerticalAnchorSides(ch: Control): bool {.inline.} =
+  let a = ch.anchors
+  (akTop in a and ch.anchorSide(akTop).control != nil) or
+  (akBottom in a and ch.anchorSide(akBottom).control != nil)
 
 proc resolveAnchorSides(c: Container, kids: seq[Control], pad: Spacing) =
   ## Resolves Lazarus-style side-to-side `AnchorSides` for `alNone` children
-  ## in topological dependency order (with cycle guard).
-  var hasAny = false
+  ## independently per axis in topological dependency order (with cycle guard).
+  var hasAnyX = false
+  var hasAnyY = false
   for ch in kids:
-    if ch.visible and ch.align == alNone and ch.hasAnchorSides:
-      hasAny = true
-      break
-  if not hasAny: return
-
-  var state = newSeq[uint8](kids.len)   # 0 = unvisited, 1 = visiting, 2 = done
+    if ch.visible and ch.align == alNone:
+      if not hasAnyX and ch.hasHorizontalAnchorSides: hasAnyX = true
+      if not hasAnyY and ch.hasVerticalAnchorSides: hasAnyY = true
+      if hasAnyX and hasAnyY: break
+  if not hasAnyX and not hasAnyY: return
 
   proc indexOf(ctrl: Control): int =
     for i, k in kids:
       if k == ctrl: return i
     -1
 
-  proc resolve(idx: int) =
-    if state[idx] != 0'u8: return
-    state[idx] = 1'u8
-    let ch = kids[idx]
-    if not ch.visible or ch.align != alNone or not ch.hasAnchorSides:
-      state[idx] = 2'u8
-      return
-    let a = ch.anchors
-    let sL = ch.anchorSide(akLeft)
-    let sT = ch.anchorSide(akTop)
-    let sR = ch.anchorSide(akRight)
-    let sB = ch.anchorSide(akBottom)
-    let useL = akLeft in a and sL.control != nil
-    let useT = akTop in a and sT.control != nil
-    let useR = akRight in a and sR.control != nil
-    let useB = akBottom in a and sB.control != nil
+  proc targetX(s: AnchorSide): float32 =
+    if s.control == Control(c):
+      case s.side
+      of asrTop: pad.left
+      of asrBottom: c.width - pad.right
+      of asrCenter: pad.left + max(c.width - pad.horizontal, 0'f32) / 2'f32
+    else:
+      case s.side
+      of asrTop: s.control.left
+      of asrBottom: s.control.left + s.control.width
+      of asrCenter: s.control.left + s.control.width / 2'f32
 
-    # Ensure sibling dependencies are resolved first
-    for pair in [(useL, sL.control), (useT, sT.control),
-                 (useR, sR.control), (useB, sB.control)]:
-      if pair[0] and pair[1] != Control(c):
-        let ti = indexOf(pair[1])
-        if ti >= 0 and state[ti] == 0'u8:
-          resolve(ti)
+  proc targetY(s: AnchorSide): float32 =
+    if s.control == Control(c):
+      case s.side
+      of asrTop: pad.top
+      of asrBottom: c.height - pad.bottom
+      of asrCenter: pad.top + max(c.height - pad.vertical, 0'f32) / 2'f32
+    else:
+      case s.side
+      of asrTop: s.control.top
+      of asrBottom: s.control.top + s.control.height
+      of asrCenter: s.control.top + s.control.height / 2'f32
 
-    proc targetX(s: AnchorSide): float32 =
-      if s.control == Control(c):
-        case s.side
-        of asrTop: pad.left
-        of asrBottom: c.width - pad.right
-        of asrCenter: pad.left + max(c.width - pad.horizontal, 0'f32) / 2'f32
-      else:
-        case s.side
-        of asrTop: s.control.left
-        of asrBottom: s.control.left + s.control.width
-        of asrCenter: s.control.left + s.control.width / 2'f32
+  if hasAnyX:
+    var stateX = newSeq[uint8](kids.len)   # 0 = unvisited, 1 = visiting, 2 = done
 
-    proc targetY(s: AnchorSide): float32 =
-      if s.control == Control(c):
-        case s.side
-        of asrTop: pad.top
-        of asrBottom: c.height - pad.bottom
-        of asrCenter: pad.top + max(c.height - pad.vertical, 0'f32) / 2'f32
-      else:
-        case s.side
-        of asrTop: s.control.top
-        of asrBottom: s.control.top + s.control.height
-        of asrCenter: s.control.top + s.control.height / 2'f32
+    proc resolveX(idx: int) =
+      if stateX[idx] != 0'u8: return
+      stateX[idx] = 1'u8
+      let ch = kids[idx]
+      if not ch.visible or ch.align != alNone:
+        stateX[idx] = 2'u8
+        return
+      let a = ch.anchors
+      let sL = ch.anchorSide(akLeft)
+      let sR = ch.anchorSide(akRight)
+      let useL = akLeft in a and sL.control != nil
+      let useR = akRight in a and sR.control != nil
+      if not useL and not useR:
+        stateX[idx] = 2'u8
+        return
 
-    var l = ch.left
-    var t = ch.top
-    var w = ch.width
-    var h = ch.height
-    let k = ch.constraints
+      for pair in [(useL, sL.control), (useR, sR.control)]:
+        if pair[0] and pair[1] != Control(c):
+          let ti = indexOf(pair[1])
+          if ti >= 0 and stateX[ti] == 0'u8:
+            resolveX(ti)
 
-    if useL and useR:
-      l = targetX(sL) + sL.space
-      let rEdge = targetX(sR) - sR.space
-      if not ch.autoSize:
-        w = k.clampWidth(max(0'f32, rEdge - l))
-    elif useL:
-      if sL.side == asrCenter: l = targetX(sL) - w / 2'f32 + sL.space
-      else: l = targetX(sL) + sL.space
-    elif useR:
-      if sR.side == asrCenter: l = targetX(sR) - w / 2'f32 - sR.space
-      else: l = targetX(sR) - w - sR.space
+      var l = ch.left
+      var w = ch.width
+      let k = ch.constraints
+      if useL and useR:
+        l = targetX(sL) + sL.space
+        let rEdge = targetX(sR) - sR.space
+        if not ch.autoSize:
+          w = k.clampWidth(max(0'f32, rEdge - l))
+      elif useL:
+        if sL.side == asrCenter: l = targetX(sL) - w / 2'f32 + sL.space
+        else: l = targetX(sL) + sL.space
+      elif useR:
+        if sR.side == asrCenter: l = targetX(sR) - w / 2'f32 - sR.space
+        else: l = targetX(sR) - w - sR.space
 
-    if useT and useB:
-      t = targetY(sT) + sT.space
-      let bEdge = targetY(sB) - sB.space
-      if not ch.autoSize:
-        h = k.clampHeight(max(0'f32, bEdge - t))
-    elif useT:
-      if sT.side == asrCenter: t = targetY(sT) - h / 2'f32 + sT.space
-      else: t = targetY(sT) + sT.space
-    elif useB:
-      if sB.side == asrCenter: t = targetY(sB) - h / 2'f32 - sB.space
-      else: t = targetY(sB) - h - sB.space
+      ch.place(l, ch.top, w, ch.height)
+      stateX[idx] = 2'u8
 
-    ch.place(l, t, w, h)
-    state[idx] = 2'u8
+    for i in 0 ..< kids.len:
+      if stateX[i] == 0'u8: resolveX(i)
 
-  for i in 0 ..< kids.len:
-    if state[i] == 0'u8: resolve(i)
+  if hasAnyY:
+    var stateY = newSeq[uint8](kids.len)   # 0 = unvisited, 1 = visiting, 2 = done
+
+    proc resolveY(idx: int) =
+      if stateY[idx] != 0'u8: return
+      stateY[idx] = 1'u8
+      let ch = kids[idx]
+      if not ch.visible or ch.align != alNone:
+        stateY[idx] = 2'u8
+        return
+      let a = ch.anchors
+      let sT = ch.anchorSide(akTop)
+      let sB = ch.anchorSide(akBottom)
+      let useT = akTop in a and sT.control != nil
+      let useB = akBottom in a and sB.control != nil
+      if not useT and not useB:
+        stateY[idx] = 2'u8
+        return
+
+      for pair in [(useT, sT.control), (useB, sB.control)]:
+        if pair[0] and pair[1] != Control(c):
+          let ti = indexOf(pair[1])
+          if ti >= 0 and stateY[ti] == 0'u8:
+            resolveY(ti)
+
+      var t = ch.top
+      var h = ch.height
+      let k = ch.constraints
+      if useT and useB:
+        t = targetY(sT) + sT.space
+        let bEdge = targetY(sB) - sB.space
+        if not ch.autoSize:
+          h = k.clampHeight(max(0'f32, bEdge - t))
+      elif useT:
+        if sT.side == asrCenter: t = targetY(sT) - h / 2'f32 + sT.space
+        else: t = targetY(sT) + sT.space
+      elif useB:
+        if sB.side == asrCenter: t = targetY(sB) - h / 2'f32 - sB.space
+        else: t = targetY(sB) - h - sB.space
+
+      ch.place(ch.left, t, ch.width, h)
+      stateY[idx] = 2'u8
+
+    for i in 0 ..< kids.len:
+      if stateY[i] == 0'u8: resolveY(i)
 
 proc needsPass(cc: Container): bool =
   cc.needsLayout or cc.childNeedsLayout or not cc.layoutInitialized or
@@ -268,9 +315,12 @@ proc layout*(c: Container) =
         ch.place(r.x + m.left, r.y + m.top, max(r.w - m.horizontal, 0),
                  max(r.h - m.vertical, 0))
       of alNone:
-        if not ch.hasAnchorSides and ch.anchors != DefaultAnchors:   # left+top never moves
+        let a = ch.anchors
+        let doX = not ch.hasHorizontalAnchorSides and (a * {akLeft, akRight} != {akLeft})
+        let doY = not ch.hasVerticalAnchorSides and (a * {akTop, akBottom} != {akTop})
+        if doX or doY:
           let base = if ch.designBaseSet: ch.designBase else: c.designSize
-          ch.applyAnchors(base, c.width, c.height)
+          ch.applyAnchors(base, c.width, c.height, doX = doX, doY = doY)
       of alCustom:
         c.customAlign(ch, r)
       else: discard

@@ -1,0 +1,3 @@
+(.nif27)
+(form :DerivedUnchangedHost DerivedUnchangedHost
+  (ancestor "base_host.nif"))

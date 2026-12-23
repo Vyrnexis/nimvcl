@@ -34,8 +34,11 @@ proc endPost*() =
     if not accepting and active == 0: signal(drained)
 
 proc closePosts*() =
-  ## UI thread only. Drain producers before dropping queues or resetting IDs.
+  ## UI thread only. Drain producers before dropping queues or resetting IDs,
+  ## then advance the generation so queued replies from the closed session
+  ## expire immediately even before the next `openPosts`.
   withLock mutex:
     beforeFirstInit = false
     accepting = false
     while active > 0: wait(drained, mutex)
+    inc generation

@@ -69,11 +69,15 @@ proc `dateIso=`*(c: CalendarView, s: string) =
   if p.ok: c.setDate(p.y, p.m, p.d)
 
 proc prevMonth*(c: CalendarView) =
-  if c.fMonth == 1: c.setDate(max(1, c.fYear - 1), 12, c.fDay)
+  if c.fMonth == 1:
+    if c.fYear <= 1: c.setDate(1, 1, 1)
+    else: c.setDate(c.fYear - 1, 12, c.fDay)
   else: c.setDate(c.fYear, c.fMonth - 1, c.fDay)
 
 proc nextMonth*(c: CalendarView) =
-  if c.fMonth == 12: c.setDate(min(9999, c.fYear + 1), 1, c.fDay)
+  if c.fMonth == 12:
+    if c.fYear >= 9999: c.setDate(9999, 12, 31)
+    else: c.setDate(c.fYear + 1, 1, c.fDay)
   else: c.setDate(c.fYear, c.fMonth + 1, c.fDay)
 
 const
@@ -140,15 +144,19 @@ method doKeyDown*(c: CalendarView, key: var Key, sh: ShiftState) =
   case key
   of keyLeft:
     if c.fDay > 1: c.day = c.fDay - 1
+    elif c.fMonth == 1 and c.fYear <= 1:
+      c.setDate(1, 1, 1)
     else:
-      let (ny, nm) = if c.fMonth == 1: (max(1, c.fYear - 1), 12)
+      let (ny, nm) = if c.fMonth == 1: (c.fYear - 1, 12)
                      else: (c.fYear, c.fMonth - 1)
       c.setDate(ny, nm, daysInMonth(ny, nm))
     key = Key(0)
   of keyRight:
     if c.fDay < daysInMonth(c.fYear, c.fMonth): c.day = c.fDay + 1
+    elif c.fMonth == 12 and c.fYear >= 9999:
+      c.setDate(9999, 12, 31)
     else:
-      let (ny, nm) = if c.fMonth == 12: (min(9999, c.fYear + 1), 1)
+      let (ny, nm) = if c.fMonth == 12: (c.fYear + 1, 1)
                      else: (c.fYear, c.fMonth + 1)
       c.setDate(ny, nm, 1)
     key = Key(0)
@@ -219,16 +227,27 @@ proc commitText*(de: DateEdit) =
 
 proc stepDay*(de: DateEdit, delta: int) =
   de.commitText()
+  const MaxSpan = 4_000_000
   var y = de.fYear
   var m = de.fMonth
-  var d = de.fDay + delta
+  var d = de.fDay + clamp(delta, -MaxSpan, MaxSpan)
   while d > daysInMonth(y, m):
+    if y == 9999 and m == 12:
+      y = 9999
+      m = 12
+      d = 31
+      break
     d -= daysInMonth(y, m)
     inc m
     if m > 12:
       m = 1
       inc y
   while d < 1:
+    if y == 1 and m == 1:
+      y = 1
+      m = 1
+      d = 1
+      break
     dec m
     if m < 1:
       m = 12

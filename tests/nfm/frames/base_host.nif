@@ -1,0 +1,15 @@
+(.nif27)
+(form :BaseFrameHost Form
+  (width 560)
+  (height 200)
+  (object :FirstCard Frame
+    (frameSource "scoped_card.nif")
+    (left 12)
+    (override :TitleLabel Label
+      (caption "BaseFirst")))
+  (object :SecondCard Frame
+    (frameSource "scoped_card.nif")
+    (left 270))
+  (object :HostMenu PopupMenu
+    (object :HostOnlyItem MenuItem
+      (caption "HostOnly"))))

@@ -1,6 +1,7 @@
 ## `Shape` and `SimpleChart`: geometric primitives and lightweight bar/line
 ## charts.
 
+import std/[math, strutils]
 import ./common
 
 # ---------------------------------------------------------------------- Shape
@@ -112,6 +113,27 @@ proc `labels=`*(c: SimpleChart, v: seq[string]) =
 func values*(c: SimpleChart): seq[float32] = c.fValues
 proc `values=`*(c: SimpleChart, v: seq[float32]) =
   c.fValues = v
+  c.invalidate()
+
+func valueLines*(c: SimpleChart): seq[string] =
+  ## Chart point values as text (what a form file stores for `valueLines`).
+  result = @[]
+  for v in c.fValues: result.add $v
+
+proc `valueLines=`*(c: SimpleChart, v: seq[string]) =
+  ## Parses and replaces chart values from text lines; raises `ValueError`
+  ## without modifying the chart if any entry is malformed or non-finite.
+  var next: seq[float32] = @[]
+  for raw in v:
+    let s = raw.strip()
+    let parsed = parseFloat(s)
+    if parsed.classify in {fcNan, fcInf, fcNegInf}:
+      raise newException(ValueError, "Chart value must be finite: " & s)
+    let fv = float32(parsed)
+    if fv.classify in {fcNan, fcInf, fcNegInf}:
+      raise newException(ValueError, "Chart value must be finite: " & s)
+    next.add fv
+  c.fValues = next
   c.invalidate()
 
 func barColor*(c: SimpleChart): Color = c.fBarColor

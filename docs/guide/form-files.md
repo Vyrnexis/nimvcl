@@ -445,10 +445,75 @@ Application.run(form)
 
 `loadNfm(text, owner = nil, options = nil, fileName = "")` returns a `Form`
 (`fileName` names the text in errors and gives the folder of images and
-ancestors; a `.nfm` name raises `NfmError`);
-`buildNfm(root: NfmNode, ...)` builds any registered root (a `Panel`, a
-`Frame`). The tree is created through the registry, so no code is needed for the
+ancestors; a `.nfm` name raises `NfmError`). For other root types, use:
+
+* `loadDataModule(text, owner = nil, options = nil, fileName = ""): DataModule`
+  for a non-visual `DataModule` root (raises `NfmError` if the root is not a
+  `DataModule` or contains visual `Control` children).
+* `loadNfmDesignRoot(text, owner = nil, options = nil, fileName = ""): Component`
+  for a `Form`, `Frame`, or `DataModule` root (used by designers and tools).
+* `loadNfmRoot(text, owner = nil, options = nil, fileName = ""): Container`
+  for a `Form` or `Frame` root.
+* `buildNfm(root: NfmNode, ...)` to build any registered root (such as a `Panel`
+  or `Frame`) from an already-parsed syntax tree.
+
+The tree is created through the registry, so no code is needed for the
 classes, and the result is the same tree `loadForm` builds.
+
+### DataModules
+
+A `DataModule` (`nimvcl/core/datamodule`) is a non-visual container for shared
+`ActionList`, `ImageList`, `Timer`, dialogs, and menus. It has no window and
+cannot hold visual controls (`Control` subclasses). Its `width` and `height`
+store only its designer surface size.
+
+At compile time, `loadForm` generates a typed `DataModule` subclass with
+`init<Name>` and `new<Name>(owner: Component = nil)`:
+
+```nim
+import nimvcl
+import nimvcl/dsl/formload
+
+# appdata.nif starts with:
+#   (.nif27)
+#   (form :AppData DataModule
+#     (object :SharedActions ActionList
+#       (object :ActSave Action
+#         (caption "Save")
+#         (onExecute saveExecute))))
+loadForm AppData, "appdata.nif"
+
+proc saveExecute(self: AppData, sender: Action) =
+  echo "saving shared document"
+
+let dm = newAppData()        # pass a Form owner to tie its lifetime to that form
+let form = newForm()
+let btn = newButton(form, "")
+btn.action = dm.ActSave      # caption and click dispatch come from the DataModule
+btn.click()
+
+form.free()
+dm.free()                    # fires onDestroy once, releases owned components
+```
+
+At run time, load a `.nif` `DataModule` with `loadDataModule`:
+
+```nim
+import nimvcl
+import nimvcl/dsl/nfm
+
+let dm = loadDataModule(readFile("appdata.nif"), owner = form,
+                        fileName = "appdata.nif")
+# Or accept Form, Frame, or DataModule roots:
+let root = loadNfmDesignRoot(readFile("appdata.nif"), owner = form,
+                             fileName = "appdata.nif")
+```
+
+Passing an owning `Form` ties the module's lifetime and idle `ActionList`
+updates to that form. A standalone `DataModule` (`owner = nil`) has no owning
+form, so its `ActionList` does not receive automatic idle `onUpdate` calls;
+update its actions explicitly or before opening a menu, and call `dm.free()`
+when done.
 
 `NfmOptions` (`newNfmOptions(strict = true, handlers = nil)`):
 

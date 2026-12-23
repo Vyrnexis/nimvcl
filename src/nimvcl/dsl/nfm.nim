@@ -272,16 +272,48 @@ proc convertValue(info: PropInfo, v: NfmValue, file: string,
     bad("`" & info.name & "` is set through its parts, e.g. `" & info.name & "." &
         subNames(info.kind)[0] & " = ...`")
 
-type Built = object
-  node: NfmNode
-  obj: Obj
-  ci: ClassInfo
+type
+  Built = object
+    node: NfmNode
+    obj: Obj
+    ci: ClassInfo
 
-proc linkedFrame(node: NfmNode, parent, rootOwner: Obj, file: string,
-                 opt: NfmOptions): Frame
+  PendingOverride = object
+    frame: Frame
+    node: NfmNode
+    local: Table[string, Obj]
+    file: string
+    baseDir: string
+
+proc releaseBuiltObj(o: Obj) =
+  ## Releases a partially built or rejected object tree and detaches it from
+  ## any owner or parent so timers, action lists, and frame snapshots never leak.
+  if o == nil: return
+  if o of Control:
+    Control(o).free()
+  elif o of DataModule:
+    let dm = DataModule(o)
+    dm.onCreate = nil
+    dm.onDestroy = nil
+    dm.free()
+  elif o of Component:
+    let c = Component(o)
+    if c.owner != nil: c.owner.removeComponent(c)
+    var i = c.components.len - 1
+    while i >= 0:
+      if i < c.components.len:
+        let child = c.components[i]
+        c.removeComponent(child)
+        releaseBuiltObj(Obj(child))
+      dec i
+    c.releaseResources()
+
+proc linkedFrameImpl(node: NfmNode, parent, rootOwner: Obj, file: string,
+                     opt: NfmOptions, local: var Table[string, Obj]): Frame
 
 proc buildTree(node: NfmNode, parent, rootOwner: Obj, file: string, opt: NfmOptions,
-               byName: var Table[string, Obj], built: var seq[Built]) =
+               byName: var Table[string, Obj], built: var seq[Built],
+               pendingOverrides: var seq[PendingOverride], partialRoot: var Obj) =
   if node.inherited:
     raise nfmError(file, node.line, node.col,
                    "`inherited " & node.name & "` can only stand directly in an " &
@@ -290,9 +322,15 @@ proc buildTree(node: NfmNode, parent, rootOwner: Obj, file: string, opt: NfmOpti
   if node.frameSource.len > 0:
     if node.name in byName:
       raise nfmError(file, node.line, node.col, "duplicate frame instance " & node.name)
-    let instance = linkedFrame(node, parent, rootOwner, file, opt)
+    var local = initTable[string, Obj]()
+    let instance = linkedFrameImpl(node, parent, rootOwner, file, opt, local)
+    if partialRoot == nil: partialRoot = Obj(instance)
     byName[node.name] = Obj(instance)
     built.add Built(node: node, obj: Obj(instance), ci: classOf(Obj(instance)))
+    if node.overrides.len > 0:
+      let host = if file.len == 0: opt.baseDir / "host.nif" else: file
+      pendingOverrides.add PendingOverride(frame: instance, node: node, local: local,
+                                           file: file, baseDir: host.parentDir())
     return
   var ci = classByName(node.className)
   if ci == nil:
@@ -305,6 +343,7 @@ proc buildTree(node: NfmNode, parent, rootOwner: Obj, file: string, opt: NfmOpti
                 elif rootOwner != nil and rootOwner of Component: Component(rootOwner)
                 else: nil
     obj = ci.createObject(owner, parent)
+    if partialRoot == nil: partialRoot = obj
     if parent != nil and parent of DataModule and obj of Control:
       Control(obj).free()
       raise nfmError(file, node.line, node.col,
@@ -321,7 +360,7 @@ proc buildTree(node: NfmNode, parent, rootOwner: Obj, file: string, opt: NfmOpti
     if obj of Component: Component(obj).name = node.name
   built.add Built(node: node, obj: obj, ci: ci)
   for c in node.children:
-    buildTree(c, obj, rootOwner, file, opt, byName, built)
+    buildTree(c, obj, rootOwner, file, opt, byName, built, pendingOverrides, partialRoot)
 
 proc applyProps(b: Built, file: string, opt: NfmOptions,
                 byName: Table[string, Obj], baseDir: string) =
@@ -386,7 +425,8 @@ proc markInherited(o: Obj, seen: var HashSet[Obj]) =
     for x in Component(o).components: markInherited(Obj(x), seen)
 
 proc overlay(n: NfmNode, o: Obj, fileName: string, owner: Component, opt: NfmOptions,
-             byName: var Table[string, Obj], built: var seq[Built]) =
+             baseDir: string, byName: var Table[string, Obj], built: var seq[Built],
+             pendingOverrides: var seq[PendingOverride], partialRoot: var Obj) =
   ## Inherited blocks select an existing object (their properties are applied
   ## later); `object` blocks create new ones.
   for c in n.children:
@@ -404,20 +444,62 @@ proc overlay(n: NfmNode, o: Obj, fileName: string, owner: Component, opt: NfmOpt
                     "` in the ancestor, not a `" & c.className & "`")
         continue
       built.add Built(node: c, obj: co, ci: ci)
-      overlay(c, co, fileName, owner, opt, byName, built)
+      if c.overrides.len > 0:
+        if not (co of Frame) or Frame(co).sourceDefaults == nil:
+          opt.problem(fileName, c.line, c.col, "`" & c.name & "` is not a linked Frame")
+        else:
+          let fr = Frame(co)
+          var local = initTable[string, Obj]()
+          if fr.sourceDefaults.name.len > 0:
+            local[fr.sourceDefaults.name] = co
+          for (child, original) in fr.sourceChildren:
+            if original.name.len > 0:
+              local[original.name] = Obj(child)
+          pendingOverrides.add PendingOverride(frame: fr, node: c, local: local,
+                                               file: fileName, baseDir: baseDir)
+      overlay(c, co, fileName, owner, opt, baseDir, byName, built, pendingOverrides, partialRoot)
     else:
-      buildTree(c, o, Obj(owner), fileName, opt, byName, built)
+      buildTree(c, o, Obj(owner), fileName, opt, byName, built, pendingOverrides, partialRoot)
 
-proc applyTree(built: seq[Built], file: string, opt: NfmOptions,
+proc applyOverrides(pendingOverrides: seq[PendingOverride], opt: NfmOptions,
+                    hostByName: Table[string, Obj]) =
+  for po in pendingOverrides:
+    var scoped = hostByName
+    if po.node.name.len > 0 and not po.local.hasKey(po.node.name):
+      scoped[po.node.name] = Obj(po.frame)
+    for k, v in po.local:
+      scoped[k] = v
+    var targets: seq[Built] = @[]
+    for item in po.node.overrides:
+      let target = po.local.getOrDefault(item.name)
+      if target == nil or target == Obj(po.frame):
+        opt.problem(po.file, item.line, item.col, "missing frame child " & item.name)
+        continue
+      let ci = classOf(target)
+      let want = classByName(item.className)
+      if ci == nil or want == nil or ci != want:
+        opt.problem(po.file, item.line, item.col,
+                    "`" & item.name & "` is a `" & (if ci == nil: "?" else: ci.name) &
+                    "` in the frame, not a `" & item.className & "`")
+        continue
+      targets.add Built(node: item, obj: target, ci: ci)
+    for actionsFirst in [true, false]:
+      for b in targets:
+        if (b.obj of ActionList or b.obj of Action) == actionsFirst:
+          applyProps(b, po.file, opt, scoped, po.baseDir)
+
+proc applyTree(built: seq[Built], pendingOverrides: seq[PendingOverride],
+               file: string, opt: NfmOptions,
                byName: Table[string, Obj], baseDir: string) =
   # Match loadForm even when an action is declared after its clients.
   for actionsFirst in [true, false]:
     for b in built:
       if (b.obj of ActionList or b.obj of Action) == actionsFirst:
         applyProps(b, file, opt, byName, baseDir)
+  applyOverrides(pendingOverrides, opt, byName)
 
-proc linkedFrame(node: NfmNode, parent, rootOwner: Obj, file: string,
-                 opt: NfmOptions): Frame =
+proc linkedFrameImpl(node: NfmNode, parent, rootOwner: Obj, file: string,
+                     opt: NfmOptions, local: var Table[string, Obj]): Frame =
   let host = if file.len == 0: opt.baseDir / "host.nif" else: file
   let (path, source) = frameDefinition(node, host, strict = opt.strict)
   let key = absolutePath(path)
@@ -425,61 +507,58 @@ proc linkedFrame(node: NfmNode, parent, rootOwner: Obj, file: string,
     raise nfmError(file, node.line, node.col, "recursive or too deeply nested frame " & path)
   opt.frameStack.add(key)
   defer: opt.frameStack.setLen(opt.frameStack.len - 1)
-  var local = initTable[string, Obj]()
-  var parts: seq[Built] = @[]
-  buildTree(source, parent, rootOwner, path, opt, local, parts)
-  if parts.len == 0 or not (parts[0].obj of Frame):
-    raise nfmError(file, node.line, node.col, "cannot construct frame " & path)
-  result = Frame(parts[0].obj)
-  applyTree(parts, path, opt, local, path.parentDir())
-  result.name = node.name
-  result.sourceNif = node.frameSource
-  if not opt.snapshot:
-    # Compare against the source as loaded, so an external edit cannot turn
-    # unchanged properties into overrides when a host is saved.
-    let inert = newNfmOptions()
-    inert.designMode = true
-    inert.snapshot = true
-    inert.frameStack = opt.frameStack
-    var originals = initTable[string, Obj]()
-    var defaults: seq[Built] = @[]
-    buildTree(source, nil, nil, path, inert, originals, defaults)
-    result.sourceDefaults = Frame(defaults[0].obj)
-    applyTree(defaults, path, inert, originals, path.parentDir())
-    for part in parts:
-      if part.node != source and part.node.name.len > 0 and part.obj of Component:
-        let original = originals.getOrDefault(part.node.name)
-        if original of Component:
-          result.sourceChildren.add((Component(part.obj), Component(original)))
-  var seen = initHashSet[Obj]()
-  for child in kidsOf(Obj(result)): markInherited(child, seen)
-  for child in result.components: markInherited(Obj(child), seen)
-  for item in node.overrides:
-    let target = local.getOrDefault(item.name)
-    if target == nil:
-      opt.problem(file, item.line, item.col, "missing frame child " & item.name)
-      continue
-    let ci = classOf(target)
-    let want = classByName(item.className)
-    if ci == nil or want == nil or ci != want:
-      opt.problem(file, item.line, item.col,
-                  "`" & item.name & "` is a `" & (if ci == nil: "?" else: ci.name) &
-                  "` in the frame, not a `" & item.className & "`")
-      continue
-    applyProps(Built(node: item, obj: target, ci: ci), file, opt,
-               local, host.parentDir())
+  var localRoot: Obj = nil
+  var defaultsRoot: Obj = nil
+  try:
+    var parts: seq[Built] = @[]
+    var localOverrides: seq[PendingOverride] = @[]
+    buildTree(source, parent, rootOwner, path, opt, local, parts, localOverrides, localRoot)
+    if parts.len == 0 or not (parts[0].obj of Frame):
+      raise nfmError(file, node.line, node.col, "cannot construct frame " & path)
+    result = Frame(parts[0].obj)
+    if localRoot == nil: localRoot = Obj(result)
+    applyTree(parts, localOverrides, path, opt, local, path.parentDir())
+    result.name = node.name
+    result.sourceNif = node.frameSource
+    if not opt.snapshot:
+      # Compare against the source as loaded, so an external edit cannot turn
+      # unchanged properties into overrides when a host is saved.
+      let inert = newNfmOptions(strict = opt.strict)
+      inert.designMode = true
+      inert.snapshot = true
+      inert.frameStack = opt.frameStack
+      var originals = initTable[string, Obj]()
+      var defaults: seq[Built] = @[]
+      var defaultOverrides: seq[PendingOverride] = @[]
+      buildTree(source, nil, nil, path, inert, originals, defaults, defaultOverrides, defaultsRoot)
+      result.sourceDefaults = Frame(defaults[0].obj)
+      applyTree(defaults, defaultOverrides, path, inert, originals, path.parentDir())
+      for part in parts:
+        if part.node != source and part.node.name.len > 0 and part.obj of Component:
+          let original = originals.getOrDefault(part.node.name)
+          if original of Component:
+            result.sourceChildren.add((Component(part.obj), Component(original)))
+    var seen = initHashSet[Obj]()
+    for child in kidsOf(Obj(result)): markInherited(child, seen)
+    for child in result.components: markInherited(Obj(child), seen)
+  except CatchableError:
+    if defaultsRoot != nil and (result == nil or Obj(result.sourceDefaults) != defaultsRoot):
+      releaseBuiltObj(defaultsRoot)
+    releaseBuiltObj(localRoot)
+    raise
 
 proc buildNfmImpl(root: NfmNode, owner: Component, opt: NfmOptions,
                   fileName: string, byName: var Table[string, Obj],
-                  chain: seq[string]): Obj =
+                  chain: seq[string], partialRoot: var Obj): Obj =
   let baseDir = if opt.baseDir.len > 0: opt.baseDir
                 elif fileName.len > 0: fileName.parentDir
                 else: ""
   var built: seq[Built]
+  var pendingOverrides: seq[PendingOverride]
   if not root.inherited:
-    buildTree(root, nil, Obj(owner), fileName, opt, byName, built)
+    buildTree(root, nil, Obj(owner), fileName, opt, byName, built, pendingOverrides, partialRoot)
     if built.len == 0: return nil
-    applyTree(built, fileName, opt, byName, baseDir)
+    applyTree(built, pendingOverrides, fileName, opt, byName, baseDir)
     return built[0].obj
   # an inherited form: build the ancestor first, then lay the differences over it
   let dir = if fileName.len > 0: fileName.parentDir else: baseDir
@@ -499,7 +578,7 @@ proc buildNfmImpl(root: NfmNode, owner: Component, opt: NfmOptions,
     raise nfmError(fileName, root.line, root.col,
                    "the ancestor form file `" & apath & "` does not exist")
   let aroot = parseCached(apath)
-  let aobj = buildNfmImpl(aroot, owner, opt, apath, byName, chain & @[key])
+  let aobj = buildNfmImpl(aroot, owner, opt, apath, byName, chain & @[key], partialRoot)
   if aobj == nil:
     raise nfmError(fileName, root.line, root.col, "the ancestor `" & root.ancestor &
                    "` did not build a form")
@@ -530,8 +609,8 @@ proc buildNfmImpl(root: NfmNode, owner: Component, opt: NfmOptions,
           let box = opt.overrideHandlers(h, info.typeName)
           if box != nil: discard info.bindHandler(o, box)
   built.add Built(node: root, obj: aobj, ci: classOf(aobj))
-  overlay(root, aobj, fileName, owner, opt, byName, built)
-  applyTree(built, fileName, opt, byName, baseDir)
+  overlay(root, aobj, fileName, owner, opt, baseDir, byName, built, pendingOverrides, partialRoot)
+  applyTree(built, pendingOverrides, fileName, opt, byName, baseDir)
   aobj
 
 proc buildNfm*(root: NfmNode, owner: Component = nil, options: NfmOptions = nil,
@@ -548,9 +627,10 @@ proc buildNfm*(root: NfmNode, owner: Component = nil, options: NfmOptions = nil,
   let opt = if options == nil: newNfmOptions() else: options
   var byName: Table[string, Obj]
   let ownedBefore = if owner != nil: owner.components.len else: 0
+  var partialRoot: Obj = nil
   try:
     let initChain = if fileName.len > 0: @[absolutePath(fileName)] else: @[]
-    result = buildNfmImpl(root, owner, opt, fileName, byName, initChain)
+    result = buildNfmImpl(root, owner, opt, fileName, byName, initChain, partialRoot)
     if result of Form:
       for name, obj in byName:
         if obj of DockPanel and not (Control(obj).parent of DockSite) and
@@ -564,14 +644,12 @@ proc buildNfm*(root: NfmNode, owner: Component = nil, options: NfmOptions = nil,
         if obj != nil and obj of DockPanel: DockPanel(obj).dockFormPanel()
       activatePanels(root)
   except CatchableError:
-    # a failed load leaves nothing of the half-built tree in `owner`
+    # A failed load releases the partial tree regardless of whether `owner` was supplied.
+    releaseBuiltObj(partialRoot)
     if owner != nil:
       while owner.components.len > ownedBefore:
         let comp = owner.components[^1]
-        if comp of Control: Control(comp).free()
-        else:
-          owner.removeComponent(comp)
-          comp.releaseResources()
+        releaseBuiltObj(Obj(comp))
     raise
 
 proc loadRoot(root: NfmNode, owner: Component, options: NfmOptions,
@@ -579,11 +657,14 @@ proc loadRoot(root: NfmNode, owner: Component, options: NfmOptions,
   ## `loadNfm` for a tree that is parsed already (and legacy-renamed).
   let o = buildNfm(root, owner, options, fileName)
   if o == nil or not (o of Form):
-    # leave nothing of the wrong root in the owner
-    if o != nil and owner != nil and o of Component: owner.removeComponent(Component(o))
+    releaseBuiltObj(o)
     raise nfmError(fileName, root.line, root.col,
                    "the root object `" & root.className & "` is not a Form")
-  Form(o).notifyCreated()
+  try:
+    Form(o).notifyCreated()
+  except CatchableError:
+    releaseBuiltObj(o)
+    raise
   Form(o)
 
 proc loadDataModule*(text: string, owner: Component = nil,
@@ -593,10 +674,14 @@ proc loadDataModule*(text: string, owner: Component = nil,
   legacyNames(root)
   let o = buildNfm(root, owner, options, fileName)
   if o == nil or not (o of DataModule):
-    if o != nil and owner != nil and o of Component: owner.removeComponent(Component(o))
+    releaseBuiltObj(o)
     raise nfmError(fileName, root.line, root.col,
                    "the root object `" & root.className & "` is not a DataModule")
-  DataModule(o).notifyCreated()
+  try:
+    DataModule(o).notifyCreated()
+  except CatchableError:
+    releaseBuiltObj(o)
+    raise
   DataModule(o)
 
 proc loadNfmDesignRoot*(text: string, owner: Component = nil,
@@ -606,11 +691,15 @@ proc loadNfmDesignRoot*(text: string, owner: Component = nil,
   legacyNames(root)
   let o = buildNfm(root, owner, options, fileName)
   if o == nil or not (o of Form or o of Frame or o of DataModule):
-    if o != nil and owner != nil and o of Component: owner.removeComponent(Component(o))
+    releaseBuiltObj(o)
     raise nfmError(fileName, root.line, root.col,
                    "the root object `" & root.className & "` is not a Form, Frame, or DataModule")
-  if o of Form: Form(o).notifyCreated()
-  elif o of DataModule: DataModule(o).notifyCreated()
+  try:
+    if o of Form: Form(o).notifyCreated()
+    elif o of DataModule: DataModule(o).notifyCreated()
+  except CatchableError:
+    releaseBuiltObj(o)
+    raise
   Component(o)
 
 proc loadNfmRoot*(text: string, owner: Component = nil, options: NfmOptions = nil,
@@ -620,10 +709,14 @@ proc loadNfmRoot*(text: string, owner: Component = nil, options: NfmOptions = ni
   legacyNames(root)
   let o = buildNfm(root, owner, options, fileName)
   if o == nil or not (o of Form or o of Frame):
-    if o != nil and owner != nil and o of Component: owner.removeComponent(Component(o))
+    releaseBuiltObj(o)
     raise nfmError(fileName, root.line, root.col,
                    "the root object `" & root.className & "` is neither a Form nor a Frame")
-  if o of Form: Form(o).notifyCreated()
+  try:
+    if o of Form: Form(o).notifyCreated()
+  except CatchableError:
+    releaseBuiltObj(o)
+    raise
   Container(o)
 
 proc loadLinkedFrame*(frameSource, hostPath, name: string,
@@ -637,7 +730,8 @@ proc loadLinkedFrame*(frameSource, hostPath, name: string,
     raise nfmError(hostPath, 1, 1, "frameSource expects a relative .nif path")
   let opt = if options == nil: newNfmOptions(strict = true) else: options
   let node = NfmNode(name: name, className: "Frame", frameSource: rel)
-  linkedFrame(node, parent, Obj(owner), hostPath, opt)
+  var local = initTable[string, Obj]()
+  linkedFrameImpl(node, parent, Obj(owner), hostPath, opt, local)
 
 proc loadNfm*(text: string, owner: Component = nil, options: NfmOptions = nil,
               fileName = ""): Form =
@@ -664,6 +758,8 @@ type SaveCtx = object
   inheriting: bool
   scope: HashSet[Obj]     ## every object the save writes; a reference to anything else is dropped
   scoped: bool
+  aliases: Table[Obj, string]    ## object -> serialized identifier override (linked root, designer body)
+  ancAliases: Table[Obj, string] ## ancestor-side object -> logical serialized identifier for diffing
 
 proc needsParent(ci: ClassInfo): bool =
   ## Classes created through `attach` (menu items) cannot stand alone.
@@ -682,6 +778,7 @@ proc isStandalone(x: Component): bool =
 proc gatherAll(o: Obj, all: var seq[Obj], seen: var HashSet[Obj]) =
   if seen.containsOrIncl(o): return
   all.add o
+  if o of Frame and Frame(o).sourceDefaults != nil: return
   for k in kidsOf(o): gatherAll(k, all, seen)
   if o of Component:
     for x in Component(o).components:
@@ -696,6 +793,7 @@ proc newSaveCtx(root: Obj): SaveCtx =
   gatherAll(root, all, seen)
   for o in all:
     result.scope.incl o
+    if o of Frame and Frame(o).sourceDefaults != nil: continue
     for k in kidsOf(o): result.nested.incl k
   result.scoped = true
 
@@ -775,8 +873,13 @@ proc ownProps(o: Obj, ctx: SaveCtx): seq[NfmProp] =
     of pkObject:
       if source == clientOverride or not isDefault(o, p):
         let v = p.get(o)
-        if v.obj == nil or (objectName(v.obj).len > 0 and
-                            (not ctx.scoped or v.obj in ctx.scope)):
+        if v.obj == nil:
+          result.add NfmProp(name: p.name, value: nfmIdent("nil"))
+        elif ctx.aliases.hasKey(v.obj):
+          let aliasName = ctx.aliases[v.obj]
+          if aliasName.len > 0 and (not ctx.scoped or v.obj in ctx.scope):
+            result.add NfmProp(name: p.name, value: nfmIdent(aliasName))
+        elif objectName(v.obj).len > 0 and (not ctx.scoped or v.obj in ctx.scope):
           result.add NfmProp(name: p.name, value: toNfmValue(p, v))
     else:
       if source == clientOverride or not isDefault(o, p):
@@ -789,6 +892,7 @@ proc diffProps(o, anc: Obj, ctx: SaveCtx): seq[NfmProp] =
   let mine = ownProps(o, ctx)
   var plain = ctx
   plain.scoped = false             # the ancestor's references are its own
+  plain.aliases = ctx.ancAliases
   let theirs = ownProps(anc, plain)
   var theirIdx = initTable[string, int]()
   for i, p in theirs: theirIdx[p.name] = i
@@ -813,6 +917,12 @@ proc diffProps(o, anc: Obj, ctx: SaveCtx): seq[NfmProp] =
       try: result.add NfmProp(name: p.name, value: toNfmValue(info, ci.defaultOf(info)))
       except PropError: discard
 
+proc frameSaveCtx(ctx: SaveCtx, instance: Frame): SaveCtx =
+  result = ctx
+  result.scope.incl Obj(instance)
+  for (child, _) in instance.sourceChildren:
+    result.scope.incl Obj(child)
+
 proc nodeOf(o: Obj, ctx: SaveCtx, nameOverride = "", anc: Obj = nil,
             kidList: seq[Obj] = @[], useKidList = false): NfmNode =
   let ci = classOf(o)
@@ -821,10 +931,35 @@ proc nodeOf(o: Obj, ctx: SaveCtx, nameOverride = "", anc: Obj = nil,
                    name: if nameOverride.len > 0: nameOverride else: objectName(o))
   if o of Frame and Frame(o).sourceDefaults != nil:
     let instance = Frame(o)
+    let instCtx = frameSaveCtx(ctx, instance)
+    var overrideCtx = instCtx
+    if instance.sourceDefaults.name.len > 0:
+      overrideCtx.aliases[Obj(instance)] = instance.sourceDefaults.name
+    if anc != nil:
+      result.inherited = true
+      result.props = diffProps(o, anc, instCtx)
+      if anc of Frame and Frame(anc).sourceDefaults != nil:
+        let ancFrame = Frame(anc)
+        if ancFrame.sourceDefaults.name.len > 0:
+          overrideCtx.ancAliases[anc] = ancFrame.sourceDefaults.name
+        var ancByName = initTable[string, Component]()
+        for (ancChild, ancOrig) in ancFrame.sourceChildren:
+          if ancOrig.name.len > 0: ancByName[ancOrig.name] = ancChild
+        for (child, original) in instance.sourceChildren:
+          let baseObj =
+            if original.name.len > 0 and ancByName.hasKey(original.name):
+              Obj(ancByName[original.name])
+            else:
+              Obj(original)
+          let changes = diffProps(Obj(child), baseObj, overrideCtx)
+          if changes.len > 0:
+            result.overrides.add NfmNode(name: original.name,
+              className: classOf(Obj(original)).name, props: changes, inherited: true)
+      return
     result.frameSource = instance.sourceNif
-    result.props = diffProps(o, Obj(instance.sourceDefaults), ctx)
+    result.props = diffProps(o, Obj(instance.sourceDefaults), instCtx)
     for (child, original) in instance.sourceChildren:
-      let changes = diffProps(Obj(child), Obj(original), ctx)
+      let changes = diffProps(Obj(child), Obj(original), overrideCtx)
       if changes.len > 0:
         result.overrides.add NfmNode(name: original.name,
           className: classOf(Obj(original)).name, props: changes, inherited: true)
@@ -846,7 +981,7 @@ proc nodeOf(o: Obj, ctx: SaveCtx, nameOverride = "", anc: Obj = nil,
       if nm.len > 0: a = ctx.ancestors.getOrDefault(nm)
     let n = nodeOf(k, ctx, "", a)
     # an inherited object nothing changed in is not written
-    if n != nil and not (n.inherited and n.props.len == 0 and n.children.len == 0):
+    if n != nil and not (n.inherited and n.props.len == 0 and n.children.len == 0 and n.overrides.len == 0):
       result.children.add n
 
 proc objectToNfmNode*(o: Obj, rootName = "", references: openArray[Obj] = []): NfmNode =
@@ -862,28 +997,39 @@ proc objectToNfm*(o: Obj, rootName = ""): string =
   if n == nil: raise newException(PropError, "object is not of a registered class")
   writeNifForm(n)
 
-proc formToNfmNode*(f: Component, kids: openArray[Obj], rootName = ""): NfmNode =
+proc formToNfmNode*(f: Component, kids: openArray[Obj], rootName = "",
+                    rootAlias: Obj = nil): NfmNode =
   ## The syntax tree `formToNfm` writes, for a form whose children are not
   ## where the form keeps them (a designer that shows them in a panel of its
   ## own): the root's own properties are the form's, its children are `kids`
-  ## (controls and non-visual components, in file order). For an inherited form
-  ## (`ancestorPath` is set) the tree holds only the differences from a freshly
-  ## built ancestor, see `formToNfm`.
+  ## (controls and non-visual components, in file order). Pass `rootAlias`
+  ## when a designer reparents root children into a body panel and rewrites
+  ## parent references (such as `anchor*Control`) to point at that body, so
+  ## references to `rootAlias` serialize and diff as the logical root. For an
+  ## inherited form (`ancestorPath` is set) the tree holds only the differences
+  ## from a freshly built ancestor, see `formToNfm`.
   let n = f.name
   let nm = if n.len > 0: n else: (if rootName.len > 0: rootName else: "Form1")
   var ctx: SaveCtx
   ctx.scoped = true
   ctx.scope.incl Obj(f)
+  if n.len == 0:
+    ctx.aliases[Obj(f)] = nm
+  if rootAlias != nil:
+    ctx.scope.incl rootAlias
+    ctx.aliases[rootAlias] = nm
   for k in kids:
     let kc = newSaveCtx(k)
     for x in kc.nested: ctx.nested.incl x
     for x in kc.scope: ctx.scope.incl x
   var anc: Obj
-  defer: (if anc != nil and anc of Control: Control(anc).free())
+  defer: releaseBuiltObj(anc)
   if f.ancestorPath.len > 0:
-    anc = loadRoot(parseCached(f.ancestorPath), nil, newNfmOptions(strict = false),
-                   f.ancestorPath)
+    let ancOpt = newNfmOptions(strict = false)
+    ancOpt.designMode = true
+    anc = loadRoot(parseCached(f.ancestorPath), nil, ancOpt, f.ancestorPath)
     ctx.inheriting = true
+    ctx.ancAliases[anc] = nm
     var all: seq[Obj]
     var seen: HashSet[Obj]
     gatherAll(anc, all, seen)
@@ -929,9 +1075,12 @@ proc nfmToFormMacro*(text: string, fileName = ""): string =
   if root.inherited:
     raise nfmError(fileName, root.line, root.col,
                    "the `form` macro has no inherited forms; use `loadForm` with the file")
+  var rootNames = initHashSet[string]()
+  if root.name.len > 0: rootNames.incl root.name
   var names = initHashSet[string]()
   for n in walk(root):
-    if n.name.len > 0: names.incl n.name
+    if n != root and n.name.len > 0: names.incl n.name
+  let scope = NimNameScope(selfExpr: "self", rootNames: rootNames, localNames: names)
   var o = ""
   var stubs: seq[string]
   var seenStub = initHashSet[string]()
@@ -956,10 +1105,10 @@ proc nfmToFormMacro*(text: string, fileName = ""): string =
                 ": assign a proc with this event's parameters)\n"
       elif '.' in p.name:
         let dot = p.name.find('.')
-        let (_, e) = nimExpr(n.className, p.name[dot + 1 .. ^1], p.value, names)
+        let (_, e) = nimExpr(n.className, p.name[dot + 1 .. ^1], p.value, scope)
         o.add ind & p.name & " = " & e & "\n"
       else:
-        var (pn, e) = nimExpr(n.className, p.name, p.value, names)
+        var (pn, e) = nimExpr(n.className, p.name, p.value, scope)
         let ci = classByName(n.className)
         let info = if ci != nil: ci.findProp(p.name) else: nil
         if info != nil and info.kind == pkImage and p.value.kind == nvString:

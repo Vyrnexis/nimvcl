@@ -33,7 +33,7 @@ def main():
     DBusGMainLoop(set_as_default=True)
     host = TrayHost(dbus.SessionBus())
     loop = GLib.MainLoop()
-    with subprocess.Popen(["bash", "scripts/test.sh", "-d:requireSessionBus",
+    with subprocess.Popen(["bash", "scripts/test.sh", "-d:requireSessionBus", "-d:nimvclDbusTest",
                            "tdbus", "ttrayicon", "ttraylinks"]) as child:
         def check_exit():
             if child.poll() is None:
@@ -47,6 +47,16 @@ def main():
             raise SystemExit(child.returncode)
         if not host.items:
             raise SystemExit("No tray item was registered")
+        pids = {
+            parts[1]
+            for name in host.items
+            for parts in [name.split("-")]
+            if len(parts) >= 3 and parts[0] == "org.kde.StatusNotifierItem"
+        }
+        if len(pids) < 2:
+            raise SystemExit(
+                f"Expected tray registrations from both ttrayicon and ttraylinks, got {sorted(host.items)}"
+            )
 
 
 if __name__ == "__main__":

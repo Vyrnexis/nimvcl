@@ -54,6 +54,7 @@ quick example, then tables for properties, events and methods.
 | [Button](components/button.md) | Push button, default and cancel roles, icon |
 | [CheckBox](components/checkbox.md) | Two or three state check box |
 | [RadioButton](components/radiobutton.md) | One choice from a group |
+| [CheckListBox, RadioGroup and CheckGroup](components/selection-controls.md) | Checkable list box and grouped radio/check choices |
 | [ToggleSwitch](components/toggleswitch.md) | Pill-shaped on/off switch with optional caption |
 | [SegmentedControl](components/segmentedcontrol.md) | Horizontal mutually-exclusive segmented selector |
 
@@ -65,6 +66,8 @@ quick example, then tables for properties, events and methods.
 | [Memo](components/memo.md) | Multi-line text editor |
 | [CodeEdit](components/codeedit.md) | Source code editor: gutter, highlighting, folding, find bar, regex |
 | [SpinEdit](components/spinedit.md) | Integer edit with up and down buttons |
+| [FileNameEdit, DirectoryEdit and FloatSpinEdit](components/path-and-float-edits.md) | File/folder browse edits and floating-point spin edit |
+| [CalendarView and DateEdit](components/calendar.md) | Month-grid calendar and ISO date input |
 | [ComboBox](components/combobox.md) | Edit or list with a drop-down, owner-drawn rows |
 | [TrackBar](components/trackbar.md) | Slider |
 | [ScrollBar](components/scrollbar.md) | Standalone scrollbar |
@@ -74,6 +77,7 @@ quick example, then tables for properties, events and methods.
 | Page | Components |
 |---|---|
 | [Panel and GroupBox](components/panel.md) | Grouping containers |
+| [CollapsiblePanel and Accordion](components/collapsible.md) | Expandable disclosure panels and accordion stacks |
 | [FlowPanel](components/flowpanel.md) | Wrapping row or column layout |
 | [GridPanel](components/gridpanel.md) | Rows and columns with track sizes |
 | [ScrollBox](components/scrollbox.md) | Scrolling container |
@@ -91,6 +95,8 @@ quick example, then tables for properties, events and methods.
 | [Image](components/image.md) | `ImageControl` and the `Image` type |
 | [ImageList](components/imagelist.md) | Numbered icons shared by controls, `ImageListRef` |
 | [ProgressBar](components/progressbar.md) | Progress and busy indicator |
+| [BusyIndicator and Toast](components/feedback.md) | Step-driven activity spinner and dismissible status banner |
+| [Shape and SimpleChart](components/shapes.md) | Geometric primitives and bar/line charts |
 | [StatusBar](components/statusbar.md) | Text panels at the bottom |
 | [Hint](components/hint.md) | Tooltips |
 | [RichView](components/richview.md) | Read-only rich document viewer (headings, lists, code blocks, links) |

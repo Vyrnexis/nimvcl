@@ -145,7 +145,11 @@ type
     pixmaps: seq[SniPixmap]
     items: seq[SniMenuItem]
     revision: uint32
+    watcherTracked: bool  ## the StatusNotifierWatcher NameOwnerChanged match succeeded
   Sni* = ref SniObj
+
+when defined(nimvclDbusTest):
+  var failWatcherMatch*: bool
 
 var
   api: DBusApi
@@ -811,9 +815,14 @@ func busName*(s: Sni): string =
   ## The well-known bus name under which the item is registered.
   if s == nil: "" else: s.fBusName
 
+func watcherTrackingActive*(s: Sni): bool =
+  ## True when `s` is connected and subscribed to watcher restarts.
+  s != nil and s.conn.p != nil and s.watcherTracked
+
 proc close*(s: Sni) =
   ## Drops the connection, which removes the item from the tray. Idempotent.
   if s == nil or s.conn.p == nil: return
+  s.watcherTracked = false
   api.flush(s.conn.p)
   api.connectionClose(s.conn.p)
   api.connectionUnref(s.conn.p)
@@ -852,6 +861,15 @@ proc hostMissing(s: Sni): bool =
   api.iterGetBasic(addr value, addr registered)
   registered == 0
 
+proc addWatcherMatch(conn: DBusConnection): bool =
+  when defined(nimvclDbusTest):
+    if failWatcherMatch: return false
+  var err: DBusError
+  api.errorInit(addr err)
+  api.busAddMatch(conn, WatcherMatch, addr err)
+  result = api.errorIsSet(addr err) == 0
+  api.errorFree(addr err)
+
 proc connect(s: Sni): bool =
   var err: DBusError
   api.errorInit(addr err)
@@ -866,7 +884,7 @@ proc connect(s: Sni): bool =
   # 4 = DBUS_NAME_FLAG_DO_NOT_QUEUE, result 1 = primary owner.
   if api.busRequestName(s.conn.p, s.fBusName.cstring, 4, addr err) != 1:
     return false
-  api.busAddMatch(s.conn.p, WatcherMatch, nil)
+  s.watcherTracked = addWatcherMatch(s.conn.p)
 
   let msg = s.registerCall()
   if msg == nil: return false
