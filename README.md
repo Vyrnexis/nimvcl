@@ -27,7 +27,8 @@ Run the gallery yourself: `nim c -r examples/showcase.nim`.
 ## Features
 
 - Control tree with VCL-style properties and events: `align`, `anchors`,
-  `margins`, `padding`, `constraints`, `autoSize`, `onClick` and friends.
+  Lazarus-style sibling/parent `AnchorSides`, `margins`, `padding`,
+  `constraints`, `autoSize`, `onClick` and friends.
   Anchors are relative to the design size, so they also work when a tiling
   window manager resizes the window first.
 - Flat light and dark themes, HiDPI and fractional scaling, one SDL3 window per
@@ -41,14 +42,19 @@ Run the gallery yourself: `nim c -r examples/showcase.nim`.
   font automatically.
 - Host mode: embed the UI in an existing SDL3 application.
 - Controls: Label, Button, CheckBox, RadioButton, ToggleSwitch,
-  SegmentedControl, Panel, GroupBox, Edit, Memo, SpinEdit, ComboBox, ListBox,
-  ListView, TreeView, DrawGrid and StringGrid, TrackBar, ProgressBar,
+  SegmentedControl, Panel, GroupBox, CollapsiblePanel, Accordion, Edit, Memo,
+  SpinEdit, FloatSpinEdit, FileNameEdit, DirectoryEdit, DateEdit, CalendarView,
+  ComboBox, ListBox, CheckListBox, RadioGroup, CheckGroup, ListView, TreeView,
+  DrawGrid and StringGrid, TrackBar, ProgressBar, BusyIndicator, Toast,
   ScrollBar, ScrollBox, Splitter, StatusBar, ToolBar, PageControl and
-  TabControl, FlowPanel, GridPanel, PaintBox, Image, RichView, Bevel, Frame.
+  TabControl, FlowPanel, GridPanel, PaintBox, Image, Shape, SimpleChart,
+  RichView (with `parseMarkdown`), Bevel, live-linked `Frame`, and non-visual
+  `DataModule`.
 - `CodeEdit`: a source code editor with a gutter (line numbers, fold markers,
-  breakpoint and bookmark icons), Nim syntax highlighting that follows the
-  theme, code folding, bracket matching, a find and replace bar, auto-indent
-  and a buffer that opens a 100 MB file in about a second.
+  breakpoint and bookmark icons), built-in Nim, JSON, XML, HTML, CSS and
+  Markdown syntax highlighting that follows the theme, code folding, bracket
+  matching, a find and replace bar, auto-indent and a buffer that opens a
+  100 MB file in about a second.
   `CodeEdit` also has sticky scroll (the headers of the enclosing blocks stay
   pinned at the top), and `DiffView` shows two texts side by side with shared
   scrolling, syntax colours and highlighted word changes.

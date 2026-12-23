@@ -7,7 +7,20 @@ between minor versions.
 
 ## Unreleased
 
-- CodeEdit highlights JSON, XML, HTML and CSS by file extension.
+- Live-linked reusable `Frame`s: embed a `.nif`-backed `Frame` unit in a host
+  form with compile-time `loadForm`, scoped child names, and inheritance-style
+  property overrides.
+- Non-visual `DataModule` container for shared `ActionList`, `ImageList`,
+  `Timer`, and services, supported by `loadForm`, `loadNfm`, and the designer.
+- Lazarus-style `AnchorSides` (`anchorLeft`/`Top`/`Right`/`Bottom` with
+  sibling/parent target, edge, and spacing), cycle detection, topological
+  layout solver, and NIF persistence.
+- 14 new controls registered in `props_std`: `CheckListBox`, `RadioGroup`,
+  `CheckGroup`, `FileNameEdit`, `DirectoryEdit`, `FloatSpinEdit`,
+  `CalendarView`, `DateEdit`, `CollapsiblePanel`, `Accordion`, `BusyIndicator`,
+  `Toast`, `Shape`, and `SimpleChart`.
+- `CodeEdit` highlights JSON, XML, HTML, CSS, and Markdown by file extension,
+  and `parseMarkdown` converts Markdown into a `RichDocument` for `RichView`.
 
 - Shortcut profiles validate command overrides, aliases and conflicting keys before applying changes.
 - CI checks compiler warnings, generated examples and Linux D-Bus integration.
