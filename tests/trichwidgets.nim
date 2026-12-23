@@ -31,6 +31,59 @@ block calendarAndDateEdit:
   de.stepDay(-1)
   doAssert de.dateIso == "2026-12-31"
 
+  # clamp at 0001-01-01 and 9999-12-31 without wrapping within the same year
+  cal.setDate(9999, 12, 31)
+  cal.nextMonth()
+  doAssert cal.dateIso == "9999-12-31"
+  k = keyRight
+  cal.doKeyDown(k, {})
+  doAssert cal.dateIso == "9999-12-31"
+  cal.doMouseDown(mbLeft, {}, cal.width - 10, 10)
+  doAssert cal.dateIso == "9999-12-31"
+  cal.setDate(9999, 12, 15)
+  cal.nextMonth()
+  doAssert cal.dateIso == "9999-12-31"
+
+  cal.setDate(1, 1, 1)
+  cal.prevMonth()
+  doAssert cal.dateIso == "0001-01-01"
+  k = keyLeft
+  cal.doKeyDown(k, {})
+  doAssert cal.dateIso == "0001-01-01"
+  cal.doMouseDown(mbLeft, {}, 10, 10)
+  doAssert cal.dateIso == "0001-01-01"
+  cal.setDate(1, 1, 15)
+  cal.prevMonth()
+  doAssert cal.dateIso == "0001-01-01"
+
+  de.dateIso = "9999-12-31"
+  de.stepDay(1)
+  doAssert de.dateIso == "9999-12-31"
+  de.stepDay(1000)
+  doAssert de.dateIso == "9999-12-31"
+  de.button.doClick()
+  doAssert de.dateIso == "9999-12-31"
+  de.dateIso = "0001-01-01"
+  de.stepDay(-1)
+  doAssert de.dateIso == "0001-01-01"
+  de.stepDay(-1000)
+  doAssert de.dateIso == "0001-01-01"
+  k = keyDown
+  de.edit.onKeyDown(de.edit, k, {})
+  doAssert de.dateIso == "0001-01-01"
+
+  # DateEdit keeps exact child count across two save/load cycles
+  var savedDate = formToNfm(f)
+  for cycle in 1 .. 2:
+    let loadedDate = loadNfm(savedDate)
+    defer: loadedDate.free()
+    let de2 = DateEdit(loadedDate.findComponent("Date1"))
+    doAssert de2 != nil and de2.children.len == 2 and de2.dateIso == "0001-01-01"
+    de2.stepDay(1)
+    doAssert de2.dateIso == "0001-01-02"
+    de2.stepDay(-1)
+    savedDate = formToNfm(loadedDate)
+
 block collapsibleAndAccordion:
   let f = newForm(width = 400, height = 400)
   defer: f.free()
