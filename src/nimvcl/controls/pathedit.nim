@@ -15,8 +15,28 @@ type
     dialogTitle*: string
     filter*: string
     saveMode*: bool
+    fLastError: string
     onChange*: NotifyEvent
     onBrowse*: proc(sender: FileNameEdit, chosen: var string): bool
+    onValidationError*: proc(sender: FileNameEdit, message: string)
+
+func lastError*(fe: FileNameEdit): string = fe.fLastError
+
+proc parseFilterLines*(filter: string): seq[string] =
+  ## Splits `filter` into trimmed non-empty lines and validates each
+  ## `Label|pattern` pair, raising `ValueError` on malformed entries.
+  result = @[]
+  for raw in filter.splitLines():
+    let line = raw.strip()
+    if line.len == 0: continue
+    let sep = line.find('|')
+    if sep <= 0 or sep == line.high:
+      raise newException(ValueError, "Expected a label and pattern, e.g. Images|png;jpg")
+    let label = line[0 ..< sep].strip()
+    let pattern = line[sep + 1 .. ^1].strip()
+    if label.len == 0 or pattern.len == 0:
+      raise newException(ValueError, "Expected a label and pattern, e.g. Images|png;jpg")
+    result.add label & "|" & pattern
 
 func fileName*(fe: FileNameEdit): string =
   if fe.edit != nil: fe.edit.text else: ""
@@ -32,24 +52,40 @@ proc `placeholder=`*(fe: FileNameEdit, v: string) =
   if fe.edit != nil: fe.edit.placeholder = v
 
 proc browse*(fe: FileNameEdit): bool {.discardable.} =
+  fe.fLastError = ""
   var chosen = fe.fileName
   let ok =
     if fe.onBrowse != nil:
       fe.onBrowse(fe, chosen)
-    elif fe.saveMode:
-      let d = newSaveDialog(fe)
-      if fe.dialogTitle.len > 0: d.title = fe.dialogTitle
-      if fe.filter.len > 0: d.filterItems = fe.filter.splitLines()
-      let res = d.executeModal()
-      if res: chosen = d.fileName
-      res
     else:
-      let d = newOpenDialog(fe)
-      if fe.dialogTitle.len > 0: d.title = fe.dialogTitle
-      if fe.filter.len > 0: d.filterItems = fe.filter.splitLines()
-      let res = d.executeModal()
-      if res: chosen = d.fileName
-      res
+      var parsedFilters: seq[string] = @[]
+      if fe.filter.len > 0:
+        try:
+          parsedFilters = parseFilterLines(fe.filter)
+        except ValueError as e:
+          fe.fLastError = e.msg
+          if fe.onValidationError != nil: fe.onValidationError(fe, e.msg)
+          return false
+      if fe.saveMode:
+        let d = newSaveDialog(fe)
+        try:
+          if fe.dialogTitle.len > 0: d.title = fe.dialogTitle
+          if parsedFilters.len > 0: d.filterItems = parsedFilters
+          let res = d.executeModal()
+          if res: chosen = d.fileName
+          res
+        finally:
+          if d.owner != nil: d.owner.removeComponent(d)
+      else:
+        let d = newOpenDialog(fe)
+        try:
+          if fe.dialogTitle.len > 0: d.title = fe.dialogTitle
+          if parsedFilters.len > 0: d.filterItems = parsedFilters
+          let res = d.executeModal()
+          if res: chosen = d.fileName
+          res
+        finally:
+          if d.owner != nil: d.owner.removeComponent(d)
   if ok:
     fe.fileName = chosen
   ok
@@ -101,10 +137,13 @@ proc browse*(de: DirectoryEdit): bool {.discardable.} =
       de.onBrowse(de, chosen)
     else:
       let d = newSelectFolderDialog(de)
-      if de.dialogTitle.len > 0: d.title = de.dialogTitle
-      let res = d.executeModal()
-      if res: chosen = d.fileName
-      res
+      try:
+        if de.dialogTitle.len > 0: d.title = de.dialogTitle
+        let res = d.executeModal()
+        if res: chosen = d.fileName
+        res
+      finally:
+        if d.owner != nil: d.owner.removeComponent(d)
   if ok:
     de.directory = chosen
   ok
