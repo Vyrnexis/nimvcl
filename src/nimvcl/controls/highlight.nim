@@ -135,6 +135,7 @@ func languageForFile*(path: string): string =
   of ".xml": "xml"
   of ".htm", ".html": "html"
   of ".css": "css"
+  of ".md", ".markdown": "markdown"
   else: "text"
 
 method languageName*(h: Highlighter): string {.base.} = "text"

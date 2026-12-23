@@ -113,8 +113,8 @@
 import std/[unicode, monotimes, times, strutils, algorithm, os, syncio]
 import ../graphics/context
 import ../core/[timer, form]
-import ./[common, scrolling, edit, codemodel, highlight, nimlexer, weblexers, markuplexer, folding,
-          brackets, search, codecommands, findbar, dialogs]
+import ./[common, scrolling, edit, codemodel, highlight, nimlexer, weblexers, markuplexer,
+          markdown, folding, brackets, search, codecommands, findbar, dialogs]
 export scrolling, findbar.FindBar, findbar.FindStepEvent
 export codemodel.CodePos, codemodel.Selection, codemodel.LineEnding, codemodel.LoadReport,
        codemodel.CodeModel
@@ -1255,10 +1255,11 @@ proc builtinHighlighter(name: string): Highlighter =
   of "json": result = newJsonHighlighter()
   of "xml", "html": result = newMarkupHighlighter(html = name == "html")
   of "css": result = newCssHighlighter()
+  of "markdown": result = newMarkdownHighlighter()
   else: result = nil
 
 proc `language=`*(e: CodeEdit, name: string) =
-  ## Select Nim, JSON, XML, HTML or CSS. Unknown names select plain text.
+  ## Select Nim, JSON, XML, HTML, CSS or Markdown. Unknown names select plain text.
   e.highlighter = builtinHighlighter(name.toLowerAscii())
 
 proc guessHighlighter*(path: string): Highlighter =
