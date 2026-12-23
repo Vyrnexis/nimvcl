@@ -37,8 +37,8 @@
 ## Highlighting
 ## ------------
 ## `highlighter` is the language (`newNimHighlighter()`, or any
-## `Highlighter` subclass); `loadFromFile` / `fileName=` pick Nim for `.nim`,
-## `.nims` and `.nimble` and plain text otherwise (`autoHighlighter`). Styles
+## `Highlighter` subclass); `loadFromFile` / `fileName=` select Nim, JSON,
+## XML, HTML, CSS or plain text by extension (`autoHighlighter`). Styles
 ## follow the theme (`syntaxStylesFor`), so switching light and dark repaints
 ## in the matching palette. The tokens of the lines in view are exact as long
 ## as the view is within 5000 lines of the exact-lexed frontier; a huge file
@@ -113,7 +113,7 @@
 import std/[unicode, monotimes, times, strutils, algorithm, os, syncio]
 import ../graphics/context
 import ../core/[timer, form]
-import ./[common, scrolling, edit, codemodel, highlight, nimlexer, folding,
+import ./[common, scrolling, edit, codemodel, highlight, nimlexer, weblexers, markuplexer, folding,
           brackets, search, codecommands, findbar, dialogs]
 export scrolling, findbar.FindBar, findbar.FindStepEvent
 export codemodel.CodePos, codemodel.Selection, codemodel.LineEnding, codemodel.LoadReport,
@@ -1249,17 +1249,21 @@ proc `highlighter=`*(e: CodeEdit, h: Highlighter) =
 proc language*(e: CodeEdit): string =
   if e.fHl == nil: "text" else: e.fHl.languageName
 
+proc builtinHighlighter(name: string): Highlighter =
+  case name
+  of "nim": result = newNimHighlighter()
+  of "json": result = newJsonHighlighter()
+  of "xml", "html": result = newMarkupHighlighter(html = name == "html")
+  of "css": result = newCssHighlighter()
+  else: result = nil
+
 proc `language=`*(e: CodeEdit, name: string) =
-  ## "nim" selects the Nim highlighter, anything else plain text.
-  if name.toLowerAscii == "nim": e.highlighter = newNimHighlighter()
-  else: e.highlighter = nil
+  ## Select Nim, JSON, XML, HTML or CSS. Unknown names select plain text.
+  e.highlighter = builtinHighlighter(name.toLowerAscii())
 
 proc guessHighlighter*(path: string): Highlighter =
-  ## The highlighter for a file name: Nim for `.nim`, `.nims`, `.nimble`;
-  ## nil (plain text) otherwise.
-  case splitFile(path).ext.toLowerAscii
-  of ".nim", ".nims", ".nimble": newNimHighlighter()
-  else: nil
+  ## Create a lexer for the file extension, or nil for plain text.
+  result = builtinHighlighter(languageForFile(path))
 
 proc autoHighlighter*(e: CodeEdit): bool = e.fAutoHl
 proc `autoHighlighter=`*(e: CodeEdit, v: bool) = e.fAutoHl = v
