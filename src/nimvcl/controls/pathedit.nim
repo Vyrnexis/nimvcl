@@ -186,6 +186,9 @@ proc syncFloatText(fs: FloatSpinEdit) =
   fs.edit.text = formatFloatVal(fs.fValue, fs.fDecimals)
   fs.fSyncing = false
 
+proc isFiniteFloat(v: float32): bool =
+  v.classify notin {fcNan, fcInf, fcNegInf}
+
 proc clampFloat(fs: FloatSpinEdit, v: float32): float32 =
   let lo = min(fs.fMin, fs.fMax)
   let hi = max(fs.fMin, fs.fMax)
@@ -195,6 +198,9 @@ proc clampFloat(fs: FloatSpinEdit, v: float32): float32 =
 func value*(fs: FloatSpinEdit): float32 = fs.fValue
 
 proc `value=`*(fs: FloatSpinEdit, v: float32) =
+  if not v.isFiniteFloat():
+    fs.syncFloatText()
+    return
   let next = fs.clampFloat(v)
   let changed = abs(next - fs.fValue) > 1e-6'f32
   fs.fValue = next
@@ -203,17 +209,19 @@ proc `value=`*(fs: FloatSpinEdit, v: float32) =
 
 func minValue*(fs: FloatSpinEdit): float32 = fs.fMin
 proc `minValue=`*(fs: FloatSpinEdit, v: float32) =
+  if not v.isFiniteFloat(): return
   fs.fMin = v
   fs.value = fs.fValue
 
 func maxValue*(fs: FloatSpinEdit): float32 = fs.fMax
 proc `maxValue=`*(fs: FloatSpinEdit, v: float32) =
+  if not v.isFiniteFloat(): return
   fs.fMax = v
   fs.value = fs.fValue
 
 func increment*(fs: FloatSpinEdit): float32 = fs.fIncrement
 proc `increment=`*(fs: FloatSpinEdit, v: float32) =
-  fs.fIncrement = if v > 0'f32: v else: 0.1'f32
+  fs.fIncrement = if v.isFiniteFloat() and v > 0'f32: v else: 0.1'f32
 
 func decimals*(fs: FloatSpinEdit): int = fs.fDecimals
 proc `decimals=`*(fs: FloatSpinEdit, v: int) =
@@ -223,7 +231,15 @@ proc `decimals=`*(fs: FloatSpinEdit, v: int) =
 proc commitText*(fs: FloatSpinEdit) =
   if fs.edit == nil: return
   try:
-    fs.value = float32(parseFloat(fs.edit.text.strip()))
+    let parsed = parseFloat(fs.edit.text.strip())
+    if parsed.classify in {fcNan, fcInf, fcNegInf}:
+      fs.syncFloatText()
+      return
+    let v = float32(parsed)
+    if not v.isFiniteFloat():
+      fs.syncFloatText()
+      return
+    fs.value = v
   except ValueError:
     fs.syncFloatText()
 

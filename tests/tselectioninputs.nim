@@ -119,6 +119,30 @@ block pathAndFloatSpinEdits:
   doAssert fe.browse()
   doAssert fe.fileName == "/tmp/sample.nim"
 
+  # filter trimming & validation errors without throwing out of button callback
+  doAssert parseFilterLines("Nim|nim;nims\n\n  All|*  \n") == @["Nim|nim;nims", "All|*"]
+  for bad in ["NoPipe", "Label|", "|pattern", "  |  "]:
+    var raised = false
+    try:
+      discard parseFilterLines(bad)
+    except ValueError:
+      raised = true
+    doAssert raised, "expected ValueError for filter: " & bad
+
+  let feVal = newFileNameEdit(f, "", 10, 130, 220, 28)
+  feVal.name = "ValidatedFile"
+  let beforeCount = feVal.componentCount
+  var errMsg = ""
+  feVal.onValidationError = proc(sender: FileNameEdit, msg: string) =
+    errMsg = msg
+  feVal.filter = "Nim|nim\nBrokenLine\n"
+  doAssert not feVal.browse()
+  doAssert feVal.lastError.len > 0 and errMsg == feVal.lastError
+  doAssert feVal.componentCount == beforeCount
+  errMsg = ""
+  feVal.button.doClick()
+  doAssert errMsg.len > 0 and feVal.componentCount == beforeCount
+
   let de = newDirectoryEdit(f, "", 10, 50, 220, 28)
   de.name = "OutDir"
   de.onBrowse = proc(sender: DirectoryEdit, chosen: var string): bool =
@@ -142,12 +166,49 @@ block pathAndFloatSpinEdits:
   fs.value = 99.0'f32
   doAssert abs(fs.value - 5.0'f32) < 1e-4'f32
 
-  # NIF serialization round-trip
-  let saved = formToNfm(f)
+  # reject non-finite inputs and preserve high-precision values across round-trips
+  let fsPrec = newFloatSpinEdit(f, 0'f32, 150, 90, 120, 28)
+  fsPrec.name = "PrecSpin"
+  fsPrec.minValue = 0'f32
+  fsPrec.maxValue = 1000'f32
+  fsPrec.decimals = 4
+  fsPrec.value = 500.125'f32
+  doAssert fsPrec.value == 500.125'f32
+  fsPrec.value = NaN.float32
+  doAssert fsPrec.value == 500.125'f32
+  fsPrec.value = Inf.float32
+  doAssert fsPrec.value == 500.125'f32
+  fsPrec.minValue = NaN.float32
+  fsPrec.maxValue = Inf.float32
+  fsPrec.increment = NaN.float32
+  doAssert fsPrec.minValue == 0'f32 and fsPrec.maxValue == 1000'f32 and fsPrec.increment > 0'f32
+  for bad in ["NaN", "inf", "-inf", "1e100"]:
+    fsPrec.edit.text = bad
+    fsPrec.commitText()
+    doAssert fsPrec.value == 500.125'f32
+    doAssert fsPrec.edit.text == "500.1250"
+
+  # two save/load cycles keep exact child counts and exact float value
+  var saved = formToNfm(f)
   doAssert "(object :InputFile FileNameEdit" in saved
   doAssert "(object :OutDir DirectoryEdit" in saved
   doAssert "(object :ScaleSpin FloatSpinEdit" in saved
-  let loaded = loadNfm(saved)
-  defer: loaded.free()
-  let fs2 = FloatSpinEdit(loaded.findComponent("ScaleSpin"))
-  doAssert fs2 != nil and abs(fs2.value - 5.0'f32) < 1e-4'f32
+  doAssert "(object :PrecSpin FloatSpinEdit" in saved
+  for cycle in 1 .. 2:
+    let loaded = loadNfm(saved)
+    defer: loaded.free()
+    let fe2 = FileNameEdit(loaded.findComponent("InputFile"))
+    let de2 = DirectoryEdit(loaded.findComponent("OutDir"))
+    let fs2 = FloatSpinEdit(loaded.findComponent("ScaleSpin"))
+    let fp2 = FloatSpinEdit(loaded.findComponent("PrecSpin"))
+    doAssert fe2 != nil and fe2.children.len == 2 and fe2.fileName == "/tmp/sample.nim"
+    doAssert de2 != nil and de2.children.len == 2 and de2.directory == "/tmp/out"
+    doAssert fs2 != nil and fs2.children.len == 3 and abs(fs2.value - 5.0'f32) < 1e-4'f32
+    fs2.step(-2)
+    doAssert abs(fs2.value - 4.5'f32) < 1e-4'f32
+    fs2.value = 5.0'f32
+    doAssert fp2 != nil and fp2.children.len == 3
+    doAssert fp2.decimals == 4
+    doAssert fp2.maxValue == 1000'f32
+    doAssert fp2.value == 500.125'f32
+    saved = formToNfm(loaded)

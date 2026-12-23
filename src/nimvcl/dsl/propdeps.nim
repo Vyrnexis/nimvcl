@@ -15,7 +15,7 @@ const propDeps*: array[17, (string, seq[string])] = [
   ("tabIndex", @["tabs"]),                       # a page must exist before it is selected
   ("itemIndex", @["items"]),                     # ... likewise a list row
   ("text", @["itemIndex"]),                      # an edit text overrides the selected row's
-  ("value", @["minValue", "maxValue"]), # values are clamped to the range
+  ("value", @["minValue", "maxValue", "decimals"]), # values are clamped and rounded to range/precision
   ("position", @["min", "max", "pageSize"]),
   ("cells", @["colCount", "rowCount"]),          # grid cells outside the grid are dropped
   ("colWidths", @["colCount", "defaultColWidth"]),
