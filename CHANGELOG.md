@@ -50,6 +50,8 @@ between minor versions.
   text.
 - `CollapsiblePanel` headers take the keyboard focus: Tab reaches them, Space and
   Enter toggle them, and a disabled form or container disables them.
+- `CalendarView`: Up and Down move by a week across the month. Enter in a
+  `DateEdit` or `FloatSpinEdit` also presses the default button, as in `SpinEdit`.
 
 ## [0.10.0] - 2026-12-23
 

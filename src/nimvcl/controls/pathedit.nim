@@ -255,6 +255,8 @@ proc step*(fs: FloatSpinEdit, delta: int) =
   fs.commitText()
   fs.value = fs.fValue + float32(delta) * fs.fIncrement
 
+method focusTarget*(fs: FloatSpinEdit): Control = fs.edit
+
 proc initFloatSpinEdit*(fs: FloatSpinEdit, owner: Component = nil) =
   fs.initContainer(owner)
   fs.fMin = 0'f32
@@ -281,7 +283,7 @@ proc initFloatSpinEdit*(fs: FloatSpinEdit, owner: Component = nil) =
       key = Key(0)
     of keyEnter:
       fs.commitText()
-      key = Key(0)
+      fs.edit.selectAll()              # Enter stays available to a default button
     else: discard
   fs.syncFloatText()
 

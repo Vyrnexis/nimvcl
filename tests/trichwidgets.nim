@@ -180,6 +180,43 @@ block collapsibleAndAccordion:
   doAssert secA != nil and secB != nil
   doAssert (if secA.expanded: 1 else: 0) + (if secB.expanded: 1 else: 0) == 1
 
+block calendarWeeksAndDefaultButton:
+  let f = newForm(width = 400, height = 300)
+  let cal = newCalendarView(f, 2024, 2, 27, 10, 10)
+  proc press(c: CalendarView, k: Key) =
+    var key = k
+    c.doKeyDown(key, {})
+    doAssert key == Key(0)
+  cal.press(keyDown)
+  doAssert cal.dateIso == "2024-03-05"
+  cal.press(keyUp)
+  doAssert cal.dateIso == "2024-02-27"
+  cal.setDate(1, 1, 3)
+  cal.press(keyUp)
+  doAssert cal.dateIso == "0001-01-01"
+  doAssert addDays(2023, 12, 31, 366) == (2024, 12, 31)
+
+  # Enter commits the text and still presses the default button
+  let de = newDateEdit(f, "2026-01-01", 10, 230)
+  let fs = newFloatSpinEdit(f, 1'f32, 170, 230)
+  let ok = newButton(f, "OK", 300, 230)
+  ok.isDefault = true
+  var hits = 0
+  ok.onClick = proc(s: Control) = inc hits
+  f.show()
+  proc enter() =
+    Application.dispatch(PlatformEvent(kind: ekKeyDown, windowId: f.win.id, key: keyEnter))
+  de.setFocus()
+  doAssert f.activeControl == de.edit
+  de.edit.text = "2026-02-03"
+  enter()
+  doAssert de.dateIso == "2026-02-03" and hits == 1
+  fs.setFocus()
+  fs.edit.text = "2.5"
+  enter()
+  doAssert fs.value == 2.5'f32 and hits == 2
+  f.freeWindow()
+
 block collapsibleKeyboard:
   let f = newForm(width = 300, height = 300)
   let first = newButton(f, "First", 0, 200)

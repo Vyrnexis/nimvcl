@@ -37,6 +37,29 @@ proc parseIsoDate*(s: string): tuple[ok: bool, y, m, d: int] =
   except ValueError:
     (false, 0, 0, 0)
 
+proc addDays*(y, m, d, delta: int): tuple[y, m, d: int] =
+  ## The date `delta` days after (or before) a valid one, held between
+  ## 0001-01-01 and 9999-12-31.
+  const MaxSpan = 4_000_000
+  var y = y
+  var m = m
+  var d = d + clamp(delta, -MaxSpan, MaxSpan)
+  while d > daysInMonth(y, m):
+    if y == 9999 and m == 12: return (9999, 12, 31)
+    d -= daysInMonth(y, m)
+    inc m
+    if m > 12:
+      m = 1
+      inc y
+  while d < 1:
+    if y == 1 and m == 1: return (1, 1, 1)
+    dec m
+    if m < 1:
+      m = 12
+      dec y
+    d += daysInMonth(y, m)
+  (y, m, d)
+
 # --------------------------------------------------------------- CalendarView
 
 type
@@ -119,7 +142,7 @@ method paint*(c: CalendarView, canvas: Canvas) =
 
 method doMouseDown*(c: CalendarView, b: MouseButton, sh: ShiftState, x, y: float32) =
   procCall doMouseDown(Control(c), b, sh, x, y)
-  if b != mbLeft or not c.enabled: return
+  if b != mbLeft or not c.isEnabled: return
   c.setFocus()
   let headerH = 28'f32
   let dowH = 20'f32
@@ -140,33 +163,15 @@ method doMouseDown*(c: CalendarView, b: MouseButton, sh: ShiftState, x, y: float
 
 method doKeyDown*(c: CalendarView, key: var Key, sh: ShiftState) =
   procCall doKeyDown(Control(c), key, sh)
-  if key == Key(0): return
-  case key
-  of keyLeft:
-    if c.fDay > 1: c.day = c.fDay - 1
-    elif c.fMonth == 1 and c.fYear <= 1:
-      c.setDate(1, 1, 1)
-    else:
-      let (ny, nm) = if c.fMonth == 1: (c.fYear - 1, 12)
-                     else: (c.fYear, c.fMonth - 1)
-      c.setDate(ny, nm, daysInMonth(ny, nm))
-    key = Key(0)
-  of keyRight:
-    if c.fDay < daysInMonth(c.fYear, c.fMonth): c.day = c.fDay + 1
-    elif c.fMonth == 12 and c.fYear >= 9999:
-      c.setDate(9999, 12, 31)
-    else:
-      let (ny, nm) = if c.fMonth == 12: (c.fYear + 1, 1)
-                     else: (c.fYear, c.fMonth + 1)
-      c.setDate(ny, nm, 1)
-    key = Key(0)
-  of keyUp:
-    c.day = max(1, c.fDay - 7)
-    key = Key(0)
-  of keyDown:
-    c.day = min(daysInMonth(c.fYear, c.fMonth), c.fDay + 7)
-    key = Key(0)
-  else: discard
+  let days =
+    if key == keyLeft: -1
+    elif key == keyRight: 1
+    elif key == keyUp: -7
+    elif key == keyDown: 7
+    else: return
+  key = Key(0)
+  let (y, m, d) = addDays(c.fYear, c.fMonth, c.fDay, days)
+  c.setDate(y, m, d)
 
 proc initCalendarView*(c: CalendarView, owner: Component = nil) =
   c.initControl(owner)
@@ -227,33 +232,10 @@ proc commitText*(de: DateEdit) =
 
 proc stepDay*(de: DateEdit, delta: int) =
   de.commitText()
-  const MaxSpan = 4_000_000
-  var y = de.fYear
-  var m = de.fMonth
-  var d = de.fDay + clamp(delta, -MaxSpan, MaxSpan)
-  while d > daysInMonth(y, m):
-    if y == 9999 and m == 12:
-      y = 9999
-      m = 12
-      d = 31
-      break
-    d -= daysInMonth(y, m)
-    inc m
-    if m > 12:
-      m = 1
-      inc y
-  while d < 1:
-    if y == 1 and m == 1:
-      y = 1
-      m = 1
-      d = 1
-      break
-    dec m
-    if m < 1:
-      m = 12
-      dec y
-    d += daysInMonth(y, m)
+  let (y, m, d) = addDays(de.fYear, de.fMonth, de.fDay, delta)
   de.setDate(y, m, d)
+
+method focusTarget*(de: DateEdit): Control = de.edit
 
 proc initDateEdit*(de: DateEdit, owner: Component = nil) =
   de.initContainer(owner)
@@ -276,7 +258,7 @@ proc initDateEdit*(de: DateEdit, owner: Component = nil) =
       key = Key(0)
     of keyEnter:
       de.commitText()
-      key = Key(0)
+      de.edit.selectAll()              # Enter stays available to a default button
     else: discard
   de.syncDateText()
 
