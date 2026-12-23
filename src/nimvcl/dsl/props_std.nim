@@ -320,6 +320,7 @@ registerClass(CheckListBox, parent = Control):
   category Data:
     items: seq[string]
     itemIndex: int
+    checkedIndexLines: seq[string]
   category Events:
     onChange: NotifyEvent
     onCheckChange: NotifyEvent
@@ -336,6 +337,7 @@ registerClass(RadioGroup, parent = GroupBox, kids = noKids()):
 registerClass(CheckGroup, parent = GroupBox, kids = noKids()):
   category Data:
     items: seq[string]
+    checkedIndexLines: seq[string]
   category Layout:
     columns: int
   category Events:
@@ -426,6 +428,7 @@ registerClass(SimpleChart, parent = Control):
     barColor: Color
   category Data:
     labels: seq[string]
+    valueLines: seq[string]
 
 registerClass(Bevel, parent = Control):
   category Appearance:

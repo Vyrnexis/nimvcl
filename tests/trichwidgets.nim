@@ -208,6 +208,13 @@ block feedbackShapesAndCharts:
   ch.addPoint("Q2", 25'f32)
   doAssert ch.labels == @["Q1", "Q2"]
   doAssert ch.values == @[10'f32, 25'f32]
+  # invalid/non-finite chart valueLines are rejected atomically
+  var badChartVal = false
+  try:
+    ch.valueLines = @["12.5", "NaN"]
+  except ValueError:
+    badChartVal = true
+  doAssert badChartVal and ch.values == @[10'f32, 25'f32]
 
   # NIF serialization round-trip
   let saved = formToNfm(f)
@@ -218,4 +225,7 @@ block feedbackShapesAndCharts:
   let loaded = loadNfm(saved)
   defer: loaded.free()
   doAssert Shape(loaded.findComponent("Dot1")).shape == skCircle
-  doAssert SimpleChart(loaded.findComponent("Chart1")).title == "Sales"
+  let ch2 = SimpleChart(loaded.findComponent("Chart1"))
+  doAssert ch2.title == "Sales"
+  doAssert ch2.labels == @["Q1", "Q2"]
+  doAssert ch2.values == @[10'f32, 25'f32]

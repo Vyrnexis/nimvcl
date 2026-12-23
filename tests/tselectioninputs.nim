@@ -17,11 +17,14 @@ block checkListBoxTest:
   clb.setChecked(1, true)
   doAssert clb.isChecked(1)
   doAssert clb.checkedItems == @["Beta"]
+  doAssert clb.checkedIndexLines == @["1"]
   doAssert checkEvents == 1
   clb.toggle(1)
   doAssert not clb.isChecked(1)
   clb.checkAll(true)
   doAssert clb.checkedIndices == @[0, 1, 2]
+  clb.checkedIndexLines = @["2", "0", "2", "99", "bad", "-1"]
+  doAssert clb.checkedIndices == @[0, 2]
   clb.itemIndex = 0
   var k = keySpace
   clb.doKeyDown(k, {})
@@ -36,19 +39,74 @@ block radioAndCheckGroupTest:
   rg.onChange = proc(s: Control) = inc rgChanges
   rg.items = @["Fast", "Balanced", "Thorough"]
   rg.columns = 2
+  doAssert rg.children.len == 3
+  # drive each child RadioButton directly
+  RadioButton(rg.children[0]).checked = true
+  doAssert rg.itemIndex == 0
+  doAssert rgChanges == 1
+  RadioButton(rg.children[1]).checked = true
+  doAssert rg.itemIndex == 1
+  doAssert rgChanges == 2
+  RadioButton(rg.children[2]).checked = true
+  doAssert rg.itemIndex == 2
+  doAssert rgChanges == 3
   rg.itemIndex = 1
   doAssert rg.itemIndex == 1
-  doAssert rgChanges == 1
+  doAssert rgChanges == 4
 
   let cg = newCheckGroup(f, "Flags", 200, 10, 180, 120)
   cg.name = "FlagsGroup"
   var cgChanges = 0
   cg.onChange = proc(s: Control) = inc cgChanges
   cg.items = @["Verbose", "Color", "Strict"]
+  doAssert cg.children.len == 3
+  # drive each child CheckBox directly
+  CheckBox(cg.children[0]).checked = true
+  doAssert cg.checkedIndices == @[0]
+  doAssert cgChanges == 1
+  CheckBox(cg.children[1]).checked = true
+  doAssert cg.checkedIndices == @[0, 1]
+  doAssert cgChanges == 2
+  CheckBox(cg.children[2]).checked = true
+  doAssert cg.checkedIndices == @[0, 1, 2]
+  doAssert cgChanges == 3
+  CheckBox(cg.children[1]).checked = false
+  doAssert cg.checkedIndices == @[0, 2]
+  doAssert cgChanges == 4
+  cg.checkedIndexLines = @["1", "1", "9", "oops"]
+  doAssert cg.checkedIndices == @[1]
+  doAssert CheckBox(cg.children[1]).checked
+  doAssert not CheckBox(cg.children[0]).checked
   cg.setChecked(0, true)
   cg.setChecked(2, true)
+  cg.setChecked(1, false)
   doAssert cg.checkedIndices == @[0, 2]
-  doAssert cgChanges == 2
+
+  # two round-trips preserve child counts, selection, and checked state
+  let clb = newCheckListBox(f, 10, 150, 180, 120)
+  clb.name = "CheckListRT"
+  clb.items = @["One", "Two", "Three"]
+  clb.setChecked(0, true)
+  clb.setChecked(2, true)
+  clb.itemIndex = 1
+
+  var saved = formToNfm(f)
+  for cycle in 1 .. 2:
+    let loaded = loadNfm(saved)
+    defer: loaded.free()
+    let rg2 = RadioGroup(loaded.findComponent("ModeGroup"))
+    let cg2 = CheckGroup(loaded.findComponent("FlagsGroup"))
+    let clb2 = CheckListBox(loaded.findComponent("CheckListRT"))
+    doAssert rg2 != nil and rg2.children.len == 3 and rg2.itemIndex == 1
+    RadioButton(rg2.children[0]).checked = true
+    doAssert rg2.itemIndex == 0
+    rg2.itemIndex = 1
+    doAssert cg2 != nil and cg2.children.len == 3 and cg2.checkedIndices == @[0, 2]
+    doAssert CheckBox(cg2.children[0]).checked and not CheckBox(cg2.children[1]).checked and
+             CheckBox(cg2.children[2]).checked
+    doAssert clb2 != nil and clb2.itemCount == 3 and clb2.checkedIndices == @[0, 2] and
+             clb2.itemIndex == 1
+    saved = formToNfm(loaded)
 
 block pathAndFloatSpinEdits:
   let f = newForm(width = 400, height = 300)

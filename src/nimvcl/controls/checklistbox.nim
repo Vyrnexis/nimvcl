@@ -2,7 +2,7 @@
 ## selection controls built on nimvcl's theme, focus, and layout primitives.
 
 import std/math
-import ./common, ./panel, ./checkbox, ./radiobutton
+import ./common, ./panel, ./checkbox, ./radiobutton, ./viewsupport
 
 # --------------------------------------------------------------- CheckListBox
 
@@ -81,6 +81,25 @@ func checkedItems*(c: CheckListBox): seq[string] =
   result = @[]
   for i, v in c.fChecked:
     if v and i < c.fItems.len: result.add c.fItems[i]
+
+func checkedIndexLines*(c: CheckListBox): seq[string] =
+  ## The indexes of the checked items as text (what a form file stores for
+  ## `checkedIndexLines`).
+  indexLines(c.checkedIndices)
+
+proc `checkedIndexLines=`*(c: CheckListBox, v: seq[string]) =
+  ## Checks exactly the items whose index is listed in `v`; set it after
+  ## `items`. Invalid, duplicate, and out-of-range entries are ignored.
+  let idx = parseIndexLines(v, c.fChecked.len)
+  var changed = false
+  for i in 0 ..< c.fChecked.len:
+    let next = i in idx
+    if c.fChecked[i] != next:
+      c.fChecked[i] = next
+      changed = true
+  if changed:
+    c.invalidate()
+    if c.onCheckChange != nil: c.onCheckChange(c)
 
 proc rowHeight(c: CheckListBox): float32 =
   if c.fRowHeight > 0'f32: c.fRowHeight else: 24'f32
@@ -212,17 +231,19 @@ proc layoutGroupGrid(g: GroupBox, items: seq[Control], cols: int) =
     ctrl.setBounds(pad + float32(col) * colW, topOff + float32(row) * rowH,
                    max(16'f32, colW - 6'f32), rowH - 2'f32)
 
+proc bindRadioChange(rg: RadioGroup, rb: RadioButton, idx: int) =
+  rb.onChange = proc(s: Control) =
+    if rg.fSyncing: return
+    if RadioButton(s).checked and rg.fItemIndex != idx:
+      rg.fItemIndex = idx
+      if rg.onChange != nil: rg.onChange(rg)
+
 proc rebuildRadioButtons(rg: RadioGroup) =
   for b in rg.fButtons: b.free()
   rg.fButtons.setLen(0)
   for i, label in rg.fItems:
-    let idx = i
-    let rb = newRadioButton(rg, label, checked = (idx == rg.fItemIndex))
-    rb.onChange = proc(s: Control) =
-      if rg.fSyncing: return
-      if RadioButton(s).checked and rg.fItemIndex != idx:
-        rg.fItemIndex = idx
-        if rg.onChange != nil: rg.onChange(rg)
+    let rb = newRadioButton(rg, label, checked = (i == rg.fItemIndex))
+    rg.bindRadioChange(rb, i)
     rg.fButtons.add rb
   var ctrls: seq[Control] = @[]
   for b in rg.fButtons: ctrls.add Control(b)
@@ -286,19 +307,21 @@ type
     fSyncing: bool
     onChange*: NotifyEvent
 
+proc bindCheckChange(cg: CheckGroup, cb: CheckBox, idx: int) =
+  cb.onChange = proc(s: Control) =
+    if cg.fSyncing: return
+    let v = CheckBox(s).checked
+    if idx < cg.fChecked.len and cg.fChecked[idx] != v:
+      cg.fChecked[idx] = v
+      if cg.onChange != nil: cg.onChange(cg)
+
 proc rebuildCheckBoxes(cg: CheckGroup) =
   for b in cg.fBoxes: b.free()
   cg.fBoxes.setLen(0)
   cg.fChecked.setLen(cg.fItems.len)
   for i, label in cg.fItems:
-    let idx = i
-    let cb = newCheckBox(cg, label, checked = cg.fChecked[idx])
-    cb.onChange = proc(s: Control) =
-      if cg.fSyncing: return
-      let v = CheckBox(s).checked
-      if idx < cg.fChecked.len and cg.fChecked[idx] != v:
-        cg.fChecked[idx] = v
-        if cg.onChange != nil: cg.onChange(cg)
+    let cb = newCheckBox(cg, label, checked = cg.fChecked[i])
+    cg.bindCheckChange(cb, i)
     cg.fBoxes.add cb
   var ctrls: seq[Control] = @[]
   for b in cg.fBoxes: ctrls.add Control(b)
@@ -325,6 +348,26 @@ func checkedIndices*(cg: CheckGroup): seq[int] =
   result = @[]
   for i, v in cg.fChecked:
     if v: result.add i
+
+func checkedIndexLines*(cg: CheckGroup): seq[string] =
+  ## The indexes of the checked items as text (what a form file stores for
+  ## `checkedIndexLines`).
+  indexLines(cg.checkedIndices)
+
+proc `checkedIndexLines=`*(cg: CheckGroup, v: seq[string]) =
+  ## Checks exactly the items whose index is listed in `v`; set it after
+  ## `items`. Invalid, duplicate, and out-of-range entries are ignored.
+  let idx = parseIndexLines(v, cg.fChecked.len)
+  var changed = false
+  cg.fSyncing = true
+  for i in 0 ..< cg.fChecked.len:
+    let next = i in idx
+    if cg.fChecked[i] != next:
+      cg.fChecked[i] = next
+      if i < cg.fBoxes.len: cg.fBoxes[i].checked = next
+      changed = true
+  cg.fSyncing = false
+  if changed and cg.onChange != nil: cg.onChange(cg)
 
 func columns*(cg: CheckGroup): int = cg.fColumns
 
