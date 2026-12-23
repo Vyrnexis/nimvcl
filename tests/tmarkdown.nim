@@ -151,3 +151,20 @@ unclosed fence
     f.layout()
     check rv.document.blocks.len == 2
     f.free()
+
+suite "Markdown delimiter and fence regressions":
+  test "only a bare matching fence of sufficient length closes the block":
+    for marker in ["`", "~"]:
+      let opening = repeat(marker, 4)
+      let body = repeat(marker, 3) & "\n" & opening & "nim\n# code"
+      let source = opening & "text\n" & body & "\n" & opening & marker & "  \n# End"
+      let doc = parseMarkdown(source)
+      check doc.blocks.len == 2
+      check doc.blocks[0].code == body
+      check doc.blocks[1].kind == rbHeading
+      let model = newCodeModel()
+      model.setText(source)
+      let hl = newMarkdownHighlighter(model)
+      for i in 1..3: check hl.tokens(i)[0].kind == tkString
+      check hl.tokens(4)[0].kind == tkPreproc
+      check hl.tokens(5)[0].kind == tkKeyword

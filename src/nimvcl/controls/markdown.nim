@@ -15,10 +15,6 @@ type
   MarkdownHighlighter* = ref object of Highlighter
     ## Markdown headings, emphasis, links, lists, quotes and fenced code blocks.
 
-const
-  MdFenceBacktick = 1
-  MdFenceTilde = 2
-
 proc newMarkdownHighlighter*(m: CodeModel = nil): MarkdownHighlighter =
   ## Create a Markdown lexer, optionally attached to an existing document.
   result = MarkdownHighlighter()
@@ -32,18 +28,17 @@ func skipSpaces(s: string, start: int): int =
     inc result
 
 func fenceKind(line: string): int =
-  ## Returns `MdFenceBacktick` / `MdFenceTilde` if `line` starts with 3+ fence
-  ## characters (after optional leading spaces), else 0.
-  let i = skipSpaces(line, 0)
-  if i + 2 >= line.len: return 0
-  let ch = line[i]
-  if ch != '`' and ch != '~': return 0
-  var n = 0
-  while i + n < line.len and line[i + n] == ch:
-    inc n
-  if n >= 3:
-    return if ch == '`': MdFenceBacktick else: MdFenceTilde
-  0
+  ## Keep the run length and marker in LexState, including longer outer fences.
+  let start = skipSpaces(line, 0)
+  if start >= line.len or line[start] notin {'`', '~'}: return 0
+  var stop = start
+  while stop < line.len and line[stop] == line[start]: inc stop
+  let count = stop - start
+  result = if count < 3: 0 else: count * 2 + ord(line[start] == '~')
+
+func closesFence(line: string, opening, candidate: int): bool =
+  if candidate < opening or (candidate and 1) != (opening and 1): return false
+  result = skipSpaces(line, skipSpaces(line, 0) + candidate div 2) == line.len
 
 func isHorizontalRule(line: string): bool =
   let i = skipSpaces(line, 0)
@@ -147,8 +142,8 @@ method lexLine*(h: MarkdownHighlighter, line: string, state: LexState,
   if line.len == 0:
     return state
   let fk = fenceKind(line)
-  if state in [MdFenceBacktick, MdFenceTilde]:
-    if fk == state:
+  if state != 0:
+    if closesFence(line, state, fk):
       h.emit(tokens, 0, line.len, tkPreproc)
       return 0
     h.emit(tokens, 0, line.len, tkString)
@@ -274,7 +269,7 @@ proc parseMarkdown*(src: string): RichDocument =
   for line in lines:
     let fk = fenceKind(line)
     if inFence != 0:
-      if fk == inFence:
+      if closesFence(line, inFence, fk):
         result.blocks.add RichBlock(kind: rbCodeBlock, code: codeLines.join("\n"))
         codeLines.setLen 0
         inFence = 0
