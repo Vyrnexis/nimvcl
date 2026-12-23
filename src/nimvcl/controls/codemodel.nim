@@ -559,11 +559,13 @@ proc insertionEnd*(start: CodePos, s: string): CodePos =
   endOfInsert(start, normalizeInput(s))
 
 proc replace*(m: CodeModel, a, b: CodePos, s: string, kind = ekOther): bool =
-  ## `edit` with the caret placed after the inserted text.
+  ## `edit` with the caret placed after the inserted text, also when `s` equals
+  ## the text it replaces (the result is false then: nothing changed).
   var a = m.snapPos(a)
   var b = m.snapPos(b)
   if b < a: swap a, b
-  m.edit(a, b, s, kind, sel(insertionEnd(a, s)))
+  result = m.edit(a, b, s, kind, sel(insertionEnd(a, s)))
+  if not result and s.len > 0 and not m.fReadOnly: m.setCaret(b)
 
 proc insert*(m: CodeModel, p: CodePos, s: string): bool = m.replace(p, p, s)
 proc delete*(m: CodeModel, a, b: CodePos): bool = m.replace(a, b, "")

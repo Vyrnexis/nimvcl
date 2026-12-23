@@ -23,6 +23,8 @@ between minor versions.
   longer detaches the wrong control.
 - An exception in an `onExit` or `onClosed` handler no longer keeps a closing
   form's window alive or stops `Application.shutdown` halfway.
+- `CodeEdit`: typing or pasting text equal to the selection, or overwriting a
+  character with itself, moves the caret behind it.
 
 ## [0.10.0] - 2026-12-23
 

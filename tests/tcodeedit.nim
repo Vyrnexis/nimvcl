@@ -1827,3 +1827,36 @@ suite "codeedit":
     check m.text == "a\nb"
     check m.indentLines(-2, 0, "  ")
     check m.text == "  a\nb"
+
+  test "typing or pasting the selected text moves behind it":
+    let f = newShown()
+    let e = f.mk("abc def")
+    e.select((0, 0), (0, 1))
+    f.typeText("a")
+    f.typeText("x")
+    check e.text == "axbc def"
+    e.text = "abc def"
+    e.select((0, 0), (0, 3))
+    clip = "abc"
+    f.ctrl('v')
+    check e.caretPos == (0, 3)
+    check e.selectedText == ""
+    # the same with two carets
+    e.text = "ab ab"
+    e.select((0, 0), (0, 1))
+    e.addCaret((0, 4), (0, 3))
+    f.typeText("a")
+    f.typeText("x")
+    check e.text == "axb axb"
+    f.freeWindow()
+
+  test "overwriting a character with itself advances the caret":
+    let f = newShown()
+    let e = f.mk("abc def")
+    e.overwrite = true
+    f.typeText("ab")
+    check e.text == "abc def"
+    check e.caretPos == (0, 2)
+    f.typeText("X")
+    check e.text == "abX def"
+    f.freeWindow()
