@@ -324,7 +324,7 @@ registerClass(CheckListBox, parent = Control):
     onChange: NotifyEvent
     onCheckChange: NotifyEvent
 
-registerClass(RadioGroup, parent = GroupBox):
+registerClass(RadioGroup, parent = GroupBox, kids = noKids()):
   category Data:
     items: seq[string]
     itemIndex: int
@@ -333,7 +333,7 @@ registerClass(RadioGroup, parent = GroupBox):
   category Events:
     onChange: NotifyEvent
 
-registerClass(CheckGroup, parent = GroupBox):
+registerClass(CheckGroup, parent = GroupBox, kids = noKids()):
   category Data:
     items: seq[string]
   category Layout:
@@ -341,7 +341,7 @@ registerClass(CheckGroup, parent = GroupBox):
   category Events:
     onChange: NotifyEvent
 
-registerClass(FileNameEdit, parent = Container):
+registerClass(FileNameEdit, parent = Container, kids = noKids()):
   category Data:
     fileName: string
     placeholder: string
@@ -351,7 +351,7 @@ registerClass(FileNameEdit, parent = Container):
   category Events:
     onChange: NotifyEvent
 
-registerClass(DirectoryEdit, parent = Container):
+registerClass(DirectoryEdit, parent = Container, kids = noKids()):
   category Data:
     directory: string
     placeholder: string
@@ -359,7 +359,7 @@ registerClass(DirectoryEdit, parent = Container):
   category Events:
     onChange: NotifyEvent
 
-registerClass(FloatSpinEdit, parent = Container):
+registerClass(FloatSpinEdit, parent = Container, kids = noKids()):
   category Data:
     value: float32
     minValue: float32
@@ -378,7 +378,7 @@ registerClass(CalendarView, parent = Control):
   category Events:
     onChange: NotifyEvent
 
-registerClass(DateEdit, parent = Container):
+registerClass(DateEdit, parent = Container, kids = noKids()):
   category Data:
     dateIso: string
   category Events:
