@@ -915,3 +915,19 @@ suite "handlers that interfere with teardown":
       check f.children == @[Control(c)]
       check b.parent == nil and c.parent == Container(f)
       f.freeWindow()
+
+  test "a raising onExit does not keep the window or stop the shutdown":
+    proc failing(): Form =
+      result = newForm(nil, 200, 100)
+      let e = newEdit(result, "x")
+      e.onExit = proc(s: Control) = raise newException(ValueError, "onExit")
+      result.show()
+      e.setFocus()
+    let a = failing()
+    expect ValueError: a.freeWindow()
+    check not a.hasWindow and a notin openForms()
+    let (b, c) = (failing(), failing())
+    expect ValueError: Application.shutdown()
+    check not b.hasWindow and not c.hasWindow
+    check openForms().len == 0
+    Application.init()

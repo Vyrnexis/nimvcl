@@ -21,6 +21,8 @@ between minor versions.
   while it is edited, instead of dropping them.
 - Removing a focused control whose `onExit` handler removes or moves siblings no
   longer detaches the wrong control.
+- An exception in an `onExit` or `onClosed` handler no longer keeps a closing
+  form's window alive or stops `Application.shutdown` halfway.
 
 ## [0.10.0] - 2026-12-23
 

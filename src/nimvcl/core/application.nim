@@ -478,18 +478,28 @@ proc addShutdownHook*(hook: proc() {.nimcall.}) =
 
 proc shutdown*(a: TApplication) =
   ## Frees every form (renderer-bound resources first), stops timers, quits
-  ## SDL_ttf and SDL. A later `init` starts them again.
+  ## SDL_ttf and SDL. A later `init` starts them again. An exception from a
+  ## handler (`onExit`, `onClosed`) does not stop it: the first one is handled
+  ## like one in the main loop, after everything is released.
+  var failed: ref Exception = nil
+  template guarded(body: untyped) =
+    try: body
+    except Exception as e:
+      if failed == nil: failed = e
   closePosts()
   stopAllTimers()
-  closeAllPopups(nil)
-  for f in shutdownOrder(): f.freeWindow()
+  guarded: closeAllPopups(nil)
+  for f in shutdownOrder():
+    guarded: f.freeWindow()
   freeCursors()
   setMainForm(nil)
   resetModalState()
   pendingQuit = false
   dropQueued()
-  for h in shutdownHooks: h()
+  for h in shutdownHooks:
+    guarded: h()
   quitPlatform()
+  if failed != nil: a.handleError(failed)
 
 proc run*(a: TApplication, mainForm: Form = nil) =
   ## Shows `mainForm` (if given) and runs the loop until `terminate` or the

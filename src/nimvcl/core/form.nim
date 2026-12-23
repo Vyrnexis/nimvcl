@@ -357,16 +357,10 @@ proc stopTimers(c: Component) =
   var seen = initHashSet[Component]()
   stopTimers(c, seen)
 
-proc releaseWindow(f: Form) =
-  ## Frees renderer-bound resources, then the renderer and window. The timers
-  ## the form owns are stopped (a closed form must not keep ticking).
+proc dropWindow(f: Form) =
+  ## The part of `releaseWindow` that always runs.
   let ui = f.fUi
-  if ui.win == nil: return
-  f.fWindowState = f.windowState       # kept for the next window
-  stopTimers(f)
-  if closePopupsProc != nil: closePopupsProc(f)
-  ui.cancelInteraction()
-  ui.focusControl(nil)
+  if ui.win == nil: return             # a handler closed the form meanwhile
   ui.closeContext()
   ui.win.destroy()
   ui.win = nil
@@ -378,6 +372,23 @@ proc releaseWindow(f: Form) =
   f.fShown = false
   ui.hidden = true
   if wasShown: Control(f).notifyVisibility()
+
+proc releaseWindow(f: Form) =
+  ## Frees renderer-bound resources, then the renderer and window. The timers
+  ## the form owns are stopped (a closed form must not keep ticking).
+  ## A handler that raises on the way (`onExit`, a popup's `onClosed`) does not
+  ## keep the window open: its exception goes on once the window is gone.
+  let ui = f.fUi
+  if ui.win == nil: return
+  f.fWindowState = f.windowState       # kept for the next window
+  stopTimers(f)
+  try:
+    if closePopupsProc != nil: closePopupsProc(f)
+  finally:
+    try: ui.cancelInteraction()
+    finally:
+      try: ui.focusControl(nil)
+      finally: f.dropWindow()
 
 proc freeWindow*(f: Form) =
   ## Destroys the window without running `close` events (application shutdown).
