@@ -114,6 +114,9 @@ method tabChanged*(t: TabBase, oldIndex, newIndex: int) {.base.} =
 method removeTab*(t: TabBase, i: int) {.base.} =
   ## Removes tab `i` once `onTabClose` allowed it (`closeTab`).
   discard
+method tabPage*(t: TabBase, i: int): Control {.base.} =
+  ## The page behind tab `i`; nil for tabs without one.
+  result = nil
 method tabEnabled*(t: TabBase, i: int): bool {.base.} = true
 method tabVisible*(t: TabBase, i: int): bool {.base.} = true
   ## Whether tab `i` is shown in the strip.
@@ -151,11 +154,21 @@ proc `closeButtons=`*(t: TabBase, v: bool) =
 
 proc closeTab*(t: TabBase, i: int) =
   ## Asks `onTabClose(t, i, allow)` and removes the tab unless `allow` was set
-  ## to false. Works with or without `closeButtons`.
-  if i < 0 or i >= t.tabCount: return
+  ## to false. Works with or without `closeButtons`. The handler may remove the
+  ## tab itself.
+  let n = t.tabCount
+  if i < 0 or i >= n: return
+  let page = t.tabPage(i)
   var allow = true
   if t.onTabClose != nil: t.onTabClose(t, i, allow)
-  if allow and i < t.tabCount: t.removeTab(i)
+  if not allow: return
+  if page == nil:
+    if t.tabCount >= n: t.removeTab(i)
+  else:
+    for k in 0 ..< t.tabCount:
+      if t.tabPage(k) == page:
+        t.removeTab(k)
+        break
 
 func tabPosition*(t: TabBase): TabPosition = t.fPos
 proc `tabPosition=`*(t: TabBase, v: TabPosition) =
@@ -644,6 +657,8 @@ method tabText*(p: PageControl, i: int): string =
 method removeTab*(p: PageControl, i: int) =
   let s = p.sheetAt(i)
   if s != nil: s.free()
+
+method tabPage*(p: PageControl, i: int): Control = p.sheetAt(i)
 
 method tabEnabled*(p: PageControl, i: int): bool =
   let s = p.sheetAt(i)

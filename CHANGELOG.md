@@ -36,6 +36,8 @@ between minor versions.
   `decimals` rounds the value as well as the text.
 - `messageDlg` scrolls a message that is taller than the display, so its buttons
   stay reachable.
+- Closing a tab whose `onTabClose` handler frees the page itself no longer closes
+  the next page too.
 
 ## [0.10.0] - 2026-12-23
 
