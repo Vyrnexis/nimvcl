@@ -76,6 +76,9 @@ func atspiRole*(r: A11yRole): uint32 =
   of arScrollBar: 48
   of arGroup: 99            # GROUPING
   of arImage: 27
+  of arCalendar: 5
+  of arChart: 80
+  of arNotification: 101
 
 func atspiRoleOf*(n: A11yNode): uint32 =
   if n.role == arTextField and asPassword in n.states: 40'u32   # PASSWORD_TEXT
@@ -130,6 +133,7 @@ func atspiStates*(n: A11yNode): array[2, uint32] =
     of asPressed: bits.incl 20
     of asSelected: bits.incl 23
     of asExpanded: bits.incl 10
+    of asExpandable: bits.incl 9
     of asReadOnly: bits.incl 43
     of asModal: bits.incl 16
     of asIndeterminate: bits.incl 32

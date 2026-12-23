@@ -63,6 +63,9 @@ between minor versions.
 - Freeing a `DockPanel` directly removes it from its dock site.
 - A form with a visible `TrayIcon` that is never shown is no longer kept in
   memory.
+- Screen readers get roles, values and states for `CheckListBox`, `CalendarView`,
+  `DateEdit`, `FloatSpinEdit`, the path edits, `CollapsiblePanel`, `Toast` and
+  `SimpleChart`; list rows can be checked and panels opened through them.
 
 ## [0.10.0] - 2026-12-23
 
