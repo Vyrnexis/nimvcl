@@ -46,6 +46,8 @@ between minor versions.
   viewer and in the highlighter.
 - `CodeEdit` paints a very long line with many search matches in one pass over
   the line instead of one per match.
+- `CodeEdit` can scroll to the end of lines that are wide because of tabs or CJK
+  text.
 
 ## [0.10.0] - 2026-12-23
 

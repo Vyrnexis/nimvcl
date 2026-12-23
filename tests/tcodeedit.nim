@@ -1860,3 +1860,27 @@ suite "codeedit":
     f.typeText("X")
     check e.text == "abX def"
     f.freeWindow()
+
+  test "the end of the widest line can be scrolled into view":
+    let f = newShown()
+    let e = f.mk("")
+    proc reach(e: CodeEdit, line: int): bool =
+      Application.processMessages()
+      e.caretPos = (line, e.model.lineLen(line))
+      Application.processMessages()
+      e.caretRect.x <= e.viewport.right
+    # fewer bytes, but wider: tabs
+    e.text = "x".repeat(100) & "\n" & "\t".repeat(60) & "end"
+    check e.reach(1)
+    e.tabWidth = 8
+    check e.reach(1)
+    e.tabWidth = 1
+    check e.reach(0)
+    e.text = "x".repeat(150) & "\n" & "世界".repeat(50)       # 150 bytes < 300, 200 cells
+    check e.reach(1)
+    # growing and shrinking the widest line
+    e.select((1, 0), (1, 300))
+    f.key(keyDelete)
+    Application.processMessages()
+    check e.contentSize.w < 155 * e.charWidth + 100
+    f.freeWindow()
