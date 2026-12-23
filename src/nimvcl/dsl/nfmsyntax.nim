@@ -38,6 +38,8 @@ type
     className*: string
     props*: seq[NfmProp]
     children*: seq[NfmNode]
+    frameSource*: string   ## Relative NIF file for a linked Frame instance.
+    overrides*: seq[NfmNode] ## Named children in the instance's private scope.
     line*, col*: int
     inherited*: bool      ## `inherited Name: Class`: the object exists in the ancestor form; `props` holds only what differs from it
     ancestor*: string     ## root of an inherited form only: the ancestor's form file, relative to this one (`(ancestor "unit1.nif")`)

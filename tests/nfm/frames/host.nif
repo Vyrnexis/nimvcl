@@ -1,0 +1,6 @@
+(.nif27)
+(form :CardHost Form
+  (object :FirstCard Frame (frameSource "card.nif")
+    (left 12)
+    (override :TitleLabel Label (caption "First")))
+  (object :SecondCard Frame (frameSource "card.nif") (left 270)))

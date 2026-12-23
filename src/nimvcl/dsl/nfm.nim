@@ -34,7 +34,7 @@ import std/syncio
 import std/[strutils, tables, os, sets, hashes, math]
 import ../graphics/[color, image]
 import ../core/[component, control, form, timer]
-import ../controls/[common, menus, listview, actions, flowpanel, docking, inspector, toolbar, checkbox, button, radiobutton, toggleswitch, trayicon]
+import ../controls/[common, frame, menus, listview, actions, flowpanel, docking, inspector, toolbar, checkbox, button, radiobutton, toggleswitch, trayicon]
 import ./props_std
 import ./nfmsyntax {.all.}
 import ./[formload, nifform]
@@ -87,6 +87,8 @@ proc toNfmValue*(info: PropInfo, v: PropValue): NfmValue =
 type
   NfmOptions* = ref object
     ## How `loadNfm` treats problems and handlers.
+    frameStack: seq[string]
+    snapshot: bool
     strict*: bool                 ## true: unknown classes/properties/handlers raise `NfmError`; false: they are skipped and listed in `warnings`
     baseDir*: string              ## image paths of the file (`picture = 'images/a.png'`) are relative to this folder; "" = the folder of the form file (or the current one)
     overrideHandlers*: HandlerResolver
@@ -275,6 +277,9 @@ type Built = object
   obj: Obj
   ci: ClassInfo
 
+proc linkedFrame(node: NfmNode, parent, rootOwner: Obj, file: string,
+                 opt: NfmOptions): Frame
+
 proc buildTree(node: NfmNode, parent, rootOwner: Obj, file: string, opt: NfmOptions,
                byName: var Table[string, Obj], built: var seq[Built]) =
   if node.inherited:
@@ -282,6 +287,13 @@ proc buildTree(node: NfmNode, parent, rootOwner: Obj, file: string, opt: NfmOpti
                    "`inherited " & node.name & "` can only stand directly in an " &
                    "`inherited` object of the form (it names an object of the ancestor " &
                    "form, which cannot be moved into a new container)")
+  if node.frameSource.len > 0:
+    if node.name in byName:
+      raise nfmError(file, node.line, node.col, "duplicate frame instance " & node.name)
+    let instance = linkedFrame(node, parent, rootOwner, file, opt)
+    byName[node.name] = Obj(instance)
+    built.add Built(node: node, obj: Obj(instance), ci: classOf(Obj(instance)))
+    return
   var ci = classByName(node.className)
   if ci == nil:
     opt.problem(file, node.line, node.col,
@@ -400,6 +412,59 @@ proc applyTree(built: seq[Built], file: string, opt: NfmOptions,
       if (b.obj of ActionList or b.obj of Action) == actionsFirst:
         applyProps(b, file, opt, byName, baseDir)
 
+proc linkedFrame(node: NfmNode, parent, rootOwner: Obj, file: string,
+                 opt: NfmOptions): Frame =
+  let host = if file.len == 0: opt.baseDir / "host.nif" else: file
+  let (path, source) = frameDefinition(node, host, strict = opt.strict)
+  let key = absolutePath(path)
+  if key in opt.frameStack or opt.frameStack.len >= 16:
+    raise nfmError(file, node.line, node.col, "recursive or too deeply nested frame " & path)
+  opt.frameStack.add(key)
+  defer: opt.frameStack.setLen(opt.frameStack.len - 1)
+  var local = initTable[string, Obj]()
+  var parts: seq[Built] = @[]
+  buildTree(source, parent, rootOwner, path, opt, local, parts)
+  if parts.len == 0 or not (parts[0].obj of Frame):
+    raise nfmError(file, node.line, node.col, "cannot construct frame " & path)
+  result = Frame(parts[0].obj)
+  applyTree(parts, path, opt, local, path.parentDir())
+  result.name = node.name
+  result.sourceNif = node.frameSource
+  if not opt.snapshot:
+    # Compare against the source as loaded, so an external edit cannot turn
+    # unchanged properties into overrides when a host is saved.
+    let inert = newNfmOptions()
+    inert.designMode = true
+    inert.snapshot = true
+    inert.frameStack = opt.frameStack
+    var originals = initTable[string, Obj]()
+    var defaults: seq[Built] = @[]
+    buildTree(source, nil, nil, path, inert, originals, defaults)
+    result.sourceDefaults = Frame(defaults[0].obj)
+    applyTree(defaults, path, inert, originals, path.parentDir())
+    for part in parts:
+      if part.node != source and part.node.name.len > 0 and part.obj of Component:
+        let original = originals.getOrDefault(part.node.name)
+        if original of Component:
+          result.sourceChildren.add((Component(part.obj), Component(original)))
+  var seen = initHashSet[Obj]()
+  for child in kidsOf(Obj(result)): markInherited(child, seen)
+  for child in result.components: markInherited(Obj(child), seen)
+  for item in node.overrides:
+    let target = local.getOrDefault(item.name)
+    if target == nil:
+      opt.problem(file, item.line, item.col, "missing frame child " & item.name)
+      continue
+    let ci = classOf(target)
+    let want = classByName(item.className)
+    if ci == nil or want == nil or ci != want:
+      opt.problem(file, item.line, item.col,
+                  "`" & item.name & "` is a `" & (if ci == nil: "?" else: ci.name) &
+                  "` in the frame, not a `" & item.className & "`")
+      continue
+    applyProps(Built(node: item, obj: target, ci: ci), file, opt,
+               local, host.parentDir())
+
 proc buildNfmImpl(root: NfmNode, owner: Component, opt: NfmOptions,
                   fileName: string, byName: var Table[string, Obj],
                   chain: seq[string]): Obj =
@@ -516,6 +581,32 @@ proc loadRoot(root: NfmNode, owner: Component, options: NfmOptions,
                    "the root object `" & root.className & "` is not a Form")
   Form(o).notifyCreated()
   Form(o)
+
+proc loadNfmRoot*(text: string, owner: Component = nil, options: NfmOptions = nil,
+                  fileName = ""): Container =
+  ## Parses `text` and builds a `Form` or `Frame` root through the registry.
+  let root = parseFormText(text, fileName)
+  legacyNames(root)
+  let o = buildNfm(root, owner, options, fileName)
+  if o == nil or not (o of Form or o of Frame):
+    if o != nil and owner != nil and o of Component: owner.removeComponent(Component(o))
+    raise nfmError(fileName, root.line, root.col,
+                   "the root object `" & root.className & "` is neither a Form nor a Frame")
+  if o of Form: Form(o).notifyCreated()
+  Container(o)
+
+proc loadLinkedFrame*(frameSource, hostPath, name: string,
+                      parent: Obj = nil, owner: Component = nil,
+                      options: NfmOptions = nil): Frame =
+  ## Instantiates a live-linked `Frame` from `frameSource` (relative to
+  ## `hostPath`) with its `sourceDefaults` and `sourceChildren` snapshot ready
+  ## for designer editing and serialization.
+  let rel = frameSource.replace('\\', '/')
+  if rel.len == 0 or rel.isAbsolute or not rel.toLowerAscii().endsWith(".nif"):
+    raise nfmError(hostPath, 1, 1, "frameSource expects a relative .nif path")
+  let opt = if options == nil: newNfmOptions(strict = true) else: options
+  let node = NfmNode(name: name, className: "Frame", frameSource: rel)
+  linkedFrame(node, parent, Obj(owner), hostPath, opt)
 
 proc loadNfm*(text: string, owner: Component = nil, options: NfmOptions = nil,
               fileName = ""): Form =
@@ -697,6 +788,16 @@ proc nodeOf(o: Obj, ctx: SaveCtx, nameOverride = "", anc: Obj = nil,
   if ci == nil: return nil
   result = NfmNode(className: ci.name,
                    name: if nameOverride.len > 0: nameOverride else: objectName(o))
+  if o of Frame and Frame(o).sourceDefaults != nil:
+    let instance = Frame(o)
+    result.frameSource = instance.sourceNif
+    result.props = diffProps(o, Obj(instance.sourceDefaults), ctx)
+    for (child, original) in instance.sourceChildren:
+      let changes = diffProps(Obj(child), Obj(original), ctx)
+      if changes.len > 0:
+        result.overrides.add NfmNode(name: original.name,
+          className: classOf(Obj(original)).name, props: changes, inherited: true)
+    return
   if anc != nil:
     result.inherited = true
     result.props = diffProps(o, anc, ctx)
@@ -730,7 +831,7 @@ proc objectToNfm*(o: Obj, rootName = ""): string =
   if n == nil: raise newException(PropError, "object is not of a registered class")
   writeNifForm(n)
 
-proc formToNfmNode*(f: Form, kids: openArray[Obj], rootName = ""): NfmNode =
+proc formToNfmNode*(f: Container, kids: openArray[Obj], rootName = ""): NfmNode =
   ## The syntax tree `formToNfm` writes, for a form whose children are not
   ## where the form keeps them (a designer that shows them in a panel of its
   ## own): the root's own properties are the form's, its children are `kids`

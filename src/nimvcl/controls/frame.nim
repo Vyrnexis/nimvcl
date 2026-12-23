@@ -7,6 +7,17 @@ import ./common, ./panel
 
 type
   Frame* = ref object of Panel
+    sourceNif*: string ## Relative path for an instance loaded by the NIF registry.
+    sourceDefaults*: Frame ## Inert snapshot used for per-instance editing.
+    sourceChildren*: seq[tuple[current, original: Component]]
+      ## Named children and their source counterparts in declaration order.
+
+method releaseResources*(f: Frame) =
+  if f.sourceDefaults != nil:
+    f.sourceDefaults.free()
+    f.sourceDefaults = nil
+  f.sourceChildren.setLen(0)
+  procCall releaseResources(Panel(f))
 
 method inheritedColor*(f: Frame): Color =
   if f.parent != nil: f.parent.color else: f.theme.window
@@ -14,6 +25,19 @@ method inheritedColor*(f: Frame): Color =
 method paint*(f: Frame, c: Canvas) =
   if f.ownColor: c.fillRect(f.clientRect, f.color)   # only a colour set on the frame itself
   procCall paint(Control(f), c)
+
+proc isLinked*(f: Frame): bool =
+  ## True when `f` is a live-linked instance of an external Frame NIF file.
+  f != nil and f.sourceNif.len > 0
+
+proc enclosingLinkedFrame*(c: Control): Frame =
+  ## Nearest linked `Frame` instance that is `c` itself or an ancestor of `c`.
+  var cur = c
+  while cur != nil:
+    if cur of Frame and Frame(cur).sourceNif.len > 0:
+      return Frame(cur)
+    cur = cur.parent
+  nil
 
 proc initFrame*(f: Frame, owner: Component = nil) =
   f.initPanel(owner)
