@@ -931,3 +931,16 @@ suite "handlers that interfere with teardown":
     check not b.hasWindow and not c.hasWindow
     check openForms().len == 0
     Application.init()
+
+  test "a click that hides the form leaves nothing hovered":
+    let f = newForm(nil, 200, 100)
+    let b = newButton(f, "hide", 10, 10, 80, 30)
+    var log: seq[string]
+    b.onMouseEnter = proc(s: Control) = log.add "enter"
+    b.onMouseLeave = proc(s: Control) = log.add "leave"
+    b.onClick = proc(s: Control) = f.hide()
+    f.show()
+    f.moveTo(20, 20)
+    f.click(20, 20)
+    check log == @["enter", "leave"]
+    f.freeWindow()
