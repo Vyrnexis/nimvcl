@@ -19,6 +19,8 @@ between minor versions.
   their orientation, load from a form file with the size they were saved with.
 - The Object Inspector shows the line breaks of a multi-line string as `\n`
   while it is edited, instead of dropping them.
+- Removing a focused control whose `onExit` handler removes or moves siblings no
+  longer detaches the wrong control.
 
 ## [0.10.0] - 2026-12-23
 

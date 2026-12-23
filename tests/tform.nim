@@ -896,3 +896,22 @@ suite "display clamping":
     check ok == (100, 100, 800, 600)
     let offRight = clampWindowRect(1500, 100, 800, 600, 0, 0, 1920, 1040, 32, 8, 8, 8)
     check offRight == (1920 - 8 - 800, 100, 800, 600)
+
+suite "handlers that interfere with teardown":
+  setup: Application.init()
+
+  test "an onExit handler that removes siblings does not confuse removeControl":
+    for own in [false, true]:
+      let f = newForm(nil, 300, 200)
+      let a = newEdit(f, "a")
+      let b = newEdit(f, "b")
+      let c = newEdit(f, "c")
+      f.show()
+      b.setFocus()
+      b.onExit = proc(s: Control) =
+        a.parent = nil
+        if own: b.parent = nil
+      b.parent = nil
+      check f.children == @[Control(c)]
+      check b.parent == nil and c.parent == Container(f)
+      f.freeWindow()
