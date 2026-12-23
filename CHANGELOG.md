@@ -29,6 +29,7 @@ between minor versions.
   type-ahead work, a scroll bar shows, and rows follow the font size.
 - Assigning `items` of a `CheckListBox` or `CheckGroup` keeps each check on its
   text instead of its row number.
+- `RichView` lays its text out again when its font or the theme changes.
 
 ## [0.10.0] - 2026-12-23
 
