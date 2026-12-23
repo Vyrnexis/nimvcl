@@ -58,7 +58,7 @@
 ## yourself (an inspector editing `left`), call `refresh()`.
 
 import std/[algorithm, strutils, sequtils, sets]
-import ./common, ./panel, ./scrolling, ./scrollbar, ./scrollbox, ./pagecontrol,
+import ./common, ./panel, ./frame, ./scrolling, ./scrollbar, ./scrollbox, ./pagecontrol,
        ./toolbar, ./docking, ./flowpanel, ./splitter
 import ../graphics/image
 import ../core/[design, layout]
@@ -268,6 +268,7 @@ proc defaultCanAccept*(parent: Container, child: Control): bool =
   ## * `TabSheet` may only be parented to a `PageControl`.
   if parent == nil or child == nil: return false
   if child == Control(parent): return false
+  if enclosingLinkedFrame(Control(parent)) != nil: return false
   if child of Container and Container(child).isAncestorOf(parent): return false
   if child of DockPanel: return parent of DockSite
   if parent of DockSite: return false
@@ -279,6 +280,7 @@ proc defaultCanAcceptClass*(parent: Container, className: string): bool =
   ## Like `defaultCanAccept`, checked by class name before a control is built
   ## (palette placement, `beginCreate`, drop preview).
   if parent == nil: return false
+  if enclosingLinkedFrame(Control(parent)) != nil: return false
   if classIs(className, "DockPanel"): return parent of DockSite
   if parent of DockSite: return false
   if classIs(className, "TabSheet"): return parent of PageControl

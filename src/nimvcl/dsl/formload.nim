@@ -400,6 +400,9 @@ macro loadForm*(name: untyped, path: static[string], body: untyped = nil): untyp
   # binds events or inherits some (a byte loop in the VM on every expansion)
   var needDefs = root.inherited
   for n in walk(root):
+    for item in n.overrides:
+      for p in item.props:
+        if p.name.isEventProp: needDefs = true
     for p in n.props:
       if p.name.isEventProp: needDefs = true
   let callerDefs = if needDefs and fileExists(srcFile): scanHandlerDefs(readFile(srcFile))
@@ -552,6 +555,21 @@ macro loadForm*(name: untyped, path: static[string], body: untyped = nil): untyp
         continue
       inc counter
       let sym = "ch" & $counter
+      if c.frameSource.len > 0:
+        try:
+          let def = frameDefinition(c, formPath)
+          let typ = def.root.name
+          anc.files.add(def.path)
+          fields.add "  " & c.name & "*: " & typ
+          creates.add "let " & sym & " = new" & typ & "(" & target & ")"
+          creates.add "self." & c.name & " = " & sym
+          creates.add sym & ".name = " & nimStr(c.name)
+          genProps(c, sym, assigns)
+          for item in c.overrides:
+            genProps(item, sym & "." & item.name, assigns)
+        except NfmError as err:
+          error("loadForm: " & err.msg, site)
+        continue
       let ctor = "new" & c.className
       let pos = nfmPos(file, c.line, c.col)
       classChecks.add "when not declared(" & c.className & "):\n  " &

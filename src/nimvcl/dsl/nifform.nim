@@ -417,6 +417,22 @@ proc readObject(c: var NifCtx, s: Sx, isRoot, inheritedTree: bool): NfmNode =
     if e.kind != sxTag:
       c.fail(e.pos, "expected a property `(name value)` or an `(object ...)`, got " & describe(e))
     case e.text
+    of "frameSource":
+      if isRoot or result.className != "Frame" or result.name.len == 0 or
+         result.frameSource.len > 0 or e.kids.len != 1 or e.kids[0].kind != sxStr:
+        c.fail(e.pos, "frameSource requires a named Frame instance and one NIF path")
+      result.frameSource = e.kids[0].text.replace('\\', '/')
+      if result.frameSource.isAbsolute or not result.frameSource.toLowerAscii().endsWith(".nif"):
+        c.fail(e.pos, "frameSource expects a relative .nif path")
+    of "override":
+      let item = c.readObject(e, false, false)
+      if item.name.len == 0 or item.children.len > 0 or item.overrides.len > 0 or
+         item.frameSource.len > 0:
+        c.fail(e.pos, "override requires a named child and properties only")
+      for prev in result.overrides:
+        if prev.name == item.name: c.fail(e.pos, "duplicate override for " & item.name)
+      item.inherited = true
+      result.overrides.add(item)
     of "object":
       result.children.add c.readObject(e, false, inheritedTree)
     of "inherited":
@@ -428,6 +444,10 @@ proc readObject(c: var NifCtx, s: Sx, isRoot, inheritedTree: bool): NfmNode =
       c.fail(e.pos, "`(form` is only allowed as the root object")
     else:
       c.readProp(e, "", result.props)
+  if result.frameSource.len > 0 and result.children.len > 0:
+    c.fail(s.pos, "a linked Frame accepts overrides, not local children")
+  if result.overrides.len > 0 and result.frameSource.len == 0:
+    c.fail(s.pos, "override requires a frameSource")
 
 proc stripBom(text: string): string =
   if text.len >= 3 and text[0] == '\xEF' and text[1] == '\xBB' and text[2] == '\xBF':
@@ -633,7 +653,12 @@ proc writeProps(o: var string, props: seq[NfmProp], ancestor: string, indent: st
 proc writeObject(o: var string, n: NfmNode, tag: string, indent: string) =
   o.add indent & "(" & tag & " " & (if n.name.len > 0: nameText(n.name) else: ".") &
         " " & classText(n.className)
+  if n.frameSource.len > 0:
+    o.add "\n" & indent & "  (frameSource " & valueText(nfmString(n.frameSource)) & ")"
   writeProps(o, n.props, n.ancestor, indent & "  ")
+  for item in n.overrides:
+    o.add "\n"
+    writeObject(o, item, "override", indent & "  ")
   for ch in n.children:
     o.add "\n"
     writeObject(o, ch, (if ch.inherited: "inherited" else: "object"), indent & "  ")
@@ -650,9 +675,10 @@ proc writeNifForm*(root: NfmNode): string =
         raise newException(NfmError, "`" & p.name & "` cannot be written as a property " &
                            "name (use letters, digits and `_`, not starting with a digit)")
       let top = p.name.split('.')[0]
-      if top in ["object", "inherited", "form"]:
+      if top in ["object", "inherited", "form", "override", "frameSource"]:
         raise newException(NfmError, "a property called `" & top & "` cannot be written " &
                            "as NIF (the reader would take it for an object)")
+    for item in n.overrides: checkNames(item)
     for ch in n.children: checkNames(ch)
   checkNames(root)
   for p in root.props:
@@ -693,6 +719,28 @@ proc parseFormFile*(path: string): NfmNode =
   ## Reads and parses a NIF form file (a `.nfm` one raises `NfmError`).
   if isNfmFile(path): nfmRetired(path)
   parseFormText(readFile(path), path)
+
+proc frameDefinition*(instance: NfmNode, hostPath: string,
+                      strict = true): tuple[path: string, root: NfmNode] =
+  ## Resolve one instance relative to its containing NIF and validate its
+  ## override targets before either loader starts assigning properties.
+  let path = normalizedPath(hostPath.parentDir() / instance.frameSource)
+  template reject(reason: string) =
+    nifFail(hostPath, instance.line, instance.col, instance.frameSource & ": " & reason)
+  if not fileExists(path): reject("frame source not found")
+  let root = parseFormFile(path)
+  if root.className != "Frame" or root.name.len == 0 or root.inherited:
+    reject("expected a named Frame root")
+  if strict:
+    for item in instance.overrides:
+      var found = false
+      for child in walk(root):
+        if child != root and child.name == item.name:
+          if child.className != item.className: reject("wrong class for " & item.name)
+          found = true
+          break
+      if not found: reject("unknown frame child " & item.name)
+  result = (path, root)
 
 # --------------------------------------------------------------- converting
 
