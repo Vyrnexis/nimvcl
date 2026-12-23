@@ -5,7 +5,7 @@ All notable changes to nimvcl are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Before 1.0 the API can still change
 between minor versions.
 
-## [Unreleased]
+## [0.10.1] - 2026-12-24
 
 - Forms without their own icon, including `messageDlg`, `inputQuery` and the
   other built-in dialogs, use the main form's icon. Open windows follow when the

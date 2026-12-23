@@ -1,6 +1,6 @@
 # nimvcl Roadmap
 
-Active roadmap for `nimvcl` (post-0.10.0 / Milestone 5 planning).
+Active roadmap for `nimvcl` (post-0.10.1 / Milestone 5 planning).
 
 Items marked **↔** have companion IDE work in [NimRAD](https://github.com/Vyrnexis/NimRAD) (`docs/dev/roadmap.md`). Ship `nimvcl` changes first so NimRAD and CI can depend on a released `nimvcl` version.
 
