@@ -316,15 +316,6 @@ registerClass(GroupBox, parent = Container):
 
 registerClass(Frame, parent = Panel)
 
-registerClass(CheckListBox, parent = Control):
-  category Data:
-    items: seq[string]
-    itemIndex: int
-    checkedIndexLines: seq[string]
-  category Events:
-    onChange: NotifyEvent
-    onCheckChange: NotifyEvent
-
 registerClass(RadioGroup, parent = GroupBox, kids = noKids()):
   category Data:
     items: seq[string]
@@ -610,6 +601,14 @@ registerClass(ListBox, parent = ScrollingControl, kids = noKids()):
     itemIndex: int
   category Events:
     onChange: NotifyEvent
+
+registerClass(CheckListBox, parent = ListBox, kids = noKids()):
+  category Data:
+    items: seq[string]         # not the ListBox setter: this one keeps the checks
+    itemIndex: int
+    checkedIndexLines: seq[string]
+  category Events:
+    onCheckChange: NotifyEvent
 
 registerClass(TrackBar, parent = Control):
   keepWhen width, (self.orientation != orHorizontal)      # see ScrollBar

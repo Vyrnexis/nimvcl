@@ -25,6 +25,10 @@ between minor versions.
   form's window alive or stops `Application.shutdown` halfway.
 - `CodeEdit`: typing or pasting text equal to the selection, or overwriting a
   character with itself, moves the caret behind it.
+- `CheckListBox` is now a `ListBox`: the arrow keys scroll, Page Up/Down and
+  type-ahead work, a scroll bar shows, and rows follow the font size.
+- Assigning `items` of a `CheckListBox` or `CheckGroup` keeps each check on its
+  text instead of its row number.
 
 ## [0.10.0] - 2026-12-23
 

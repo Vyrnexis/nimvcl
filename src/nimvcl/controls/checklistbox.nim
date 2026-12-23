@@ -1,86 +1,104 @@
 ## `CheckListBox`, `RadioGroup`, and `CheckGroup`: standard Delphi/Lazarus
 ## selection controls built on nimvcl's theme, focus, and layout primitives.
 
-import std/math
-import ./common, ./panel, ./checkbox, ./radiobutton, ./viewsupport
+import std/[math, strutils, tables]
+import ./common, ./panel, ./checkbox, ./radiobutton, ./listbox, ./indexset, ./viewsupport
 
 # --------------------------------------------------------------- CheckListBox
 
 type
-  CheckListBox* = ref object of Control
-    fItems: seq[string]
-    fChecked: seq[bool]
-    fItemIndex: int
-    fHotIndex: int
-    fScrollY: float32
-    fRowHeight: float32
-    onChange*: NotifyEvent
+  CheckListBox* = ref object of ListBox
+    ## A `ListBox` with a check box per row. The checks stay with their items
+    ## through `insert`, `delete` and `sorted`.
     onCheckChange*: NotifyEvent
 
-proc itemCount*(c: CheckListBox): int = c.fItems.len
+const CheckLeft = 8'f32            # row edge to check box; box to text
 
-func items*(c: CheckListBox): seq[string] = c.fItems
+func itemCount*(c: CheckListBox): int = c.count
 
-proc `items=`*(c: CheckListBox, v: seq[string]) =
-  c.fItems = v
-  c.fChecked.setLen(v.len)
-  if c.fItemIndex >= v.len: c.fItemIndex = v.len - 1
-  c.fScrollY = 0'f32
-  c.invalidate()
+func isChecked*(c: CheckListBox, idx: int): bool = idx in c.checks
 
-proc add*(c: CheckListBox, text: string, checked = false) =
-  c.fItems.add text
-  c.fChecked.add checked
-  c.invalidate()
-
-proc clear*(c: CheckListBox) =
-  c.fItems.setLen(0)
-  c.fChecked.setLen(0)
-  c.fItemIndex = -1
-  c.fScrollY = 0'f32
-  c.invalidate()
-
-func itemIndex*(c: CheckListBox): int = c.fItemIndex
-
-proc `itemIndex=`*(c: CheckListBox, idx: int) =
-  let clamped = if c.fItems.len == 0: -1 else: clamp(idx, -1, c.fItems.len - 1)
-  if clamped == c.fItemIndex: return
-  c.fItemIndex = clamped
-  c.invalidate()
-  if c.onChange != nil: c.onChange(c)
-
-func isChecked*(c: CheckListBox, idx: int): bool =
-  idx >= 0 and idx < c.fChecked.len and c.fChecked[idx]
-
-proc setChecked*(c: CheckListBox, idx: int, val: bool) =
-  if idx < 0 or idx >= c.fChecked.len or c.fChecked[idx] == val: return
-  c.fChecked[idx] = val
+proc checksChanged(c: CheckListBox) =
   c.invalidate()
   if c.onCheckChange != nil: c.onCheckChange(c)
 
-proc toggle*(c: CheckListBox, idx: int) =
-  if idx < 0 or idx >= c.fChecked.len: return
-  c.setChecked(idx, not c.fChecked[idx])
+proc setChecked*(c: CheckListBox, idx: int, val: bool) =
+  if idx < 0 or idx >= c.count or c.isChecked(idx) == val: return
+  c.checks.toggle(idx)
+  c.checksChanged()
+
+proc toggle*(c: CheckListBox, idx: int) = c.setChecked(idx, not c.isChecked(idx))
+
+proc setChecks(c: CheckListBox, s: IndexSet) =
+  if s == c.checks: return
+  c.checks = s
+  c.checksChanged()
 
 proc checkAll*(c: CheckListBox, val = true) =
-  var changed = false
-  for i in 0 ..< c.fChecked.len:
-    if c.fChecked[i] != val:
-      c.fChecked[i] = val
-      changed = true
-  if changed:
-    c.invalidate()
-    if c.onCheckChange != nil: c.onCheckChange(c)
+  var s = initIndexSet()
+  if val and c.count > 0: s.inclRange(0, c.count - 1)
+  c.setChecks(s)
 
 func checkedIndices*(c: CheckListBox): seq[int] =
   result = @[]
-  for i, v in c.fChecked:
-    if v: result.add i
+  for i in c.checks: result.add i
 
-func checkedItems*(c: CheckListBox): seq[string] =
+proc carriedChecks(old: openArray[string], checked: IndexSet,
+                   now: openArray[string]): IndexSet =
+  ## The checks of `old` moved to the same texts in `now`; of equal texts, the
+  ## first stays the first.
+  result = initIndexSet()
+  if checked.isEmpty: return
+  var flags = initTable[string, seq[bool]]()
+  for i, s in old: flags.mgetOrPut(s, @[]).add i in checked
+  var used = initCountTable[string]()
+  for i, s in now:
+    let k = used.getOrDefault(s)
+    used.inc s
+    flags.withValue(s, f):
+      if k < f[].len and f[][k]: result.incl i
+
+proc items*(c: CheckListBox): seq[string] =
+  result = newSeqOfCap[string](c.count)
+  for s in ListBox(c).items: result.add s
+
+proc `items=`*(c: CheckListBox, v: seq[string]) =
+  ## Replaces the items. An item that was there before keeps its check; the
+  ## selected row number stays (clamped).
+  if c.isVirtual: return
+  let checks = carriedChecks(c.items, c.checks, v)
+  let idx = c.itemIndex
+  let handler = c.onChange
+  c.onChange = nil                      # the row number does not change
+  try:
+    ListBox(c).items = v
+    if idx >= 0: ListBox(c).itemIndex = min(idx, c.count - 1)
+  finally:
+    c.onChange = handler
+  c.checks = checks
+
+proc add*(c: CheckListBox, text: string, checked = false) =
+  if c.isVirtual: return
+  if not checked:
+    ListBox(c).add text
+    return
+  # a sorted list puts the row behind the last one that is not greater
+  if c.sorted:
+    var i = c.count
+    while i > 0 and cmpIgnoreCase(c[i - 1], text) > 0: dec i
+    ListBox(c).add text
+    c.checks.incl i
+  else:
+    ListBox(c).add text
+    c.checks.incl c.count - 1
+
+proc `itemIndex=`*(c: CheckListBox, idx: int) =
+  ## The selected row; a number past the end selects the last one.
+  ListBox(c).itemIndex = min(idx, c.count - 1)
+
+proc checkedItems*(c: CheckListBox): seq[string] =
   result = @[]
-  for i, v in c.fChecked:
-    if v and i < c.fItems.len: result.add c.fItems[i]
+  for i in c.checks: result.add c[i]
 
 func checkedIndexLines*(c: CheckListBox): seq[string] =
   ## The indexes of the checked items as text (what a form file stores for
@@ -90,113 +108,42 @@ func checkedIndexLines*(c: CheckListBox): seq[string] =
 proc `checkedIndexLines=`*(c: CheckListBox, v: seq[string]) =
   ## Checks exactly the items whose index is listed in `v`; set it after
   ## `items`. Invalid, duplicate, and out-of-range entries are ignored.
-  let idx = parseIndexLines(v, c.fChecked.len)
-  var changed = false
-  for i in 0 ..< c.fChecked.len:
-    let next = i in idx
-    if c.fChecked[i] != next:
-      c.fChecked[i] = next
-      changed = true
-  if changed:
-    c.invalidate()
-    if c.onCheckChange != nil: c.onCheckChange(c)
+  var s = initIndexSet()
+  for i in parseIndexLines(v, c.count): s.incl i
+  c.setChecks(s)
 
-proc rowHeight(c: CheckListBox): float32 =
-  if c.fRowHeight > 0'f32: c.fRowHeight else: 24'f32
+proc checkRect*(c: CheckListBox, idx: int): RectF =
+  ## The check box of row `idx` in client coordinates, as currently scrolled.
+  let row = c.itemRect(idx)
+  rectF(row.x + CheckLeft, row.y + floor((row.h - CheckSize) / 2), CheckSize, CheckSize)
 
-proc maxScroll(c: CheckListBox): float32 =
-  max(0'f32, float32(c.fItems.len) * c.rowHeight - max(0'f32, c.height - 4'f32))
+method textInset*(c: CheckListBox): float32 = CheckLeft + CheckSize + CheckLeft
 
-method paint*(c: CheckListBox, canvas: Canvas) =
-  let th = c.theme
-  let r = c.clientRect
-  canvas.fillRect(r, if c.ownColor: c.color else: th.surface)
-  canvas.frameRect(r, if c.focused: th.focusRing else: th.border)
-  let rh = c.rowHeight
-  let inner = rectF(2, 2, max(0'f32, r.w - 4), max(0'f32, r.h - 4))
-  canvas.pushClip(inner)
-  defer: canvas.popClip()
-  for i, label in c.fItems:
-    let y = 2'f32 + float32(i) * rh - c.fScrollY
-    if y + rh < 0'f32 or y > r.h: continue
-    let rowRect = rectF(2, y, inner.w, rh)
-    if i == c.fItemIndex:
-      canvas.fillRect(rowRect, if c.focused: th.selection else: th.selectionInactive)
-    elif i == c.fHotIndex:
-      canvas.fillRect(rowRect, th.hover)
-    let boxSize = 14'f32
-    let bx = 8'f32
-    let by = y + floor((rh - boxSize) / 2'f32)
-    let boxRect = rectF(bx, by, boxSize, boxSize)
-    let checked = c.isChecked(i)
-    canvas.fillRoundRect(boxRect, 3'f32, if checked: th.accent else: th.surface)
-    canvas.strokeRoundRect(boxRect, 3'f32, if checked: th.accent else: th.border)
-    if checked:
-      canvas.fillRect(rectF(bx + 3, by + 3, boxSize - 6, boxSize - 6), th.accentText)
-    let tc = if not c.enabled: th.textDisabled
-             elif i == c.fItemIndex and c.focused: th.selectionText
-             else: th.text
-    canvas.drawText(label, c.effectiveFont, bx + boxSize + 8'f32, y + 4'f32, tc)
+method paintItem*(c: CheckListBox, canvas: Canvas, i: int, row: RectF, state: ItemStates) =
+  canvas.drawCheckGlyph(c.checkRect(i), if c.isChecked(i): cbChecked else: cbUnchecked,
+                        c.theme, isDisabled notin state)
+  procCall paintItem(ListBox(c), canvas, i, row, state)
 
 method doMouseDown*(c: CheckListBox, b: MouseButton, sh: ShiftState, x, y: float32) =
-  procCall doMouseDown(Control(c), b, sh, x, y)
-  if b != mbLeft or not c.enabled: return
-  c.setFocus()
-  let idx = int(floor((y - 2'f32 + c.fScrollY) / c.rowHeight))
-  if idx >= 0 and idx < c.fItems.len:
-    c.itemIndex = idx
-    c.toggle(idx)
-
-method doMouseMove*(c: CheckListBox, sh: ShiftState, x, y: float32) =
-  procCall doMouseMove(Control(c), sh, x, y)
-  let idx = int(floor((y - 2'f32 + c.fScrollY) / c.rowHeight))
-  let hot = if idx >= 0 and idx < c.fItems.len: idx else: -1
-  if hot != c.fHotIndex:
-    c.fHotIndex = hot
-    c.invalidate()
-
-method doMouseLeave*(c: CheckListBox) =
-  procCall doMouseLeave(Control(c))
-  if c.fHotIndex != -1:
-    c.fHotIndex = -1
-    c.invalidate()
-
-method doMouseWheel*(c: CheckListBox, shift: ShiftState, dx, dy: float32,
-                     handled: var bool) =
-  procCall doMouseWheel(Control(c), shift, dx, dy, handled)
-  if handled: return
-  let next = clamp(c.fScrollY - dy * c.rowHeight * 2'f32, 0'f32, c.maxScroll)
-  if next != c.fScrollY:
-    c.fScrollY = next
-    c.invalidate()
-    handled = true
+  let i = c.indexAt(pointF(x, y))       # the click may scroll the row
+  # Ctrl and Shift+click on a text only extend a multiple selection
+  let toggles = b == mbLeft and i >= 0 and c.isEnabled and
+                (not c.multiSelect or sh * {ssCtrl, ssShift} == {} or
+                 c.checkRect(i).contains(pointF(x, y)))
+  procCall doMouseDown(ListBox(c), b, sh, x, y)
+  if toggles: c.toggle(i)
 
 method doKeyDown*(c: CheckListBox, key: var Key, sh: ShiftState) =
-  procCall doKeyDown(Control(c), key, sh)
-  if key == Key(0) or c.fItems.len == 0: return
-  case key
-  of keyUp:
-    c.itemIndex = if c.fItemIndex <= 0: 0 else: c.fItemIndex - 1
+  if key == keySpace and sh * {ssCtrl, ssAlt} == {}:
+    procCall doKeyDown(Control(c), key, sh)
+    if key == Key(0) or not c.isEnabled: return
     key = Key(0)
-  of keyDown:
-    c.itemIndex = if c.fItemIndex < 0: 0 else: min(c.fItems.len - 1, c.fItemIndex + 1)
-    key = Key(0)
-  of keyHome:
-    c.itemIndex = 0
-    key = Key(0)
-  of keyEnd:
-    c.itemIndex = c.fItems.len - 1
-    key = Key(0)
-  of keySpace:
-    if c.fItemIndex >= 0: c.toggle(c.fItemIndex)
-    key = Key(0)
-  else: discard
+    c.toggle(c.itemIndex)
+  else:
+    procCall doKeyDown(ListBox(c), key, sh)
 
 proc initCheckListBox*(c: CheckListBox, owner: Component = nil) =
-  c.initControl(owner)
-  c.fItemIndex = -1
-  c.fHotIndex = -1
-  c.tabStop = true
+  c.initListBox(owner)
 
 proc newCheckListBox*(parent: Container = nil, left = 0'f32, top = 0'f32,
                       width = 180'f32, height = 140'f32): CheckListBox {.discardable.} =
@@ -318,7 +265,6 @@ proc bindCheckChange(cg: CheckGroup, cb: CheckBox, idx: int) =
 proc rebuildCheckBoxes(cg: CheckGroup) =
   for b in cg.fBoxes: b.free()
   cg.fBoxes.setLen(0)
-  cg.fChecked.setLen(cg.fItems.len)
   for i, label in cg.fItems:
     let cb = newCheckBox(cg, label, checked = cg.fChecked[i])
     cg.bindCheckChange(cb, i)
@@ -327,10 +273,21 @@ proc rebuildCheckBoxes(cg: CheckGroup) =
   for b in cg.fBoxes: ctrls.add Control(b)
   layoutGroupGrid(cg, ctrls, cg.fColumns)
 
+func checkedIndices*(cg: CheckGroup): seq[int] =
+  result = @[]
+  for i, v in cg.fChecked:
+    if v: result.add i
+
 func items*(cg: CheckGroup): seq[string] = cg.fItems
 
 proc `items=`*(cg: CheckGroup, v: seq[string]) =
+  ## Replaces the items. An item that was there before keeps its check.
+  var checks = initIndexSet()
+  for i in cg.checkedIndices: checks.incl i
+  checks = carriedChecks(cg.fItems, checks, v)
   cg.fItems = v
+  cg.fChecked = newSeq[bool](v.len)
+  for i in checks: cg.fChecked[i] = true
   cg.rebuildCheckBoxes()
 
 func isChecked*(cg: CheckGroup, idx: int): bool =
@@ -343,11 +300,6 @@ proc setChecked*(cg: CheckGroup, idx: int, val: bool) =
   if idx < cg.fBoxes.len: cg.fBoxes[idx].checked = val
   cg.fSyncing = false
   if cg.onChange != nil: cg.onChange(cg)
-
-func checkedIndices*(cg: CheckGroup): seq[int] =
-  result = @[]
-  for i, v in cg.fChecked:
-    if v: result.add i
 
 func checkedIndexLines*(cg: CheckGroup): seq[string] =
   ## The indexes of the checked items as text (what a form file stores for

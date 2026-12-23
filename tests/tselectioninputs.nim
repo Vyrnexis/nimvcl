@@ -30,6 +30,68 @@ block checkListBoxTest:
   clb.doKeyDown(k, {})
   doAssert k == Key(0) and not clb.isChecked(0)
 
+block checkListBoxIsAListBox:
+  let f = newForm(width = 300, height = 240)
+  defer: f.free()
+  let clb = newCheckListBox(f, 10, 10, 200, 100)
+  var names: seq[string]
+  for i in 0 ..< 40: names.add "Item " & $i
+  clb.items = names
+  f.show()
+  Application.processMessages()
+  proc press(k: Key) =
+    var key = k
+    clb.doKeyDown(key, {})
+  proc rowShown(i: int): bool =
+    let r = clb.itemRect(i)
+    r.y >= clb.viewport.y - 0.5 and r.bottom <= clb.viewport.bottom + 0.5
+  clb.itemIndex = 0
+  for i in 0 ..< 12: press(keyDown)
+  doAssert clb.itemIndex == 12 and rowShown(12)
+  press(keyPageDown)
+  doAssert clb.itemIndex > 12 and rowShown(clb.itemIndex)
+  press(keyEnd)
+  doAssert clb.itemIndex == 39 and rowShown(39)
+  clb.itemIndex = 99
+  doAssert clb.itemIndex == 39
+
+  # a click selects and toggles the row under the pointer, not a disabled one
+  let r = clb.itemRect(38)
+  clb.doMouseDown(mbLeft, {}, r.x + 40, r.y + 4)
+  clb.doMouseUp(mbLeft, {}, r.x + 40, r.y + 4)
+  doAssert clb.itemIndex == 38 and clb.isChecked(38)
+  f.enabled = false
+  clb.doMouseDown(mbLeft, {}, r.x + 40, r.y + 4)
+  press(keySpace)
+  doAssert clb.isChecked(38)
+  f.enabled = true
+
+  # checks stay with their items
+  clb.items = @["b", "a", "c", "a"]
+  doAssert clb.checkedIndices.len == 0
+  clb.checkedIndexLines = @["1", "2"]
+  clb.insert(0, "z")
+  doAssert clb.checkedIndices == @[2, 3]
+  clb.delete(0)
+  clb.sorted = true
+  doAssert clb.items == @["a", "a", "b", "c"] and clb.checkedIndices == @[0, 3]
+  clb.add("bb", checked = true)
+  doAssert clb.checkedItems == @["a", "bb", "c"]
+  clb.sorted = false
+  clb.items = @["new", "c", "a", "a"]
+  doAssert clb.checkedIndices == @[1, 2]
+  clb.clear()
+  doAssert clb.itemCount == 0 and clb.checkedItems.len == 0
+
+  let cg = newCheckGroup(f, "", 10, 120, 100, 100)
+  cg.items = @["one", "two"]
+  cg.setChecked(0, true)
+  cg.items = @["zero", "one", "two"]
+  doAssert cg.checkedIndices == @[1]
+  doAssert CheckBox(cg.children[1]).checked and not CheckBox(cg.children[0]).checked
+  cg.items = @["two"]
+  doAssert cg.checkedIndices.len == 0
+
 block radioAndCheckGroupTest:
   let f = newForm(width = 400, height = 300)
   defer: f.free()

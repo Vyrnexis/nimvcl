@@ -75,6 +75,7 @@ type
     fItems: seq[string]
     fCount: int                  # virtual item count
     fSel: IndexSet
+    checks*: IndexSet            ## for `CheckListBox`: the ticked rows; they stay with their items
     fIndex, fAnchor, fHot: int
     fVer: int                    # bumped on every selection/focus change
     fMulti, fExtended, fSorted, fDragging, fMouseIn, fShowFocusRect: bool
@@ -127,6 +128,9 @@ proc itemText*(lb: ListBox, i: int): string =
   ## Text of item `i` ("" when out of range).
   if i < 0 or i >= lb.count: return ""
   if lb.fOnData != nil: lb.fOnData(lb, i) else: lb.fItems[i]
+
+method textInset*(lb: ListBox): float32 {.base.} = ItemPadding
+  ## Distance from the left edge of a row to its text.
 
 proc itemHeight*(lb: ListBox): float32 =
   ## Row height in logical pixels (the automatic one when not set).
@@ -205,7 +209,7 @@ proc itemHint*(lb: ListBox, i: int): string =
   if text.len == 0: return
   let vp = lb.viewport
   let row = lb.itemRect(i)
-  let startX = row.x + ItemPadding
+  let startX = row.x + lb.textInset
   let availRight = min(row.right - ItemPadding, vp.right)
   if lb.isTextClipped(text, startX, availRight):
     result = text
@@ -401,6 +405,7 @@ proc `style=`*(lb: ListBox, v: ListBoxStyle) =
 proc shiftIndices(lb: ListBox, at, delta: int) =
   ## Indices >= `at` move by `delta` (selection, focus, anchor).
   lb.fSel.shift(at, delta)
+  lb.checks.shift(at, delta)
   if lb.fIndex >= at: lb.fIndex += delta
   if lb.fAnchor >= at: lb.fAnchor += delta
   if lb.fHot >= at: lb.fHot = -1
@@ -438,6 +443,7 @@ proc delete*(lb: ListBox, i: int) =
   let wasSel = i in lb.fSel
   let wasFocus = lb.fIndex == i
   lb.fSel.excl i
+  lb.checks.excl i
   if wasFocus: lb.fIndex = -1
   if lb.fAnchor == i: lb.fAnchor = -1
   lb.shiftIndices(i + 1, -1)
@@ -457,6 +463,7 @@ proc clear*(lb: ListBox) =
   let had = lb.fSel.len > 0 or lb.fIndex >= 0
   lb.fItems.setLen(0)
   lb.fSel.clear()
+  lb.checks.clear()
   lb.fIndex = -1
   lb.fAnchor = -1
   lb.fHot = -1
@@ -471,6 +478,7 @@ proc clampToCount(lb: ListBox) =
   let v = lb.fVer
   var changed = false
   if lb.fSel.truncate(lb.count): changed = true
+  lb.checks.truncate(lb.count)
   if lb.fIndex >= lb.count:
     lb.fIndex = -1
     changed = true
@@ -509,6 +517,7 @@ proc `sorted=`*(lb: ListBox, v: bool) =
     pos[o] = n
     lb.fItems[n] = items[o]
   lb.fSel = lb.fSel.remapped(pos)
+  lb.checks = lb.checks.remapped(pos)
   if lb.fIndex >= 0: lb.fIndex = pos[lb.fIndex]
   if lb.fAnchor >= 0: lb.fAnchor = pos[lb.fAnchor]
   lb.invalidate()
@@ -706,10 +715,16 @@ proc itemTextColor*(lb: ListBox, state: ItemStates): Color =
 proc drawItemText*(lb: ListBox, c: Canvas, rect: RectF, text: string,
                    state: ItemStates) =
   ## Standard item text inside `rect` (left padded, vertically centred).
+  let inset = lb.textInset
   var r = rect
-  r.x += ItemPadding
-  r.w = max(r.w - 2 * ItemPadding, 0)
+  r.x += inset
+  r.w = max(r.w - inset - ItemPadding, 0)
   c.textRect(text, lb.font, r, lb.itemTextColor(state), taLeft, vaCenter)
+
+method paintItem*(lb: ListBox, c: Canvas, i: int, row: RectF, state: ItemStates) {.base.} =
+  ## Draws the content of row `i` over its background (not called for
+  ## owner-drawn rows).
+  lb.drawItemText(c, row, lb.itemText(i), state)
 
 method paint*(lb: ListBox, c: Canvas) =
   let t = lb.theme
@@ -744,7 +759,7 @@ method paint*(lb: ListBox, c: Canvas) =
     if ownerDraw:
       lb.onDrawItem(lb, c, i, row, st)
     else:
-      lb.drawItemText(c, row, lb.itemText(i), st)
+      lb.paintItem(c, i, row, st)
   c.popClip()
   let ring = focused and lb.fShowFocusRect
   c.strokeFrame(r, t, lb.fBorder, if ring: t.focusRing else: t.borderStrong,
