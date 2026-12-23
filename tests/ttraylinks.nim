@@ -577,6 +577,8 @@ suite "TrayIcon links live StatusNotifierItem":
     tray.popupMenu = pm
     tray.visible = true
     let name = tray.sniBusName
+    when defined(requireSessionBus):
+      require name.len > 0 and findExe("gdbus").len > 0
     if name.len == 0 or findExe("gdbus").len == 0:
       skip()
     else:

@@ -459,3 +459,22 @@ suite "StatusNotifierItem live":
       check name notin call("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
         props & "Get", "org.kde.StatusNotifierWatcher",
         "RegisteredStatusNotifierItems").output
+
+  when defined(requireSessionBus) and defined(nimvclDbusTest):
+    test "SNI reports degraded watcher tracking when AddMatch fails":
+      failWatcherMatch = true
+      let degraded = newSni("degraded-id", "Degraded")
+      failWatcherMatch = false
+      require degraded != nil
+      defer: degraded.close()
+      check degraded.busName.len > 0
+      check not degraded.watcherTrackingActive
+      degraded.close()
+      check not degraded.watcherTrackingActive
+
+      let healthy = newSni("healthy-id", "Healthy")
+      require healthy != nil
+      defer: healthy.close()
+      check healthy.watcherTrackingActive
+      healthy.close()
+      check not healthy.watcherTrackingActive

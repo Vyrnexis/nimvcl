@@ -13,9 +13,46 @@ suite "D-Bus Notifier":
       privateAccess(Notifier)
       let notifier = newNotifier("SubscriptionTest")
       defer: notifier.close()
+      check notifier.notificationsSubscribed
       check notifier.ownerTracked == (not defined(limitedSessionBus))
+      check notifier.ownerTrackingActive == notifier.ownerTracked
+      check notifier.callbacksActive == (not defined(limitedSessionBus))
       when defined(limitedSessionBus):
         check not signalTrusted(notifier.ownerTracked, ":1.42", ":1.42")
+
+  when defined(requireSessionBus) and defined(nimvclDbusTest):
+    test "rejecting either match rule marks callbacks inactive independently":
+      failMatchRule = 1
+      matchAttempts = 0
+      let n1 = newNotifier("FailFirst")
+      defer: n1.close()
+      check not n1.notificationsSubscribed
+      check n1.ownerTrackingActive
+      check not n1.callbacksActive
+
+      failMatchRule = 2
+      matchAttempts = 0
+      let n2 = newNotifier("FailSecond")
+      defer: n2.close()
+      check n2.notificationsSubscribed
+      check not n2.ownerTrackingActive
+      check not n2.callbacksActive
+
+      failMatchRule = -1
+      matchAttempts = 0
+      let n3 = newNotifier("FailBoth")
+      defer: n3.close()
+      check not n3.notificationsSubscribed
+      check not n3.ownerTrackingActive
+      check not n3.callbacksActive
+
+      failMatchRule = 0
+      matchAttempts = 0
+      let n4 = newNotifier("BothOk")
+      defer: n4.close()
+      check n4.notificationsSubscribed
+      check n4.ownerTrackingActive
+      check n4.callbacksActive
 
   test "NotifyAction and Notifier fields and callbacks":
     let act = NotifyAction(id: "open", label: "Open App")
