@@ -52,6 +52,8 @@ between minor versions.
   Enter toggle them, and a disabled form or container disables them.
 - `CalendarView`: Up and Down move by a week across the month. Enter in a
   `DateEdit` or `FloatSpinEdit` also presses the default button, as in `SpinEdit`.
+- Property editors: a string list keeps an empty last entry, and deleting a grid
+  column takes its width along.
 
 ## [0.10.0] - 2026-12-23
 

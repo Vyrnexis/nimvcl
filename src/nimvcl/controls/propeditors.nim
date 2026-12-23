@@ -195,6 +195,8 @@ proc newStringListDlg*(title: string, lines: seq[string]): StringListDlgForm =
   result = newStringListDlgForm()
   result.caption = title
   result.memo.text = lines.join("\n")
+  # `linesOf` drops one final line break: give an empty last entry its own
+  if lines.len > 0 and lines[^1].len == 0: result.memo.text = result.memo.text & "\n"
   result.fit()
 
 proc editStringList*(title: string, lines: var seq[string],
@@ -539,6 +541,7 @@ proc deleteColumn*(d: StringGridDlgForm) =
   for r in 0 ..< d.grid.rowCount:
     for k in c ..< d.grid.colCount - 1:
       d.grid.cells[k, r] = d.grid.cells[k + 1, r]
+  for k in c ..< d.grid.colCount - 1: d.grid.colWidths[k] = d.grid.colWidths[k + 1]
   d.grid.colCount = d.grid.colCount - 1
 
 proc newStringGridDlg*(colCount, rowCount, fixedCols, fixedRows: int, cells: seq[string],
