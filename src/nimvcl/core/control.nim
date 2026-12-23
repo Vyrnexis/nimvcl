@@ -101,6 +101,7 @@ type
     layoutInitialized*: bool    ## false until the first layout recorded a size
     designSize*: SizeF          ## size the anchored children were designed for
     designSet*: bool            ## `designSize` valid (explicit size or first layout)
+    fChildrenHidden: bool
     fScrollX, fScrollY: float32 ## scroll offset applied to alNone children
     onPaintOver*: PaintEvent    ## painted after the children (still clipped to
                                 ## the client rect); used by the form designer
@@ -206,10 +207,10 @@ proc `host=`*(c: Control, h: RootHost) =
   c.fHost = h
 
 func isVisible*(c: Control): bool =
-  ## `visible` of the control and all its ancestors.
+  ## Visible throughout the parent chain, outside collapsed content.
   var x = c
   while x != nil:
-    if not x.fVisible: return false
+    if not x.fVisible or (x.fParent != nil and x.fParent.fChildrenHidden): return false
     x = x.fParent
   true
 
@@ -750,6 +751,17 @@ proc notifyVisibility*(c: Control) =
   if c of Container:
     for ch in Container(c).fChildren:
       if ch.fVisible: notifyVisibility(ch)
+
+proc setChildrenHidden*(c: Container, hidden: bool) =
+  ## Suppresses focus and visibility of collapsed content without changing
+  ## individual children's persisted visibility.
+  if c.fChildrenHidden == hidden: return
+  c.fChildrenHidden = hidden
+  let h = c.host
+  for child in c.children:
+    if child.fVisible:
+      child.notifyVisibility()
+      if hidden and h != nil: h.controlLost(child)
 
 # `visible`, `visible=`, `caption=` and `bringToFront` are methods: a `Form`
 # overrides them (window shown, title, raise), so they behave the same when

@@ -385,6 +385,8 @@ registerClass(DateEdit, parent = Container, kids = noKids()):
     onChange: NotifyEvent
 
 registerClass(CollapsiblePanel, parent = Container):
+  category Layout:
+    expandedHeight: float32
   category Appearance:
     caption: string
     expanded: bool
