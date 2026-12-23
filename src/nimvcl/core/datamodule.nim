@@ -38,27 +38,41 @@ proc notifyCreated*(dm: DataModule) =
   let h = dm.onCreate
   if h != nil: h(dm)
 
-method releaseResources*(dm: DataModule) =
-  var i = dm.components.len - 1
-  while i >= 0:
-    if i < dm.components.len:
-      dm.components[i].releaseResources()
-    dec i
-  procCall releaseResources(Component(dm))
-
-proc free*(dm: DataModule) =
-  ## Fires `onDestroy` once, releases owned components, and detaches from owner.
+proc finalize(dm: DataModule) =
+  ## Runs `onDestroy` once, always releases owned components and detaches from
+  ## the owner even when user code or a child release fails, then re-raises the
+  ## first error encountered.
   if dm == nil or dm.fFreed: return
   dm.fFreed = true
   let h = dm.onDestroy
   dm.onCreate = nil
   dm.onDestroy = nil
-  if h != nil: h(dm)
-  let owned = dm.components
-  dm.components.setLen(0)
-  for i in countdown(owned.len - 1, 0):
-    let c = owned[i]
-    if c.owner == dm: c.owner = nil
-    c.releaseResources()
-  if dm.owner != nil:
-    dm.owner.removeComponent(dm)
+  var firstErr: ref Exception = nil
+  try:
+    if h != nil: h(dm)
+  except Exception as e:
+    if firstErr == nil: firstErr = e
+  finally:
+    let owned = dm.components
+    dm.components.setLen(0)
+    for i in countdown(owned.len - 1, 0):
+      let c = owned[i]
+      if c.owner == dm: c.owner = nil
+      try:
+        c.releaseResources()
+      except Exception as e:
+        if firstErr == nil: firstErr = e
+    try:
+      if dm.owner != nil:
+        dm.owner.removeComponent(dm)
+    except Exception as e:
+      if firstErr == nil: firstErr = e
+  if firstErr != nil:
+    raise firstErr
+
+method releaseResources*(dm: DataModule) =
+  dm.finalize()
+
+proc free*(dm: DataModule) =
+  ## Fires `onDestroy` once, releases owned components, and detaches from owner.
+  dm.finalize()

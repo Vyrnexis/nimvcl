@@ -41,6 +41,7 @@
 import std/assertions
 import ../graphics/[geometry, color, font, canvas]
 import ./types, ./component, ./theme
+from ./datamodule import DataModule
 export types, component, theme
 
 type
@@ -916,9 +917,11 @@ proc releaseTree(c: Component) =
   ## it owns that are not controls (timers, action lists, menus).
   if c of Container:
     for k in Container(c).fChildren: releaseTree(k)
-  let owned = c.components              # copy: a release may edit the owner
-  for x in owned:
-    if not (x of Control): releaseTree(x)
+  # A DataModule runs its destroy handler before releasing its own children.
+  if not (c of DataModule):
+    let owned = c.components            # copy: a release may edit the owner
+    for x in owned:
+      if not (x of Control): releaseTree(x)
   if c.actionLink != nil: c.actionLink.release()
   c.releaseResources()
 
