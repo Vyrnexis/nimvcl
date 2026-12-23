@@ -1,5 +1,5 @@
 ## Tests for `MarkdownHighlighter` and `parseMarkdown` -> `RichView`.
-import std/[unittest, os, strutils]
+import std/[unittest, os, strutils, monotimes, times]
 import nimvcl
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
@@ -184,3 +184,44 @@ suite "Markdown delimiter and fence regressions":
     check runs[0].text == "shot "
     check runs[0].href == ""
     check runs[1].href == "guide.md"
+
+  test "underscores inside words are not emphasis":
+    for s in ["snake_case_name", "a__b__c", "_private_name", "x_1_y"]:
+      let runs = parseInlineRuns(s)
+      check runs.len == 1 and runs[0].text == s and runs[0].styles == {}
+    let runs = parseInlineRuns("_one_two_ and __three__")
+    check runs[0].text == "one_two" and runs[0].styles == {rsItalic}
+    check runs[^1].text == "three" and runs[^1].styles == {rsBold}
+    let m = newCodeModel()
+    m.setText("call my_long_name now")
+    for t in newMarkdownHighlighter(m).tokens(0): check t.kind != tkDocComment
+
+  test "a backslash escapes punctuation only":
+    check parseInlineRuns("C:\\new \\*x\\*")[0].text == "C:\\new *x*"
+
+  test "code spans close with a run of the same length":
+    var runs = parseInlineRuns("a `` x ` y `` b")
+    check runs.len == 3 and runs[1].text == "x ` y" and rsCode in runs[1].styles
+    runs = parseInlineRuns("`` `tick` ``")
+    check runs.len == 1 and runs[0].text == "`tick`"
+    runs = parseInlineRuns("``open `code`")
+    check runs[0].text == "``open " and runs[1].text == "code"
+
+  test "a link target may hold balanced parentheses":
+    let runs = parseInlineRuns("([wiki](https://e.org/A_(b)) end)")
+    check runs.len == 3
+    check runs[1].href == "https://e.org/A_(b)"
+    check runs[2].text == " end)"
+
+  test "a line with inline triple backticks opens no code block":
+    let doc = parseMarkdown("```a``` text\n\nmore")
+    check doc.blocks.len == 2 and doc.blocks[1].kind == rbParagraph
+    let m = newCodeModel()
+    m.setText("```a``` text\n# head")
+    check newMarkdownHighlighter(m).tokens(1)[0].kind == tkKeyword
+
+  test "malformed inline markup is scanned in linear time":
+    for s in ["[a](", "`a``b", "_a", "(", "**x"]:
+      let t = getMonoTime()
+      discard parseInlineRuns(s.repeat(40_000))
+      check (getMonoTime() - t).inMilliseconds < 2000

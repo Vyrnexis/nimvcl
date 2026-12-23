@@ -41,6 +41,9 @@ between minor versions.
 - `parseGridSizes` rejects negative and non-finite sizes with `ValueError`.
 - A `SegmentedControl` without a selection stays that way when its form is saved
   and loaded.
+- Markdown: underscores inside words, backslashes before letters, code spans with
+  several backticks and links with parentheses are read as CommonMark does, in the
+  viewer and in the highlighter.
 
 ## [0.10.0] - 2026-12-23
 

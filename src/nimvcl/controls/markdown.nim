@@ -34,6 +34,8 @@ func fenceKind(line: string): int =
   var stop = start
   while stop < line.len and line[stop] == line[start]: inc stop
   let count = stop - start
+  # "```a``` b" is a line with inline code, not the start of a block
+  if line[start] == '`' and line.find('`', stop) >= 0: return 0
   result = if count < 3: 0 else: count * 2 + ord(line[start] == '~')
 
 func closesFence(line: string, opening, candidate: int): bool =
@@ -77,13 +79,29 @@ func listPrefixLen(line: string): int =
       return j + 2
   0
 
-type ClosingCache = object
-  bracket, paren: int
+type InlineScan = object
+  ## What the scans of one text have found, so that malformed input is not
+  ## searched again from every delimiter.
+  bracket: int
   stars, underscores: array[1..3, int]
+  noTicks: seq[bool]           # [n]: no run of n backticks follows any more
+  parens: seq[int]             # "(" index -> index of its ")" or -1
+
+func isWordByte(s: string, i: int): bool =
+  i >= 0 and i < s.len and (s[i] in Letters + Digits or s[i] >= '\x80')
+
+func isEscape(s: string, i: int): bool =
+  ## A backslash escapes ASCII punctuation only.
+  s[i] == '\\' and i + 1 < s.len and s[i + 1] in PunctuationChars
+
+func runEnd(s: string, start: int): int =
+  ## The index behind the run of equal characters at `start`.
+  result = start + 1
+  while result < s.len and s[result] == s[start]: inc result
 
 proc findClosing(s: string, start: int, delim: string, cached: var int): int =
   ## Finds `delim` starting at `start`, skipping backslash-escaped characters.
-  ## Returns -1 when not found.
+  ## A "_" inside a word closes nothing. Returns -1 when not found.
   # Starts for each delimiter only advance within one inline scan. Reuse
   # both the next match and an exhausted search on malformed input.
   if cached == -1 or cached >= start: return cached
@@ -91,39 +109,81 @@ proc findClosing(s: string, start: int, delim: string, cached: var int): int =
   defer: cached = result
   var i = start
   while i + delim.len <= s.len:
-    if s[i] == '\\' and i + 1 < s.len:
+    if s.isEscape(i):
       i += 2
       continue
-    if s.continuesWith(delim, i):
+    if s.continuesWith(delim, i) and
+       (delim[0] != '_' or not s.isWordByte(i + delim.len)):
       return i
     inc i
 
-proc emphasisEnd(cache: var ClosingCache, s: string, start: int, delim: string): int =
+proc emphasisEnd(scan: var InlineScan, s: string, start: int, delim: string): int =
   if delim[0] == '*':
-    result = findClosing(s, start, delim, cache.stars[delim.len])
+    result = findClosing(s, start, delim, scan.stars[delim.len])
   else:
-    result = findClosing(s, start, delim, cache.underscores[delim.len])
+    result = findClosing(s, start, delim, scan.underscores[delim.len])
+
+proc codeSpanEnd(scan: var InlineScan, s: string, start: int): int =
+  ## The first backtick of the run that closes the code span whose text begins
+  ## at `start`: a run exactly as long as the opening one; -1 without one.
+  var n = 0
+  while start - n > 0 and s[start - n - 1] == '`': inc n
+  if n < scan.noTicks.len and scan.noTicks[n]: return -1
+  var i = s.find('`', start)
+  while i >= 0:
+    let stop = s.runEnd(i)
+    if stop - i == n: return i
+    i = s.find('`', stop)
+  if scan.noTicks.len <= n: scan.noTicks.setLen(n + 1)
+  scan.noTicks[n] = true
+  -1
+
+proc linkEnd(scan: var InlineScan, s: string, open: int): int =
+  ## The ")" that balances the "(" at `open`, or -1.
+  if scan.parens.len == 0:
+    scan.parens = newSeq[int](s.len)
+    var pending: seq[int] = @[]
+    var i = 0
+    while i < s.len:
+      if s.isEscape(i): inc i
+      elif s[i] == '(':
+        scan.parens[i] = -1
+        pending.add i
+      elif s[i] == ')' and pending.len > 0:
+        scan.parens[pending.pop] = i
+      inc i
+  scan.parens[open]
+
+func opensInWord(s: string, i: int): bool =
+  ## The "_" at `i` is part of a word (`snake_case`), not emphasis.
+  s[i] == '_' and s.isWordByte(i - 1)
 
 proc lexInline(h: MarkdownHighlighter, line: string, startPos: int,
                tokens: var seq[Token], baseKind: TokenKind) =
-  var cache = ClosingCache()
+  var scan = InlineScan()
   var i = startPos
   while i < line.len:
     let c = line[i]
-    if c == '\\' and i + 1 < line.len:
+    if line.isEscape(i):
       h.emit(tokens, i, i + 2, baseKind)
       i += 2
       continue
     if c == '`':
-      let close = line.find('`', i + 1)
-      if close > i:
-        h.emit(tokens, i, close + 1, tkString)
-        i = close + 1
-        continue
+      let start = line.runEnd(i)
+      let close = scan.codeSpanEnd(line, start)
+      let stop = if close < 0: start else: close + (start - i)
+      h.emit(tokens, i, stop, if close < 0: baseKind else: tkString)
+      i = stop
+      continue
+    if line.opensInWord(i):
+      let stop = line.runEnd(i)
+      h.emit(tokens, i, stop, baseKind)
+      i = stop
+      continue
     if c == '[':
-      let rb = findClosing(line, i + 1, "]", cache.bracket)
+      let rb = findClosing(line, i + 1, "]", scan.bracket)
       if rb > i and rb + 1 < line.len and line[rb + 1] == '(':
-        let rp = findClosing(line, rb + 2, ")", cache.paren)
+        let rp = scan.linkEnd(line, rb + 1)
         if rp > rb + 1:
           h.emit(tokens, i, i + 1, tkPunct)
           if rb > i + 1:
@@ -136,13 +196,13 @@ proc lexInline(h: MarkdownHighlighter, line: string, startPos: int,
           continue
     if (c == '*' or c == '_') and i + 1 < line.len and line[i + 1] == c:
       let delim = $c & $c
-      let close = emphasisEnd(cache, line, i + 2, delim)
+      let close = emphasisEnd(scan, line, i + 2, delim)
       if close > i + 2:
         h.emit(tokens, i, close + 2, tkKeyword)
         i = close + 2
         continue
     if c == '*' or c == '_':
-      let close = emphasisEnd(cache, line, i + 1, $c)
+      let close = emphasisEnd(scan, line, i + 1, $c)
       if close > i + 1 and line[i + 1] != ' ':
         h.emit(tokens, i, close + 1, tkDocComment)
         i = close + 1
@@ -200,7 +260,7 @@ proc parseInlineRuns*(text: string, baseStyles: set[RichRunStyle] = {}): seq[Ric
   ## [label](href), and backslash escapes) into `RichRun` spans.
   result = @[]
   var i = 0
-  var cache = ClosingCache()
+  var scan = InlineScan()
   var plain = ""
   template flushPlain() =
     if plain.len > 0:
@@ -208,23 +268,37 @@ proc parseInlineRuns*(text: string, baseStyles: set[RichRunStyle] = {}): seq[Ric
       plain.setLen 0
   while i < text.len:
     let c = text[i]
-    if c == '\\' and i + 1 < text.len:
+    if text.isEscape(i):
       plain.add text[i + 1]
       i += 2
       continue
     if c == '`':
-      let close = text.find('`', i + 1)
-      if close > i + 1:
+      let start = text.runEnd(i)
+      let close = scan.codeSpanEnd(text, start)
+      if close < 0:
+        plain.add text[i ..< start]
+        i = start
+      else:
         flushPlain()
-        addRun(result, text[i + 1 ..< close], baseStyles + {rsCode})
-        i = close + 1
-        continue
+        var code = text[start ..< close]
+        # one space next to each delimiter is padding: "`` `x` ``"
+        if code.len > 2 and code[0] == ' ' and code[^1] == ' ' and
+           not code.allCharsInSet({' '}):
+          code = code[1 ..< ^1]
+        addRun(result, code, baseStyles + {rsCode})
+        i = close + (start - i)
+      continue
+    if text.opensInWord(i):
+      let stop = text.runEnd(i)
+      plain.add text[i ..< stop]
+      i = stop
+      continue
     let image = c == '!' and i + 1 < text.len and text[i + 1] == '['
     if c == '[' or image:
       let labelStart = i + 1 + ord(image)
-      let rb = findClosing(text, labelStart, "]", cache.bracket)
+      let rb = findClosing(text, labelStart, "]", scan.bracket)
       if rb > i and rb + 1 < text.len and text[rb + 1] == '(':
-        let rp = findClosing(text, rb + 2, ")", cache.paren)
+        let rp = scan.linkEnd(text, rb + 1)
         if rp > rb + 1:
           flushPlain()
           let label = text[labelStart ..< rb]
@@ -237,7 +311,7 @@ proc parseInlineRuns*(text: string, baseStyles: set[RichRunStyle] = {}): seq[Ric
           continue
     if (c == '*' or c == '_') and i + 2 < text.len and text[i + 1] == c and text[i + 2] == c:
       let delim = $c & $c & $c
-      let close = emphasisEnd(cache, text, i + 3, delim)
+      let close = emphasisEnd(scan, text, i + 3, delim)
       if close > i + 3:
         flushPlain()
         for r in parseInlineRuns(text[i + 3 ..< close], baseStyles + {rsBold, rsItalic}):
@@ -246,7 +320,7 @@ proc parseInlineRuns*(text: string, baseStyles: set[RichRunStyle] = {}): seq[Ric
         continue
     if (c == '*' or c == '_') and i + 1 < text.len and text[i + 1] == c:
       let delim = $c & $c
-      let close = emphasisEnd(cache, text, i + 2, delim)
+      let close = emphasisEnd(scan, text, i + 2, delim)
       if close > i + 2:
         flushPlain()
         for r in parseInlineRuns(text[i + 2 ..< close], baseStyles + {rsBold}):
@@ -254,7 +328,7 @@ proc parseInlineRuns*(text: string, baseStyles: set[RichRunStyle] = {}): seq[Ric
         i = close + 2
         continue
     if c == '*' or c == '_':
-      let close = emphasisEnd(cache, text, i + 1, $c)
+      let close = emphasisEnd(scan, text, i + 1, $c)
       if close > i + 1 and text[i + 1] != ' ':
         flushPlain()
         for r in parseInlineRuns(text[i + 1 ..< close], baseStyles + {rsItalic}):
