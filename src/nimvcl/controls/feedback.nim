@@ -1,0 +1,127 @@
+## `BusyIndicator` and `Toast`: lightweight activity and status notification
+## feedback controls.
+
+import std/math
+import ./common
+
+# -------------------------------------------------------------- BusyIndicator
+
+type
+  BusyIndicator* = ref object of Control
+    fActive: bool
+    fPhase: int
+
+func active*(b: BusyIndicator): bool = b.fActive
+proc `active=`*(b: BusyIndicator, v: bool) =
+  if v == b.fActive: return
+  b.fActive = v
+  b.invalidate()
+
+func phase*(b: BusyIndicator): int = b.fPhase
+
+proc step*(b: BusyIndicator) =
+  if not b.fActive: return
+  b.fPhase = (b.fPhase + 1) mod 8
+  b.invalidate()
+
+method paint*(b: BusyIndicator, canvas: Canvas) =
+  let th = b.theme
+  let r = b.clientRect
+  let radius = min(r.w, r.h) * 0.35'f32
+  let cx = r.x + min(r.w, r.h) / 2'f32
+  let cy = r.y + r.h / 2'f32
+  for i in 0 ..< 8:
+    let ang = float32(i) * (PI.float32 * 2'f32 / 8'f32)
+    let dx = cx + cos(ang) * radius
+    let dy = cy + sin(ang) * radius
+    let activeDot = b.fActive and (i == b.fPhase)
+    let dotR = if activeDot: 3.5'f32 else: 2.2'f32
+    let col = if activeDot: th.accent else: th.borderStrong
+    canvas.fillEllipse(rectF(dx - dotR, dy - dotR, dotR * 2, dotR * 2), col)
+  if b.caption.len > 0:
+    canvas.drawText(b.caption, b.effectiveFont, min(r.w, r.h) + 6'f32, (r.h - 14'f32) / 2'f32, th.text)
+
+proc initBusyIndicator*(b: BusyIndicator, owner: Component = nil) =
+  b.initControl(owner)
+  b.fActive = false
+
+proc newBusyIndicator*(parent: Container = nil, caption = "", active = false,
+                       left = 0'f32, top = 0'f32, width = 120'f32, height = 28'f32): BusyIndicator {.discardable.} =
+  new result
+  result.initBusyIndicator(parent)
+  result.caption = caption
+  result.fActive = active
+  result.placeControl(parent, left, top, width, height)
+
+# ---------------------------------------------------------------------- Toast
+
+type
+  ToastKind* = enum tkInfo, tkSuccess, tkWarning, tkError
+
+  Toast* = ref object of Control
+    fKind: ToastKind
+    fMessage: string
+    fDismissible: bool
+    onDismiss*: NotifyEvent
+
+func kind*(t: Toast): ToastKind = t.fKind
+proc `kind=`*(t: Toast, v: ToastKind) =
+  if v == t.fKind: return
+  t.fKind = v
+  t.invalidate()
+
+func message*(t: Toast): string = t.fMessage
+proc `message=`*(t: Toast, v: string) =
+  if v == t.fMessage: return
+  t.fMessage = v
+  t.invalidate()
+
+func dismissible*(t: Toast): bool = t.fDismissible
+proc `dismissible=`*(t: Toast, v: bool) =
+  if v == t.fDismissible: return
+  t.fDismissible = v
+  t.invalidate()
+
+proc show*(t: Toast, msg: string, kind = tkInfo) =
+  t.fMessage = msg
+  t.fKind = kind
+  t.visible = true
+  t.invalidate()
+
+proc dismiss*(t: Toast) =
+  if not t.visible: return
+  t.visible = false
+  if t.onDismiss != nil: t.onDismiss(t)
+
+method paint*(t: Toast, canvas: Canvas) =
+  let th = t.theme
+  let r = t.clientRect
+  let stripe = case t.fKind
+    of tkInfo: th.accent
+    of tkSuccess: rgb(46, 160, 67)
+    of tkWarning: rgb(210, 153, 34)
+    of tkError: th.danger
+  canvas.fillRoundRect(r, 4'f32, th.surfaceAlt)
+  canvas.fillRect(rectF(r.x, r.y, 4'f32, r.h), stripe)
+  canvas.strokeRoundRect(r, 4'f32, th.border)
+  canvas.drawText(t.fMessage, t.effectiveFont, 12'f32, (r.h - 14'f32) / 2'f32, th.text)
+  if t.fDismissible:
+    canvas.drawText("x", t.effectiveFont, max(16'f32, r.w - 18'f32), (r.h - 14'f32) / 2'f32, th.textMuted)
+
+method doMouseDown*(t: Toast, b: MouseButton, sh: ShiftState, x, y: float32) =
+  procCall doMouseDown(Control(t), b, sh, x, y)
+  if b == mbLeft and t.fDismissible and x >= t.width - 24'f32:
+    t.dismiss()
+
+proc initToast*(t: Toast, owner: Component = nil) =
+  t.initControl(owner)
+  t.fKind = tkInfo
+  t.fDismissible = true
+
+proc newToast*(parent: Container = nil, message = "", kind = tkInfo,
+               left = 0'f32, top = 0'f32, width = 280'f32, height = 36'f32): Toast {.discardable.} =
+  new result
+  result.initToast(parent)
+  result.fMessage = message
+  result.fKind = kind
+  result.placeControl(parent, left, top, width, height)

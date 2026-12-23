@@ -27,7 +27,7 @@ import ../controls/[common, label, button, checkbox, radiobutton, panel, paintbo
                     imagelist, treeview, listview, grids, actions, codeedit,
                     codemodel, toggleswitch, segmentedcontrol, richview,
                     colordialog, fontdialog, dialogs, trayicon, docking, diffview, findbar,
-                    checklistbox, pathedit]
+                    checklistbox, pathedit, calendar, collapsible, feedback, shapes]
 import ./props
 export props
 
@@ -368,6 +368,62 @@ registerClass(FloatSpinEdit, parent = Container):
     decimals: int
   category Events:
     onChange: NotifyEvent
+
+registerClass(CalendarView, parent = Control):
+  category Data:
+    year: int
+    month: int
+    day: int
+    dateIso: string
+  category Events:
+    onChange: NotifyEvent
+
+registerClass(DateEdit, parent = Container):
+  category Data:
+    dateIso: string
+  category Events:
+    onChange: NotifyEvent
+
+registerClass(CollapsiblePanel, parent = Container):
+  category Appearance:
+    caption: string
+    expanded: bool
+    headerHeight: float32
+  category Events:
+    onToggle: NotifyEvent
+
+registerClass(Accordion, parent = Container):
+  category Behaviour:
+    allowMultiple: bool
+
+registerClass(BusyIndicator, parent = Control):
+  category Appearance:
+    caption: string
+    active: bool
+
+registerClass(Toast, parent = Control):
+  category Appearance:
+    kind: ToastKind
+    message: string
+    dismissible: bool
+  category Events:
+    onDismiss: NotifyEvent
+
+registerClass(Shape, parent = Control):
+  category Appearance:
+    shape: ShapeKind
+    fillColor: Color
+    strokeColor: Color
+    strokeWidth: float32
+    cornerRadius: float32
+
+registerClass(SimpleChart, parent = Control):
+  category Appearance:
+    chartKind: ChartKind
+    title: string
+    barColor: Color
+  category Data:
+    labels: seq[string]
 
 registerClass(Bevel, parent = Control):
   category Appearance:
@@ -1005,7 +1061,7 @@ block:
   for cls in ["Edit", "Memo", "ComboBox", "ListBox", "CheckBox", "RadioButton",
               "ToggleSwitch", "SegmentedControl", "TrackBar", "ScrollBar", "SpinEdit",
               "CheckListBox", "RadioGroup", "CheckGroup", "FileNameEdit", "DirectoryEdit",
-              "FloatSpinEdit"]:
+              "FloatSpinEdit", "CalendarView", "DateEdit"]:
     setDefaultEvent cls, "onChange"
   setDefaultEvent "PaintBox", "onPaint"
   setDefaultEvent "ColorPicker", "onChange"
