@@ -38,6 +38,7 @@ between minor versions.
   stay reachable.
 - Closing a tab whose `onTabClose` handler frees the page itself no longer closes
   the next page too.
+- `parseGridSizes` rejects negative and non-finite sizes with `ValueError`.
 
 ## [0.10.0] - 2026-12-23
 
