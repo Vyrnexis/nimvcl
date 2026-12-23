@@ -1,0 +1,9 @@
+(.nif27)
+(form :DerivedOverrideHost DerivedOverrideHost
+  (ancestor "base_host.nif")
+  (inherited :FirstCard Frame
+    (left 40)
+    (override :TitleLabel Label
+      (anchorLeftControl ApplyButton)
+      (popupMenu HostMenu)
+      (caption "DerivedFirst"))))
