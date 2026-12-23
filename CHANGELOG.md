@@ -15,6 +15,8 @@ between minor versions.
   of letting libdbus abort the application.
 - Saving a form whose tool bar overflows no longer stores `tabStop = false` for
   the controls in the overflow menu.
+- Horizontal scroll bars, and track and progress bars whose size does not match
+  their orientation, load from a form file with the size they were saved with.
 
 ## [0.10.0] - 2026-12-23
 

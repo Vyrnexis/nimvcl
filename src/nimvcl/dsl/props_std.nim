@@ -612,6 +612,8 @@ registerClass(ListBox, parent = ScrollingControl, kids = noKids()):
     onChange: NotifyEvent
 
 registerClass(TrackBar, parent = Control):
+  keepWhen width, (self.orientation != orHorizontal)      # see ScrollBar
+  keepWhen height, (self.orientation != orHorizontal)
   category Behaviour:
     orientation: Orientation
     min: int
@@ -624,6 +626,8 @@ registerClass(TrackBar, parent = Control):
     onChange: NotifyEvent
 
 registerClass(ProgressBar, parent = Control):
+  keepWhen width, (self.orientation != orHorizontal)      # see ScrollBar
+  keepWhen height, (self.orientation != orHorizontal)
   category Appearance:
     style: ProgressStyle
     orientation: Orientation
@@ -636,6 +640,9 @@ registerClass(ProgressBar, parent = Control):
     onChange: NotifyEvent
 
 registerClass(ScrollBar, parent = Control):
+  # the loader sets `kind` first, which swaps the default size
+  keepWhen width, (self.kind != sbVertical)
+  keepWhen height, (self.kind != sbVertical)
   category Behaviour:
     kind: ScrollBarKind
     min: float32

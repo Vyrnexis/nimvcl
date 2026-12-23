@@ -11,8 +11,10 @@
 
 import std/strutils
 
-const propDeps*: array[17, (string, seq[string])] = [
+const propDeps*: array[19, (string, seq[string])] = [
   ("tabIndex", @["tabs"]),                       # a page must exist before it is selected
+  ("width", @["kind", "orientation"]),           # changing the orientation swaps width and height
+  ("height", @["kind", "orientation"]),
   ("itemIndex", @["items"]),                     # ... likewise a list row
   ("text", @["itemIndex"]),                      # an edit text overrides the selected row's
   ("value", @["minValue", "maxValue", "decimals"]), # values are clamped and rounded to range/precision
