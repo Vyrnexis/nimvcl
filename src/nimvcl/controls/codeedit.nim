@@ -266,12 +266,12 @@ type
     onCaretMove*: CaretMoveEvent
     onGutterClick*: GutterClickEvent
     onLinesMove*: proc(e: CodeEdit, first, last, nbFirst, nbLast: int, up: bool) {.closure.}
+      ## The lines `first .. last` swap places with the neighbouring block
+      ## `nbFirst .. nbLast` (above them when `up`); called before the text changes.
     onCtrlClick*: proc(e: CodeEdit, line, col: int) {.closure.}
       ## Ctrl+left-click on an identifier character in the text area (0-based
       ## `line` and byte `col` of the character). While set, Ctrl+hover over
       ## an identifier shows `crHand`.
-      ## The lines `first .. last` swap places with the neighbouring block
-      ## `nbFirst .. nbLast` (above them when `up`); called before the text changes.
     gotoLineDialog*: proc(e: CodeEdit)
       ## Ctrl+G; the default asks with `inputQuery`. Replace it to use your own UI.
     onHover*: proc(e: CodeEdit, pos: CodePos, area: HoverArea, pt: PointF) {.closure.}
