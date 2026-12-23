@@ -136,6 +136,18 @@ registerClass(Control, parent = Component, abstract = true):
     height: float32
     align: Align
     anchors: Anchors
+    anchorLeftControl: Control
+    anchorLeftSide: AnchorSideRef
+    anchorLeftSpace: float32
+    anchorTopControl: Control
+    anchorTopSide: AnchorSideRef
+    anchorTopSpace: float32
+    anchorRightControl: Control
+    anchorRightSide: AnchorSideRef
+    anchorRightSpace: float32
+    anchorBottomControl: Control
+    anchorBottomSide: AnchorSideRef
+    anchorBottomSpace: float32
     gridRow: int
     gridColumn: int
     gridRowSpan: int

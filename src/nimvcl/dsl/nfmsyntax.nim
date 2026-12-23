@@ -191,7 +191,11 @@ const hardReservedNames = [
   "onResize", "onMouseDown", "onMouseUp", "onMouseMove", "onShow", "onHide",
   "onActivate", "onDeactivate", "onClose", "onCloseQuery", "onCreate",
   "windowState", "designLeft", "designTop", "handlerNames", "handlerOverrides",
-  "ancestorFile", "ancestorPath"]
+  "ancestorFile", "ancestorPath",
+  "anchorLeftControl", "anchorLeftSide", "anchorLeftSpace",
+  "anchorTopControl", "anchorTopSide", "anchorTopSpace",
+  "anchorRightControl", "anchorRightSide", "anchorRightSpace",
+  "anchorBottomControl", "anchorBottomSide", "anchorBottomSpace"]
 
 proc sameName(r, s: string): bool =
   s.len > 0 and r[0] == s[0] and cmpIgnoreStyle(r, s) == 0

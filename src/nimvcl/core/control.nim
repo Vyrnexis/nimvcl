@@ -44,12 +44,18 @@ import ./types, ./component, ./theme
 export types, component, theme
 
 type
+  AnchorSide* = object
+    control*: Control        ## nil = standard parent-delta anchor; else sibling or parent
+    side*: AnchorSideRef     ## asrTop (left/top), asrBottom (right/bottom), asrCenter
+    space*: float32          ## extra spacing in logical px between the anchored edge and target edge
+
   Control* = ref object of Component
     popupMenuRef*: RootRef       ## the `PopupMenu` attached with `attachPopupMenu` (controls/menus.nim)
     # geometry (parent's client coordinates)
     fLeft, fTop, fWidth, fHeight: float32
     fAlign: Align
     fAnchors: Anchors
+    fAnchorSides: array[Anchor, AnchorSide]
     fMargins: Spacing
     fConstraints: SizeConstraints
     fAutoSize: bool
@@ -589,6 +595,119 @@ proc `anchors=`*(c: Control, v: Anchors) =
   c.fAnchors = v
   c.requestLayout()
 
+func anchorSide*(c: Control, kind: Anchor): AnchorSide =
+  c.fAnchorSides[kind]
+
+func hasAnchorSides*(c: Control): bool =
+  for k in Anchor:
+    if c.fAnchorSides[k].control != nil: return true
+  false
+
+proc wouldCreateAnchorCycle*(c: Control, kind: Anchor, target: Control): bool =
+  ## True when anchoring `c`'s `kind` edge to `target` would be invalid
+  ## (self-anchor, unrelated control, or a horizontal/vertical dependency cycle).
+  if target == nil: return false
+  if target == c: return true
+  if c.fParent != nil and target != Control(c.fParent) and target.fParent != c.fParent:
+    return true
+  let axis = if kind in {akLeft, akRight}: [akLeft, akRight] else: [akTop, akBottom]
+  var stack: seq[Control] = @[target]
+  var visited: seq[Control] = @[]
+  while stack.len > 0:
+    let cur = stack.pop()
+    if cur == c: return true
+    if cur in visited: continue
+    visited.add cur
+    for s in axis:
+      let nxt = cur.fAnchorSides[s].control
+      if nxt != nil: stack.add nxt
+  false
+
+proc setAnchorSide*(c: Control, kind: Anchor, target: Control,
+                    side = asrTop, space = 0'f32): bool {.discardable.} =
+  ## Sets `c`'s `kind` anchor side to `target` (`nil` clears it). Rejects
+  ## cycles or unrelated controls by returning `false` without changing state.
+  if target != nil and c.wouldCreateAnchorCycle(kind, target): return false
+  c.fAnchorSides[kind] = AnchorSide(control: target, side: side, space: space)
+  c.requestLayout()
+  true
+
+proc clearAnchorSide*(c: Control, kind: Anchor) =
+  c.fAnchorSides[kind] = AnchorSide()
+  c.requestLayout()
+
+proc clearAnchorSides*(c: Control) =
+  for k in Anchor: c.fAnchorSides[k] = AnchorSide()
+  c.requestLayout()
+
+func anchorLeftControl*(c: Control): Control = c.fAnchorSides[akLeft].control
+proc `anchorLeftControl=`*(c: Control, v: Control) =
+  if v == c.fAnchorSides[akLeft].control: return
+  if v != nil and c.wouldCreateAnchorCycle(akLeft, v): return
+  c.fAnchorSides[akLeft].control = v
+  c.requestLayout()
+func anchorLeftSide*(c: Control): AnchorSideRef = c.fAnchorSides[akLeft].side
+proc `anchorLeftSide=`*(c: Control, v: AnchorSideRef) =
+  if v == c.fAnchorSides[akLeft].side: return
+  c.fAnchorSides[akLeft].side = v
+  c.requestLayout()
+func anchorLeftSpace*(c: Control): float32 = c.fAnchorSides[akLeft].space
+proc `anchorLeftSpace=`*(c: Control, v: float32) =
+  if v == c.fAnchorSides[akLeft].space: return
+  c.fAnchorSides[akLeft].space = v
+  c.requestLayout()
+
+func anchorTopControl*(c: Control): Control = c.fAnchorSides[akTop].control
+proc `anchorTopControl=`*(c: Control, v: Control) =
+  if v == c.fAnchorSides[akTop].control: return
+  if v != nil and c.wouldCreateAnchorCycle(akTop, v): return
+  c.fAnchorSides[akTop].control = v
+  c.requestLayout()
+func anchorTopSide*(c: Control): AnchorSideRef = c.fAnchorSides[akTop].side
+proc `anchorTopSide=`*(c: Control, v: AnchorSideRef) =
+  if v == c.fAnchorSides[akTop].side: return
+  c.fAnchorSides[akTop].side = v
+  c.requestLayout()
+func anchorTopSpace*(c: Control): float32 = c.fAnchorSides[akTop].space
+proc `anchorTopSpace=`*(c: Control, v: float32) =
+  if v == c.fAnchorSides[akTop].space: return
+  c.fAnchorSides[akTop].space = v
+  c.requestLayout()
+
+func anchorRightControl*(c: Control): Control = c.fAnchorSides[akRight].control
+proc `anchorRightControl=`*(c: Control, v: Control) =
+  if v == c.fAnchorSides[akRight].control: return
+  if v != nil and c.wouldCreateAnchorCycle(akRight, v): return
+  c.fAnchorSides[akRight].control = v
+  c.requestLayout()
+func anchorRightSide*(c: Control): AnchorSideRef = c.fAnchorSides[akRight].side
+proc `anchorRightSide=`*(c: Control, v: AnchorSideRef) =
+  if v == c.fAnchorSides[akRight].side: return
+  c.fAnchorSides[akRight].side = v
+  c.requestLayout()
+func anchorRightSpace*(c: Control): float32 = c.fAnchorSides[akRight].space
+proc `anchorRightSpace=`*(c: Control, v: float32) =
+  if v == c.fAnchorSides[akRight].space: return
+  c.fAnchorSides[akRight].space = v
+  c.requestLayout()
+
+func anchorBottomControl*(c: Control): Control = c.fAnchorSides[akBottom].control
+proc `anchorBottomControl=`*(c: Control, v: Control) =
+  if v == c.fAnchorSides[akBottom].control: return
+  if v != nil and c.wouldCreateAnchorCycle(akBottom, v): return
+  c.fAnchorSides[akBottom].control = v
+  c.requestLayout()
+func anchorBottomSide*(c: Control): AnchorSideRef = c.fAnchorSides[akBottom].side
+proc `anchorBottomSide=`*(c: Control, v: AnchorSideRef) =
+  if v == c.fAnchorSides[akBottom].side: return
+  c.fAnchorSides[akBottom].side = v
+  c.requestLayout()
+func anchorBottomSpace*(c: Control): float32 = c.fAnchorSides[akBottom].space
+proc `anchorBottomSpace=`*(c: Control, v: float32) =
+  if v == c.fAnchorSides[akBottom].space: return
+  c.fAnchorSides[akBottom].space = v
+  c.requestLayout()
+
 proc `margins=`*(c: Control, v: Spacing) =
   if v == c.fMargins: return
   c.fMargins = v
@@ -810,7 +929,15 @@ proc free*(c: Control) =
   ## subtree alive. Without it an `Action` (its client links) or an
   ## `ImageList` (its change listeners) holds on to a removed control. Do not use `c` afterwards; to
   ## only move a control use `parent=`. Forms are closed, not freed.
-  if c.fParent != nil: c.fParent.removeControl(c)
+  if c.fParent != nil:
+    let par = c.fParent
+    for sib in par.fChildren:
+      if sib == c: continue
+      for k in Anchor:
+        if sib.fAnchorSides[k].control == c:
+          sib.fAnchorSides[k].control = nil
+    par.removeControl(c)
+  for k in Anchor: c.fAnchorSides[k].control = nil
   if c.owner != nil: c.owner.removeComponent(c)
   releaseTree(c)
 

@@ -11,6 +11,11 @@ type
 
   Anchor* = enum akLeft, akTop, akRight, akBottom
   Anchors* = set[Anchor]
+  AnchorSideRef* = enum asrTop, asrBottom, asrCenter
+    ## Which edge of the sibling/parent control an anchor side attaches to:
+    ## `asrTop` = left (horizontal) or top (vertical),
+    ## `asrBottom` = right (horizontal) or bottom (vertical),
+    ## `asrCenter` = center along that axis.
 
   Spacing* = object
     ## Per-side distances (margins of a control, padding of a container).
