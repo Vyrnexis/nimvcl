@@ -1,4 +1,4 @@
-import std/[assertions, strutils]
+import std/[assertions, os, strutils]
 import nimvcl
 import nimvcl/dsl/nfm
 
@@ -259,6 +259,30 @@ block chartRange:
   f.show()
   ch.chartKind = ckLine
   Application.processMessages()
+  f.freeWindow()
+
+block chartLine:
+  # the picture must change half-way between two dots, where only a line is
+  let f = newForm(width = 224, height = 134)
+  let ch = newSimpleChart(f, "", ckLine, 0, 0, 224, 134)
+  ch.barColor = rgb(255, 0, 0)
+  ch.values = @[1'f32, 1'f32]
+  f.show()
+  let path = getTempDir() / "nimvcl_chart_line.bmp"
+  doAssert f.screenshot(path, full = true)
+  let bmp = readFile(path)
+  removeFile path
+  proc le(at, n: int): int =
+    for i in countdown(n - 1, 0): result = result shl 8 or ord(bmp[at + i])
+  let (data, w, h) = (le(10, 4), le(18, 4), int(cast[int32](le(22, 4))))
+  let bytes = le(28, 2) div 8
+  let stride = (w * bytes + 3) div 4 * 4
+  let (a, b) = (ch.pointRect(0), ch.pointRect(1))
+  let x = int((a.x + b.x + 6) / 2) * w div 224
+  let y = int(a.y + 3) * abs(h) div 134
+  let at = data + (if h > 0: h - 1 - y else: y) * stride + x * bytes
+  # red on a white surface (the edge rows of the line are blended)
+  doAssert ord(bmp[at + 2]) > 200 and ord(bmp[at]) < 200 and ord(bmp[at + 1]) < 200
   f.freeWindow()
 
 block collapsibleKeyboard:

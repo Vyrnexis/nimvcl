@@ -66,6 +66,8 @@ between minor versions.
 - Screen readers get roles, values and states for `CheckListBox`, `CalendarView`,
   `DateEdit`, `FloatSpinEdit`, the path edits, `CollapsiblePanel`, `Toast` and
   `SimpleChart`; list rows can be checked and panels opened through them.
+- A `ckLine` `SimpleChart` joins its points with lines instead of drawing only
+  dots.
 
 ## [0.10.0] - 2026-12-23
 

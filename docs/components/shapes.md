@@ -39,7 +39,7 @@ using theme colors whenever `fillColor` / `strokeColor` have alpha `0`.
 
 ## SimpleChart
 
-Inherits `Control`. Plots bar (`ckBar`) or point (`ckLine`) series with an
+Inherits `Control`. Plots bar (`ckBar`) or line (`ckLine`) series with an
 optional title and X-axis labels.
 
 | Persisted property | Type | Description |

@@ -183,7 +183,8 @@ func pointRect(c: SimpleChart, i: int, p: RectF, range: ValueRange): RectF =
 
 func pointRect*(c: SimpleChart, i: int): RectF =
   ## What is drawn for value `i`, in client coordinates: the bar between the
-  ## base line and the value, or the dot of a `ckLine` chart.
+  ## base line and the value, or the dot of a `ckLine` chart
+  ## (lines join the dots).
   if i < 0 or i >= c.fValues.len: rectF(0, 0, 0, 0)
   else: c.pointRect(i, c.plotRect, c.valueRange)
 
@@ -203,11 +204,16 @@ method paint*(c: SimpleChart, canvas: Canvas) =
   if range.lo < 0:
     let y = p.yOf(range, 0)
     canvas.line(p.x, y, p.right, y, th.border)
+  var last = pointF(0, 0)
   for i in 0 ..< n:
     let m = c.pointRect(i, p, range)
     case c.fChartKind
     of ckBar: canvas.fillRect(m, col)
-    of ckLine: canvas.fillEllipse(m, col)
+    of ckLine:
+      let at = pointF(m.x + m.w / 2, m.y + m.h / 2)
+      if i > 0: canvas.line(last.x, last.y, at.x, at.y, col, 2)
+      canvas.fillEllipse(m, col)
+      last = at
     if i < c.fLabels.len:
       canvas.drawText(c.fLabels[i], c.effectiveFont, p.x + float32(i) * stepW + 3'f32,
                       p.bottom + 4'f32, th.textMuted)
