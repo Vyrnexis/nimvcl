@@ -21,7 +21,7 @@ import nimvcl/controls/[common, label, button, checkbox, radiobutton, panel,
                         toolbar, pagecontrol, flowpanel, dialogs, colordialog,
                         fontdialog, memomodel, memo, combobox,
                         imagelist, viewsupport, virtualization, treeview, listview,
-                        gridmodel, grids, actions,
+                        gridmodel, grids, actions, shortcutprofiles,
                         toggleswitch, segmentedcontrol, richview, trayicon]
 import nimvcl/controls/docking
 import nimvcl/controls/designsurface
@@ -38,7 +38,7 @@ export common, label, button, checkbox, radiobutton, panel, paintbox, bevel,
        imagectl, edit, frame, scrollbar, scrolling, scrollbox, listbox, menus,
        hint, progressbar, trackbar, spinedit, splitter, statusbar, toolbar,
        pagecontrol, flowpanel, dialogs, colordialog, fontdialog, memomodel, memo, combobox,
-       imagelist, viewsupport, virtualization, treeview, listview, gridmodel, grids, actions,
+       imagelist, viewsupport, virtualization, treeview, listview, gridmodel, grids, actions, shortcutprofiles,
        toggleswitch, segmentedcontrol, richview, trayicon
 export docking
 export designsurface

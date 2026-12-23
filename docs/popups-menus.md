@@ -109,3 +109,30 @@ forwards to its inner edit (an editable `ComboBox`, `SpinEdit`), so
 (default true) turns the accent focus ring off for lists embedded in another
 control (the combo's drop-down).
 
+
+## Shortcut profiles
+
+Keep a table of factory bindings and resolve each profile against that table.
+The first shortcut is the one shown in menus. Assign any remaining keys to the
+action's `secondaryShortcuts`. An empty replacement removes all keys for that
+action. Resolve with no overrides to restore the defaults.
+
+```nim
+import nimvcl
+
+let defaults: seq[ShortcutBinding] = @[
+  ("save", @[shortcut("Ctrl+S")]),
+  ("open", @[shortcut("Ctrl+O")])]
+let bindings = resolveShortcuts(defaults, [
+  ("save", @["Primary+O", "F2"]),
+  ("open", @["Primary+S"])])
+doAssert bindings[0].keys[1] == shortcut("F2")
+```
+
+Resolve the entire table before updating any actions. Swaps work in either
+order. Unknown or repeated command IDs, malformed keys and collisions (including
+alternatives) raise `ValueError`. Command IDs are case-sensitive. Key names
+ignore case. Use one key after the modifiers, for example `Alternate+Shift+F3`.
+`Primary`, `Control` and `Ctrl` map to the same control state, which also
+includes Command on macOS. `Alternate` means Alt. Spell a literal plus as
+`Plus`. Multi-step chords are outside this API.
