@@ -52,13 +52,22 @@ suite "shutdown and late event producers":
 
   test "native replies queued before direct platform teardown expire":
     initPlatform()
+    let before = calls
     simulateForeignDialogReply(43, countReply, ["prior"])
     quitPlatform()
-    initPlatform()
-    let before = calls
+    # Draining after quitPlatform and BEFORE reinitializing must discard it.
     drainFileDialogReplies()
     check calls == before
-    simulateForeignDialogReply(44, countReply, ["new"])
+    initPlatform()
+    drainFileDialogReplies()
+    check calls == before
+    # Also verify a queued reply survives neither quit nor reinit.
+    simulateForeignDialogReply(44, countReply, ["prior2"])
+    quitPlatform()
+    initPlatform()
+    drainFileDialogReplies()
+    check calls == before
+    simulateForeignDialogReply(45, countReply, ["new"])
     drainFileDialogReplies()
     check calls == before + 1
     quitPlatform()
