@@ -26,7 +26,8 @@ import ../controls/[common, label, button, checkbox, radiobutton, panel, paintbo
                     statusbar, toolbar, pagecontrol, flowpanel, memo, combobox,
                     imagelist, treeview, listview, grids, actions, codeedit,
                     codemodel, toggleswitch, segmentedcontrol, richview,
-                    colordialog, fontdialog, dialogs, trayicon, docking, diffview, findbar]
+                    colordialog, fontdialog, dialogs, trayicon, docking, diffview, findbar,
+                    checklistbox, pathedit]
 import ./props
 export props
 
@@ -314,6 +315,59 @@ registerClass(GroupBox, parent = Container):
     caption: string
 
 registerClass(Frame, parent = Panel)
+
+registerClass(CheckListBox, parent = Control):
+  category Data:
+    items: seq[string]
+    itemIndex: int
+  category Events:
+    onChange: NotifyEvent
+    onCheckChange: NotifyEvent
+
+registerClass(RadioGroup, parent = GroupBox):
+  category Data:
+    items: seq[string]
+    itemIndex: int
+  category Layout:
+    columns: int
+  category Events:
+    onChange: NotifyEvent
+
+registerClass(CheckGroup, parent = GroupBox):
+  category Data:
+    items: seq[string]
+  category Layout:
+    columns: int
+  category Events:
+    onChange: NotifyEvent
+
+registerClass(FileNameEdit, parent = Container):
+  category Data:
+    fileName: string
+    placeholder: string
+    dialogTitle: string
+    filter: string
+    saveMode: bool
+  category Events:
+    onChange: NotifyEvent
+
+registerClass(DirectoryEdit, parent = Container):
+  category Data:
+    directory: string
+    placeholder: string
+    dialogTitle: string
+  category Events:
+    onChange: NotifyEvent
+
+registerClass(FloatSpinEdit, parent = Container):
+  category Data:
+    value: float32
+    minValue: float32
+    maxValue: float32
+    increment: float32
+    decimals: int
+  category Events:
+    onChange: NotifyEvent
 
 registerClass(Bevel, parent = Control):
   category Appearance:
@@ -949,7 +1003,9 @@ block:
   setDefaultEvent "Form", "onCreate"
   setDefaultEvent "DataModule", "onCreate"
   for cls in ["Edit", "Memo", "ComboBox", "ListBox", "CheckBox", "RadioButton",
-              "ToggleSwitch", "SegmentedControl", "TrackBar", "ScrollBar", "SpinEdit"]:
+              "ToggleSwitch", "SegmentedControl", "TrackBar", "ScrollBar", "SpinEdit",
+              "CheckListBox", "RadioGroup", "CheckGroup", "FileNameEdit", "DirectoryEdit",
+              "FloatSpinEdit"]:
     setDefaultEvent cls, "onChange"
   setDefaultEvent "PaintBox", "onPaint"
   setDefaultEvent "ColorPicker", "onChange"
