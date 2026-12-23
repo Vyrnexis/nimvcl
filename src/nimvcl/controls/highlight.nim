@@ -28,7 +28,7 @@
 ##   `syntaxStylesFor(theme)` picks the light or the dark palette from the
 ##   theme and takes the text, muted and danger colours from the theme itself.
 
-import std/[algorithm]
+import std/[algorithm, os, strutils]
 import ../graphics/[color, font]
 import ../core/theme
 import ./[codemodel, textutil]
@@ -126,6 +126,16 @@ proc lexLineGuarded*(h: Highlighter, line: string, state: LexState,
     h.fallbackLongLine(line, state, tokens)
   else:
     h.lexLine(line, state, tokens)
+
+func languageForFile*(path: string): string =
+  ## Built-in language for a file name, without allocating a highlighter.
+  case path.splitFile().ext.toLowerAscii()
+  of ".nim", ".nims", ".nimble": "nim"
+  of ".json": "json"
+  of ".xml": "xml"
+  of ".htm", ".html": "html"
+  of ".css": "css"
+  else: "text"
 
 method languageName*(h: Highlighter): string {.base.} = "text"
 

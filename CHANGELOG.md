@@ -7,6 +7,8 @@ between minor versions.
 
 ## Unreleased
 
+- CodeEdit highlights JSON, XML, HTML and CSS by file extension.
+
 - Shortcut profiles validate command overrides, aliases and conflicting keys before applying changes.
 - CI checks compiler warnings, generated examples and Linux D-Bus integration.
   Weekly and manual Linux runs also exercise release builds.

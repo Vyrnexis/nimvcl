@@ -25,7 +25,7 @@ ed.showFindBar(replace = true)       # Ctrl+H does the same
 ```
 
 Opening and saving a file keeps the line endings and picks the language by
-extension (`.nim`, `.nims`, `.nimble` are Nim, anything else is plain text):
+extension (see [File associations](#file-associations)).
 
 ```nim
 let report = ed.loadFromFile("main.nim")     # LoadReport: lineEnding, invalidBytes, ...
@@ -48,7 +48,7 @@ UTF-8 line (the status bar of an editor shows `line + 1`).
 | `readOnly` | bool | No typing; programmatic edits and `text =` still work |
 | `modified` | bool | Differs from the last `markSaved` / `saveToFile` / `loadFromFile`; assign `false` for `markSaved`, `true` to flag it without a change |
 | `fileName` | string | Remembered name; setting it picks the language (see `autoHighlighter`) |
-| `language` | string | `"nim"` or `"text"` (read); `language = "nim"` attaches the Nim highlighter |
+| `language` | string | `nim`, `json`, `xml`, `html`, `css` or `text` |
 | `highlighter` | `Highlighter` | The language; nil is plain text. One highlighter per editor |
 | `autoHighlighter` | bool | `fileName` / `loadFromFile` choose the language (default true) |
 | `caretPos` | `CodePos` | `(line, col)`; setting expands folds and scrolls |
@@ -236,6 +236,15 @@ ed.onHover = proc(e: CodeEdit, pos: CodePos, area: HoverArea, pt: PointF) =
 Passing a `color` with alpha `0` uses the default palette colour for that
 `DecorationKind`. `setDecorations(layer, @[])` or `clearDecorations(layer)`
 removes only that layer; `text =` and `loadFromFile` clear all layers.
+
+## File associations
+
+With `autoHighlighter` enabled, setting `fileName` or loading a file selects
+Nim (`.nim`, `.nims`, `.nimble`), JSON (`.json`), XML (`.xml`), HTML
+(`.html`, `.htm`) or CSS (`.css`). Extensions ignore case. Other files open
+as plain text. Use `languageForFile(path)` for the language name or
+`guessHighlighter(path)` for a fresh lexer. HTML script and style contents
+stay plain text. The lexers colour incomplete input and do not validate files.
 
 ## Tips
 
