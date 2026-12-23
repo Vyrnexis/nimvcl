@@ -379,3 +379,13 @@ suite "design-time properties registered":
     for n in ["sb", "square", "tb"]:
       let (a, b) = (Control(f.findComponent(n)), Control(g.findComponent(n)))
       check (b.width, b.height) == (a.width, a.height)
+
+  test "a segmented control without a selection stays without one":
+    let f = newForm(nil, 400, 300)
+    f.name = "F"
+    let sc = newSegmentedControl(f, @["a", "b"])
+    sc.name = "sc"
+    sc.itemIndex = -1
+    check SegmentedControl(loadNfm(formToNfm(f)).findComponent("sc")).itemIndex == -1
+    sc.itemIndex = 0
+    check SegmentedControl(loadNfm(formToNfm(f)).findComponent("sc")).itemIndex == 0

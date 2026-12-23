@@ -300,6 +300,7 @@ registerClass(SegmentedControl, parent = Control):
     itemIndex: int
   category Events:
     onChange: NotifyEvent
+  keepWhen itemIndex, (self.itemIndex < 0 and self.items.len > 0)   # items select the first
 
 # ---------------------------------------------- containers and layout
 

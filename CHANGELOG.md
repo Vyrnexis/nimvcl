@@ -39,6 +39,8 @@ between minor versions.
 - Closing a tab whose `onTabClose` handler frees the page itself no longer closes
   the next page too.
 - `parseGridSizes` rejects negative and non-finite sizes with `ValueError`.
+- A `SegmentedControl` without a selection stays that way when its form is saved
+  and loaded.
 
 ## [0.10.0] - 2026-12-23
 
