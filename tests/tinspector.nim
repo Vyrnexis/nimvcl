@@ -887,3 +887,25 @@ suite "inspector clipped hints":
     let mRow = r.ins.indexOfProp("text")
     check r.ins.rowHint(mRow, valueSide = true) == ""
     r.ins.releaseResources()
+
+  test "a multi-line string keeps its line breaks when it is edited":
+    let f = newForm(nil, 500, 400)
+    let ins = newObjectInspector(f)
+    ins.setBounds(0, 0, 300, 380)
+    let l = newLabel(f, "one\ntwo \\n")
+    ins.target = l
+    f.show()
+    f.settle()
+    check ins.beginEdit("caption")
+    check ins.editText.text == "one\\ntwo \\\\n"
+    ins.editText.text = ins.editText.text & "\\nthree"
+    check ins.commitEdit()
+    check l.caption == "one\ntwo \\n\nthree"
+    l.caption = "a\\nb"                  # no line break: shown and stored as it is
+    ins.refresh()
+    check ins.beginEdit("caption")
+    check ins.editText.text == "a\\nb"
+    ins.editText.text = "c\\nd"
+    check ins.commitEdit()
+    check l.caption == "c\\nd"
+    f.freeWindow()

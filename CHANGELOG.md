@@ -17,6 +17,8 @@ between minor versions.
   the controls in the overflow menu.
 - Horizontal scroll bars, and track and progress bars whose size does not match
   their orientation, load from a form file with the size they were saved with.
+- The Object Inspector shows the line breaks of a multi-line string as `\n`
+  while it is edited, instead of dropping them.
 
 ## [0.10.0] - 2026-12-23
 
