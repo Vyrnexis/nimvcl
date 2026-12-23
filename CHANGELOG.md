@@ -60,6 +60,7 @@ between minor versions.
   below 1, and rejects NaN and infinities in `values` and `addPoint`.
 - A control whose click hides or closes its form no longer gets `onMouseEnter`
   again afterwards.
+- Freeing a `DockPanel` directly removes it from its dock site.
 
 ## [0.10.0] - 2026-12-23
 

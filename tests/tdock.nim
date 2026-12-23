@@ -491,6 +491,21 @@ suite "docking":
     check log == @["ed2:dpHidden"]
     check site.findPanel("ed2") == nil
 
+  test "a panel freed directly is forgotten by its site":
+    let ide = buildIde()
+    let site = ide.site
+    let n = site.panels.len
+    let lonely = ide.messages                     # the only panel of its group
+    let groups = site.groups.len
+    lonely.free()
+    check site.panels.len == n - 1 and site.findPanel("messages") == nil
+    check site.groups.len == groups - 1
+    ide.ed2.free()                                # one of several tabs
+    check site.panels.len == n - 2
+    settle()
+    check site.loadLayout(site.saveLayout())
+    discard site.newDockPanel("messages", "Messages")  # the name is free again
+
   test "loadLayoutEx tells why a layout was refused":
     let ide = buildIde()
     let site = ide.site

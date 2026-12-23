@@ -2119,6 +2119,25 @@ method releaseResources*(g: DockTabs) =
 
 method releaseResources*(p: DockPanel) =
   p.fImages.detach()
+  let ps = p.fSite
+  if ps != nil:
+    # freed without `removePanel`: the site must forget it
+    if gDrag != nil and gDrag.panel == p: cancelDrag()
+    p.fSite = nil
+    let i = ps.fPanels.find(p)
+    if i >= 0: ps.fPanels.delete i
+    if ps.fActive == p: ps.fActive = nil
+    if p.parent == nil:                # freed on its own, not with the site
+      for s in @[ps] & ps.fFloats:
+        var emptied = false
+        for g in s.groups:
+          if g.panelCount == 0:
+            normalize(g)
+            emptied = true
+        if not emptied: continue
+        if s.isFloating and s.fRoot == nil: s.disposeFloat()
+        s.layoutChanged()
+      ps.settle()
   procCall releaseResources(Control(p))
 
 proc newDockPanel*(parent: Container = nil): DockPanel =
