@@ -34,6 +34,8 @@ between minor versions.
   `ValueError` instead of crashing.
 - `FloatSpinEdit` no longer rounds past `minValue` or `maxValue`, and setting
   `decimals` rounds the value as well as the text.
+- `messageDlg` scrolls a message that is taller than the display, so its buttons
+  stay reachable.
 
 ## [0.10.0] - 2026-12-23
 

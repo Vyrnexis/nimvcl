@@ -5,7 +5,7 @@ import std/[unittest, monotimes, times, os, strutils]
 import nimvcl/core/[types, control, form, application]
 import nimvcl/platform/[events, window, dialogs]
 import nimvcl/graphics/[color, image]
-import nimvcl/controls/[common, button, edit, dialogs]
+import nimvcl/controls/[common, button, edit, dialogs, scrolling]
 
 var onMainThread {.threadvar.}: bool
 var savedReraise: bool
@@ -111,6 +111,21 @@ suite "message dialogs":
     check wLong <= 360 + 2 * 20 + 40 + 16 and wLong >= wShort
     check hLong > hShort + 40
     check wShort >= 280
+
+  test "a very long message scrolls and leaves the buttons on the screen":
+    let huge = "Another line of the report\n".repeat(400)
+    var fits, scrolled: bool
+    whileModal:
+      let d = dlg.win.displayUsableBounds
+      let ok = dlg.buttonOf(mbOK)
+      fits = d.ok and dlg.height <= d.h and ok.top + ok.height <= dlg.height
+      let box = MsgDlgForm(dlg).textBox
+      dlg.key(keyPageDown)
+      scrolled = box != nil and box.scrollPos.y > 0
+      dlg.key(keyEnter)
+    check messageDlg(huge, mtError) == mrOk
+    check fits
+    check scrolled
 
   test "inputQuery round trip":
     var v = "start"

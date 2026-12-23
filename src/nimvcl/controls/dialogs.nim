@@ -38,8 +38,9 @@
 import std/tables
 import ../core/[form, application]
 import ../platform/dialogs
+from ../platform/window import displayUsableBounds, coordScale
 import ../dsl/formmacro
-import ./[common, label, button, edit, paintbox]
+import ./[common, label, button, edit, paintbox, scrollbox]
 
 export dialogs.FileDialogRequest, dialogs.FileDialogKind
 
@@ -121,6 +122,13 @@ proc drawDlgIcon*(c: Canvas, r: RectF, t: Theme, kind: MsgDlgType) =
 
 # ------------------------------------------------------------ message form
 
+proc maxFormHeight(f: Form): float32 =
+  ## The height a dialog may take on its display, room for the title bar left.
+  if f.win != nil:
+    let d = f.win.displayUsableBounds
+    if d.ok and d.h > 0: return max(floor(d.h / f.win.coordScale * 0.9), 200)
+  600
+
 form MsgDlgForm:
   borderStyle = bsSingle
   position = poScreenCenter
@@ -128,6 +136,7 @@ form MsgDlgForm:
   var showIcon: bool
   var buttonSet: MsgDlgButtons
   var buttonList: seq[Button]
+  var textBox: ScrollBox            # holds `msg` when it is too tall for the display
   PaintBox iconBox:
     width = IconSize; height = IconSize
     onPaint = proc(sender: Control, canvas: Canvas) =
@@ -173,11 +182,37 @@ form MsgDlgForm:
     else:
       textH = 20
     textW = max(textW, 80'f32)
-    let contentW = max(iconW + textW, rowW)
+    let maxTextH = self.maxFormHeight - 2 * DlgPad - 24 - BtnHeight
+    let scrolls = textH > maxTextH
+    let fullH = textH
+    if scrolls:
+      textH = maxTextH
+      if self.textBox == nil:
+        self.textBox = newScrollBox(self)
+        self.msg.parent = self.textBox
+        self.keyPreview = true
+        self.onKeyDown = proc(s: Control, key: var Key, shift: ShiftState) =
+          let b = MsgDlgForm(s).textBox
+          let page = b.viewport.h - 24
+          let by =
+            if key == keyUp: -24'f32
+            elif key == keyDown: 24'f32
+            elif key == keyPageUp: -page
+            elif key == keyPageDown: page
+            else: return
+          b.scrollBy(0, by)
+          key = Key(0)
+    let boxW = if scrolls: textW + DefaultScrollBarSize else: textW
+    let contentW = max(iconW + boxW, rowW)
     let w = max(contentW + 2 * DlgPad, 280'f32)
     let topH = max(if self.showIcon: IconSize else: 0'f32, textH)
     self.iconBox.setBounds(DlgPad, DlgPad, IconSize, IconSize)
-    self.msg.setBounds(DlgPad + iconW, DlgPad + floor((topH - textH) / 2), textW, textH)
+    let textRect = rectF(DlgPad + iconW, DlgPad + floor((topH - textH) / 2), boxW, textH)
+    if scrolls:
+      self.textBox.setBounds(textRect.x, textRect.y, textRect.w, textRect.h)
+      self.msg.setBounds(0, 0, textW, fullH)
+    else:
+      self.msg.setBounds(textRect.x, textRect.y, textRect.w, textRect.h)
     let by = DlgPad + topH + 24
     var x = w - DlgPad - rowW
     for b in self.buttonList:
@@ -241,6 +276,7 @@ form InputDlgForm:
     var ph = 20'f32
     if self.canMeasure:
       ph = ceil(self.promptLbl.measure(self.promptLbl.caption, self.promptLbl.font, innerW).h)
+      ph = min(ph, self.maxFormHeight - 2 * DlgPad - 30 - 28 - BtnHeight)
     self.promptLbl.setBounds(DlgPad, DlgPad, innerW, ph)
     let ey = DlgPad + ph + 10
     self.input.setBounds(DlgPad, ey, innerW, 28)
