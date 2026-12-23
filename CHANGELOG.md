@@ -56,6 +56,8 @@ between minor versions.
   column takes its width along.
 - A long `Toast` message is cut with an ellipsis before its close mark and is
   centred at any font size.
+- `SimpleChart` draws negative values below a base line, fills the plot for values
+  below 1, and rejects NaN and infinities in `values` and `addPoint`.
 
 ## [0.10.0] - 2026-12-23
 

@@ -110,8 +110,15 @@ proc `labels=`*(c: SimpleChart, v: seq[string]) =
   c.fLabels = v
   c.invalidate()
 
+proc finite(v: float32): float32 =
+  if v.classify in {fcNan, fcInf, fcNegInf}:
+    raise newException(ValueError, "Chart value must be finite: " & $v)
+  v
+
 func values*(c: SimpleChart): seq[float32] = c.fValues
 proc `values=`*(c: SimpleChart, v: seq[float32]) =
+  ## Raises `ValueError`, without changing the chart, for a NaN or infinity.
+  for x in v: discard finite(x)
   c.fValues = v
   c.invalidate()
 
@@ -125,14 +132,7 @@ proc `valueLines=`*(c: SimpleChart, v: seq[string]) =
   ## without modifying the chart if any entry is malformed or non-finite.
   var next: seq[float32] = @[]
   for raw in v:
-    let s = raw.strip()
-    let parsed = parseFloat(s)
-    if parsed.classify in {fcNan, fcInf, fcNegInf}:
-      raise newException(ValueError, "Chart value must be finite: " & s)
-    let fv = float32(parsed)
-    if fv.classify in {fcNan, fcInf, fcNegInf}:
-      raise newException(ValueError, "Chart value must be finite: " & s)
-    next.add fv
+    next.add finite(float32(parseFloat(raw.strip())))
   c.fValues = next
   c.invalidate()
 
@@ -143,6 +143,8 @@ proc `barColor=`*(c: SimpleChart, v: Color) =
   c.invalidate()
 
 proc addPoint*(c: SimpleChart, label: string, val: float32) =
+  ## Raises `ValueError` for a NaN or infinity.
+  discard finite(val)
   c.fLabels.add label
   c.fValues.add val
   c.invalidate()
@@ -152,39 +154,63 @@ proc clear*(c: SimpleChart) =
   c.fValues.setLen(0)
   c.invalidate()
 
+func plotRect(c: SimpleChart): RectF =
+  let top = if c.fTitle.len > 0: 26'f32 else: 10'f32
+  rectF(12, top, max(c.width - 24, 10), max(c.height - 24 - top, 10))
+
+type ValueRange = tuple[lo, hi: float]
+
+func valueRange(c: SimpleChart): ValueRange =
+  ## The values the plot spans: always 0, so bars start at the base line.
+  result = (0.0, 0.0)
+  for v in c.fValues:
+    result.lo = min(result.lo, float(v))
+    result.hi = max(result.hi, float(v))
+  if result.lo == result.hi: result.hi = 1
+
+func yOf(p: RectF, range: ValueRange, v: float): float32 =
+  p.bottom - float32((v - range.lo) / (range.hi - range.lo)) * p.h
+
+func pointRect(c: SimpleChart, i: int, p: RectF, range: ValueRange): RectF =
+  let stepW = p.w / float32(c.fValues.len)
+  let x = p.x + float32(i) * stepW
+  let y = p.yOf(range, float(c.fValues[i]))
+  case c.fChartKind
+  of ckBar:
+    let base = p.yOf(range, 0)
+    rectF(x + 3, min(y, base), max(4'f32, stepW - 6), abs(y - base))
+  of ckLine: rectF(x + stepW / 2 - 3, y - 3, 6, 6)
+
+func pointRect*(c: SimpleChart, i: int): RectF =
+  ## What is drawn for value `i`, in client coordinates: the bar between the
+  ## base line and the value, or the dot of a `ckLine` chart.
+  if i < 0 or i >= c.fValues.len: rectF(0, 0, 0, 0)
+  else: c.pointRect(i, c.plotRect, c.valueRange)
+
 method paint*(c: SimpleChart, canvas: Canvas) =
   let th = c.theme
   let r = c.clientRect
   canvas.fillRect(r, if c.ownColor: c.color else: th.surface)
   canvas.frameRect(r, th.border)
-  let topPad = if c.fTitle.len > 0: 26'f32 else: 10'f32
   if c.fTitle.len > 0:
     canvas.drawText(c.fTitle, c.effectiveFont, 10'f32, 6'f32, th.text)
   let n = c.fValues.len
   if n == 0: return
-  var maxVal = 1'f32
-  for v in c.fValues:
-    if v > maxVal: maxVal = v
-  let plotL = 12'f32
-  let plotR = max(plotL + 10'f32, r.w - 12'f32)
-  let plotB = max(topPad + 10'f32, r.h - 24'f32)
-  let plotH = plotB - topPad
-  let plotW = plotR - plotL
+  let p = c.plotRect
   let col = if c.fBarColor.a > 0: c.fBarColor else: th.accent
-  let stepW = plotW / float32(n)
-  for i, v in c.fValues:
-    let h = clamp(v / maxVal, 0'f32, 1'f32) * plotH
-    let x = plotL + float32(i) * stepW
-    let y = plotB - h
+  let stepW = p.w / float32(n)
+  let range = c.valueRange
+  if range.lo < 0:
+    let y = p.yOf(range, 0)
+    canvas.line(p.x, y, p.right, y, th.border)
+  for i in 0 ..< n:
+    let m = c.pointRect(i, p, range)
     case c.fChartKind
-    of ckBar:
-      let bw = max(4'f32, stepW - 6'f32)
-      canvas.fillRect(rectF(x + 3'f32, y, bw, h), col)
-    of ckLine:
-      let px = x + stepW / 2'f32
-      canvas.fillEllipse(rectF(px - 3'f32, y - 3'f32, 6'f32, 6'f32), col)
+    of ckBar: canvas.fillRect(m, col)
+    of ckLine: canvas.fillEllipse(m, col)
     if i < c.fLabels.len:
-      canvas.drawText(c.fLabels[i], c.effectiveFont, x + 3'f32, plotB + 4'f32, th.textMuted)
+      canvas.drawText(c.fLabels[i], c.effectiveFont, p.x + float32(i) * stepW + 3'f32,
+                      p.bottom + 4'f32, th.textMuted)
 
 proc initSimpleChart*(c: SimpleChart, owner: Component = nil) =
   c.initControl(owner)

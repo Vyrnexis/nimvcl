@@ -55,7 +55,9 @@ Other members: `values: seq[float32]`, `addPoint(label, val)`, `clear()`.
 ## Tips
 
 * `SimpleChart` persists `chartKind`, `title`, `barColor`, `labels`, and
-  `valueLines`. At run time, use `addPoint` / `values` / `clear`.
+  `valueLines`. At run time, use `addPoint` / `values` / `clear`;
+  a NaN or infinity raises `ValueError`. Negative values are drawn below a base
+  line.
 * See [PaintBox](paintbox.md) for custom drawing.
 
 [Back to the index](../README.md)

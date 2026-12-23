@@ -234,6 +234,33 @@ block toastText:
   doAssert not t.visible
   f.freeWindow()
 
+block chartRange:
+  let f = newForm(width = 300, height = 200)
+  let ch = newSimpleChart(f, "", ckBar, 0, 0, 224, 134)      # the plot is 200 x 100
+  ch.values = @[0.25'f32, 0.5'f32]
+  doAssert abs(ch.pointRect(1).h - 100) < 0.01 and abs(ch.pointRect(0).h - 50) < 0.01
+  # negative values hang from the base line
+  ch.values = @[30'f32, -10'f32]
+  let (a, b) = (ch.pointRect(0), ch.pointRect(1))
+  doAssert abs(a.h - 75) < 0.01 and abs(b.h - 25) < 0.01 and abs(a.bottom - b.y) < 0.01
+  for v in [@[-5'f32, -10'f32], @[0'f32, 0'f32], @[3e38'f32, -3e38'f32]]:
+    ch.values = v
+    for i in 0 .. 1:
+      let r = ch.pointRect(i)
+      doAssert r.y >= 9.9 and r.bottom <= 110.1
+  let before = ch.values
+  for bad in [NaN.float32, Inf.float32, -Inf.float32]:
+    for how in 0 .. 1:
+      var raised = false
+      try:
+        if how == 0: ch.values = @[1'f32, bad] else: ch.addPoint("x", bad)
+      except ValueError: raised = true
+      doAssert raised and ch.values == before and ch.labels.len == 0
+  f.show()
+  ch.chartKind = ckLine
+  Application.processMessages()
+  f.freeWindow()
+
 block collapsibleKeyboard:
   let f = newForm(width = 300, height = 300)
   let first = newButton(f, "First", 0, 200)
