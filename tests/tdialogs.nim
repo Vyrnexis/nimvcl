@@ -4,6 +4,7 @@
 import std/[unittest, monotimes, times, os, strutils]
 import nimvcl/core/[types, control, form, application]
 import nimvcl/platform/[events, window, dialogs]
+import nimvcl/graphics/[color, image]
 import nimvcl/controls/[common, button, edit, dialogs]
 
 var onMainThread {.threadvar.}: bool
@@ -136,6 +137,25 @@ suite "message dialogs":
           x: o.x + b.width / 2, y: o.y + b.height / 2, button: mbLeft, clicks: 1))
     check inputQuery("Name", "Your name:", v)
     check v == "typed"
+
+  test "built-in dialogs use the main form's icon":
+    var v = ""
+    template checkDialogs(expected: Image) =
+      whileModal:
+        check dlg.win.icon == expected and dlg.icon == nil
+        dlg.key(keyEnter)
+      discard messageDlg("Text")
+      whileModal:
+        check dlg.win.icon == expected and dlg.icon == nil
+        dlg.key(keyEscape)
+      discard inputQuery("Name", "Your name:", v)
+    check Application.mainForm == nil
+    checkDialogs(nil)                              # no main form
+    let main = newForm(nil, 200, 100)
+    main.show()
+    checkDialogs(nil)                              # a main form without an icon
+    main.icon = newImage(16, 16, rgb(200, 0, 0))
+    checkDialogs(main.icon)
 
 suite "input box":
   setup:

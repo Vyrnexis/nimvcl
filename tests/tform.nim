@@ -725,6 +725,44 @@ suite "form icon and menu":
     check f.icon == nil and f.hasWindow
     f.freeWindow()
 
+  test "icon: a form without its own uses the main form's":
+    let main = newForm(nil, 200, 100)
+    let other = newForm(nil, 200, 100)
+    let own = newForm(nil, 200, 100)
+    defer:
+      for f in [own, other, main]: f.freeWindow()
+      Application.mainForm = nil
+    let red = newImage(16, 16, rgb(200, 0, 0))
+    let blue = newImage(16, 16, rgb(0, 0, 200))
+    let green = newImage(16, 16, rgb(0, 200, 0))
+    main.icon = red
+    own.icon = blue
+    Application.mainForm = main
+    for f in [main, other, own]: f.show()
+    check main.win.icon == red
+    check other.win.icon == red and other.icon == nil
+    check own.win.icon == blue
+    main.icon = green                          # open windows follow
+    check other.win.icon == green and other.icon == nil
+    check own.win.icon == blue
+    own.icon = nil                             # back to the inherited one
+    check own.win.icon == green and own.icon == nil
+    own.icon = blue
+    main.icon = nil                            # nothing left to inherit: kept
+    check other.win.icon == green and own.win.icon == blue
+    Application.mainForm = own                 # a new main form
+    check other.win.icon == blue and main.win.icon == blue
+
+  test "icon: a main form without an icon sets none":
+    let main = newForm(nil, 200, 100)
+    let other = newForm(nil, 200, 100)
+    Application.mainForm = main
+    main.show()
+    other.show()
+    check main.win.icon == nil and other.win.icon == nil
+    other.freeWindow()
+    main.freeWindow()
+
   test "menu: assigning a MainMenu makes it the form's bar; nil removes it":
     let f = newForm(nil, 300, 200)
     let mm = newMainMenu(nil)

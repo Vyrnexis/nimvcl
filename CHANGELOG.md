@@ -5,6 +5,13 @@ All notable changes to nimvcl are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Before 1.0 the API can still change
 between minor versions.
 
+## [Unreleased]
+
+- Forms without their own icon, including `messageDlg`, `inputQuery` and the
+  other built-in dialogs, use the main form's icon. Open windows follow when the
+  main form or its icon changes, and when their own icon is set back to nil.
+  `Form.icon` still reads nil and form files do not save the inherited icon.
+
 ## [0.10.0] - 2026-12-23
 
 - Compound controls save their public state without duplicating private children.
