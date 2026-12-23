@@ -57,11 +57,23 @@ type
 proc rawCalloc(nmemb, size: csize_t): pointer {.importc: "calloc", header: "<stdlib.h>".}
 
 when defined(nimvclDialogAllocTest):
-  var failAllocation*: Atomic[int]
+  var
+    failAllocation*: Atomic[int]
+    failPropSet*: Atomic[int]
+    createPropCalls*: Atomic[int]
+    destroyPropCalls*: Atomic[int]
+    submittedDialogs*: Atomic[int]
+
+  proc shouldFail(counter: var Atomic[int]): bool {.inline, raises: [], gcsafe.} =
+    var cur = counter.load(moRelaxed)
+    while cur > 0:
+      if counter.compareExchangeWeak(cur, cur - 1, moRelaxed, moRelaxed):
+        return cur == 1
+    false
 
 proc c_calloc(nmemb, size: csize_t): pointer {.inline, raises: [], gcsafe.} =
   when defined(nimvclDialogAllocTest):
-    if failAllocation.fetchSub(1) == 1: return nil
+    if shouldFail(failAllocation): return nil
   result = rawCalloc(nmemb, size)
 
 proc c_free(p: pointer) {.importc: "free", header: "<stdlib.h>".}
@@ -72,6 +84,7 @@ var pendingReplies: Atomic[pointer]   ## lock-free LIFO of `ptr CallbackBox`
 
 proc deliver*(done: FileDialogDone, token: int, ok: bool, files: seq[string]) =
   ## Calls `done`; nothing it raises may escape into SDL's C code.
+  if done == nil: return
   try:
     done(token, ok, files)
   except Exception as e:
@@ -167,7 +180,7 @@ proc drainFileDialogReplies*() =
   var cur = popAllReplies()
   while cur != nil:
     let next = cur.next
-    # A direct quitPlatform/initPlatform pair bypasses the Application hooks.
+    # Direct quitPlatform invalidates the closed generation immediately.
     if cur.generation != currentGeneration():
       freeReply(cur)
       cur = next
@@ -224,29 +237,37 @@ proc realShow(req: FileDialogRequest, token: int, done: FileDialogDone) =
       if box.filters[i].name == nil or box.filters[i].pattern == nil: reject()
   let props = createProperties()
   if uint32(props) == 0: reject()
+  when defined(nimvclDialogAllocTest):
+    discard createPropCalls.fetchAdd(1, moRelaxed)
+  defer:
+    destroyProperties(props)
+    when defined(nimvclDialogAllocTest):
+      discard destroyPropCalls.fetchAdd(1, moRelaxed)
+  template requireProperty(call: untyped) =
+    when defined(nimvclDialogAllocTest):
+      if shouldFail(failPropSet): reject()
+    if not call: reject()
   if box.title != nil:
-    discard setStringProperty(props, PROP_FILE_DIALOG_TITLE_STRING.cstring,
-                              box.title)
+    requireProperty setStringProperty(props, PROP_FILE_DIALOG_TITLE_STRING.cstring, box.title)
   if box.location != nil:
-    discard setStringProperty(props, PROP_FILE_DIALOG_LOCATION_STRING.cstring,
-                              box.location)
+    requireProperty setStringProperty(props, PROP_FILE_DIALOG_LOCATION_STRING.cstring, box.location)
   if req.multiSelect:
-    discard setBooleanProperty(props, PROP_FILE_DIALOG_MANY_BOOLEAN.cstring, true)
+    requireProperty setBooleanProperty(props, PROP_FILE_DIALOG_MANY_BOOLEAN.cstring, true)
   if req.parent != nil and req.parent.window != nil:
-    discard setPointerProperty(props, PROP_FILE_DIALOG_WINDOW_POINTER.cstring,
-                               cast[pointer](req.parent.window))
+    requireProperty setPointerProperty(props, PROP_FILE_DIALOG_WINDOW_POINTER.cstring,
+                                       cast[pointer](req.parent.window))
   if req.kind != fdkFolder and box.nfilters > 0:
-    discard setPointerProperty(props, PROP_FILE_DIALOG_FILTERS_POINTER.cstring,
-                               addr box.filters[0])
-    discard setNumberProperty(props, PROP_FILE_DIALOG_NFILTERS_NUMBER.cstring,
-                              box.nfilters.int64)
+    requireProperty setPointerProperty(props, PROP_FILE_DIALOG_FILTERS_POINTER.cstring,
+                                       addr box.filters[0])
+    requireProperty setNumberProperty(props, PROP_FILE_DIALOG_NFILTERS_NUMBER.cstring,
+                                      box.nfilters.int64)
   let kind = case req.kind
              of fdkOpen: FILEDIALOG_OPENFILE
              of fdkSave: FILEDIALOG_SAVEFILE
              of fdkFolder: FILEDIALOG_OPENFOLDER
+  when defined(nimvclDialogAllocTest):
+    discard submittedDialogs.fetchAdd(1, moRelaxed)
   showFileDialogWithProperties(kind, sdlCallback, box, props)
-  # SDL copies what it needs from `props` before returning.
-  destroyProperties(props)
 
 var showFileDialogImpl*: FileDialogImpl = realShow
   ## Replace to fake the native dialog (tests).
