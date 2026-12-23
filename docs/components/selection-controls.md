@@ -30,12 +30,13 @@ cg.onChange = proc(s: Control) =
 
 ## CheckListBox
 
-Inherits `Control`. Supports mouse clicks, wheel scrolling, `Up`/`Down`/`Home`/`End`,
-and `Space` to toggle the selected row.
+Inherits [`ListBox`](listbox.md): scrolling, keyboard navigation, type-ahead,
+`insert`, `delete` and `sorted` work the same, and checks stay with their items.
+A click or `Space` toggles the row.
 
 | Persisted property | Type | Description |
 |---|---|---|
-| `items` | `seq[string]` | Item captions |
+| `items` | `seq[string]` | Item captions; assigning keeps the checks of the texts that stay |
 | `itemIndex` | `int` | Selected row index (`-1` for none) |
 | `checkedIndexLines` | `seq[string]` | Checked row indices persisted as strings |
 | `onChange` | `NotifyEvent` | Fired when `itemIndex` changes |
@@ -64,7 +65,7 @@ Inherits `GroupBox`. Arranges child `CheckBox` items in `columns` columns.
 | Persisted property | Type | Description |
 |---|---|---|
 | `caption` | `string` | GroupBox caption (inherited) |
-| `items` | `seq[string]` | Choice captions |
+| `items` | `seq[string]` | Choice captions; assigning keeps the checks of the texts that stay |
 | `checkedIndexLines` | `seq[string]` | Checked box indices persisted as strings |
 | `columns` | `int` | Column count (minimum `1`) |
 | `onChange` | `NotifyEvent` | Fired when a check state changes |

@@ -178,7 +178,8 @@ type
 
 proc formatFloatVal(v: float32, decs: int): string =
   let d = clamp(decs, 0, 6)
-  formatFloat(float64(v), ffDecimal, d)
+  result = formatFloat(float64(v), ffDecimal, d)
+  if d == 0: result.removeSuffix('.')        # formatFloat gives "1."
 
 proc syncFloatText(fs: FloatSpinEdit) =
   if fs.edit == nil: return
@@ -190,10 +191,17 @@ proc isFiniteFloat(v: float32): bool =
   v.classify notin {fcNan, fcInf, fcNegInf}
 
 proc clampFloat(fs: FloatSpinEdit, v: float32): float32 =
+  ## `v` rounded to `decimals`, never outside the range: next to a limit that
+  ## has more decimals it is rounded inwards, or stays as it is when the range
+  ## holds no rounded value.
   let lo = min(fs.fMin, fs.fMax)
   let hi = max(fs.fMin, fs.fMax)
   let factor = pow(10.0, float64(clamp(fs.fDecimals, 0, 6)))
-  float32(round(float64(clamp(v, lo, hi)) * factor) / factor)
+  let inside = clamp(v, lo, hi)
+  result = float32(round(float64(inside) * factor) / factor)
+  if result > hi: result = float32(floor(float64(hi) * factor) / factor)
+  elif result < lo: result = float32(ceil(float64(lo) * factor) / factor)
+  if result < lo or result > hi: result = inside
 
 func value*(fs: FloatSpinEdit): float32 = fs.fValue
 
@@ -226,7 +234,7 @@ proc `increment=`*(fs: FloatSpinEdit, v: float32) =
 func decimals*(fs: FloatSpinEdit): int = fs.fDecimals
 proc `decimals=`*(fs: FloatSpinEdit, v: int) =
   fs.fDecimals = clamp(v, 0, 6)
-  fs.syncFloatText()
+  fs.value = fs.fValue               # what is shown is the value
 
 proc commitText*(fs: FloatSpinEdit) =
   if fs.edit == nil: return
@@ -246,6 +254,8 @@ proc commitText*(fs: FloatSpinEdit) =
 proc step*(fs: FloatSpinEdit, delta: int) =
   fs.commitText()
   fs.value = fs.fValue + float32(delta) * fs.fIncrement
+
+method focusTarget*(fs: FloatSpinEdit): Control = fs.edit
 
 proc initFloatSpinEdit*(fs: FloatSpinEdit, owner: Component = nil) =
   fs.initContainer(owner)
@@ -273,7 +283,7 @@ proc initFloatSpinEdit*(fs: FloatSpinEdit, owner: Component = nil) =
       key = Key(0)
     of keyEnter:
       fs.commitText()
-      key = Key(0)
+      fs.edit.selectAll()              # Enter stays available to a default button
     else: discard
   fs.syncFloatText()
 

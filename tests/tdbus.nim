@@ -20,6 +20,13 @@ suite "D-Bus Notifier":
       when defined(limitedSessionBus):
         check not signalTrusted(notifier.ownerTracked, ":1.42", ":1.42")
 
+    test "invalid UTF-8 in a notification does not abort the process":
+      let notifier = newNotifier("Bad\xFFName")
+      defer: notifier.close()
+      discard notifier.notify("caf\xE9", "\xED\xA0\x80 \xC0\x80",
+                              [NotifyAction(id: "a\xFF", label: "b\xFF")])
+      check true                        # libdbus calls abort() on such text
+
   when defined(requireSessionBus) and defined(nimvclDbusTest):
     test "rejecting either match rule marks callbacks inactive independently":
       failMatchRule = 1

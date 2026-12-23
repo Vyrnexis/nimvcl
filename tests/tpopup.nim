@@ -326,3 +326,11 @@ suite "popups leave the owner window alone":
     check f.win.pixelSize == (1200, 800)
     check a == b
     check b == shotBytes(f, full = true)
+
+  test "an onClosed handler that closes the owner makes showPopup raise":
+    let f = newForm(nil, 300, 200)
+    f.show()
+    let first = showPopup(f, newProbe(50, 50), rectF(0, 0, 10, 10))
+    first.onClosed = proc(p: PopupWindow) = f.freeWindow()
+    expect ValueError:
+      discard showPopup(f, newProbe(50, 50), rectF(0, 0, 10, 10))

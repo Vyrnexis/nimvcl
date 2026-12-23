@@ -5,6 +5,70 @@ All notable changes to nimvcl are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Before 1.0 the API can still change
 between minor versions.
 
+## [0.10.1] - 2026-12-24
+
+- Forms without their own icon, including `messageDlg`, `inputQuery` and the
+  other built-in dialogs, use the main form's icon. Open windows follow when the
+  main form or its icon changes, and when their own icon is set back to nil.
+  `Form.icon` still reads nil and form files do not save the inherited icon.
+- Notifications, tray menus and the AT-SPI bridge replace invalid UTF-8 instead
+  of letting libdbus abort the application.
+- Saving a form whose tool bar overflows no longer stores `tabStop = false` for
+  the controls in the overflow menu.
+- Horizontal scroll bars, and track and progress bars whose size does not match
+  their orientation, load from a form file with the size they were saved with.
+- The Object Inspector shows the line breaks of a multi-line string as `\n`
+  while it is edited, instead of dropping them.
+- Removing a focused control whose `onExit` handler removes or moves siblings no
+  longer detaches the wrong control.
+- An exception in an `onExit` or `onClosed` handler no longer keeps a closing
+  form's window alive or stops `Application.shutdown` halfway.
+- `CodeEdit`: typing or pasting text equal to the selection, or overwriting a
+  character with itself, moves the caret behind it.
+- `CheckListBox` is now a `ListBox`: the arrow keys scroll, Page Up/Down and
+  type-ahead work, a scroll bar shows, and rows follow the font size.
+- Assigning `items` of a `CheckListBox` or `CheckGroup` keeps each check on its
+  text instead of its row number.
+- `RichView` lays its text out again when its font or the theme changes.
+- Opening a popup whose predecessor closes the owner form from `onClosed` raises
+  `ValueError` instead of crashing.
+- `FloatSpinEdit` no longer rounds past `minValue` or `maxValue`, and setting
+  `decimals` rounds the value as well as the text.
+- `messageDlg` scrolls a message that is taller than the display, so its buttons
+  stay reachable.
+- Closing a tab whose `onTabClose` handler frees the page itself no longer closes
+  the next page too.
+- `parseGridSizes` rejects negative and non-finite sizes with `ValueError`.
+- A `SegmentedControl` without a selection stays that way when its form is saved
+  and loaded.
+- Markdown: underscores inside words, backslashes before letters, code spans with
+  several backticks and links with parentheses are read as CommonMark does, in the
+  viewer and in the highlighter.
+- `CodeEdit` paints a very long line with many search matches in one pass over
+  the line instead of one per match.
+- `CodeEdit` can scroll to the end of lines that are wide because of tabs or CJK
+  text.
+- `CollapsiblePanel` headers take the keyboard focus: Tab reaches them, Space and
+  Enter toggle them, and a disabled form or container disables them.
+- `CalendarView`: Up and Down move by a week across the month. Enter in a
+  `DateEdit` or `FloatSpinEdit` also presses the default button, as in `SpinEdit`.
+- Property editors: a string list keeps an empty last entry, and deleting a grid
+  column takes its width along.
+- A long `Toast` message is cut with an ellipsis before its close mark and is
+  centred at any font size.
+- `SimpleChart` draws negative values below a base line, fills the plot for values
+  below 1, and rejects NaN and infinities in `values` and `addPoint`.
+- A control whose click hides or closes its form no longer gets `onMouseEnter`
+  again afterwards.
+- Freeing a `DockPanel` directly removes it from its dock site.
+- A form with a visible `TrayIcon` that is never shown is no longer kept in
+  memory.
+- Screen readers get roles, values and states for `CheckListBox`, `CalendarView`,
+  `DateEdit`, `FloatSpinEdit`, the path edits, `CollapsiblePanel`, `Toast` and
+  `SimpleChart`; list rows can be checked and panels opened through them.
+- A `ckLine` `SimpleChart` joins its points with lines instead of drawing only
+  dots.
+
 ## [0.10.0] - 2026-12-23
 
 - Compound controls save their public state without duplicating private children.

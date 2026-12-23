@@ -69,14 +69,19 @@ proc gridSizesToText*(v: seq[GridSize]): string =
   parts.join(", ")
 
 proc parseGridSizes*(s: string): seq[GridSize] =
-  ## Inverse of `gridSizesToText`. Raises `ValueError` for a malformed entry.
+  ## Inverse of `gridSizesToText`. Raises `ValueError` for a malformed,
+  ## negative or non-finite entry.
+  proc size(s: string): float32 =
+    result = float32(parseFloat(s))
+    if not (result >= 0 and result < Inf):
+      raise newException(ValueError, "invalid grid size: " & s)
   result = @[]
   for part in s.split(','):
     let p = part.strip()
     if p.len == 0: continue
     if p == "auto": result.add gsAuto()
-    elif p.endsWith("%"): result.add gsPercent(float32(parseFloat(p[0 ..< ^1])))
-    else: result.add gsAbsolute(float32(parseFloat(p)))
+    elif p.endsWith("%"): result.add gsPercent(size(p[0 ..< ^1]))
+    else: result.add gsAbsolute(size(p))
 
 # --------------------------------------------------------------- FlowPanel
 

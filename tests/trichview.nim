@@ -178,3 +178,26 @@ suite "RichView":
     check not rv.canFocus()
     f.press(keySpace)
     check hits.len == 3
+
+  test "a new font or theme lays the text out again":
+    let f = newForm(nil, 300, 200)
+    let rv = newRichView(f, 0, 0, 280, 180)
+    rv.document = RichDocument(blocks: @[
+      RichBlock(runs: @[RichRun(text: "one two three four five six seven eight nine ten")]),
+      RichBlock(kind: rbCodeBlock, code: "let x = 1")])
+    f.show()
+    Application.processMessages()
+    rv.ensureLayout()
+    let small = rv.contentSize.h
+    rv.font = rv.font.withSize(28)
+    rv.ensureLayout()
+    let big = rv.contentSize.h
+    check big > small * 1.5
+    var t = f.theme
+    t.monoFont.family = "another family"
+    t.font.size = 40
+    rv.parentFont = true
+    f.theme = t
+    rv.ensureLayout()
+    check rv.contentSize.h > small
+    f.freeWindow()

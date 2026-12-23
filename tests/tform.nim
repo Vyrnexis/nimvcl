@@ -725,6 +725,44 @@ suite "form icon and menu":
     check f.icon == nil and f.hasWindow
     f.freeWindow()
 
+  test "icon: a form without its own uses the main form's":
+    let main = newForm(nil, 200, 100)
+    let other = newForm(nil, 200, 100)
+    let own = newForm(nil, 200, 100)
+    defer:
+      for f in [own, other, main]: f.freeWindow()
+      Application.mainForm = nil
+    let red = newImage(16, 16, rgb(200, 0, 0))
+    let blue = newImage(16, 16, rgb(0, 0, 200))
+    let green = newImage(16, 16, rgb(0, 200, 0))
+    main.icon = red
+    own.icon = blue
+    Application.mainForm = main
+    for f in [main, other, own]: f.show()
+    check main.win.icon == red
+    check other.win.icon == red and other.icon == nil
+    check own.win.icon == blue
+    main.icon = green                          # open windows follow
+    check other.win.icon == green and other.icon == nil
+    check own.win.icon == blue
+    own.icon = nil                             # back to the inherited one
+    check own.win.icon == green and own.icon == nil
+    own.icon = blue
+    main.icon = nil                            # nothing left to inherit: kept
+    check other.win.icon == green and own.win.icon == blue
+    Application.mainForm = own                 # a new main form
+    check other.win.icon == blue and main.win.icon == blue
+
+  test "icon: a main form without an icon sets none":
+    let main = newForm(nil, 200, 100)
+    let other = newForm(nil, 200, 100)
+    Application.mainForm = main
+    main.show()
+    other.show()
+    check main.win.icon == nil and other.win.icon == nil
+    other.freeWindow()
+    main.freeWindow()
+
   test "menu: assigning a MainMenu makes it the form's bar; nil removes it":
     let f = newForm(nil, 300, 200)
     let mm = newMainMenu(nil)
@@ -858,3 +896,51 @@ suite "display clamping":
     check ok == (100, 100, 800, 600)
     let offRight = clampWindowRect(1500, 100, 800, 600, 0, 0, 1920, 1040, 32, 8, 8, 8)
     check offRight == (1920 - 8 - 800, 100, 800, 600)
+
+suite "handlers that interfere with teardown":
+  setup: Application.init()
+
+  test "an onExit handler that removes siblings does not confuse removeControl":
+    for own in [false, true]:
+      let f = newForm(nil, 300, 200)
+      let a = newEdit(f, "a")
+      let b = newEdit(f, "b")
+      let c = newEdit(f, "c")
+      f.show()
+      b.setFocus()
+      b.onExit = proc(s: Control) =
+        a.parent = nil
+        if own: b.parent = nil
+      b.parent = nil
+      check f.children == @[Control(c)]
+      check b.parent == nil and c.parent == Container(f)
+      f.freeWindow()
+
+  test "a raising onExit does not keep the window or stop the shutdown":
+    proc failing(): Form =
+      result = newForm(nil, 200, 100)
+      let e = newEdit(result, "x")
+      e.onExit = proc(s: Control) = raise newException(ValueError, "onExit")
+      result.show()
+      e.setFocus()
+    let a = failing()
+    expect ValueError: a.freeWindow()
+    check not a.hasWindow and a notin openForms()
+    let (b, c) = (failing(), failing())
+    expect ValueError: Application.shutdown()
+    check not b.hasWindow and not c.hasWindow
+    check openForms().len == 0
+    Application.init()
+
+  test "a click that hides the form leaves nothing hovered":
+    let f = newForm(nil, 200, 100)
+    let b = newButton(f, "hide", 10, 10, 80, 30)
+    var log: seq[string]
+    b.onMouseEnter = proc(s: Control) = log.add "enter"
+    b.onMouseLeave = proc(s: Control) = log.add "leave"
+    b.onClick = proc(s: Control) = f.hide()
+    f.show()
+    f.moveTo(20, 20)
+    f.click(20, 20)
+    check log == @["enter", "leave"]
+    f.freeWindow()

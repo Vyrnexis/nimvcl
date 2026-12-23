@@ -203,10 +203,11 @@ type
     fAdv, fRowH: float32
     fMetFamily: string
     fMetSize, fMetScale: float32
-    fMaxLine, fMaxLen: int
+    fMaxLine, fMaxCells: int      ## the widest line and its `lineCells`
     fMaxStale: bool
-    fMaxCols: int                 ## visual width of the widest line ...
-    fMaxColsKey: tuple[line, version, tabWidth: int]   ## ... measured for this
+    fMaxWidth: float32            ## width of the widest line in px ...
+    fMaxWidthKey: tuple[line, version, tabWidth: int, adv: float32, measured: bool]
+      ## ... measured for this
     fContentRows: int
     fDesiredX: float32            ## x the caret keeps over a run of Up/Down; < 0: none
     fChanged: bool
@@ -266,12 +267,12 @@ type
     onCaretMove*: CaretMoveEvent
     onGutterClick*: GutterClickEvent
     onLinesMove*: proc(e: CodeEdit, first, last, nbFirst, nbLast: int, up: bool) {.closure.}
+      ## The lines `first .. last` swap places with the neighbouring block
+      ## `nbFirst .. nbLast` (above them when `up`); called before the text changes.
     onCtrlClick*: proc(e: CodeEdit, line, col: int) {.closure.}
       ## Ctrl+left-click on an identifier character in the text area (0-based
       ## `line` and byte `col` of the character). While set, Ctrl+hover over
       ## an identifier shows `crHand`.
-      ## The lines `first .. last` swap places with the neighbouring block
-      ## `nbFirst .. nbLast` (above them when `up`); called before the text changes.
     gotoLineDialog*: proc(e: CodeEdit)
       ## Ctrl+G; the default asks with `inputQuery`. Replace it to use your own UI.
     onHover*: proc(e: CodeEdit, pos: CodePos, area: HoverArea, pt: PointF) {.closure.}
@@ -550,29 +551,51 @@ proc stickyClear(e: CodeEdit, row: int) =
 
 # ---------------------------------------------------------------- content
 
+func lineCells(s: string, tabWidth: int): int =
+  ## About how many cells wide `s` is drawn: enough to find the widest line
+  ## without measuring each one. CJK characters and emoji count as two.
+  result = 0
+  for ch in s:
+    if ch == '\t': result = (result div tabWidth + 1) * tabWidth
+    elif ch < '\x80': inc result
+    elif ch >= '\xE3': result += 2
+    elif ch >= '\xC0': inc result
+
+proc noteWidth(e: CodeEdit, line: int) =
+  ## Makes `line` the widest one if it is wider than the widest so far.
+  let m = e.fModel
+  # no byte takes more than a tab: most lines are out without a look at them
+  if m.lineLen(line) * max(m.tabWidth, 1) <= e.fMaxCells: return
+  let n = lineCells(m.line(line), max(m.tabWidth, 1))
+  if n > e.fMaxCells:
+    e.fMaxCells = n
+    e.fMaxLine = line
+
 proc rescanMax(e: CodeEdit) =
   e.fMaxLine = 0
-  e.fMaxLen = -1
-  for i in 0 ..< e.fModel.lineCount:
-    let n = e.fModel.lineLen(i)
-    if n > e.fMaxLen:
-      e.fMaxLen = n
-      e.fMaxLine = i
+  e.fMaxCells = 0
+  for i in 0 ..< e.fModel.lineCount: e.noteWidth(i)
   e.fMaxStale = false
 
 proc syncContent(e: CodeEdit) =
   ## Content size from the rows and the widest line.
   if e.fMaxStale and e.fModel.lineCount <= 200_000: e.rescanMax()
   let m = e.fModel
-  if e.fMaxLen > 0 and e.fMaxLine < m.lineCount:
-    # measuring a very long line is not free: once per version of the text
-    let key = (line: e.fMaxLine, version: m.version, tabWidth: m.tabWidth)
-    if key != e.fMaxColsKey:
-      e.fMaxCols = visualWidth(m.line(e.fMaxLine), m.tabWidth)
-      e.fMaxColsKey = key
-  else: e.fMaxCols = 0
+  if e.fMaxCells > 0 and e.fMaxLine < m.lineCount:
+    # measuring a long line is not free: once per version of the text, and a
+    # very long one is only estimated
+    let adv = e.adv
+    let key = (line: e.fMaxLine, version: m.version, tabWidth: m.tabWidth,
+               adv: adv, measured: e.canMeasure)
+    if key != e.fMaxWidthKey:
+      let n = m.lineLen(e.fMaxLine)
+      # not less than the estimate: another line may come close to it
+      e.fMaxWidth = float32(e.fMaxCells) * adv
+      if n <= 50_000: e.fMaxWidth = max(e.fMaxWidth, e.xOfCol(m.line(e.fMaxLine), n))
+      e.fMaxWidthKey = key
+  else: e.fMaxWidth = 0
   e.fContentRows = e.rowCount
-  e.setContentSize(float64(e.gutterW + e.minimapWidth + 2 * PadX) + float64(e.fMaxCols + 2) * float64(e.adv),
+  e.setContentSize(float64(e.gutterW + e.minimapWidth + 2 * PadX) + float64(e.fMaxWidth) + 2 * float64(e.adv),
                    float64(2 * PadY) + float64(e.fContentRows) * float64(e.rowH))
 
 # ----------------------------------------------------------------- styles
@@ -1194,10 +1217,9 @@ proc modelChanged(e: CodeEdit, first, oldN, newN: int) =
     e.fMaxLine += newN - oldN
   elif e.fMaxLine >= first:
     e.fMaxStale = true
-  for i in first ..< min(first + newN, m.lineCount):
-    if m.lineLen(i) > e.fMaxLen:
-      e.fMaxLen = m.lineLen(i)
-      e.fMaxLine = i
+  let before = e.fMaxCells
+  for i in first ..< min(first + newN, m.lineCount): e.noteWidth(i)
+  if e.fMaxCells > before: e.fMaxStale = false     # wider than every line there was
   e.fBrCache.valid = false
 
 proc selectionChanged(e: CodeEdit) =
@@ -1333,6 +1355,7 @@ proc `ensureTrailingNewline=`*(e: CodeEdit, v: bool) = e.fEnsureNewline = v
 proc tabWidth*(e: CodeEdit): int = e.fModel.tabWidth
 proc `tabWidth=`*(e: CodeEdit, v: int) =
   e.fModel.tabWidth = v
+  e.fMaxStale = true
   if e.fFold != nil: e.fFold.invalidateAll()
   e.syncContent()
   e.invalidate()
@@ -3560,16 +3583,20 @@ method paint*(e: CodeEdit, c: Canvas) =
       if dc.kind == dkBackground:
         decoSpan(dc, line, plainText):
           c.fillRect(rectF(xa, y, xb - xa, rh), dc.col)
-    # matches of the find bar
+    # matches of the find bar: in order and disjoint, so one walk along the line
     while mi < matches.len and matches[mi].a.line < line: inc mi
-    var mj = mi
-    while mj < matches.len and matches[mj].a.line == line:
-      let mt = matches[mj]
-      let xa = x0 + e.xOfCol(plainText, mt.a.col)
-      let xb = x0 + e.xOfCol(plainText, mt.b.col)
+    var walk = Walk()
+    while mi < matches.len and matches[mi].a.line == line:
+      let mt = matches[mi]
+      inc mi
+      e.walkTo(plainText, walk, mt.a.col)
+      let xa = x0 + walk.x
+      if xa > textArea.right: break           # the rest is out of view
+      e.walkTo(plainText, walk, mt.b.col)
+      let xb = x0 + walk.x
+      if xb < textArea.x: continue
       c.fillRect(rectF(xa, y + 1, max(xb - xa, 2), rh - 2), matchCol.withAlpha(70))
       c.frameRect(rectF(xa, y + 1, max(xb - xa, 2), rh - 2), matchCol.withAlpha(150), 1)
-      inc mj
     # selection
     if showSel and line >= selA.line and line <= selB.line:
       let lo = if line == selA.line: selA.col else: 0
@@ -3815,7 +3842,7 @@ proc initCodeEdit*(e: CodeEdit, owner: Component = nil) =
   e.fDesiredX = -1
   e.fFindOpts = SearchOptions(ignoreCase: true)
   e.fLastCaret = (0, 0)
-  e.fMaxLen = 0
+  e.fMaxCells = 0
   e.tabStop = true
   e.cursor = crIBeam
   e.padding = spacing(1)

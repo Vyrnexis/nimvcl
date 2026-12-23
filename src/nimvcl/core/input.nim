@@ -308,7 +308,7 @@ proc collectTabOrder(c: Container, acc: var seq[Control]) =
   order.sort()                                     # tuples: tabOrder, then index
   for (_, i) in order:
     let ch = c[i]
-    if not ch.visible or not ch.enabled: continue
+    if not ch.visible or not ch.enabled or c.skipsTabOrder(ch): continue
     acc.add ch
     if ch of Container: collectTabOrder(Container(ch), acc)
 
@@ -498,6 +498,11 @@ proc mouseDown(ui: UiRoot, p: PointF, button: MouseButton, shift: ShiftState,
   if dbl: target.doDblClick()
   true
 
+proc rehover(ui: UiRoot, p: PointF) =
+  ## Hover after the last button went up. A handler may have hidden or closed
+  ## the form: nothing in it is under the pointer then.
+  if not ui.hidden: ui.setHover(ui.hoverAt(p))
+
 proc mouseUp(ui: UiRoot, p: PointF, button: MouseButton, shift: ShiftState): bool =
   ui.lastPos = p
   let dc = ui.fDesignCap
@@ -509,7 +514,7 @@ proc mouseUp(ui: UiRoot, p: PointF, button: MouseButton, shift: ShiftState): boo
        dc.scope.popupMenuRef != nil and dc.scope.root == Control(ui.root):
       # the designed container's own `popupMenu` (not parent or runtime menus)
       popupHook(dc.scope, phMouseUp, button, p)
-    if ui.buttons == {}: ui.setHover(ui.hoverAt(p))
+    if ui.buttons == {}: ui.rehover(p)
     return true
   let t = ui.fCaptured
   if t == nil: return false
@@ -529,7 +534,7 @@ proc mouseUp(ui: UiRoot, p: PointF, button: MouseButton, shift: ShiftState): boo
   if ui.buttons == {}:
     ui.fCaptured = nil
     ui.fPressed = nil
-    ui.setHover(ui.hoverAt(p))
+    ui.rehover(p)
   true
 
 proc mouseWheel(ui: UiRoot, p: PointF, dx, dy: float32, shift: ShiftState): bool =

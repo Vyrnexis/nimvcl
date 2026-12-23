@@ -27,6 +27,7 @@ type
     textInputOn: bool
     popup*: bool               ## created through `createPlatformPopup`
     popupFallback*: bool       ## a popup emulated with a borderless top-level window
+    fIcon: Image               ## last icon passed to SDL, which has no getter
     backbuf: Texture           ## persistent render target (partial repaints), device px
     bbRetry: bool               ## one more attempt after an allocation failure
     bbW, bbH: cint             ## size the backbuffer was last (re)built for
@@ -177,7 +178,11 @@ proc setIcon*(w: PlatformWindow, img: Image) =
   ## The window icon (the title bar / task bar picture). Failure is ignored: a
   ## platform without window icons (Wayland without the protocol) keeps its own.
   if w.window != nil and img != nil:
+    w.fIcon = img
     discard setWindowIcon(w.window, img.surface)
+
+func icon*(w: PlatformWindow): Image = w.fIcon
+  ## The icon last requested with `setIcon`, nil when none was.
 
 proc maximize*(w: PlatformWindow): bool =
   ## Asks the window manager to maximize the window (it must be resizable).

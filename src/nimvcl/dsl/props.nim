@@ -43,6 +43,8 @@
 ## * `hide a, b` the properties are stored in form files but not listed by the
 ##   object inspector (they are edited together with another property by its
 ##   dialog, e.g. the per-item images of `ListView.items`).
+## * `keepWhen width, (self.kind == sbHorizontal)` the property is stored while
+##   the condition holds, also with its default value.
 ## * `skipWhen text, (self.itemIndex >= 0)` the property is not stored while the
 ##   condition (over `self`) holds, because another property implies it.
 ## * `defaultWhen font, parentFont` the property counts as default while the
@@ -132,6 +134,7 @@ type
     hidden*: bool                        ## not listed by the object inspector (edited through another property's dialog)
     defaultWhen*: string                 ## default while this bool property is true
     inherited*: proc(o: Obj): PropValue {.closure.}   ## with `defaultWhen`: the value taken from the parent while the flag is true (an own value equal to the class default but not to this is stored)
+    keepWhen*: proc(o: Obj): bool {.closure.}   ## stored even with the default value while this returns true
     skipWhen*: proc(o: Obj): bool {.closure.}   ## not stored while this returns true (value implied by another property)
     declaredIn*: ClassInfo
     get*: proc(o: Obj): PropValue {.closure.}
@@ -776,6 +779,7 @@ proc isDefault*(o: Obj, p: PropInfo): bool =
   let base = if '.' in p.name: p.name[0 ..< p.name.find('.')] else: p.name
   let bp = ci.findProp(base)
   if bp != nil and bp.skipWhen != nil and bp.skipWhen(o): return true
+  if bp != nil and bp.keepWhen != nil and bp.keepWhen(o): return false
   var inheritsFrom: PropValue
   var hasInherited = false
   if bp != nil and bp.defaultWhen.len > 0:
@@ -958,13 +962,15 @@ macro registerClass*(args: varargs[untyped]): untyped =
             let nm = newLit(st[j].strVal)
             stmts.add quote do:
               modProp(`ci`, `nm`).hidden = true
-        elif head.kind == nnkIdent and head.eqIdent("skipWhen") and st.len == 3:
+        elif head.kind == nnkIdent and (head.eqIdent("skipWhen") or head.eqIdent("keepWhen")) and
+             st.len == 3:
           let nm = newLit(st[1].strVal)
+          let field = ident(head.strVal)
           let cond = st[2]
           let selfId = ident"self"
           let o = ident"o"
           stmts.add quote do:
-            modProp(`ci`, `nm`).skipWhen = proc(`o`: Obj): bool =
+            modProp(`ci`, `nm`).`field` = proc(`o`: Obj): bool =
               let `selfId` = `cls`(`o`)
               `cond`
         elif head.kind == nnkIdent and head.eqIdent("defaultWhen") and st.len == 3:

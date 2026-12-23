@@ -129,7 +129,6 @@ quick example, then tables for properties, events and methods.
 |---|---|
 | [Popups, menus and hints](popups-menus.md) | Popup windows, key-handler chain, modal details |
 | [Form macro syntax](forms.md) | Every statement the `form` / `frame` macros accept |
-| [Binding audit](dev/archive/binding-audit.md) | Developer notes on the SDL3 binding |
 | [Changelog](../CHANGELOG.md) | What each release added |
 | `src/nimvcl/**/*.nim` | The module comments are the most detailed reference |
 

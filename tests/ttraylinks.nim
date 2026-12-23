@@ -2,12 +2,13 @@
 ## Headless-safe under SDL_VIDEO_DRIVER=offscreen SDL_RENDER_DRIVER=software.
 ## Live StatusNotifierItem checks are skipped when no tray host or `gdbus` is present.
 
-import std/[unittest, os, osproc, streams, strutils, monotimes, times]
+import std/[unittest, os, osproc, streams, strutils, monotimes, times, importutils]
 from sdl3_image import nil
 import nimvcl/core/[control, design, form, input, application]
 import nimvcl/graphics/[color, image]
 import nimvcl/platform/sni
-import nimvcl/controls/[imagelist, menus, actions, panel, trayicon]
+import nimvcl/controls/[imagelist, menus, actions, panel]
+import nimvcl/controls/trayicon {.all.}
 
 proc gdbus(args: openArray[string]): tuple[code: int, output: string] =
   let p = startProcess("gdbus", args = @["call", "--session", "--timeout", "5"] & @args,
@@ -506,6 +507,28 @@ suite "TrayIcon safe visibility and design mode":
     check not tray.visible
     check not tray.available
     f.free()
+
+  test "a waiting tray does not keep a form alive that is never shown":
+    privateAccess(PendingLink)
+    proc waiting(): int =
+      var l = pendingTrays
+      while l != nil:
+        inc result
+        l = l.next
+    let before = waiting()
+    proc drop() =
+      for i in 0 ..< 5:
+        let f = newForm()
+        newTrayIcon(f, tooltip = "Never").visible = true
+    drop()
+    let hidden = newTrayIcon(newForm(), tooltip = "Hidden")
+    hidden.visible = true
+    check waiting() > before
+    GC_fullCollect()
+    GC_fullCollect()
+    check waiting() == before + 1
+    hidden.visible = false
+    check waiting() == before and not hidden.visible
 
   test "nil TrayIcon operations for new properties are safe no-ops":
     var tray: TrayIcon = nil

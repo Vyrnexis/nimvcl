@@ -68,7 +68,6 @@ type
     fItemIdx: int            # layout: index of the next custom child
     fFirstHidden: int        # layout: custom children from this index are hidden
     fHiddenKids: seq[Control]
-    fSavedStops: seq[tuple[c: Control, tabStop: bool]]
     fRestoreFocus: Control
     fRestoreFallback: Control
     fChevron: RectF          # empty (w = 0) when nothing overflows
@@ -317,35 +316,10 @@ proc setOverflowed(c: Control, v: bool) =
       b.fOverflowed = v
       b.invalidate()
 
-proc saveAndDisableTabStops(t: ToolBar, c: Control) =
-  var found = false
-  for i in 0 ..< t.fSavedStops.len:
-    if t.fSavedStops[i].c == c:
-      found = true
-      break
-  if not found:
-    t.fSavedStops.add (c, c.tabStop)
-  if c.tabStop: c.tabStop = false
-  if c of Container:
-    for ch in Container(c).children:
-      t.saveAndDisableTabStops(ch)
-
-proc restoreTabStops(t: ToolBar, c: Control) =
-  var i = 0
-  while i < t.fSavedStops.len:
-    if t.fSavedStops[i].c == c:
-      c.tabStop = t.fSavedStops[i].tabStop
-      t.fSavedStops.delete(i)
-      break
-    inc i
-  if c of Container:
-    for ch in Container(c).children:
-      t.restoreTabStops(ch)
-
-proc restoreAllTabStops(t: ToolBar) =
-  for item in t.fSavedStops:
-    item.c.tabStop = item.tabStop
-  t.fSavedStops.setLen(0)
+method skipsTabOrder*(t: ToolBar, child: Control): bool =
+  ## Children in the overflow menu are out of the tab order. Their `tabStop` is
+  ## not touched: a form saved while the bar overflows would store it.
+  child in t.fHiddenKids
 
 proc isInside(a, b: Control): bool =
   b != nil and (a == b or a.isAncestorOf(b))
@@ -407,12 +381,6 @@ proc planOverflow(t: ToolBar, available: RectF) =
     t.invalidate()
   if hiddenChanged and t.fMenu != nil:
     t.closeMenu()
-  for c in prevHidden:
-    if c notin hidden:
-      t.restoreTabStops(c)
-  for c in hidden:
-    if c notin prevHidden:
-      t.saveAndDisableTabStops(c)
   t.fChevron = chev
   t.fHiddenKids = hidden
   if hidden.len == 0:
@@ -445,9 +413,8 @@ method customAlign*(t: ToolBar, child: Control, available: RectF) =
 
 method afterLayout*(t: ToolBar) =
   procCall afterLayout(Container(t))
-  if t.fItemIdx == 0 and (t.fChevron.w > 0 or t.fHiddenKids.len > 0 or t.fSavedStops.len > 0):
+  if t.fItemIdx == 0 and (t.fChevron.w > 0 or t.fHiddenKids.len > 0):
     t.closeMenu()
-    t.restoreAllTabStops()
     t.fChevron = RectF()              # no custom children left: nothing overflows
     t.fHiddenKids = @[]
     t.fChevHot = false

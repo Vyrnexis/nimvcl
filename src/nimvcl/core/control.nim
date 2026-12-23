@@ -458,6 +458,11 @@ method isTabStop*(c: Control): bool {.base.} =
   ## Base: the `tabStop` property. RadioButton overrides it (one stop per group).
   c.fTabStop
 
+method skipsTabOrder*(c: Container, child: Control): bool {.base.} =
+  ## Whether Tab passes over `child` and everything in it for a reason of the
+  ## container (a ToolBar that moved it to its overflow menu). Base: false.
+  false
+
 method activateMnemonic*(c: Control, ch: Rune): bool {.base.} =
   ## Alt+`ch` (a lowercased character of any script, see `keyRune`) was pressed and no menu bar item took it. A
   ## control whose caption has the mnemonic `ch` activates itself and returns
@@ -913,12 +918,15 @@ proc removeControl*(c: Container, child: Control, preserveAnchors = false) =
   ## (such as a form designer reparenting a form's children into its design
   ## body) and the caller remaps parent references and keeps referenced
   ## siblings together.
-  let i = c.fChildren.find(child)
-  if i < 0: return
+  if child notin c.fChildren: return
   if not preserveAnchors:
     clearAnchorRefs(c, child)
   let h = c.host
   if h != nil: h.controlLost(child)      # still attached here
+  # controlLost runs the application's onExit, which may have added or removed
+  # children, `child` included
+  let i = c.fChildren.find(child)
+  if i < 0: return
   c.invalidate(child.visualRect)
   c.fChildren.delete(i)
   child.fParent = nil
@@ -937,6 +945,8 @@ proc insertControl*(c: Container, child: Control, index = -1) =
   let sameParent = child.fParent == c
   if child.fParent != nil:
     child.fParent.removeControl(child, preserveAnchors = sameParent)
+    if child.fParent != nil:               # an onExit handler gave it a new parent
+      child.fParent.removeControl(child)
   let at = if index < 0 or index > c.fChildren.len: c.fChildren.len else: index
   c.fChildren.insert(child, at)
   child.fParent = c

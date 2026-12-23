@@ -196,6 +196,9 @@ proc showPopup*(owner: Form, content: Container, anchorRectInForm: RectF,
     else:
       for p in menuChain(owner): closePopup(p)
   of pkTooltip: closeTooltip(owner)
+  # an onClosed handler of those popups may have closed the owner
+  if not owner.hasWindow or not owner.visible:
+    raise newException(ValueError, "showPopup: the owner form was closed meanwhile")
   let ow = owner.win
   let size = sizeF(max(content.width, 1), max(content.height, 1))
   var bounds = rectF(0, 0, 0, 0)

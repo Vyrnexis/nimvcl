@@ -123,6 +123,7 @@ type
     fEditKind: EditKind
     fEditText: Edit
     fEditCombo: ComboBox
+    fEditEscaped: bool          ## the text editor shows line breaks as `\n` (see `escapeBreaks`)
     fEditStart: string          ## what the editor showed when it opened (see `editorState`)
     fChoices: seq[Obj]          ## objects behind the entries of an object combo
     fColorEdit: bool
@@ -313,6 +314,17 @@ proc objName(o: Obj): string =
   else:
     let n = objectName(o)
     if n.len > 0: n else: "(" & (if classOf(o) != nil: classOf(o).name else: "object") & ")"
+
+func hasBreaks(s: string): bool = s.find({'\n', '\r'}) >= 0
+
+func escapeBreaks(s: string): string =
+  ## A multi-line text for the one-line editor: line breaks as `\n` and `\r`,
+  ## a backslash as `\\`.
+  s.multiReplace(("\\", "\\\\"), ("\n", "\\n"), ("\r", "\\r"))
+
+func unescapeBreaks(s: string): string =
+  ## Undoes `escapeBreaks`; any other backslash stays as typed.
+  s.multiReplace(("\\\\", "\\"), ("\\n", "\n"), ("\\r", "\r"))
 
 proc valueText(info: PropInfo, v: PropValue): string =
   case v.kind
@@ -1047,7 +1059,9 @@ proc commitEdit*(ins: ObjectInspector, refocus = true): bool {.discardable.} =
   var v: PropValue
   var err = ""
   case ins.fEditKind
-  of ekText: err = parseText(row.info, ins.fEditText.text, v)
+  of ekText:
+    let typed = ins.fEditText.text
+    err = parseText(row.info, if ins.fEditEscaped: typed.unescapeBreaks else: typed, v)
   of ekCombo: err = ins.comboValue(row, v)
   else: discard
   if err.len > 0:
@@ -1403,7 +1417,10 @@ proc beginEdit*(ins: ObjectInspector, row: int, openList = true): bool {.discard
   case r.info.kind
   of pkString, pkInt, pkFloat:
     ins.fEditKind = ekText
-    ins.fEditText.text = if mixed: "" else: valueText(r.info, v)
+    let shown = if mixed: "" else: valueText(r.info, v)
+    # an Edit holds one line: line breaks would be lost without a trace
+    ins.fEditEscaped = r.info.kind == pkString and shown.hasBreaks
+    ins.fEditText.text = if ins.fEditEscaped: shown.escapeBreaks else: shown
     ins.fEditStart = ins.editorState
     ins.layoutEditor()
     ins.fEditText.visible = true

@@ -737,6 +737,31 @@ suite "standard controls":
     check t.tabs.len == 2
     f.freeWindow()
 
+  test "grid sizes must be finite and not negative":
+    check parseGridSizes("100, 50%, auto, 0").len == 4
+    for bad in ["-1", "nan", "inf", "-inf%", "-5%", "1e99", "x"]:
+      expect ValueError: discard parseGridSizes("10, " & bad)
+
+  test "closeTab closes one tab when the handler removes it itself":
+    let f = newShown()
+    let pc = newPageControl(f, 0, 0, 400, 200)
+    for s in ["A", "B", "C"]: newTabSheet(pc, s)
+    pc.onTabClose = proc(s: Control, i: int, ok: var bool) = pc.sheets[i].free()
+    pc.closeTab(0)
+    check pc.pageCount == 2 and pc.sheets[0].caption == "B"
+    # ... or moves it
+    pc.onTabClose = proc(s: Control, i: int, ok: var bool) = newTabSheet(pc, "D")
+    pc.closeTab(0)
+    check pc.pageCount == 2 and pc.sheets[0].caption == "C"
+    let t = newTabControl(f, @["a", "b", "c"], 0, 0, 300, 100)
+    t.onTabClose = proc(s: Control, i: int, ok: var bool) =
+      var left = t.tabs
+      left.delete i
+      t.tabs = left
+    t.closeTab(0)
+    check t.tabs == @["b", "c"]
+    f.freeWindow()
+
   test "pagecontrol: disabled and tab-hidden sheets are not selectable (review 24)":
     let f = newShown()
     let pc = newPageControl(f, 0, 0, 400, 200)

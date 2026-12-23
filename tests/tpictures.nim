@@ -293,6 +293,15 @@ suite "editors through the inspector":
     check im.picture == nil
     f.freeWindow()
 
+  test "string lists keep empty entries, a deleted grid column takes its width along":
+    for l in [@[], @[""], @["a", ""], @["", "", ""], @["a", "", "b"]]:
+      check newStringListDlg("t", l).linesOf == l
+    let d = newStringGridDlg(4, 2, 0, 0, @[], "10, 20, 30, 40")
+    d.grid.col = 1
+    d.deleteColumn()
+    check d.colCountOf == 3
+    check d.grid.colWidthsText == "10, 30, 40"
+
   test "string lists: ListBox items, Memo lines, TabControl tabs":
     let f = newForm(nil, 400, 300)
     let lb = newListBox(f)

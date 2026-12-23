@@ -4,7 +4,8 @@
 import std/[unittest, os, parsexml, streams, strutils, sequtils, unicode, importutils]
 import nimvcl/core/[control, form, layout]
 import nimvcl/controls/[common, button, checkbox, edit, label, panel, listbox,
-                        menus, segmentedcontrol, toolbar, inspector]
+                        menus, segmentedcontrol, toolbar, inspector, checklistbox,
+                        calendar, collapsible, feedback, pathedit, shapes]
 import nimvcl/core/accessibility
 import nimvcl/platform/atspi
 
@@ -477,6 +478,8 @@ suite "AT-SPI mapping":
     check utf8Safe("plain é") == "plain é"
     check utf8Safe("a\xFFb") == "a\xEF\xBF\xBDb"
     check utf8Safe("x\0y") == "x?y"
+    check utf8Safe("\xED\xA0\x80") == "\uFFFD\uFFFD\uFFFD"      # a surrogate
+    check utf8Safe("\xC0\x80") == "\uFFFD\uFFFD"                 # overlong
     check validateUtf8(utf8Safe("\xC3\x28\xA0\xA1ok")) == -1
 
 suite "AT-SPI bridge (headless)":
@@ -846,3 +849,40 @@ suite "object inspector accessibility":
         check asFocusable notin ch.states
         check asFocused notin ch.states
         check not sDis.activateNode(ch.id)
+
+suite "newer controls":
+  test "roles, values, states and actions":
+    let f = newForm(nil, 600, 500)
+    let list = newCheckListBox(f)
+    list.items = @["a", "b"]
+    list.setChecked(1, true)
+    let cal = newCalendarView(f, 2024, 2, 29)
+    let date = newDateEdit(f, "2024-03-01")
+    let num = newFloatSpinEdit(f, 1.5'f32)
+    let file = newFileNameEdit(f, "x.nim")
+    let panel = newCollapsiblePanel(f, "Details", expanded = false)
+    let toast = newToast(f, "Saved")
+    let chart = newSimpleChart(f, "Sales")
+    f.show()
+    var s = buildA11ySnapshot(f)
+    check s.nodeOf(list).role == arList
+    let rows = s.children(s.nodeOf(list)).filterIt(it.role == arCheckBox)
+    check rows.mapIt(it.name) == @["a", "b"]
+    check asChecked in rows[1].states and asChecked notin rows[0].states
+    check s.activateNode(rows[0].id)
+    check list.checkedIndices == @[0, 1]
+    check s.nodeOf(cal).role == arCalendar and s.nodeOf(cal).value == "2024-02-29"
+    check s.nodeOf(date).role == arTextField and s.nodeOf(date).value == "2024-03-01"
+    check s.nodeOf(num).value == "1.50"
+    check s.nodeOf(file).value == "x.nim"
+    check s.nodeOf(toast).role == arNotification and s.nodeOf(toast).name == "Saved"
+    check s.nodeOf(chart).role == arChart and s.nodeOf(chart).name == "Sales"
+    var n = s.nodeOf(panel)
+    check n.role == arGroup and n.name == "Details"
+    check asExpandable in n.states and asExpanded notin n.states
+    check (atspiStates(n)[0] and (1'u32 shl 9)) != 0
+    check s.activateNode(n.id)
+    check panel.expanded
+    s = buildA11ySnapshot(f)
+    check asExpanded in s.nodeOf(panel).states
+    f.freeWindow()

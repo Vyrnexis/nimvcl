@@ -210,6 +210,7 @@ suite "toolbar overflow non-button controls (V2)":
     layoutIfNeeded(f)
     check bar.overflowCount >= 1
     check seg notin f.tabStops
+    check seg.tabStop                  # the property a form file stores stays
     check not seg.focused
     check bar in f.tabStops
     # Widen back: tabStop and focus restore

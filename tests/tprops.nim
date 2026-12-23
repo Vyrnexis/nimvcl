@@ -2,7 +2,7 @@
 
 import std/[unittest, tables]
 import nimvcl
-import nimvcl/dsl/props_std
+import nimvcl/dsl/[props_std, nfm]
 from nimvcl/dsl/nfmsyntax import isReservedFieldName
 
 const Expected = [
@@ -363,3 +363,29 @@ suite "design-time properties registered":
         let p = ci.findProp(ci.defaultEvent)
         check p != nil and p.kind == pkEvent
     f.freeWindow()
+
+  test "the size of a turned bar survives a save and a load":
+    let f = newForm(nil, 400, 300)
+    f.name = "F"
+    let sb = newScrollBar(f, sbHorizontal, 10, 10, 200, 12)
+    sb.name = "sb"
+    let square = newScrollBar(f, sbHorizontal, 10, 30, 200, 100)   # the default height
+    square.name = "square"
+    let tb = newTrackBar(f)
+    tb.name = "tb"
+    tb.orientation = orVertical
+    tb.setBounds(10, 150, 60, 30)                                  # wider than tall
+    let g = loadNfm(formToNfm(f))
+    for n in ["sb", "square", "tb"]:
+      let (a, b) = (Control(f.findComponent(n)), Control(g.findComponent(n)))
+      check (b.width, b.height) == (a.width, a.height)
+
+  test "a segmented control without a selection stays without one":
+    let f = newForm(nil, 400, 300)
+    f.name = "F"
+    let sc = newSegmentedControl(f, @["a", "b"])
+    sc.name = "sc"
+    sc.itemIndex = -1
+    check SegmentedControl(loadNfm(formToNfm(f)).findComponent("sc")).itemIndex == -1
+    sc.itemIndex = 0
+    check SegmentedControl(loadNfm(formToNfm(f)).findComponent("sc")).itemIndex == 0

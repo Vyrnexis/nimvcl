@@ -91,7 +91,25 @@ var
 proc openForms*(): seq[Form] = gForms
   ## Forms that currently own a window.
 proc mainForm*(): Form = gMainForm
-proc setMainForm*(f: Form) = gMainForm = f
+
+proc applyIcon(f: Form) =
+  ## Gives the window its effective icon: the form's own, else the main form's.
+  ## `fIcon` is left alone, so an inherited icon is never read back or saved.
+  if f.fUi.win == nil: return
+  let icon = if f.fIcon != nil: f.fIcon
+             elif gMainForm != nil: gMainForm.fIcon
+             else: nil
+  if icon != nil: f.fUi.win.setIcon(icon)   # SDL cannot remove an icon
+
+proc applyInheritedIcons() =
+  ## After the main form or its icon changed.
+  for f in gForms:
+    if f.fIcon == nil: f.applyIcon()
+
+proc setMainForm*(f: Form) =
+  gMainForm = f
+  applyInheritedIcons()
+
 proc activeForm*(): Form = gActive
 proc modalForm*(): Form =
   ## Innermost modal form, or nil.
@@ -191,9 +209,13 @@ proc `formStyle=`*(f: Form, v: FormStyle) =
 func icon*(f: Form): Image = f.fIcon
 proc `icon=`*(f: Form, v: Image) =
   ## The window icon (a form file stores its path as `icon = 'images/app.png'`).
-  ## Applied to the window when it exists, and again when the form is shown.
+  ## nil (the default): the window uses the main form's icon, if it has one,
+  ## while `icon` still reads nil. Changes apply to open windows at once; the
+  ## main form's icon also updates the open windows that inherit it. SDL cannot
+  ## remove an icon, so with none to fall back on an open window keeps its last.
   f.fIcon = v
-  if f.fUi.win != nil and v != nil: f.fUi.win.setIcon(v)
+  f.applyIcon()
+  if f == gMainForm: applyInheritedIcons()
 
 func keyPreview*(f: Form): bool = f.fUi.keyPreview
 proc `keyPreview=`*(f: Form, v: bool) = f.fUi.keyPreview = v
@@ -314,7 +336,7 @@ proc ensureWindow(f: Form) =
     f.fUi.win = nil
     raise
   if f.fBorderStyle == bsSingle: w.setResizable(false)
-  if f.fIcon != nil: w.setIcon(f.fIcon)
+  f.applyIcon()
   f.applyConstraints()
   f.fUi.useBackbuffer = true      # partial repaints into a persistent target
   gForms.add f
@@ -335,16 +357,10 @@ proc stopTimers(c: Component) =
   var seen = initHashSet[Component]()
   stopTimers(c, seen)
 
-proc releaseWindow(f: Form) =
-  ## Frees renderer-bound resources, then the renderer and window. The timers
-  ## the form owns are stopped (a closed form must not keep ticking).
+proc dropWindow(f: Form) =
+  ## The part of `releaseWindow` that always runs.
   let ui = f.fUi
-  if ui.win == nil: return
-  f.fWindowState = f.windowState       # kept for the next window
-  stopTimers(f)
-  if closePopupsProc != nil: closePopupsProc(f)
-  ui.cancelInteraction()
-  ui.focusControl(nil)
+  if ui.win == nil: return             # a handler closed the form meanwhile
   ui.closeContext()
   ui.win.destroy()
   ui.win = nil
@@ -356,6 +372,23 @@ proc releaseWindow(f: Form) =
   f.fShown = false
   ui.hidden = true
   if wasShown: Control(f).notifyVisibility()
+
+proc releaseWindow(f: Form) =
+  ## Frees renderer-bound resources, then the renderer and window. The timers
+  ## the form owns are stopped (a closed form must not keep ticking).
+  ## A handler that raises on the way (`onExit`, a popup's `onClosed`) does not
+  ## keep the window open: its exception goes on once the window is gone.
+  let ui = f.fUi
+  if ui.win == nil: return
+  f.fWindowState = f.windowState       # kept for the next window
+  stopTimers(f)
+  try:
+    if closePopupsProc != nil: closePopupsProc(f)
+  finally:
+    try: ui.cancelInteraction()
+    finally:
+      try: ui.focusControl(nil)
+      finally: f.dropWindow()
 
 proc freeWindow*(f: Form) =
   ## Destroys the window without running `close` events (application shutdown).
@@ -443,7 +476,7 @@ method doResize*(f: Form) =
 proc show*(f: Form) =
   if f.fShown: return
   f.ensureWindow()
-  if gMainForm == nil and not f.fModal: gMainForm = f
+  if gMainForm == nil and not f.fModal: setMainForm(f)
   let w = f.fUi.win
   f.syncMetrics()
   f.applyPosition()

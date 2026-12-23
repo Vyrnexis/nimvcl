@@ -33,7 +33,8 @@ import ./control, ./form, ./input
 import ../controls/[common, button, checkbox, radiobutton, toggleswitch, label,
                     edit, memo, panel, listbox, listview, treeview, grids,
                     pagecontrol, combobox, trackbar, progressbar, menus, toolbar,
-                    statusbar, scrollbar, imagectl, spinedit, segmentedcontrol]
+                    statusbar, scrollbar, imagectl, spinedit, segmentedcontrol, checklistbox,
+                    calendar, collapsible, feedback, pathedit, shapes]
 
 export options, tables
 
@@ -43,7 +44,7 @@ type
     arRadioButton, arToggleSwitch, arLabel, arTextField, arTextArea, arList,
     arListItem, arTree, arTreeItem, arTable, arTabList, arTab, arComboBox,
     arSlider, arProgressBar, arMenuBar, arMenu, arMenuItem, arToolBar,
-    arStatusBar, arScrollBar, arGroup, arImage
+    arStatusBar, arScrollBar, arGroup, arImage, arCalendar, arChart, arNotification
 
   A11yState* = enum
     asVisible        ## the control and its ancestors are visible
@@ -60,6 +61,7 @@ type
     asModal
     asIndeterminate  ## a grayed (third state) check box
     asPassword       ## the text is masked
+    asExpandable     ## can be opened (`asExpanded`) and closed
 
   A11yNode* = object
     id*: uint64                ## stable internal id (see module doc)
@@ -252,6 +254,11 @@ proc visibleInForm(c: Control, r: RectF): RectF =
       if result.isEmpty: return
     x = p
 
+proc inTabOrder(c: Control): bool =
+  ## `c` can be reached with Tab even while it is scrolled out of view, unlike
+  ## the overflowed children of a tool bar.
+  c.tabStop and (c.parent == nil or not c.parent.skipsTabOrder(c))
+
 proc labelTargets(c: Control, into: var Table[Control, string]) =
   ## Labels with a `focusControl` name the control they point at.
   if c of Label:
@@ -291,7 +298,14 @@ proc inferRole(c: Control): A11yRole =
   elif c of ScrollBar: arScrollBar
   elif c of MainMenu: arMenuBar
   elif c of StatusBar: arStatusBar
-  elif c of ImageControl: arImage
+  elif c of ImageControl or c of Shape: arImage
+  elif c of FloatSpinEdit or c of DateEdit or c of FileNameEdit or
+       c of DirectoryEdit: arTextField
+  elif c of CalendarView: arCalendar
+  elif c of SimpleChart: arChart
+  elif c of Toast: arNotification
+  elif c of BusyIndicator: arLabel
+  elif c of CollapsiblePanel: arGroup
   elif c of GroupBox: arGroup
   elif c of Container: arPanel
   else: arUnknown
@@ -301,6 +315,11 @@ proc inferValue(c: Control): string =
     let e = Edit(c)
     if e.passwordChar == Rune(0): e.text else: ""
   elif c of SpinEdit: $SpinEdit(c).value
+  elif c of FloatSpinEdit: FloatSpinEdit(c).edit.text
+  elif c of DateEdit: DateEdit(c).dateIso
+  elif c of FileNameEdit: FileNameEdit(c).fileName
+  elif c of DirectoryEdit: DirectoryEdit(c).directory
+  elif c of CalendarView: CalendarView(c).dateIso
   elif c of ComboBox: ComboBox(c).text
   elif c of TrackBar: $TrackBar(c).position
   elif c of ProgressBar: $ProgressBar(c).position
@@ -319,6 +338,10 @@ proc segmentAction(seg: SegmentedControl, idx: int): proc() {.closure.} =
     if seg.isVisible and seg.isEnabled and idx < seg.items.len:
       seg.itemIndex = idx
 
+proc toggleAction(list: CheckListBox, idx: int): proc() {.closure.} =
+  result = proc() =
+    if list.isVisible and list.isEnabled: list.toggle(idx)
+
 proc inferItems(b: A11yBuilder, c: Control, focused: Control): seq[A11yVirtualItem] =
   let cap = max(b.maxVirtualItems, 0)
   if c of ListBox:
@@ -329,6 +352,10 @@ proc inferItems(b: A11yBuilder, c: Control, focused: Control): seq[A11yVirtualIt
                                positionInSet: i + 1, setSize: n)
       if lb.selected(i): it.states.incl asSelected     # real (multi-)selection
       if i == lb.itemIndex: it.states.incl asFocused   # the focus row
+      if c of CheckListBox:
+        it.role = arCheckBox
+        if CheckListBox(c).isChecked(i): it.states.incl asChecked
+        it.action = toggleAction(CheckListBox(c), i)
       result.add it
   elif c of ListView:
     let lv = ListView(c)
@@ -345,7 +372,7 @@ proc inferItems(b: A11yBuilder, c: Control, focused: Control): seq[A11yVirtualIt
     let n = list.len
     let segFocused = focused != nil and (c == focused or c.focusTarget == focused)
     let segShown = not visibleInForm(seg, seg.clientRect).isEmpty
-    let canFocusSeg = seg.isEnabled and (segShown or seg.tabStop)
+    let canFocusSeg = seg.isEnabled and (segShown or seg.inTabOrder)
     for i in 0 ..< min(n, cap):
       let label = if list[i].len > 0: list[i] else: "Item " & $(i + 1)
       var it = A11yVirtualItem(key: i, role: arTab, name: label,
@@ -359,6 +386,7 @@ proc inferItems(b: A11yBuilder, c: Control, focused: Control): seq[A11yVirtualIt
       result.add it
 
 proc inferStates(c: Control, focused: Control): set[A11yState] =
+  result = {}
   if c.isVisible: result.incl asVisible
   if c.isShowing: result.incl asShowing
   if c.isEnabled: result.incl {asEnabled, asSensitive}
@@ -382,6 +410,9 @@ proc inferStates(c: Control, focused: Control): set[A11yState] =
     if e.passwordChar != Rune(0): result.incl asPassword
   elif c of Memo:
     if Memo(c).readOnly: result.incl asReadOnly
+  elif c of CollapsiblePanel:
+    result.incl asExpandable
+    if CollapsiblePanel(c).expanded: result.incl asExpanded
   elif c of Form:
     if Form(c).isModal: result.incl asModal
 
@@ -494,7 +525,10 @@ proc walk(w: var Walk, c: Control, parentIdx: int) =
   n.control = c
   if not described:
     n.role = inferRole(c)
-    n.name = stripMnemonic(c.caption)
+    n.name = if c of Toast: Toast(c).message
+             elif c of SimpleChart: SimpleChart(c).title
+             elif c of BusyIndicator or c of CollapsiblePanel: c.caption   # drawn as it is
+             else: stripMnemonic(c.caption)
     if n.role in {arTextField, arTextArea, arComboBox, arSlider, arList,
                   arTree, arTable, arProgressBar, arScrollBar}:
       n.name = w.labels.getOrDefault(c, "")     # their caption is not a label
@@ -504,6 +538,11 @@ proc walk(w: var Walk, c: Control, parentIdx: int) =
     n.description = if n.name != c.hint: c.hint else: ""
     n.value = inferValue(c)
     n.activatable = c of ClickableControl
+    if c of CollapsiblePanel:
+      let panel = CollapsiblePanel(c)
+      n.activatable = true
+      n.action = proc() =
+        if panel.isVisible and panel.isEnabled: panel.toggle()
     items = w.b.inferItems(c, w.focused)
   n.states = n.states + inferStates(c, w.focused)
   if c of Form:
@@ -514,7 +553,7 @@ proc walk(w: var Walk, c: Control, parentIdx: int) =
       n.windowBounds = vis
     else:
       n.states.excl asShowing
-      if not c.tabStop:
+      if not c.inTabOrder:
         n.states.excl asFocusable
         n.states.excl asFocused
   n.bounds =

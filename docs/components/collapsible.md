@@ -23,7 +23,9 @@ general.onToggle = proc(s: Control) =
 
 ## CollapsiblePanel
 
-Inherits `Container`. Clicking the header bar toggles `expanded`.
+Inherits `Container`. Clicking the header bar, or `Space` or `Enter`
+while the panel has the focus, toggles `expanded`. Set `tabStop = false` to leave
+it out of the Tab order.
 
 | Persisted property | Type | Description |
 |---|---|---|

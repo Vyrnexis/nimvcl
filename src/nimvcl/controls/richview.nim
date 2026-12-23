@@ -6,6 +6,7 @@
 ## viewer once. Arrow keys select a link and Enter or Space opens it.
 
 import std/strutils
+import ../graphics/context
 import ./common, ./scrolling, ./textutil
 
 type
@@ -43,6 +44,11 @@ type
     href: string
     isCodeChip: bool
 
+  LayoutKey = tuple          ## what a layout was made for
+    width: float32
+    font, mono: FontSpec
+    scale: float32           # 0: not measurable yet (no window)
+
   RichView* = ref object of ScrollingControl
     fDoc: RichDocument
     fSpans: seq[LaidSpan]
@@ -50,7 +56,7 @@ type
     fLinkIndex: int
     fBoxes: seq[LaidBox]
     fLayoutDirty: bool
-    fLastLayoutW: float32
+    fLayoutKey: LayoutKey
     fHoverHref: string
     fPressedHref: string
     onLinkClick*: LinkClickEvent
@@ -248,7 +254,6 @@ proc rebuildLayout(r: RichView, availW: float32) =
       )
       y += 8'f32
 
-  r.fLastLayoutW = availW
   r.fLayoutDirty = false
   r.setContentSize(0, float64(max(y, 0'f32)))
 
@@ -260,14 +265,19 @@ proc revealLink(r: RichView) =
   r.invalidate()
 
 proc ensureLayout*(r: RichView) =
-  ## Recomputes word-wrapped layout if document or viewport width changed.
-  let vw = r.viewport.w
-  if not r.fLayoutDirty and vw == r.fLastLayoutW: return
-  r.rebuildLayout(vw)
+  ## Recomputes the word-wrapped layout if the document, the viewport width,
+  ## the font, the theme's code font or the display scale changed.
+  proc key(r: RichView): LayoutKey =
+    (r.viewport.w, r.font, r.theme.monoFont,
+     (if r.canMeasure: r.renderCtx.scale else: 0'f32))
+  var now = r.key
+  if not r.fLayoutDirty and now == r.fLayoutKey: return
+  r.rebuildLayout(now.width)
   # If showing/hiding the scrollbar changed viewport width, re-wrap once.
-  let vw2 = r.viewport.w
-  if vw2 != r.fLastLayoutW:
-    r.rebuildLayout(vw2)
+  if r.viewport.w != now.width:
+    now = r.key
+    r.rebuildLayout(now.width)
+  r.fLayoutKey = now
   if r.focusVisible: r.revealLink()
 
 # ------------------------------------------------------------------ hit test

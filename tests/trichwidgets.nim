@@ -1,4 +1,4 @@
-import std/[assertions, strutils]
+import std/[assertions, os, strutils]
 import nimvcl
 import nimvcl/dsl/nfm
 
@@ -179,6 +179,138 @@ block collapsibleAndAccordion:
   let secB = CollapsiblePanel(accLoad.findComponent("SecB"))
   doAssert secA != nil and secB != nil
   doAssert (if secA.expanded: 1 else: 0) + (if secB.expanded: 1 else: 0) == 1
+
+block calendarWeeksAndDefaultButton:
+  let f = newForm(width = 400, height = 300)
+  let cal = newCalendarView(f, 2024, 2, 27, 10, 10)
+  proc press(c: CalendarView, k: Key) =
+    var key = k
+    c.doKeyDown(key, {})
+    doAssert key == Key(0)
+  cal.press(keyDown)
+  doAssert cal.dateIso == "2024-03-05"
+  cal.press(keyUp)
+  doAssert cal.dateIso == "2024-02-27"
+  cal.setDate(1, 1, 3)
+  cal.press(keyUp)
+  doAssert cal.dateIso == "0001-01-01"
+  doAssert addDays(2023, 12, 31, 366) == (2024, 12, 31)
+
+  # Enter commits the text and still presses the default button
+  let de = newDateEdit(f, "2026-01-01", 10, 230)
+  let fs = newFloatSpinEdit(f, 1'f32, 170, 230)
+  let ok = newButton(f, "OK", 300, 230)
+  ok.isDefault = true
+  var hits = 0
+  ok.onClick = proc(s: Control) = inc hits
+  f.show()
+  proc enter() =
+    Application.dispatch(PlatformEvent(kind: ekKeyDown, windowId: f.win.id, key: keyEnter))
+  de.setFocus()
+  doAssert f.activeControl == de.edit
+  de.edit.text = "2026-02-03"
+  enter()
+  doAssert de.dateIso == "2026-02-03" and hits == 1
+  fs.setFocus()
+  fs.edit.text = "2.5"
+  enter()
+  doAssert fs.value == 2.5'f32 and hits == 2
+  f.freeWindow()
+
+block toastText:
+  let f = newForm(width = 300, height = 100)
+  let t = newToast(f, "a message that is much too long for the toast it is shown in", tkInfo,
+                   0, 0, 150, 40)
+  doAssert t.messageRect.right <= t.closeRect.x and t.closeRect.right == 150
+  doAssert t.messageRect.h == 40
+  t.dismissible = false
+  doAssert t.closeRect.isEmpty and t.messageRect.right < 150
+  t.doMouseDown(mbLeft, {}, 145, 20)
+  doAssert t.visible
+  t.dismissible = true
+  f.show()
+  Application.processMessages()
+  t.doMouseDown(mbLeft, {}, 145, 20)
+  doAssert not t.visible
+  f.freeWindow()
+
+block chartRange:
+  let f = newForm(width = 300, height = 200)
+  let ch = newSimpleChart(f, "", ckBar, 0, 0, 224, 134)      # the plot is 200 x 100
+  ch.values = @[0.25'f32, 0.5'f32]
+  doAssert abs(ch.pointRect(1).h - 100) < 0.01 and abs(ch.pointRect(0).h - 50) < 0.01
+  # negative values hang from the base line
+  ch.values = @[30'f32, -10'f32]
+  let (a, b) = (ch.pointRect(0), ch.pointRect(1))
+  doAssert abs(a.h - 75) < 0.01 and abs(b.h - 25) < 0.01 and abs(a.bottom - b.y) < 0.01
+  for v in [@[-5'f32, -10'f32], @[0'f32, 0'f32], @[3e38'f32, -3e38'f32]]:
+    ch.values = v
+    for i in 0 .. 1:
+      let r = ch.pointRect(i)
+      doAssert r.y >= 9.9 and r.bottom <= 110.1
+  let before = ch.values
+  for bad in [NaN.float32, Inf.float32, -Inf.float32]:
+    for how in 0 .. 1:
+      var raised = false
+      try:
+        if how == 0: ch.values = @[1'f32, bad] else: ch.addPoint("x", bad)
+      except ValueError: raised = true
+      doAssert raised and ch.values == before and ch.labels.len == 0
+  f.show()
+  ch.chartKind = ckLine
+  Application.processMessages()
+  f.freeWindow()
+
+block chartLine:
+  # the picture must change half-way between two dots, where only a line is
+  let f = newForm(width = 224, height = 134)
+  let ch = newSimpleChart(f, "", ckLine, 0, 0, 224, 134)
+  ch.barColor = rgb(255, 0, 0)
+  ch.values = @[1'f32, 1'f32]
+  f.show()
+  let path = getTempDir() / "nimvcl_chart_line.bmp"
+  doAssert f.screenshot(path, full = true)
+  let bmp = readFile(path)
+  removeFile path
+  proc le(at, n: int): int =
+    for i in countdown(n - 1, 0): result = result shl 8 or ord(bmp[at + i])
+  let (data, w, h) = (le(10, 4), le(18, 4), int(cast[int32](le(22, 4))))
+  let bytes = le(28, 2) div 8
+  let stride = (w * bytes + 3) div 4 * 4
+  let (a, b) = (ch.pointRect(0), ch.pointRect(1))
+  let x = int((a.x + b.x + 6) / 2) * w div 224
+  let y = int(a.y + 3) * abs(h) div 134
+  let at = data + (if h > 0: h - 1 - y else: y) * stride + x * bytes
+  # red on a white surface (the edge rows of the line are blended)
+  doAssert ord(bmp[at + 2]) > 200 and ord(bmp[at]) < 200 and ord(bmp[at + 1]) < 200
+  f.freeWindow()
+
+block collapsibleKeyboard:
+  let f = newForm(width = 300, height = 300)
+  let first = newButton(f, "First", 0, 200)
+  let p = newCollapsiblePanel(f, "Details", true, 0, 0, 200, 120)
+  let inner = newButton(p, "Inner", 10, 40)
+  f.show()
+  first.tabOrder = 0
+  proc press(k: Key) =
+    Application.dispatch(PlatformEvent(kind: ekKeyDown, windowId: f.win.id, key: k))
+  f.activeControl = first
+  press(keyTab)
+  doAssert f.activeControl == p
+  press(keyTab)
+  doAssert f.activeControl == inner
+  p.setFocus()
+  press(keySpace)
+  doAssert not p.expanded and f.activeControl == p
+  press(keyTab)
+  doAssert f.activeControl == first              # the hidden body is passed over
+  p.setFocus()
+  press(keyEnter)
+  doAssert p.expanded
+  f.enabled = false
+  p.doMouseDown(mbLeft, {}, 5, 5)
+  doAssert p.expanded
+  f.freeWindow()
 
 block feedbackShapesAndCharts:
   let f = newForm(width = 500, height = 400)

@@ -39,7 +39,7 @@ using theme colors whenever `fillColor` / `strokeColor` have alpha `0`.
 
 ## SimpleChart
 
-Inherits `Control`. Plots bar (`ckBar`) or point (`ckLine`) series with an
+Inherits `Control`. Plots bar (`ckBar`) or line (`ckLine`) series with an
 optional title and X-axis labels.
 
 | Persisted property | Type | Description |
@@ -55,7 +55,9 @@ Other members: `values: seq[float32]`, `addPoint(label, val)`, `clear()`.
 ## Tips
 
 * `SimpleChart` persists `chartKind`, `title`, `barColor`, `labels`, and
-  `valueLines`. At run time, use `addPoint` / `values` / `clear`.
+  `valueLines`. At run time, use `addPoint` / `values` / `clear`;
+  a NaN or infinity raises `ValueError`. Negative values are drawn below a base
+  line.
 * See [PaintBox](paintbox.md) for custom drawing.
 
 [Back to the index](../README.md)

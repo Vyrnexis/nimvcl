@@ -7,6 +7,7 @@
 ## bus), every operation degrades gracefully without raising or crashing.
 
 import std/dynlib
+import ../private/utf8
 
 const
   DbusBusSession = 0.cint
@@ -254,7 +255,8 @@ proc newNotifier*(appName: string, appIcon = ""): Notifier =
     result.owner = result.resolveOwner()    # blocks here once, never inside `poll`
 
 proc appendString(iter: ptr DBusMessageIter, s: string): bool =
-  var cs = s.cstring
+  let safe = utf8Safe(s)
+  var cs = safe.cstring
   api.iterAppendBasic(iter, DbusTypeString, addr cs) != 0
 
 proc appendUint32(iter: ptr DBusMessageIter, v: uint32): bool =

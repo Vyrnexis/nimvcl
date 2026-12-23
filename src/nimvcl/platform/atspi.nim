@@ -26,10 +26,11 @@
 ## `activateNode`), plus `org.freedesktop.DBus.Introspectable` / `Properties`.
 ## Each node advertises only the interfaces it answers (`advertisedInterfaces`).
 
-import std/[os, tables, unicode]
+import std/[os, tables]
 import ../core/accessibility
+import ../private/utf8
 
-export accessibility
+export accessibility, utf8.utf8Safe
 
 type
   AtspiActivateCallback* = proc(snap: A11ySnapshot, id: uint64): bool
@@ -75,6 +76,9 @@ func atspiRole*(r: A11yRole): uint32 =
   of arScrollBar: 48
   of arGroup: 99            # GROUPING
   of arImage: 27
+  of arCalendar: 5
+  of arChart: 80
+  of arNotification: 101
 
 func atspiRoleOf*(n: A11yNode): uint32 =
   if n.role == arTextField and asPassword in n.states: 40'u32   # PASSWORD_TEXT
@@ -129,6 +133,7 @@ func atspiStates*(n: A11yNode): array[2, uint32] =
     of asPressed: bits.incl 20
     of asSelected: bits.incl 23
     of asExpanded: bits.incl 10
+    of asExpandable: bits.incl 9
     of asReadOnly: bits.incl 43
     of asModal: bits.incl 16
     of asIndeterminate: bits.incl 32
@@ -245,18 +250,6 @@ func introspectTreeXml*(snap: A11ySnapshot): string =
     let p = atspiObjectPath(n.id)
     result.add "  <node name=\"" & p[AtspiPathPrefix.len + 1 .. ^1] & "\"/>\n"
   result.add "</node>\n"
-
-func utf8Safe*(s: string): string =
-  ## `s` with invalid UTF-8 bytes and NULs replaced (libdbus aborts on them).
-  var i = 0
-  while i < s.len:
-    let bad = validateUtf8(s.toOpenArray(i, s.high).substr)
-    let stop = if bad < 0: s.len else: i + bad
-    for j in i ..< stop:
-      result.add(if s[j] == '\0': '?' else: s[j])
-    if bad < 0: break
-    result.add "\xEF\xBF\xBD"
-    i = stop + 1
 
 proc noAtBridge(): bool =
   let v = getEnv("NO_AT_BRIDGE")

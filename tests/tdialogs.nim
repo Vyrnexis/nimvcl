@@ -4,7 +4,8 @@
 import std/[unittest, monotimes, times, os, strutils]
 import nimvcl/core/[types, control, form, application]
 import nimvcl/platform/[events, window, dialogs]
-import nimvcl/controls/[common, button, edit, dialogs]
+import nimvcl/graphics/[color, image]
+import nimvcl/controls/[common, button, edit, dialogs, scrolling]
 
 var onMainThread {.threadvar.}: bool
 var savedReraise: bool
@@ -111,6 +112,21 @@ suite "message dialogs":
     check hLong > hShort + 40
     check wShort >= 280
 
+  test "a very long message scrolls and leaves the buttons on the screen":
+    let huge = "Another line of the report\n".repeat(400)
+    var fits, scrolled: bool
+    whileModal:
+      let d = dlg.win.displayUsableBounds
+      let ok = dlg.buttonOf(mbOK)
+      fits = d.ok and dlg.height <= d.h and ok.top + ok.height <= dlg.height
+      let box = MsgDlgForm(dlg).textBox
+      dlg.key(keyPageDown)
+      scrolled = box != nil and box.scrollPos.y > 0
+      dlg.key(keyEnter)
+    check messageDlg(huge, mtError) == mrOk
+    check fits
+    check scrolled
+
   test "inputQuery round trip":
     var v = "start"
     whileModal:
@@ -136,6 +152,25 @@ suite "message dialogs":
           x: o.x + b.width / 2, y: o.y + b.height / 2, button: mbLeft, clicks: 1))
     check inputQuery("Name", "Your name:", v)
     check v == "typed"
+
+  test "built-in dialogs use the main form's icon":
+    var v = ""
+    template checkDialogs(expected: Image) =
+      whileModal:
+        check dlg.win.icon == expected and dlg.icon == nil
+        dlg.key(keyEnter)
+      discard messageDlg("Text")
+      whileModal:
+        check dlg.win.icon == expected and dlg.icon == nil
+        dlg.key(keyEscape)
+      discard inputQuery("Name", "Your name:", v)
+    check Application.mainForm == nil
+    checkDialogs(nil)                              # no main form
+    let main = newForm(nil, 200, 100)
+    main.show()
+    checkDialogs(nil)                              # a main form without an icon
+    main.icon = newImage(16, 16, rgb(200, 0, 0))
+    checkDialogs(main.icon)
 
 suite "input box":
   setup:

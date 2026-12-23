@@ -300,6 +300,7 @@ registerClass(SegmentedControl, parent = Control):
     itemIndex: int
   category Events:
     onChange: NotifyEvent
+  keepWhen itemIndex, (self.itemIndex < 0 and self.items.len > 0)   # items select the first
 
 # ---------------------------------------------- containers and layout
 
@@ -315,15 +316,6 @@ registerClass(GroupBox, parent = Container):
     caption: string
 
 registerClass(Frame, parent = Panel)
-
-registerClass(CheckListBox, parent = Control):
-  category Data:
-    items: seq[string]
-    itemIndex: int
-    checkedIndexLines: seq[string]
-  category Events:
-    onChange: NotifyEvent
-    onCheckChange: NotifyEvent
 
 registerClass(RadioGroup, parent = GroupBox, kids = noKids()):
   category Data:
@@ -611,7 +603,17 @@ registerClass(ListBox, parent = ScrollingControl, kids = noKids()):
   category Events:
     onChange: NotifyEvent
 
+registerClass(CheckListBox, parent = ListBox, kids = noKids()):
+  category Data:
+    items: seq[string]         # not the ListBox setter: this one keeps the checks
+    itemIndex: int
+    checkedIndexLines: seq[string]
+  category Events:
+    onCheckChange: NotifyEvent
+
 registerClass(TrackBar, parent = Control):
+  keepWhen width, (self.orientation != orHorizontal)      # see ScrollBar
+  keepWhen height, (self.orientation != orHorizontal)
   category Behaviour:
     orientation: Orientation
     min: int
@@ -624,6 +626,8 @@ registerClass(TrackBar, parent = Control):
     onChange: NotifyEvent
 
 registerClass(ProgressBar, parent = Control):
+  keepWhen width, (self.orientation != orHorizontal)      # see ScrollBar
+  keepWhen height, (self.orientation != orHorizontal)
   category Appearance:
     style: ProgressStyle
     orientation: Orientation
@@ -636,6 +640,9 @@ registerClass(ProgressBar, parent = Control):
     onChange: NotifyEvent
 
 registerClass(ScrollBar, parent = Control):
+  # the loader sets `kind` first, which swaps the default size
+  keepWhen width, (self.kind != sbVertical)
+  keepWhen height, (self.kind != sbVertical)
   category Behaviour:
     kind: ScrollBarKind
     min: float32
