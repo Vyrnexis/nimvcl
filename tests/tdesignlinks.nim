@@ -590,6 +590,23 @@ suite "designer: FlowPanel / GridPanel drag and Splitter feedback":
     f.freeWindow()
 
 suite "designer: inherited linked-frame move and anchor undo":
+  test "nested linked controls remain selectable but reject changes the host cannot save":
+    let (f, d) = newHost(600, 440)
+    defer: f.freeWindow()
+    let outer = newFrame(f, 10, 10, 400, 300)
+    outer.sourceNif = "outer.nif"
+    let inner = newFrame(outer, 10, 10, 260, 180)
+    inner.sourceNif = "inner.nif"
+    let child = newButton(inner, "Fixed", 20, 20, 90, 28)
+    d.select(child)
+    check d.primary == child
+    check d.handleMask(child) == {}
+    d.nudge(5, 6)
+    d.sizeSelection(200, 80)
+    check child.left == 20 and child.top == 20
+    check child.width == 90 and child.height == 28
+    check not d.undo()
+
   test "V24: dragging an inherited child inside its linked parent commits position-only move":
     let (f, d) = newHost(600, 440)
     let fr = newFrame(f, 20, 20, 300, 220)

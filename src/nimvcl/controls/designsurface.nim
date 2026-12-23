@@ -405,6 +405,13 @@ proc createDropTarget(d: FormDesigner, p: PointF, className: string): Container 
   d.containerAt(d.scope, p, @[], proc(par: Container): bool =
     d.canAcceptClass(par, className))
 
+proc nestedFrameChild(c: Control): bool =
+  ## A host can override a direct frame child, but cannot save changes
+  ## through a second frame boundary.
+  if c == nil: return false
+  let frame = enclosingLinkedFrame(c.parent)
+  frame != nil and enclosingLinkedFrame(frame.parent) != nil
+
 proc handleMask*(d: FormDesigner, c: Control): set[DesignHandle] =
   ## The handles `c` shows: all eight, the free edge of an aligned control,
   ## none for tiles and `alClient` controls. The design root has the right,
@@ -412,7 +419,7 @@ proc handleMask*(d: FormDesigner, c: Control): set[DesignHandle] =
   ## owned by an `align`.
   if c == Control(d.scope):
     return if c.align in {alNone, alCustom}: {dhE, dhS, dhSE} else: {}
-  if c.isTile: return {}
+  if c.isTile or c.nestedFrameChild(): return {}
   if c.parent != nil:
     if c.parent of GridPanel: return {}
     if c.parent of FlowPanel: return {dhE, dhS, dhSE}
@@ -971,6 +978,7 @@ proc setProps*(d: FormDesigner, targets: openArray[Obj], name: string,
   d.beginGroup()
   try:
     for t in targets:
+      if t of Control and Control(t).nestedFrameChild(): continue
       let ci = classOf(t)
       let q = if ci == nil: nil else: findProp(ci, name)
       if q == nil: continue
@@ -1055,7 +1063,7 @@ proc removeNonVisual*(d: FormDesigner, comp: Component) =
 # ------------------------------------------------------------- operations
 
 proc movable(d: FormDesigner, c: Control): bool =
-  if c == Control(d.scope): return false
+  if c == Control(d.scope) or c.nestedFrameChild(): return false
   if c.isTile:
     # the tile of a component from the ancestor form stays where the ancestor put it
     let comp = NonVisualTile(c).component
@@ -1076,6 +1084,7 @@ proc applyAll(d: FormDesigner, targets: seq[Control],
   ## Runs `change` for each control and records one undo step.
   let op = DesignOp()
   for i, c in targets:
+    if c.nestedFrameChild(): continue
     var it = d.item(c)
     change(c, i)
     d.finish(it)
@@ -1138,7 +1147,7 @@ proc setTabOrder*(d: FormDesigner, controls: openArray[Control]) =
   ## undo step (a control that already has its number is left out).
   let op = DesignOp()
   for i, c in controls:
-    if c.tabOrder == i: continue
+    if c.tabOrder == i or c.nestedFrameChild(): continue
     let pl = d.placementOf(c)
     op.items.add OpItem(c: c, hasBefore: true, hasAfter: true, before: pl,
                         after: pl, hasTab: true, tabBefore: c.tabOrder, tabAfter: i)
@@ -1147,13 +1156,13 @@ proc setTabOrder*(d: FormDesigner, controls: openArray[Control]) =
 
 proc bringToFront*(d: FormDesigner) =
   ## Raises the selection above its siblings (one undo step).
-  var sel = d.sameParentSel().filterIt(not it.isTile)
+  var sel = d.sameParentSel().filterIt(not it.isTile and enclosingLinkedFrame(it.parent) == nil)
   sel.sort(proc(a, b: Control): int = cmp(a.parent.children.find(a),
                                            b.parent.children.find(b)))
   d.applyAll(sel, proc(c: Control, i: int) = c.bringToFront())
 
 proc sendToBack*(d: FormDesigner) =
-  var sel = d.sameParentSel().filterIt(not it.isTile)
+  var sel = d.sameParentSel().filterIt(not it.isTile and enclosingLinkedFrame(it.parent) == nil)
   sel.sort(proc(a, b: Control): int = cmp(b.parent.children.find(b),
                                            a.parent.children.find(a)))
   d.applyAll(sel, proc(c: Control, i: int) = c.sendToBack())
