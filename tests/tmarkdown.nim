@@ -153,6 +153,15 @@ unclosed fence
     f.free()
 
 suite "Markdown delimiter and fence regressions":
+  test "unmatched link starts share one suffix search":
+    let line = repeat('[', 32000) & "]"
+    let model = newCodeModel()
+    model.setText(line)
+    let hl = newMarkdownHighlighter(model)
+    assertContiguous(line, hl.tokens(0))
+    let doc = parseMarkdown(line & "\n" & line)
+    check doc.blocks[0].runs[0].text == line & " " & line
+
   test "only a bare matching fence of sufficient length closes the block":
     for marker in ["`", "~"]:
       let opening = repeat(marker, 4)
