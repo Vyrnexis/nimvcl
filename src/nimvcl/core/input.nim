@@ -308,7 +308,7 @@ proc collectTabOrder(c: Container, acc: var seq[Control]) =
   order.sort()                                     # tuples: tabOrder, then index
   for (_, i) in order:
     let ch = c[i]
-    if not ch.visible or not ch.enabled: continue
+    if not ch.visible or not ch.enabled or c.skipsTabOrder(ch): continue
     acc.add ch
     if ch of Container: collectTabOrder(Container(ch), acc)
 

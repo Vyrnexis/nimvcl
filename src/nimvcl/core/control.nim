@@ -458,6 +458,11 @@ method isTabStop*(c: Control): bool {.base.} =
   ## Base: the `tabStop` property. RadioButton overrides it (one stop per group).
   c.fTabStop
 
+method skipsTabOrder*(c: Container, child: Control): bool {.base.} =
+  ## Whether Tab passes over `child` and everything in it for a reason of the
+  ## container (a ToolBar that moved it to its overflow menu). Base: false.
+  false
+
 method activateMnemonic*(c: Control, ch: Rune): bool {.base.} =
   ## Alt+`ch` (a lowercased character of any script, see `keyRune`) was pressed and no menu bar item took it. A
   ## control whose caption has the mnemonic `ch` activates itself and returns

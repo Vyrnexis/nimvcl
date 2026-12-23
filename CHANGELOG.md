@@ -13,6 +13,8 @@ between minor versions.
   `Form.icon` still reads nil and form files do not save the inherited icon.
 - Notifications, tray menus and the AT-SPI bridge replace invalid UTF-8 instead
   of letting libdbus abort the application.
+- Saving a form whose tool bar overflows no longer stores `tabStop = false` for
+  the controls in the overflow menu.
 
 ## [0.10.0] - 2026-12-23
 

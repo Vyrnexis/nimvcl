@@ -252,6 +252,11 @@ proc visibleInForm(c: Control, r: RectF): RectF =
       if result.isEmpty: return
     x = p
 
+proc inTabOrder(c: Control): bool =
+  ## `c` can be reached with Tab even while it is scrolled out of view, unlike
+  ## the overflowed children of a tool bar.
+  c.tabStop and (c.parent == nil or not c.parent.skipsTabOrder(c))
+
 proc labelTargets(c: Control, into: var Table[Control, string]) =
   ## Labels with a `focusControl` name the control they point at.
   if c of Label:
@@ -345,7 +350,7 @@ proc inferItems(b: A11yBuilder, c: Control, focused: Control): seq[A11yVirtualIt
     let n = list.len
     let segFocused = focused != nil and (c == focused or c.focusTarget == focused)
     let segShown = not visibleInForm(seg, seg.clientRect).isEmpty
-    let canFocusSeg = seg.isEnabled and (segShown or seg.tabStop)
+    let canFocusSeg = seg.isEnabled and (segShown or seg.inTabOrder)
     for i in 0 ..< min(n, cap):
       let label = if list[i].len > 0: list[i] else: "Item " & $(i + 1)
       var it = A11yVirtualItem(key: i, role: arTab, name: label,
@@ -514,7 +519,7 @@ proc walk(w: var Walk, c: Control, parentIdx: int) =
       n.windowBounds = vis
     else:
       n.states.excl asShowing
-      if not c.tabStop:
+      if not c.inTabOrder:
         n.states.excl asFocusable
         n.states.excl asFocused
   n.bounds =
