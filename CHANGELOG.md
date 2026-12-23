@@ -32,6 +32,8 @@ between minor versions.
 - `RichView` lays its text out again when its font or the theme changes.
 - Opening a popup whose predecessor closes the owner form from `onClosed` raises
   `ValueError` instead of crashing.
+- `FloatSpinEdit` no longer rounds past `minValue` or `maxValue`, and setting
+  `decimals` rounds the value as well as the text.
 
 ## [0.10.0] - 2026-12-23
 

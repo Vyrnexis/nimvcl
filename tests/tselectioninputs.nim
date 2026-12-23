@@ -274,3 +274,24 @@ block pathAndFloatSpinEdits:
     doAssert fp2.maxValue == 1000'f32
     doAssert fp2.value == 500.125'f32
     saved = formToNfm(loaded)
+
+block floatSpinRounding:
+  let f = newForm(width = 200, height = 100)
+  defer: f.free()
+  let fs = newFloatSpinEdit(f)
+  fs.minValue = 0.25'f32
+  fs.maxValue = 0.75'f32
+  fs.decimals = 1
+  fs.value = 0.75'f32
+  doAssert fs.value <= 0.75'f32 and abs(fs.value - 0.7'f32) < 1e-6
+  fs.value = 0'f32
+  doAssert fs.value >= 0.25'f32 and abs(fs.value - 0.3'f32) < 1e-6
+  # no rounded value fits: the limit itself
+  fs.decimals = 0
+  doAssert fs.value in 0.25'f32 .. 0.75'f32
+  # fewer decimals round the value, not only the text
+  let g = newFloatSpinEdit(f, 1.25'f32)
+  var changes = 0
+  g.onChange = proc(s: Control) = inc changes
+  g.decimals = 0
+  doAssert g.value == 1'f32 and g.edit.text == "1" and changes == 1
