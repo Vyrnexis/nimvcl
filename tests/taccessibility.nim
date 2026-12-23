@@ -477,6 +477,8 @@ suite "AT-SPI mapping":
     check utf8Safe("plain é") == "plain é"
     check utf8Safe("a\xFFb") == "a\xEF\xBF\xBDb"
     check utf8Safe("x\0y") == "x?y"
+    check utf8Safe("\xED\xA0\x80") == "\uFFFD\uFFFD\uFFFD"      # a surrogate
+    check utf8Safe("\xC0\x80") == "\uFFFD\uFFFD"                 # overlong
     check validateUtf8(utf8Safe("\xC3\x28\xA0\xA1ok")) == -1
 
 suite "AT-SPI bridge (headless)":

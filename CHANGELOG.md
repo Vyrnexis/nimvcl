@@ -11,6 +11,8 @@ between minor versions.
   other built-in dialogs, use the main form's icon. Open windows follow when the
   main form or its icon changes, and when their own icon is set back to nil.
   `Form.icon` still reads nil and form files do not save the inherited icon.
+- Notifications, tray menus and the AT-SPI bridge replace invalid UTF-8 instead
+  of letting libdbus abort the application.
 
 ## [0.10.0] - 2026-12-23
 

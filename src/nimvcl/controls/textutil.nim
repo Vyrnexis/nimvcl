@@ -7,6 +7,8 @@
 ## take one snap it to a codepoint boundary first.
 
 import std/unicode
+import ../private/utf8
+export utf8.utf8SeqLen
 
 type
   CharClass* = enum ccSpace, ccWord, ccOther
@@ -64,27 +66,6 @@ func truncateRunes*(s: string, n: int): string =
   s[0 ..< i]
 
 # --------------------------------------------------------------------- UTF-8
-
-func utf8SeqLen*(s: string, i: int): int =
-  ## Length of the valid UTF-8 sequence at `i`, 0 if it is invalid.
-  let b0 = ord(s[i])
-  if b0 < 0x80: return 1
-  func cont(s: string, j: int): int {.inline.} =
-    if j < s.len: ord(s[j]) else: 0
-  template isC(x: int): bool = (x and 0xC0) == 0x80
-  if b0 in 0xC2 .. 0xDF:
-    if isC(cont(s, i + 1)): return 2
-  elif b0 in 0xE0 .. 0xEF:
-    let b1 = cont(s, i + 1)
-    let lo = if b0 == 0xE0: 0xA0 else: 0x80
-    let hi = if b0 == 0xED: 0x9F else: 0xBF
-    if b1 in lo .. hi and isC(cont(s, i + 2)): return 3
-  elif b0 in 0xF0 .. 0xF4:
-    let b1 = cont(s, i + 1)
-    let lo = if b0 == 0xF0: 0x90 else: 0x80
-    let hi = if b0 == 0xF4: 0x8F else: 0xBF
-    if b1 in lo .. hi and isC(cont(s, i + 2)) and isC(cont(s, i + 3)): return 4
-  0
 
 proc firstInvalidUtf8*(s: string, start = 0, stop = -1): int =
   ## Index of the first invalid byte in `s[start ..< stop]`, or -1. `stop < 0`

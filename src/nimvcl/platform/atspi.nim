@@ -26,10 +26,11 @@
 ## `activateNode`), plus `org.freedesktop.DBus.Introspectable` / `Properties`.
 ## Each node advertises only the interfaces it answers (`advertisedInterfaces`).
 
-import std/[os, tables, unicode]
+import std/[os, tables]
 import ../core/accessibility
+import ../private/utf8
 
-export accessibility
+export accessibility, utf8.utf8Safe
 
 type
   AtspiActivateCallback* = proc(snap: A11ySnapshot, id: uint64): bool
@@ -245,18 +246,6 @@ func introspectTreeXml*(snap: A11ySnapshot): string =
     let p = atspiObjectPath(n.id)
     result.add "  <node name=\"" & p[AtspiPathPrefix.len + 1 .. ^1] & "\"/>\n"
   result.add "</node>\n"
-
-func utf8Safe*(s: string): string =
-  ## `s` with invalid UTF-8 bytes and NULs replaced (libdbus aborts on them).
-  var i = 0
-  while i < s.len:
-    let bad = validateUtf8(s.toOpenArray(i, s.high).substr)
-    let stop = if bad < 0: s.len else: i + bad
-    for j in i ..< stop:
-      result.add(if s[j] == '\0': '?' else: s[j])
-    if bad < 0: break
-    result.add "\xEF\xBF\xBD"
-    i = stop + 1
 
 proc noAtBridge(): bool =
   let v = getEnv("NO_AT_BRIDGE")

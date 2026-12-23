@@ -11,10 +11,11 @@
 ## are taken with `dbus_connection_pop_message`, so libdbus never calls back
 ## into Nim.
 
-import std/[dynlib, os, unicode]
+import std/[dynlib, os]
 from sdl3 import ioFromDynamicMem, getIOSize, seekIO, readIO, closeIO, IOWhence
 from sdl3_image import nil
 import ../graphics/image
+import ../private/utf8
 
 const
   ItemIface = "org.kde.StatusNotifierItem"
@@ -293,8 +294,7 @@ proc loadMenuIconPng*(path: string, maxDim = SniMenuIconSize): seq[byte] =
 # ---------------------------------------------------------------- appending
 
 proc addStr(it: var Iter, s: string, kind = TString) =
-  # libdbus rejects invalid UTF-8, so replace such text instead of sending it.
-  let safe = if validateUtf8(s) < 0: s else: "?"
+  let safe = utf8Safe(s)
   var cs = safe.cstring
   discard api.iterAppendBasic(addr it, kind, addr cs)
 
