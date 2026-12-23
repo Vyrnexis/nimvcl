@@ -217,6 +217,23 @@ block calendarWeeksAndDefaultButton:
   doAssert fs.value == 2.5'f32 and hits == 2
   f.freeWindow()
 
+block toastText:
+  let f = newForm(width = 300, height = 100)
+  let t = newToast(f, "a message that is much too long for the toast it is shown in", tkInfo,
+                   0, 0, 150, 40)
+  doAssert t.messageRect.right <= t.closeRect.x and t.closeRect.right == 150
+  doAssert t.messageRect.h == 40
+  t.dismissible = false
+  doAssert t.closeRect.isEmpty and t.messageRect.right < 150
+  t.doMouseDown(mbLeft, {}, 145, 20)
+  doAssert t.visible
+  t.dismissible = true
+  f.show()
+  Application.processMessages()
+  t.doMouseDown(mbLeft, {}, 145, 20)
+  doAssert not t.visible
+  f.freeWindow()
+
 block collapsibleKeyboard:
   let f = newForm(width = 300, height = 300)
   let first = newButton(f, "First", 0, 200)

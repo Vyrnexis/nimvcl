@@ -54,6 +54,8 @@ between minor versions.
   `DateEdit` or `FloatSpinEdit` also presses the default button, as in `SpinEdit`.
 - Property editors: a string list keeps an empty last entry, and deleting a grid
   column takes its width along.
+- A long `Toast` message is cut with an ellipsis before its close mark and is
+  centred at any font size.
 
 ## [0.10.0] - 2026-12-23
 

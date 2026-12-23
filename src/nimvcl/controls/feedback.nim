@@ -39,7 +39,9 @@ method paint*(b: BusyIndicator, canvas: Canvas) =
     let col = if activeDot: th.accent else: th.borderStrong
     canvas.fillEllipse(rectF(dx - dotR, dy - dotR, dotR * 2, dotR * 2), col)
   if b.caption.len > 0:
-    canvas.drawText(b.caption, b.effectiveFont, min(r.w, r.h) + 6'f32, (r.h - 14'f32) / 2'f32, th.text)
+    let x = min(r.w, r.h) + 6'f32
+    canvas.textRect(b.caption, b.effectiveFont, rectF(x, 0, max(r.w - x, 0), r.h), th.text,
+                    taLeft, vaCenter)
 
 proc initBusyIndicator*(b: BusyIndicator, owner: Component = nil) =
   b.initControl(owner)
@@ -93,6 +95,15 @@ proc dismiss*(t: Toast) =
   t.visible = false
   if t.onDismiss != nil: t.onDismiss(t)
 
+func closeRect*(t: Toast): RectF =
+  ## The area of the "x"; empty when the toast is not `dismissible`.
+  if t.fDismissible: rectF(max(t.width - 24, 0), 0, 24, t.height)
+  else: rectF(t.width, 0, 0, t.height)
+
+func messageRect*(t: Toast): RectF =
+  ## Where the message is drawn; a longer one ends in "...".
+  rectF(12, 0, max(t.closeRect.x - 12 - (if t.fDismissible: 0'f32 else: 8'f32), 0), t.height)
+
 method paint*(t: Toast, canvas: Canvas) =
   let th = t.theme
   let r = t.clientRect
@@ -104,13 +115,13 @@ method paint*(t: Toast, canvas: Canvas) =
   canvas.fillRoundRect(r, 4'f32, th.surfaceAlt)
   canvas.fillRect(rectF(r.x, r.y, 4'f32, r.h), stripe)
   canvas.strokeRoundRect(r, 4'f32, th.border)
-  canvas.drawText(t.fMessage, t.effectiveFont, 12'f32, (r.h - 14'f32) / 2'f32, th.text)
+  canvas.textRect(t.fMessage, t.effectiveFont, t.messageRect, th.text, taLeft, vaCenter)
   if t.fDismissible:
-    canvas.drawText("x", t.effectiveFont, max(16'f32, r.w - 18'f32), (r.h - 14'f32) / 2'f32, th.textMuted)
+    canvas.textRect("x", t.effectiveFont, t.closeRect, th.textMuted, taCenter, vaCenter)
 
 method doMouseDown*(t: Toast, b: MouseButton, sh: ShiftState, x, y: float32) =
   procCall doMouseDown(Control(t), b, sh, x, y)
-  if b == mbLeft and t.fDismissible and x >= t.width - 24'f32:
+  if b == mbLeft and t.closeRect.contains(pointF(x, y)):
     t.dismiss()
 
 proc initToast*(t: Toast, owner: Component = nil) =
