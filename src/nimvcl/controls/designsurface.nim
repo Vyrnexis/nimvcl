@@ -125,9 +125,17 @@ type
     ownedProp: string            ## when `name` is a `defaultWhen` flag, the governed prop
     ownedBefore: PropValue       ## own value before enabling the flag (restored on undo)
 
+  AnchorBackup = object
+    owner: Control
+    kind: Anchor
+    target: Control
+    side: AnchorSideRef
+    space: float32
+
   DesignOp = ref object
     items: seq[OpItem]
     props: seq[PropEdit]
+    anchors: seq[AnchorBackup]
 
   FormDesigner* = ref object of DesignHook
     grid*: float32              ## grid size in px (default 8; < 2 = no snapping)
@@ -678,6 +686,29 @@ proc applyPlacement(d: FormDesigner, c: Control, pl: Placement) =
      (pl.parent of FlowPanel or pl.parent of GridPanel):
     pl.parent.syncLayout()
 
+proc addAnchorBackup(op: DesignOp, owner: Control, kind: Anchor,
+                     target: Control, side: AnchorSideRef, space: float32) =
+  for ab in op.anchors:
+    if ab.owner == owner and ab.kind == kind: return
+  op.anchors.add AnchorBackup(owner: owner, kind: kind, target: target,
+                              side: side, space: space)
+
+proc captureAnchorRefs(op: DesignOp, c: Control) =
+  ## Records incoming sibling anchor references to `c` and outgoing anchor
+  ## references owned by `c` so undo restores them after `c` returns to its
+  ## original parent.
+  if c == nil or c.isTile or c.parent == nil: return
+  for sib in c.parent.children:
+    if sib == c: continue
+    for k in Anchor:
+      let s = sib.anchorSide(k)
+      if s.control == c:
+        op.addAnchorBackup(sib, k, s.control, s.side, s.space)
+  for k in Anchor:
+    let s = c.anchorSide(k)
+    if s.control != nil:
+      op.addAnchorBackup(c, k, s.control, s.side, s.space)
+
 proc replaceRef(d: FormDesigner, op: DesignOp, old, nw: Control) =
   ## `nw` stands in for `old` (a control rebuilt by `restore`) everywhere the
   ## history or the selection mention it, also as the parent of a placement.
@@ -696,6 +727,9 @@ proc replaceRef(d: FormDesigner, op: DesignOp, old, nw: Control) =
         if pe.target == RootRef(old): pe.target = nw
         if pe.before.kind == pkObject and pe.before.obj == RootRef(old): pe.before.obj = nw
         if pe.after.kind == pkObject and pe.after.obj == RootRef(old): pe.after.obj = nw
+      for ab in o.anchors.mitems:
+        if ab.owner == old: ab.owner = nw
+        if ab.target == old: ab.target = nw
   for c in d.fSel.mitems:
     if c == old: c = nw
 
@@ -771,10 +805,11 @@ proc freeDetached(op: DesignOp, inUndo: bool) =
       c.free()
 
 proc record(d: FormDesigner, op: DesignOp) =
-  if op.items.len == 0 and op.props.len == 0: return
+  if op.items.len == 0 and op.props.len == 0 and op.anchors.len == 0: return
   if d.fGroup != nil:                  # inside beginGroup: one step in the end
     d.fGroup.items.add op.items
     d.fGroup.props.add op.props
+    d.fGroup.anchors.add op.anchors
     return
   d.fUndo.add op
   if d.undoLimit > 0 and d.fUndo.len > d.undoLimit:
@@ -886,6 +921,9 @@ proc undo*(d: FormDesigner): bool =
       elif not it.c.moved(it.after): d.applyPlacement(it.c, it.before)
     else:
       d.detachItem(op, i)
+  for ab in op.anchors:
+    if ab.owner != nil:
+      discard ab.owner.setAnchorSide(ab.kind, ab.target, ab.side, ab.space)
   for i in countdown(op.props.high, 0): d.applyEdit(op.props[i], true)
   d.fRedo.add op
   d.afterHistory(op, true)
@@ -956,6 +994,21 @@ proc setProps*(d: FormDesigner, targets: openArray[Obj], name: string,
   finally:
     d.endGroup()
     d.refresh()
+
+proc layoutAndRecord*(d: FormDesigner, c: Container) =
+  ## Runs `c.layout()` and records any bounds changes of `c`'s children as part
+  ## of the current undo step (or current `beginGroup` step).
+  if d == nil or c == nil: return
+  var items: seq[OpItem] = @[]
+  for ch in c.children:
+    items.add d.item(ch)
+  c.layout()
+  let op = DesignOp()
+  for i in 0 ..< items.len:
+    d.finish(items[i])
+    if not samePlacement(items[i].before, items[i].after):
+      op.items.add items[i]
+  d.record op
 
 proc setProp*(d: FormDesigner, target: Obj, name: string, value: PropValue) =
   ## `setProps` for one object.
@@ -1183,6 +1236,8 @@ proc deleteSelection*(d: FormDesigner): bool =
   if not allow: return false
   let op = DesignOp()
   let parent = sel[0].groupOf
+  for c in sel:
+    op.captureAnchorRefs(c)
   for c in sel:
     var it = d.item(c)
     it.hasAfter = false
@@ -1500,6 +1555,9 @@ proc commitMove(d: FormDesigner) =
       for c in d.fMoveSet:
         if c.parent != nil and c.parent != tgt and c.parent notin oldParents:
           oldParents.add c.parent
+      for c in d.fMoveSet:
+        if c.parent != tgt:
+          op.captureAnchorRefs(c)
       for k, c in d.fMoveSet:
         if tgt of GridPanel: GridPanel(tgt).clearCell(c)
         let idx = min(d.fLayoutInsertIdx + k, tgt.children.len)
@@ -1515,6 +1573,11 @@ proc commitMove(d: FormDesigner) =
       d.record op
       d.updateCursor(d.fLast)
       return
+  for c in d.fMoveSet:
+    if not c.isTile:
+      let tgt = if target != nil: target else: c.parent
+      if tgt != c.parent and d.canAccept(tgt, c):
+        op.captureAnchorRefs(c)
   var oldParents: seq[Container]
   for i, c in d.fMoveSet:
     let g = d.fGhosts[i]
@@ -1524,7 +1587,9 @@ proc commitMove(d: FormDesigner) =
     else:
       let oldP = c.parent
       let tgt = if target != nil: target else: c.parent
-      if not d.canAccept(tgt, c): continue
+      # Same-parent drags are position-only overrides (matching keyboard nudge
+      # and updateMove preview); only reparenting requires canAccept.
+      if tgt != c.parent and not d.canAccept(tgt, c): continue
       let loc = d.localOf(tgt, pointF(g.x, g.y))
       if tgt != c.parent:
         if oldP != nil and oldP notin oldParents: oldParents.add oldP

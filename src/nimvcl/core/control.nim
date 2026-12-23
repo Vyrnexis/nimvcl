@@ -882,10 +882,29 @@ proc `parentColor=`*(c: Control, v: bool) =
 
 # ----------------------------------------------------------------- tree edit
 
-proc removeControl*(c: Container, child: Control) =
+proc clearAnchorRefs(par: Container, child: Control) =
+  ## Clears incoming sibling anchor references to `child` and outgoing anchor
+  ## references owned by `child`.
+  for sib in par.fChildren:
+    if sib == child: continue
+    for k in Anchor:
+      if sib.fAnchorSides[k].control == child:
+        sib.fAnchorSides[k].control = nil
+  for k in Anchor:
+    child.fAnchorSides[k].control = nil
+
+proc removeControl*(c: Container, child: Control, preserveAnchors = false) =
   ## Detaches `child` from `c` (no-op when it is not a child).
+  ## By default clears incoming sibling anchor references to `child` and
+  ## outgoing anchor references on `child`. Pass `preserveAnchors = true`
+  ## only when transiently moving siblings together into another container
+  ## (such as a form designer reparenting a form's children into its design
+  ## body) and the caller remaps parent references and keeps referenced
+  ## siblings together.
   let i = c.fChildren.find(child)
   if i < 0: return
+  if not preserveAnchors:
+    clearAnchorRefs(c, child)
   let h = c.host
   if h != nil: h.controlLost(child)      # still attached here
   c.invalidate(child.visualRect)
@@ -897,11 +916,15 @@ proc removeControl*(c: Container, child: Control) =
 
 proc insertControl*(c: Container, child: Control, index = -1) =
   ## Adds `child` at `index` (default: append = topmost), re-parenting it from
-  ## its previous parent. Both containers are marked for relayout.
+  ## its previous parent. Both containers are marked for relayout. Cross-parent
+  ## moves clear incoming and outgoing anchor references; same-parent reordering
+  ## preserves them.
   if child == nil: return
   doAssert child != Control(c) and not child.isAncestorOf(c),
     "insertControl: would create a cycle"
-  if child.fParent != nil: child.fParent.removeControl(child)
+  let sameParent = child.fParent == c
+  if child.fParent != nil:
+    child.fParent.removeControl(child, preserveAnchors = sameParent)
   let at = if index < 0 or index > c.fChildren.len: c.fChildren.len else: index
   c.fChildren.insert(child, at)
   child.fParent = c
@@ -933,14 +956,9 @@ proc free*(c: Control) =
   ## `ImageList` (its change listeners) holds on to a removed control. Do not use `c` afterwards; to
   ## only move a control use `parent=`. Forms are closed, not freed.
   if c.fParent != nil:
-    let par = c.fParent
-    for sib in par.fChildren:
-      if sib == c: continue
-      for k in Anchor:
-        if sib.fAnchorSides[k].control == c:
-          sib.fAnchorSides[k].control = nil
-    par.removeControl(c)
-  for k in Anchor: c.fAnchorSides[k].control = nil
+    c.fParent.removeControl(c)
+  else:
+    for k in Anchor: c.fAnchorSides[k].control = nil
   if c.owner != nil: c.owner.removeComponent(c)
   releaseTree(c)
 

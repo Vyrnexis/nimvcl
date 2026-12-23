@@ -588,3 +588,106 @@ suite "designer: FlowPanel / GridPanel drag and Splitter feedback":
     check d.primary == Control(orphanSp)
     f.checkSame "unlinked Splitter warning feedback"
     f.freeWindow()
+
+suite "designer: inherited linked-frame move and anchor undo":
+  test "V24: dragging an inherited child inside its linked parent commits position-only move":
+    let (f, d) = newHost(600, 440)
+    let fr = newFrame(f, 20, 20, 300, 220)
+    fr.sourceNif = "card.nif"
+    let child = newButton(fr, "Title", 30, 30, 90, 28)
+    child.inherited = true
+    let outside = newPanel(f, "", 360, 20, 180, 220)
+    f.relayoutAll()
+    discard f.paintIfDirty()
+
+    let origX = child.left
+    let origY = child.top
+    # Drag within the linked parent: preview succeeds and commit updates position
+    f.drag(child.fcx, child.fcy, child.fcx + 40, child.fcy + 20)
+    check child.parent == Container(fr)
+    check child.left == origX + 40
+    check child.top == origY + 20
+
+    # Undo/redo restores position-only move
+    check d.undo()
+    check child.left == origX
+    check child.top == origY
+    check d.redo()
+    check child.left == origX + 40
+    check child.top == origY + 20
+
+    # Dragging toward an outside container still keeps child inside linked parent
+    f.drag(child.fcx, child.fcy, outside.fcx, outside.fcy)
+    check child.parent == Container(fr)
+    f.freeWindow()
+
+  test "V7: reparent and delete clear anchor refs and undo/redo restores them":
+    let (f, d) = newHost(640, 460)
+    let p1 = newPanel(f, "", 20, 20, 260, 240)
+    let p2 = newPanel(f, "", 320, 20, 260, 240)
+    let a = newButton(p1, "A", 20, 30, 70, 28)
+    let b = newButton(p1, "B", 120, 30, 70, 28)
+    check a.setAnchorSide(akLeft, b, asrBottom, 8)
+    check b.setAnchorSide(akTop, p1, asrTop, 30)
+    f.relayoutAll()
+    discard f.paintIfDirty()
+
+    # Reparent target B into p2 -> clears both incoming (A->B) and outgoing (B->p1)
+    f.drag(b.fcx, b.fcy, p2.fcx, p2.fcy)
+    check b.parent == Container(p2)
+    check a.anchorLeftControl == nil
+    check b.anchorTopControl == nil
+
+    # Undo returns B to p1 and restores both anchor links
+    check d.undo()
+    check b.parent == Container(p1)
+    check a.anchorLeftControl == b
+    check b.anchorTopControl == Control(p1)
+
+    # Redo reparents B again and clears both links
+    check d.redo()
+    check b.parent == Container(p2)
+    check a.anchorLeftControl == nil
+    check b.anchorTopControl == nil
+
+    # Undo back to p1, then delete B and undo delete
+    check d.undo()
+    check a.anchorLeftControl == b
+    d.select(b)
+    check d.deleteSelection()
+    check a.anchorLeftControl == nil
+    check b.anchorTopControl == nil
+    check d.undo()
+    check b.parent == Container(p1)
+    check a.anchorLeftControl == b
+    check b.anchorTopControl == Control(p1)
+    f.freeWindow()
+
+  test "V7: snapshot/restore delete restores incoming and outgoing anchors":
+    let (f, d) = newHost(640, 460)
+    let p1 = newPanel(f, "", 20, 20, 260, 240)
+    let a = newButton(p1, "A", 20, 30, 70, 28)
+    let b = newButton(p1, "B", 120, 30, 70, 28)
+    check a.setAnchorSide(akLeft, b, asrBottom, 8)
+    check b.setAnchorSide(akTop, p1, asrTop, 30)
+    var savedCaption = ""
+    d.snapshot = proc(c: Control): string =
+      savedCaption = c.caption
+      c.caption
+    d.restore = proc(snap: string, parent: Container, index: int): Control =
+      let nb = newButton(nil, snap, 120, 30, 70, 28)
+      parent.insertControl(nb, index)
+      nb
+    f.relayoutAll()
+    discard f.paintIfDirty()
+
+    d.select(b)
+    check d.deleteSelection()
+    check a.anchorLeftControl == nil
+    check d.undo()
+    check savedCaption == "B"
+    check a.anchorLeftControl != nil
+    check a.anchorLeftControl != b
+    check a.anchorLeftControl.caption == "B"
+    check a.anchorLeftControl.anchorTopControl == Control(p1)
+    f.freeWindow()
