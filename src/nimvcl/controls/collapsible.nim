@@ -100,15 +100,29 @@ method paint*(p: CollapsiblePanel, canvas: Canvas) =
   canvas.fillRect(rectF(1, 1, max(0'f32, r.w - 2), p.fHeaderHeight), th.surfaceAlt)
   canvas.frameRect(r, th.border)
   let glyph = if p.fExpanded: "v " else: "> "
-  canvas.drawText(glyph & p.caption, p.effectiveFont, 8'f32, 6'f32, th.text)
+  let head = rectF(1, 1, max(0'f32, r.w - 2), p.fHeaderHeight - 1)
+  canvas.textRect(glyph & p.caption, p.effectiveFont,
+                  rectF(8, 0, max(0'f32, r.w - 16), p.fHeaderHeight),
+                  if p.isEnabled: th.text else: th.textDisabled, taLeft, vaCenter)
+  if p.focusVisible: canvas.drawFocusRing(head, th, th.radius)
+
+method canFocus*(p: CollapsiblePanel): bool = p.isVisible and p.isEnabled
+
+method doKeyDown*(p: CollapsiblePanel, key: var Key, sh: ShiftState) =
+  procCall doKeyDown(Container(p), key, sh)
+  if not p.isEnabled or sh * {ssShift, ssCtrl, ssAlt} != {}: return
+  if key == keySpace or key == keyEnter:
+    key = Key(0)
+    p.toggle()
 
 method doMouseDown*(p: CollapsiblePanel, b: MouseButton, sh: ShiftState, x, y: float32) =
   procCall doMouseDown(Control(p), b, sh, x, y)
-  if b == mbLeft and p.enabled and y <= p.fHeaderHeight:
+  if b == mbLeft and p.isEnabled and y <= p.fHeaderHeight:
     p.toggle()
 
 proc initCollapsiblePanel*(p: CollapsiblePanel, owner: Component = nil) =
   p.initContainer(owner)
+  p.tabStop = true
   p.fExpanded = true
   p.fHeaderHeight = 28'f32
   p.fExpandedHeight = 140'f32

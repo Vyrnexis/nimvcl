@@ -180,6 +180,33 @@ block collapsibleAndAccordion:
   doAssert secA != nil and secB != nil
   doAssert (if secA.expanded: 1 else: 0) + (if secB.expanded: 1 else: 0) == 1
 
+block collapsibleKeyboard:
+  let f = newForm(width = 300, height = 300)
+  let first = newButton(f, "First", 0, 200)
+  let p = newCollapsiblePanel(f, "Details", true, 0, 0, 200, 120)
+  let inner = newButton(p, "Inner", 10, 40)
+  f.show()
+  first.tabOrder = 0
+  proc press(k: Key) =
+    Application.dispatch(PlatformEvent(kind: ekKeyDown, windowId: f.win.id, key: k))
+  f.activeControl = first
+  press(keyTab)
+  doAssert f.activeControl == p
+  press(keyTab)
+  doAssert f.activeControl == inner
+  p.setFocus()
+  press(keySpace)
+  doAssert not p.expanded and f.activeControl == p
+  press(keyTab)
+  doAssert f.activeControl == first              # the hidden body is passed over
+  p.setFocus()
+  press(keyEnter)
+  doAssert p.expanded
+  f.enabled = false
+  p.doMouseDown(mbLeft, {}, 5, 5)
+  doAssert p.expanded
+  f.freeWindow()
+
 block feedbackShapesAndCharts:
   let f = newForm(width = 500, height = 400)
   defer: f.free()

@@ -48,6 +48,8 @@ between minor versions.
   the line instead of one per match.
 - `CodeEdit` can scroll to the end of lines that are wide because of tabs or CJK
   text.
+- `CollapsiblePanel` headers take the keyboard focus: Tab reaches them, Space and
+  Enter toggle them, and a disabled form or container disables them.
 
 ## [0.10.0] - 2026-12-23
 
