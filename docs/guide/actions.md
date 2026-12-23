@@ -98,12 +98,55 @@ save.onUpdate = proc(a: Action) =
   a.enabled = dirty
 ```
 
+## Shortcut profiles
+
+`nimvcl/controls/shortcutprofiles` validates user-customized shortcut tables
+against a baseline list of command bindings before you apply them to actions.
+Always keep the original `defaults` table and resolve each profile against it:
+
+```nim
+import nimvcl/controls/shortcutprofiles
+
+let defaults: seq[ShortcutBinding] = @[
+  ("save", @[shortcut("Ctrl+S")]),
+  ("open", @[shortcut("Ctrl+O")]),
+  ("help", @[shortcut("F1")])
+]
+
+let overrides: seq[ShortcutOverride] = @[
+  # Primary + alternative shortcut for one command:
+  ("save", @["Ctrl+O", "Ctrl+Alt+S"]),
+  # Swap works because conflicts are checked on the final table:
+  ("open", @["Ctrl+S"]),
+  # Empty sequence unbinds the command:
+  ("help", @[])
+]
+
+let resolved = resolveShortcuts(defaults, overrides)
+# resolved[0] ("save"): primary Ctrl+O, secondary Ctrl+Alt+S
+# resolved[1] ("open"): primary Ctrl+S
+# resolved[2] ("help"): unbound (@[])
+```
+
+`parseProfileShortcut(text)` accepts modifiers (`Ctrl` / `Control` / `Primary`,
+`Alt` / `Alternate`, `Shift`) followed by one key name (use `Plus` for `+`).
+`resolveShortcuts` raises `ValueError` without modifying `defaults` on:
+
+* unknown command IDs or duplicate override entries for the same ID,
+* invalid or repeated modifiers, empty keys, or malformed shortcut strings,
+* key conflicts between two commands in the **final** resolved table.
+
+Resetting to factory defaults is `resolveShortcuts(defaults, @[])`.
+
 ## Tips
 
 * The action wins: a property you set on a client by hand sticks only until the
   action changes.
 * Shortcuts fire from the list, not from menu items. Items only display them.
-* Without a form owner, actions fire through their menu items only.
+* A standalone list (including one on a DataModule) updates automatically
+  when a linked control or form-owned menu is active on an open form.
+  Unowned menu items also refresh before menus open. To install form-wide
+  shortcuts, give the list an owner in the form.
 
 See [ToolBar](../components/toolbar.md) and [Menus](../components/menus.md).
 
