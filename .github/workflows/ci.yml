@@ -2,8 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
-    tags: ['v*']
+    branches: [main]      # checks and examples only: the pull request ran the tests
     paths-ignore: &docs
       - '**.md'
       - 'docs/**'
@@ -13,10 +12,22 @@ on:
     paths-ignore: *docs
   schedule:
     - cron: "0 4 * * 1"
-  workflow_dispatch:
+  workflow_dispatch:      # run by hand, for example to try macOS on a branch
+    inputs:
+      platform:
+        description: Platform to test
+        type: choice
+        options: [macos, windows, linux, all]
+        default: macos
+      release:
+        description: Also test the release build (Linux)
+        type: boolean
+        default: false
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # by event and platform too: a push to main must not cancel the weekly run,
+  # nor one platform tried by hand another
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ inputs.platform }}
   cancel-in-progress: true
 
 jobs:
@@ -35,8 +46,19 @@ jobs:
         run: python3 scripts/check_warnings.py
 
   linux:
+    name: linux (${{ matrix.part }}${{ matrix.flags && ', release' || '' }})
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'linux' || inputs.platform == 'all'
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # "checks": the reference and example programs and D-Bus; I/N: a part of the tests
+        part: ${{ fromJSON(github.event_name == 'push' && '["checks"]' || '["checks", "1/2", "2/2"]') }}
+        flags: ${{ fromJSON((github.event_name == 'schedule' || inputs.release) && '["", "-d:release"]' || '[""]') }}
+        exclude:
+          - part: checks
+            flags: "-d:release"
     container: archlinux:latest
     env:
       SDL_VIDEO_DRIVER: offscreen
@@ -49,18 +71,22 @@ jobs:
       - name: Install dependencies
         run: nimble install -d -y
       - name: Check generated reference examples
+        if: matrix.part == 'checks'
         run: bash scripts/check_doc_examples.sh
       - name: Exercise a private D-Bus session
+        if: matrix.part == 'checks'
         run: dbus-run-session -- python3 scripts/test_session_bus.py
       - name: Verify notification subscription failure
+        if: matrix.part == 'checks'
         run: dbus-run-session --config-file=scripts/limited-session.conf -- bash scripts/test.sh -d:requireSessionBus -d:limitedSessionBus tdbus
       - name: Build examples
+        if: matrix.part == 'checks'
         run: nimble examples
       - name: Test
-        run: nimble test
-      - name: Test release build
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: nimble testRelease
+        if: matrix.part != 'checks'
+        env:
+          TEST_SHARD: ${{ matrix.part }}
+        run: bash scripts/test.sh ${{ matrix.flags }}
       - name: Show failed test logs
         if: failure()
         run: for f in build/tests/run-*/*.log; do echo "=== $f"; tail -n 60 "$f"; done
@@ -70,10 +96,15 @@ jobs:
   # If SDL's "offscreen" video driver turns out to be missing in a build, use
   # SDL_VIDEO_DRIVER=dummy instead (windows has no real window to open anyway).
   windows:
+    name: windows (${{ matrix.part }})
     runs-on: windows-latest
-    if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/')
+    if: github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.platform == 'windows' || inputs.platform == 'all')
     continue-on-error: true
-    timeout-minutes: 60
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [examples, "1/3", "2/3", "3/3"]
     defaults:
       run:
         shell: bash
@@ -113,8 +144,12 @@ jobs:
       - name: Install dependencies
         run: nimble install -d -y
       - name: Build examples
+        if: matrix.part == 'examples'
         run: nimble examples
       - name: Test
+        if: matrix.part != 'examples'
+        env:
+          TEST_SHARD: ${{ matrix.part }}
         run: bash scripts/test.sh
       - name: Show failed test logs
         if: failure()
@@ -122,8 +157,8 @@ jobs:
 
   macos:
     runs-on: macos-latest
-    # slow to queue: only on release tags and manual runs so PRs do not wait on it
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    # slow to queue: only weekly and by hand, so nothing waits on it
+    if: github.event_name == 'schedule' || inputs.platform == 'macos' || inputs.platform == 'all'
     continue-on-error: true
     timeout-minutes: 60
     env:
@@ -139,6 +174,8 @@ jobs:
       - name: Build examples
         run: nimble examples
       - name: Test
+        env:
+          TEST_TIMEOUT: 240   # a hung test names itself instead of eating the job's hour
         run: bash scripts/test.sh
       - name: Show failed test logs
         if: failure()

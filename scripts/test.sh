@@ -2,6 +2,8 @@
 # Run the whole test suite headless (in parallel by default).
 # Usage: scripts/test.sh [nim flags, e.g. -d:release] [test names, e.g. tbutton]
 # Set TEST_JOBS=N to control concurrency (default: CPU count; TEST_JOBS=1 for serial).
+# Set TEST_TIMEOUT=N to override per-test timeout in seconds (default: 900).
+# Set TEST_SHARD=I/N to run only part I of N (CI splits the suite over machines).
 # Each worker slot reuses its own nimcache (build/tests/run-<pid>/cache-w<N>),
 # so parallel workers never clash while still sharing compiled stdlib/nimvcl objects.
 # Logs are kept on failure and removed when all tests pass.
@@ -12,6 +14,12 @@ out="build/tests/run-$$"
 mkdir -p "$out"
 jobs="${TEST_JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-4}")}"
 case "$jobs" in ''|*[!0-9]*|0) jobs=4 ;; esac
+test_timeout="${TEST_TIMEOUT:-900}"
+shard="${TEST_SHARD:-1/1}"
+if ! [[ "$shard" =~ ^([1-9][0-9]?)/([1-9][0-9]?)$ ]] || ((BASH_REMATCH[1] > BASH_REMATCH[2])); then
+  echo "TEST_SHARD must be I/N with 1 <= I <= N, not '$shard'" >&2; exit 2
+fi
+shard_index="${BASH_REMATCH[1]}" shard_count="${BASH_REMATCH[2]}"
 
 nimflags=(); names=()
 for a in "$@"; do
@@ -19,45 +27,95 @@ for a in "$@"; do
 done
 base_flags=(--hints:off --warnings:off ${nimflags[@]+"${nimflags[@]}"} --outdir:"$out")
 
-wanted() {   # wanted <name>: selected, or nothing was selected
+pids=()
+interrupted=0
+
+cleanup_on_signal() {
+  local sig="$1" code="$2"
+  trap - INT TERM HUP
+  interrupted=1
+  for p in "${pids[@]}"; do
+    kill -TERM "$p" 2>/dev/null || true
+  done
+  sleep 0.2
+  for p in "${pids[@]}"; do
+    kill -KILL "$p" 2>/dev/null || true
+  done
+  rm -rf "$out"/cache-w*
+  echo "Interrupted ($sig); partial logs preserved in $out" >&2
+  exit "$code"
+}
+
+trap 'cleanup_on_signal INT 130' INT
+trap 'cleanup_on_signal TERM 143' TERM
+trap 'cleanup_on_signal HUP 129' HUP
+
+wanted() {
   [ ${#names[@]} = 0 ] && return 0
   local n; for n in "${names[@]}"; do [ "$n" = "$1" ] && return 0; done
   return 1
 }
 
-run_one() {  # run_one <test file> <cache dir>
+run_one() {
   local f="$1" cache="$2"
   local name; name=$(basename "$f" .nim)
-  if nim c "${base_flags[@]}" --nimcache:"$cache" -r "$f" > "$out/$name.log" 2>&1; then
+  local log="$out/$name.log"
+
+  nim c "${base_flags[@]}" --nimcache:"$cache" -r "$f" < /dev/null > "$log" 2>&1 &
+  local child=$!
+  local waited=0 timed_out=0
+  while kill -0 "$child" 2>/dev/null; do
+    if [ "$waited" -ge "$test_timeout" ]; then
+      timed_out=1
+      echo "TIMEOUT $name after ${test_timeout}s"
+      echo "----- last 40 lines of $name.log -----"; tail -n 40 "$log"
+      kill -TERM "$child" 2>/dev/null || true
+      sleep 0.2
+      kill -KILL "$child" 2>/dev/null || true
+      break
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+
+  if [ "$timed_out" = 1 ]; then
+    echo "FAIL  $name  (timed out; see $log)"
+    return 1
+  elif wait "$child"; then
     echo "ok    $name"
     return 0
   else
-    echo "FAIL  $name  (see $out/$name.log)"
+    echo "FAIL  $name  (see $log)"
+    if [ -n "${CI:-}" ]; then
+      grep -n -B2 -A12 '\[FAILED\]\|Check failed\|Error:' "$log" | head -80
+      echo "----- last 40 lines of $name.log -----"; tail -n 40 "$log"
+    fi
     return 1
   fi
 }
 
-selected=()
-run_macro_errors=0
+selected=(); position=0; run_macro_errors=0
 for f in tests/t*.nim; do
   name=$(basename "$f" .nim)
-  if [ "$name" = tformmacro_errors ]; then
-    wanted "$name" && run_macro_errors=1
-    continue
+  wanted "$name" || continue
+  # every Nth test, so neighbours with one prefix (often the slow ones) spread out
+  if ((position % shard_count == shard_index - 1)); then
+    # runs the compiler many times itself: alone, after the others
+    if [ "$name" = tformmacro_errors ]; then run_macro_errors=1; else selected+=("$f"); fi
   fi
-  wanted "$name" && selected+=("$f")
+  position=$((position + 1))
 done
 
 count=${#selected[@]}
+if [ "$count" = 0 ] && [ "$run_macro_errors" = 0 ]; then echo "No tests selected" >&2; rm -rf "$out"; exit 2; fi
 [ "$jobs" -gt "$count" ] && jobs="$count"
 
 fail=0
 if [ "$jobs" -le 1 ]; then
-  for f in "${selected[@]}"; do
+  for f in ${selected[@]+"${selected[@]}"}; do
     run_one "$f" "$out/cache-w0" || fail=1
   done
 else
-  pids=()
   run_worker() {
     local slot="$1" wfail=0 i="$1"
     local cache="$out/cache-w$slot"
@@ -72,8 +130,8 @@ else
     run_worker "$slot" &
     pids+=("$!")
   done
-  for pid in "${pids[@]}"; do
-    wait "$pid" || fail=1
+  for p in "${pids[@]}"; do
+    wait "$p" || fail=1
   done
 fi
 
@@ -82,5 +140,5 @@ if [ "$run_macro_errors" = 1 ]; then
   rm -rf "$out/cache-macro"
 fi
 
-if [ $fail = 0 ]; then rm -rf "$out"; fi
+if [ "$fail" = 0 ] && [ "$interrupted" = 0 ]; then rm -rf "$out"; fi
 exit $fail
