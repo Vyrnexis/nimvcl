@@ -265,7 +265,7 @@ suite "toolbar overflow":
     let (f, bar, btns) = setup(2000, 5)
     check bar.overflowCount == 0
     for b in btns: check b.hitTest(pointF(2, 2))
-    check f.paintIfDirty() or true
+    discard f.paintIfDirty()
 
   test "buttons that do not fit are hidden, chevron appears, resize relayouts":
     let (f, bar, btns) = setup(300, 10)

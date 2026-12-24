@@ -838,7 +838,7 @@ suite "settings demo":
         let f = newShown()
         for page in 0 .. 3:
           f.cats.itemIndex = page
-          check f.paintIfDirty() or true
+          discard f.paintIfDirty()
           f.activeControl = f.visibleStops[0]
           discard f.paintIfDirty()
         # menus and combos open
