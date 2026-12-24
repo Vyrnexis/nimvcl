@@ -903,7 +903,7 @@ suite "docking":
     let site = ide.site
     for dark in [false, true]:
       Application.theme = if dark: themeDark() else: themeLight()
-      check ide.f.paintIfDirty() or true
+      discard ide.f.paintIfDirty()
       let a = ide.palette.tabPoint
       ide.f.down(a)
       ide.f.moveTo(pointF(a.x + 30, a.y + 30))

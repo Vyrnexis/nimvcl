@@ -339,7 +339,7 @@ suite "main menu":
     check not x.mm.altHeld
     Application.dispatch(ev(x.f.win, ekKeyDown, k = keyLAlt, shift = {ssAlt}))
     check x.mm.altHeld
-    check x.f.paintIfDirty() or true
+    discard x.f.paintIfDirty()
     Application.dispatch(ev(x.f.win, ekKeyUp, k = keyLAlt))
     check not x.mm.altHeld
 
@@ -594,7 +594,7 @@ suite "main menu":
       Application.paintForms()
       closeAllPopups(x.f)
     Application.theme = themeLight()
-    check x.f.paintIfDirty() or true
+    discard x.f.paintIfDirty()
 
   test "a freed PopupMenu neither re-registers nor fires its shortcuts":
     let x = build()

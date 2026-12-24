@@ -830,7 +830,6 @@ suite "misc (findings 13, 14, 15, 19, 20)":
     let done: FileDialogDone = proc(token: int, ok: bool, files: seq[string]) {.nimcall, gcsafe.} =
       raise newException(ValueError, "done boom")
     deliver(done, 1, true, @["a"])       # must not raise
-    check true
 
   test "a popup whose first paint fails is unregistered and releases its content":
     let f = newForm(nil, 200, 100)

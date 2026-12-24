@@ -400,7 +400,7 @@ suite "form designer":
     check x.d.undo()
     check x.b.parent == Container(x.f)
     check x.f.children.find(x.b) == bi
-    check x.f.findComponent("B") == nil or true
+    check x.f.findComponent("B") == Component(x.b)
     check x.d.selection == @[Control(x.b)]
     check x.d.redo()
     check x.b.parent == nil
