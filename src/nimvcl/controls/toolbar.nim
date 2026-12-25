@@ -266,6 +266,7 @@ method doMouseLeave*(b: ToolButton) =
 
 method doMouseDown*(b: ToolButton, button: MouseButton, shift: ShiftState,
                     x, y: float32) =
+  b.fArrowPressed = false      # an arrow press released elsewhere had no click
   if button == mbLeft and b.fKind == tbsDropDown and b.isEnabled and
      b.arrowRect.contains(pointF(x, y)):
     b.fArrowPressed = true
@@ -567,18 +568,21 @@ proc addSegmentedOverflowItems*(menu: PopupMenu, seg: SegmentedControl,
   true
 
 proc cloneMenuTree(dst, src: MenuItem) =
+  ## Copies without shortcuts: the original items still answer to those.
+  let il = src.images
+  if il != nil: dst.images = il
   for ch in src:
     if not ch.visible: continue
     if ch.isSeparator:
       dst.addSeparator()
       continue
     let target = ch
-    let copyItem = dst.addItem(ch.caption, proc(s: MenuItem) = target.click(), ch.shortcut)
+    let copyItem = dst.addItem(ch.caption, proc(s: MenuItem) = target.click())
     copyItem.enabled = ch.enabled
     copyItem.checked = ch.checked
     copyItem.radioItem = ch.radioItem
     copyItem.groupIndex = ch.groupIndex
-    copyItem.imageIndex = ch.imageIndex
+    if il != nil: copyItem.imageIndex = ch.imageIndex   # else an icon of the bar
     copyItem.hint = ch.hint
     if ch.hasSubmenu:
       cloneMenuTree(copyItem, ch)
@@ -613,6 +617,9 @@ proc showOverflowMenu*(t: ToolBar, selectFirst = false): PopupWindow {.discardab
         targets.add nil
         pendingSep = false
       let b = ToolButton(c)
+      if b.fKind == tbsDropDown and b.fDropDownMenu != nil and b.isEnabled and
+         b.fDropDownMenu.onPopup != nil:
+        b.fDropDownMenu.onPopup(b.fDropDownMenu)     # may fill the menu
       if b.fKind == tbsDropDown and b.fDropDownMenu != nil and b.fDropDownMenu.items.count > 0:
         let it = m.addItem(buttonText(c, i))
         targets.add nil

@@ -385,6 +385,12 @@ suite "ToolButton tbsDropDown":
     # subsequent main-part click still fires onClick
     dd.doClick()
     check clicks == 2
+    # an arrow press without a menu, released elsewhere, does not eat a click
+    dd.dropDownMenu = nil
+    dd.doMouseDown(mbLeft, {}, dd.arrowRect.x + 2, dd.height / 2)
+    dd.doMouseDown(mbLeft, {}, 4, dd.height / 2)
+    dd.doClick()
+    check clicks == 3
     f.freeWindow()
 
   test "main part opens menu when no onClick and no action":
@@ -463,7 +469,12 @@ suite "ToolButton tbsDropDown":
     let dd = newToolButton(bar, "Export", tbsDropDown)
     let pm = newPopupMenu(f)
     var hit = 0
-    pm.addItem("PDF", proc(s: MenuItem) = inc hit)
+    let icons = newImageList(16, 16)
+    pm.images = icons
+    pm.onPopup = proc(m: PopupMenu) =
+      if m.items.count == 0:
+        let it = m.addItem("PDF", (proc(s: MenuItem) = inc hit), shortcut("Ctrl+P"))
+        it.imageIndex = 0
     dd.dropDownMenu = pm
     layoutIfNeeded(f)
     check bar.overflowCount > 0
@@ -474,6 +485,8 @@ suite "ToolButton tbsDropDown":
     for it in ov.items:
       if it.caption == "Export": found = it
     check found != nil and found.hasSubmenu and found[0].caption == "PDF"
+    check found[0].images == icons and found[0].imageIndex == 0
+    check found[0].shortcut == Shortcut()     # only the original answers to it
     found[0].click()
     check hit == 1
     f.freeWindow()
