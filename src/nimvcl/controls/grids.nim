@@ -150,6 +150,8 @@ type
     fComboQuiet: int
     fPopupClosing: bool
     fInButtonClick: bool
+    fValidating: bool                  # `validateCell` runs, maybe with a message box open
+    fRefusedClick: bool                # the press that moved the focus here was refused
     fEditing: bool
     fEditCol, fEditRow: int
     fEditOrig: string
@@ -305,6 +307,8 @@ func editor*(g: DrawGrid): Edit =
 func editKind*(g: DrawGrid): GridEditorKind = g.fEditKind
 func editCombo*(g: DrawGrid): ComboBox = g.fCombo
 func editButton*(g: DrawGrid): Button = g.fEditBtn
+func isSizing*(g: DrawGrid): bool = g.fDrag in {dmColSize, dmRowSize}
+  ## The user is dragging the border of a column or row.
 func editCell*(g: DrawGrid): GridCoord = (g.fEditCol, g.fEditRow)
 
 func colWidth*(g: DrawGrid, c: int): float32 = g.fCols.size(c)
@@ -588,6 +592,8 @@ proc endEdit*(g: DrawGrid, commit: bool, refocus = true): bool {.discardable.} =
   ## focus stays in the editor; when focus moved to another control the edit is
   ## cancelled instead so focus is never trapped).
   if not g.fEditing: return true
+  if g.fValidating: return false       # the handler's message box took the focus
+  g.fRefusedClick = false
   let txt = g.activeEditorText()
   let c = g.fEditCol
   let r = g.fEditRow
@@ -595,6 +601,7 @@ proc endEdit*(g: DrawGrid, commit: bool, refocus = true): bool {.discardable.} =
   var val = txt
   if commit and txt != orig:
     var ok = true
+    g.fValidating = true
     try:
       ok = g.validateCell(c, r, val)
     except CatchableError:
@@ -602,6 +609,8 @@ proc endEdit*(g: DrawGrid, commit: bool, refocus = true): bool {.discardable.} =
       g.hideActiveEditor(refocus)
       g.invalidate()
       raise
+    finally:
+      g.fValidating = false
     if not g.fEditing: return true
     if not ok:
       if refocus:
@@ -622,6 +631,10 @@ proc endEdit*(g: DrawGrid, commit: bool, refocus = true): bool {.discardable.} =
     g.invalidate()
   true
 
+proc editorLeft(g: DrawGrid) =
+  ## The focus left the editor: to the grid by a press on it, or elsewhere.
+  if not g.endEdit(true, refocus = g.focused): g.fRefusedClick = true
+
 proc triggerEditButton(g: DrawGrid) =
   if not g.fEditing or g.fEditKind != gekButton: return
   let c = g.fEditCol
@@ -639,6 +652,7 @@ proc triggerEditButton(g: DrawGrid) =
       if g.fEd.edit != nil:
         g.fEd.edit.text = after
         g.fEd.edit.selectAll()
+    if g.fEditBtn.focused: g.fEd.edit.setFocus()   # the keys go on there
     g.invalidate()
 
 proc toggleCheckCell(g: DrawGrid, col, row: int) =
@@ -694,7 +708,7 @@ proc ensureEditor(g: DrawGrid) =
          not g.fInButtonClick and
          (g.fEditBtn == nil or not g.fEditBtn.focused) and
          not g.fEd.edit.focused:
-        g.endEdit(true, refocus = g.focused))
+        g.editorLeft())
 
 proc ensureEditBtn(g: DrawGrid) =
   if g.fEditBtn != nil: return
@@ -703,7 +717,16 @@ proc ensureEditBtn(g: DrawGrid) =
   b.tabStop = false
   b.onClick = proc(s: Control) =
     g.triggerEditButton()
+  b.onKeyDown = proc(s: Control, key: var Key, shift: ShiftState) =
+    if g.fEditing and key notin [keySpace, keyEnter]: g.editorKey(key, shift)
+  b.onExit = proc(s: Control) =
+    if g.fEditing and g.fEditKind == gekButton and not g.fInButtonClick and
+       not g.fEd.edit.focused:
+      g.editorLeft()
   g.fEditBtn = b
+
+proc startEdit*(g: DrawGrid, initial = "", useInitial = false,
+                openList = true): bool {.discardable.}
 
 proc ensureCombo(g: DrawGrid) =
   if g.fCombo != nil: return
@@ -720,12 +743,12 @@ proc ensureCombo(g: DrawGrid) =
        not cb.droppedDown and not cb.focused and
        (cb.style != csDropDown or not cb.edit.focused) and
        not g.fPopupClosing:
-      g.endEdit(true, refocus = g.focused)
+      g.editorLeft()
   cb.edit.onExit = proc(s: Control) =
     if g.fEditing and g.fEditKind == gekCombo and
        not cb.droppedDown and not cb.edit.focused and
        not g.fPopupClosing:
-      g.endEdit(true, refocus = g.focused)
+      g.editorLeft()
   cb.onSelect = proc(s: Control) =
     if g.fComboQuiet > 0 or not g.fEditing or g.fEditKind notin {gekList, gekCombo}:
       return
@@ -735,6 +758,7 @@ proc ensureCombo(g: DrawGrid) =
         g.endEdit(true)
       finally:
         g.fPopupClosing = false
+      if goAlwaysShowEditor in g.fOptions: g.startEdit(openList = false)
   cb.onCloseUp = proc(s: Control) =
     if g.fComboQuiet > 0 or not g.fEditing or g.fEditKind notin {gekList, gekCombo}:
       return
@@ -850,6 +874,8 @@ proc moveCurrent*(g: DrawGrid, col, row: int, extend = false): bool {.discardabl
     try: ended = g.endEdit(true)
     finally: g.fMoving = false
     if not ended: return false
+    # a handler may have made the grid smaller
+    if nc >= g.fCols.count or nr >= g.fRows.count: return false
   var ok = true
   if g.onSelectCell != nil: g.onSelectCell(g, nc, nr, ok)
   if not ok: return false
@@ -1245,16 +1271,17 @@ method visibilityChanged*(g: DrawGrid) =
   procCall visibilityChanged(ScrollingControl(g))
   if not g.isShowing:
     if g.fCombo != nil: g.fCombo.closeUp()
-    if g.fEditing: g.endEdit(false, refocus = false)
+    g.endEdit(true, refocus = false)       # what was typed is kept, as on leaving
 
 method enabledChanged*(g: DrawGrid) =
   procCall enabledChanged(ScrollingControl(g))
-  if not g.enabled:
+  if not g.isEnabled:
     if g.fCombo != nil: g.fCombo.closeUp()
-    if g.fEditing: g.endEdit(false, refocus = false)
+    g.endEdit(true, refocus = false)
 
 method releaseResources*(g: DrawGrid) =
   g.dismissHint()
+  g.fEditing = false
   if g.fCombo != nil: g.fCombo.closeUp()
   procCall releaseResources(ScrollingControl(g))
 
@@ -1327,10 +1354,12 @@ method doMouseDown*(g: DrawGrid, button: MouseButton, shift: ShiftState,
             g.fMoveStarted = false
             g.fDragStart = x
           else: g.fixedCellClicked(cell.col, cell.row)
+        elif g.fRefusedClick:              # the editor stays on its cell
+          g.fRefusedClick = false
         else:
           g.fDrag = dmSelect
           let moved = g.moveCurrent(cell.col, cell.row, extend = ssShift in shift)
-          if moved and ssShift notin shift and ssDouble notin shift and
+          if moved and ssShift notin shift and
              g.canEditCell(cell.col, cell.row) and
              g.getEditorKind(cell.col, cell.row) == gekCheckBox:
             let box = checkBoxRect(g.cellRect(cell.col, cell.row))

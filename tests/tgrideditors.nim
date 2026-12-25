@@ -419,3 +419,67 @@ suite "grid cell validation":
     expect ValueError:
       g.endEdit(true)
     check not g.editing
+
+suite "grid editors: review cases":
+  setup:
+    let f = newForm(nil, 500, 300)
+    let g = newStringGrid(f, 0, 0, 400, 200)
+    let other = newEdit(f, "", 410, 0, 60)
+    g.colCount = 4
+    g.rowCount = 5
+    g.options = g.options + {goEditing}
+    f.show()
+    g.setFocus()
+    g.selectCell(1, 1)
+
+  test "a handler that takes the focus is asked once":
+    var asked = 0
+    g.onValidateCell = proc(s: Control, c, r: int, v: var string, ok: var bool) =
+      inc asked
+      other.setFocus()                    # as a message box does
+      ok = false
+    check g.startEdit("bad", true)
+    check not g.endEdit(true)
+    check asked == 1 and g.editing and g.editor.focused
+
+  test "a refused click on another cell asks once and stays":
+    var asked = 0
+    g.onValidateCell = proc(s: Control, c, r: int, v: var string, ok: var bool) =
+      inc asked
+      ok = false
+    check g.startEdit("bad", true)
+    let to = g.cellRect(2, 3)
+    g.setFocus()                          # what the router does for a press
+    g.doMouseDown(mbLeft, {ssLeft}, to.x + 5, to.y + 5)
+    check asked == 1
+    check g.editing and g.col == 1 and g.row == 1 and g.editor.text == "bad"
+    g.onValidateCell = nil
+    check g.endEdit(true) and g.cells[1, 1] == "bad"
+
+  test "hiding or disabling the grid keeps what was typed":
+    check g.startEdit("one", true)
+    g.visible = false
+    check not g.editing and g.cells[1, 1] == "one"
+    g.visible = true
+    g.setFocus()
+    check g.startEdit("two", true)
+    g.enabled = false
+    check not g.editing and g.cells[1, 1] == "two"
+
+  test "a handler may shrink the grid":
+    g.onSetEditText = proc(s: Control, c, r: int, v: string) = g.rowCount = 2
+    check g.startEdit("x", true)
+    check not g.moveCurrent(1, 4)
+    check g.row < g.rowCount
+
+  test "the button gives the focus back to the edit":
+    g.colEditors[1] = gekButton
+    g.onEditButtonClick = proc(s: Control, c, r: int) = g.cells[c, r] = "picked"
+    check g.startEdit()
+    g.editButton.setFocus()
+    check g.editing
+    g.editButton.click()
+    check g.editing and g.editor.focused and g.editor.text == "picked"
+    g.editButton.setFocus()
+    other.setFocus()
+    check not g.editing

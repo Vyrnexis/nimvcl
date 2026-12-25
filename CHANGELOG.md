@@ -76,6 +76,13 @@ between minor versions.
 - `Validator` checks the value of a control (required, length, number, e-mail,
   date, pattern or your own rule in `onValidate`) and `validateAll(form)` all of
   them. `Control.errorText` shows a problem: a red frame, and the text as a hint.
+- `DrawGrid` and `StringGrid`: cells can be edited with a drop-down list, a check
+  box or a "..." button: `colEditors`, `colPickLists`, `onGetEditorKind`,
+  `onGetPickList`, `onEditButtonClick`. `onValidateCell` corrects or refuses a
+  value before it is stored; `endEdit` tells whether the edit ended.
+- `ValueListEditor`: a table of names and values, with an editor per name.
+- `ComboBox.borderStyle`; `ComboBox.onKeyDown` now also gets the keys typed in
+  its edit.
 - `LinkLabel`: static text with clickable inline `<a>` links, keyboard navigation
   and `onLinkClick`.
 - `Edit`, `Memo` and `CodeEdit`: primary selection support on Linux/BSD (X11,

@@ -93,6 +93,9 @@ suite "ValueListEditor":
     f.tap(keyDown)
     check v.rowCount == 4
     check v.row == 3
+    f.tap(keyInsert)                      # not before the empty one has a key
+    check v.rowCount == 4
+    v.keys[3] = "D"
     # koAdd: Insert adds a row
     f.tap(keyInsert)
     check v.rowCount == 5
@@ -132,8 +135,12 @@ suite "ValueListEditor":
     v.width = 420
     f.settle()
     check v.colWidth(1) > w1
-    # User explicitly sets column 0 width -> stops auto-filling
-    v.colWidths[0] = 150
+    # The user drags the border of the value column -> it stops filling
+    let b = v.cellRect(1, 0)
+    v.doMouseDown(mbLeft, {ssLeft}, b.x + b.w - 1, b.y + 5)
+    v.doMouseMove({ssLeft}, b.x + b.w - 61, b.y + 5)
+    v.doMouseUp(mbLeft, {}, b.x + b.w - 61, b.y + 5)
+    check not v.stretchValue and v.colWidth(1) < b.w
     let w1After = v.colWidth(1)
     v.width = 500
     f.settle()
@@ -156,3 +163,21 @@ suite "ValueListEditor":
     check "(colEditors " notin text
     check "(colPickLists " notin text
     check "(sortOnHeaderClick " notin text
+
+suite "ValueListEditor: review cases":
+  test "a loaded editor still fills the width, a dragged one does not":
+    let f = newForm(nil, 400, 300)
+    let v = newValueListEditor(f, 0, 0, 300, 100)
+    v.name = "list"
+    v.strings = @["a=1", "b=2"]
+    v.setColWidth(0, 80)
+    f.show()
+    check abs(v.colWidth(0) + v.colWidth(1) - v.viewport.w) < 1
+    let h = loadNfm(formToNfm(f))
+    let w = ValueListEditor(h.findComponent("list"))
+    w.width = 350
+    check w.stretchValue and w.colWidth(0) == 80
+    check abs(w.colWidth(0) + w.colWidth(1) - w.viewport.w) < 1
+    v.stretchValue = false
+    v.width = 200
+    check v.colWidth(0) + v.colWidth(1) > v.viewport.w

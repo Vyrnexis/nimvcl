@@ -914,6 +914,7 @@ registerClass(ValueListEditor, parent = StringGrid):
   category Appearance:
     showTitles: bool
     titleCaptions: seq[string]
+    stretchValue: bool
   category Behaviour:
     keyOptions: KeyOptions
   category Data:

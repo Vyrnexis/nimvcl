@@ -40,7 +40,7 @@ vle.onStringsChange = proc(sender: Control) =
 ## Layout and form files
 
 The value column automatically fills the available width when the control is
-resized until the user sizes a column. Inherited grid properties that do not
+resized (`stretchValue`) until the user drags its border. Inherited grid properties that do not
 apply (`colCount`, `rowCount`, `fixedCols`, `fixedRows`, `cells`,
 `colAlignments`, `colEditors`, `colPickLists`, `sortOnHeaderClick`) are hidden
 and not stored in form files; `strings` is stored instead.

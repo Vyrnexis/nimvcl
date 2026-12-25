@@ -14,8 +14,8 @@
 ## * `koDelete`: Ctrl+Delete deletes the current row
 ## * `koUnique`: refuse empty or duplicate keys through `validateCell`
 ##
-## Resizing the control stretches the value column to fill the available width
-## until the user resizes a column.
+## `stretchValue` (default) makes the value column fill the width, until the
+## user drags its border.
 
 import std/[tables, strutils]
 import ./common, ./grids
@@ -31,7 +31,7 @@ type
     fTitleCaptions: seq[string]
     fItemEditors: Table[string, GridEditorKind]
     fItemPickLists: Table[string, seq[string]]
-    fUserSizedCol: bool
+    fStretch: bool
     fAutoSizing: bool
     fStringsQuiet: int
     onStringsChange*: NotifyEvent
@@ -51,7 +51,10 @@ type
 func firstDataRow(v: ValueListEditor): int =
   if v.fShowTitles: 1 else: 0
 
+proc fitValueColumn(v: ValueListEditor)
+
 proc stringsChanged(v: ValueListEditor) =
+  v.fitValueColumn()                    # a scroll bar may have come or gone
   let h = v.onStringsChange
   if h != nil: h(v)
 
@@ -63,7 +66,7 @@ proc applyTitles(v: ValueListEditor) =
   v.cells[1, 0] = c1
 
 proc fitValueColumn(v: ValueListEditor) =
-  if v.fUserSizedCol or v.colCount < 2: return
+  if not v.fStretch or v.fAutoSizing or v.colCount < 2: return
   let avail = v.viewport.w
   if avail <= 0: return
   let vw = max(avail - v.colWidth(0), v.minColWidth)
@@ -72,6 +75,12 @@ proc fitValueColumn(v: ValueListEditor) =
     v.setColWidth(1, vw)
   finally:
     v.fAutoSizing = false
+
+func stretchValue*(v: ValueListEditor): bool = v.fStretch
+proc `stretchValue=`*(v: ValueListEditor, on: bool) =
+  ## The value column fills the width (default). Dragging its border turns it off.
+  v.fStretch = on
+  v.fitValueColumn()
 
 func findKey*(v: ValueListEditor, key: string): int =
   ## Row index of the first entry with `key`, or -1 if absent.
@@ -225,7 +234,8 @@ method setCellText*(v: ValueListEditor, col, row: int, text: string) =
     v.stringsChanged()
 
 method colWidthChanged*(v: ValueListEditor, col: int) =
-  if not v.fAutoSizing: v.fUserSizedCol = true
+  if col == 1 and v.isSizing: v.fStretch = false
+  v.fitValueColumn()
   procCall colWidthChanged(DrawGrid(v), col)
 
 method doResize*(v: ValueListEditor) =
@@ -238,6 +248,11 @@ method doKeyDown*(v: ValueListEditor, key: var Key, shift: ShiftState) =
       let onLast = v.rowCount <= v.firstDataRow or v.row == v.rowCount - 1
       if (key == keyDown and shift == {} and onLast) or
          (key == keyInsert and shift * {ssCtrl, ssAlt} == {}):
+        # an empty row is filled in before another one is added
+        if v.rowCount > v.firstDataRow and koEdit in v.fKeyOptions and
+           v.cells[0, v.rowCount - 1].len == 0:
+          procCall doKeyDown(DrawGrid(v), key, shift)
+          return
         let nr = v.rowCount
         v.rowCount = nr + 1
         v.selectCell(if koEdit in v.fKeyOptions: 0 else: 1, nr)
@@ -259,6 +274,7 @@ proc initValueListEditor*(v: ValueListEditor, owner: Component = nil) =
   v.fShowTitles = true
   v.fTitleCaptions = @["Key", "Value"]
   v.fKeyOptions = {}
+  v.fStretch = true
   v.fItemEditors = initTable[string, GridEditorKind]()
   v.fItemPickLists = initTable[string, seq[string]]()
   v.fAutoSizing = true
@@ -270,9 +286,9 @@ proc initValueListEditor*(v: ValueListEditor, owner: Component = nil) =
     v.options = {goThumbTracking, goColSizing, goEditing, goTabs}
     v.setColWidth(0, 120)
     v.applyTitles()
-    v.fitValueColumn()
   finally:
     v.fAutoSizing = false
+  v.fitValueColumn()
 
 proc newValueListEditor*(parent: Container = nil, left = 0'f32, top = 0'f32,
                          width = -1'f32, height = -1'f32): ValueListEditor {.discardable.} =
