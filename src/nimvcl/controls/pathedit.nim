@@ -107,7 +107,8 @@ proc initFileNameEdit*(fe: FileNameEdit, owner: Component = nil) =
   fe.initEditBase(owner)
   fe.button = newButton(fe, "...", width = BrowseButtonWidth)
   fe.button.align = alRight
-  fe.button.onClick = proc(s: Control) = discard fe.browse()
+  fe.button.onClick = proc(s: Control) =
+    if not fe.edit.readOnly: fe.browse()
 
 proc newFileNameEdit*(parent: Container = nil, fileName = "", left = 0'f32, top = 0'f32,
                       width = 220'f32, height = 28'f32): FileNameEdit {.discardable.} =
@@ -172,7 +173,8 @@ proc initDirectoryEdit*(de: DirectoryEdit, owner: Component = nil) =
   de.initEditBase(owner)
   de.button = newButton(de, "...", width = BrowseButtonWidth)
   de.button.align = alRight
-  de.button.onClick = proc(s: Control) = discard de.browse()
+  de.button.onClick = proc(s: Control) =
+    if not de.edit.readOnly: de.browse()
 
 proc newDirectoryEdit*(parent: Container = nil, directory = "", left = 0'f32, top = 0'f32,
                        width = 220'f32, height = 28'f32): DirectoryEdit {.discardable.} =
@@ -188,7 +190,6 @@ type
     upButton*, downButton*: Button
     fValue, fMin, fMax, fIncrement: float64
     fDecimals: int
-    fSyncing: bool
 
 proc formatFloatVal(v: float64, decs: int): string =
   let d = clamp(decs, 0, 6)
@@ -197,9 +198,7 @@ proc formatFloatVal(v: float64, decs: int): string =
 
 proc syncFloatText(fs: FloatSpinEdit) =
   if fs.edit == nil: return
-  fs.fSyncing = true
   fs.edit.text = formatFloatVal(fs.fValue, fs.fDecimals)
-  fs.fSyncing = false
 
 proc isFiniteFloat(v: float64): bool =
   v.classify notin {fcNan, fcInf, fcNegInf}
@@ -288,10 +287,12 @@ proc initFloatSpinEdit*(fs: FloatSpinEdit, owner: Component = nil) =
   fs.fValue = 0
   fs.downButton = newButton(fs, "-", width = 22'f32)
   fs.downButton.align = alRight
-  fs.downButton.onClick = proc(s: Control) = fs.step(-1)
+  fs.downButton.onClick = proc(s: Control) =
+    if not fs.edit.readOnly: fs.step(-1)
   fs.upButton = newButton(fs, "+", width = 22'f32)
   fs.upButton.align = alRight
-  fs.upButton.onClick = proc(s: Control) = fs.step(1)
+  fs.upButton.onClick = proc(s: Control) =
+    if not fs.edit.readOnly: fs.step(1)
   fs.syncFloatText()
 
 proc newFloatSpinEdit*(parent: Container = nil, value = 0.0, left = 0'f32, top = 0'f32,

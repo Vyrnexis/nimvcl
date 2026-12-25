@@ -357,3 +357,26 @@ block checkListBoxHandlerMovesItems:
   doAssert clb.checkedItems == @["second"]
   clickSecond(proc() = clb.delete(1))
   doAssert clb.checkedItems.len == 0
+
+block readOnlyButtons:
+  let f = newForm(width = 300, height = 240)
+  defer: f.free()
+  let fs = newFloatSpinEdit(f, 5.0)
+  let fe = newFileNameEdit(f, "/orig.txt")
+  let de = newDirectoryEdit(f, "/orig")
+  fe.onBrowse = proc(s: FileNameEdit, chosen: var string): bool =
+    chosen = "/new.txt"
+    true
+  de.onBrowse = proc(s: DirectoryEdit, chosen: var string): bool =
+    chosen = "/new"
+    true
+  for ro in [true, false]:
+    fs.edit.readOnly = ro
+    fe.edit.readOnly = ro
+    de.edit.readOnly = ro
+    fs.upButton.click()
+    fe.button.click()
+    de.button.click()
+    doAssert (fs.value == 5.0) == ro
+    doAssert (fe.fileName == "/orig.txt") == ro
+    doAssert (de.directory == "/orig") == ro
