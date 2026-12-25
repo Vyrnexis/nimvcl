@@ -114,6 +114,7 @@ quick example, then tables for properties, events and methods.
 | [ListView](components/listview.md) | Report, list and icon views, item images and checks, Items Editor |
 | [TreeView](components/treeview.md) | Trees with lazy children, item images and checks, Items Editor |
 | [DrawGrid and StringGrid](components/grids.md) | Cell tables, `cells`, `colWidths`, `rowHeights` |
+| [ValueListEditor](components/valuelisteditor.md) | Two-column key/value editor with per-key editors and pick lists |
 
 ### Menus, dialogs and non-visual
 

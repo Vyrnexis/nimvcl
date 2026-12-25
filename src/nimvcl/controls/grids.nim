@@ -280,6 +280,10 @@ method columnMoved*(g: DrawGrid, fromCol, toCol: int) {.base.} =
 method fixedCellClicked*(g: DrawGrid, col, row: int) {.base.} =
   if g.onFixedCellClick != nil: g.onFixedCellClick(g, col, row)
 
+method colWidthChanged*(g: DrawGrid, col: int) {.base.} =
+  let h = g.onColWidthChanged
+  if h != nil: h(g, col)
+
 # ------------------------------------------------------------ properties
 
 func colCount*(g: DrawGrid): int = g.fCols.count
@@ -953,7 +957,7 @@ proc setColWidth*(g: DrawGrid, c: int, w: float32) =
   g.fCols.setSize(c, w)
   g.refreshContent()
   g.positionEditor()
-  if g.onColWidthChanged != nil: g.onColWidthChanged(g, c)
+  g.colWidthChanged(c)
 
 proc setRowHeight*(g: DrawGrid, r: int, h: float32) =
   if r < 0 or r >= g.fRows.count or g.fRows.size(r) == max(h, 0): return

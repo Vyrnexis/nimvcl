@@ -25,7 +25,7 @@ import ../controls/[common, label, linklabel, button, checkbox, radiobutton, pan
                     bevel, imagectl, edit, frame, scrollbar, scrolling, scrollbox,
                     listbox, menus, progressbar, trackbar, rangeslider, validator, spinedit, splitter,
                     statusbar, toolbar, pagecontrol, flowpanel, memo, combobox,
-                    imagelist, treeview, listview, grids, actions, codeedit,
+                    imagelist, treeview, listview, grids, valuelist, actions, codeedit,
                     codemodel, toggleswitch, segmentedcontrol, richview,
                     colordialog, fontdialog, dialogs, trayicon, docking, diffview, findbar,
                     checklistbox, pathedit, calendar, collapsible, feedback, shapes]
@@ -909,6 +909,21 @@ registerClass(StringGrid, parent = DrawGrid):
     prop cells, seq[string], getCells, setCells
   category Events:
     onHeaderClick: GridIndexEvent
+
+registerClass(ValueListEditor, parent = StringGrid):
+  category Appearance:
+    showTitles: bool
+    titleCaptions: seq[string]
+  category Behaviour:
+    keyOptions: KeyOptions
+  category Data:
+    strings: seq[string]
+  category Events:
+    onStringsChange: NotifyEvent
+  hide colCount, rowCount, fixedCols, fixedRows, cells, colAlignments,
+       colEditors, colPickLists, sortOnHeaderClick
+  nostore colCount, rowCount, fixedCols, fixedRows, cells, colAlignments,
+          colEditors, colPickLists, sortOnHeaderClick
 
 registerClass(CodeEdit, parent = ScrollingControl, kids = noKids()):
   category Appearance:
