@@ -273,13 +273,6 @@ form ShowcaseForm:
     self.buildActions()
     self.buildMenusAndToolbar()
     self.buildNav()
-    let storage = newFormStorage(self)     # window size, place, splitter and page
-    storage.active = not gShotMode
-    storage.section = "Showcase"
-    storage.onSave = proc(s: FormStorage) = s["page"] = $self.current
-    storage.onRestore = proc(s: FormStorage) =
-      for i in 0 ..< self.pages.len:
-        if s.get("page") == $i: self.showPage(i)
     self.buildPages()
     self.showPage(0)
 
@@ -352,13 +345,24 @@ proc shots(dir: string) =
   f.shoot(dir, "menu-view-light")
   Application.shutdown()
 
+proc rememberWindow(f: ShowcaseForm) =
+  ## Size, place, splitter and page, from one start to the next.
+  let storage = newFormStorage(f)
+  storage.section = "Showcase"
+  storage.onSave = proc(s: FormStorage) = s["page"] = $f.current
+  storage.onRestore = proc(s: FormStorage) =
+    for i in 0 ..< f.pages.len:
+      if s.get("page") == $i: f.showPage(i)
+
 proc main() =
   let args = commandLineParams()
   if args.len >= 1 and args[0] == "--shots":
     shots(if args.len >= 2: args[1] else: "build/showcase_shots")
   else:
     Application.init()
-    Application.run(newShowcaseForm())
+    let f = newShowcaseForm()
+    f.rememberWindow()
+    Application.run(f)
 
 when isMainModule:
   main()

@@ -61,11 +61,11 @@ suite "showcase":
 
   test "the form builds with its pages and shows the first":
     let f = newShown()
-    check f.pages.len == 11
+    check f.pages.len == 12
     check f.current == 0
     check f.pages[0].visible
     check not f.pages[1].visible
-    check f.statusBar.panels[1].text == "Page 1 of 11"
+    check f.statusBar.panels[1].text == "Page 1 of 12"
     check f.menu != nil
     check f.menu.items.count == 3
 
