@@ -9,6 +9,10 @@ const BrowseButtonWidth = 28'f32
 # --------------------------------------------------------------- FileNameEdit
 
 type
+  FileNameBrowseEvent* = proc(sender: FileNameEdit, chosen: var string): bool
+    ## Replaces the file dialog: put the path in `chosen` and return true, or
+    ## return false to cancel.
+  FileNameErrorEvent* = proc(sender: FileNameEdit, message: string)
   FileNameEdit* = ref object of Container
     edit*: Edit
     button*: Button
@@ -17,8 +21,8 @@ type
     saveMode*: bool
     fLastError: string
     onChange*: NotifyEvent
-    onBrowse*: proc(sender: FileNameEdit, chosen: var string): bool
-    onValidationError*: proc(sender: FileNameEdit, message: string)
+    onBrowse*: FileNameBrowseEvent
+    onValidationError*: FileNameErrorEvent
 
 func lastError*(fe: FileNameEdit): string = fe.fLastError
 
@@ -110,12 +114,14 @@ proc newFileNameEdit*(parent: Container = nil, fileName = "", left = 0'f32, top 
 # -------------------------------------------------------------- DirectoryEdit
 
 type
+  DirectoryBrowseEvent* = proc(sender: DirectoryEdit, chosen: var string): bool
+    ## Like `FileNameBrowseEvent`, for a folder.
   DirectoryEdit* = ref object of Container
     edit*: Edit
     button*: Button
     dialogTitle*: string
     onChange*: NotifyEvent
-    onBrowse*: proc(sender: DirectoryEdit, chosen: var string): bool
+    onBrowse*: DirectoryBrowseEvent
 
 func directory*(de: DirectoryEdit): string =
   if de.edit != nil: de.edit.text else: ""

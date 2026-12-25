@@ -21,7 +21,7 @@ list.onChange = proc(sender: Control) =
 |---|---|---|
 | `items` | list | `add`, `insert(i, s)`, `delete(i)`, `clear`, `items[i]`, `len`, `indexOf(s)` |
 | `itemIndex` | int | Focused row; -1 for none. In single mode this is the selection |
-| `count` | int | Number of items; settable in virtual mode |
+| `count` | int | Number of items; settable in virtual mode (also in the designer, where rows appear once the program assigns `onData`) |
 | `multiSelect` | bool | Several rows selectable |
 | `extendedSelect` | bool | With `multiSelect`: Ctrl and Shift click ranges (default true) |
 | `sorted` | bool | Keep sorted (case-insensitive) |
@@ -39,6 +39,7 @@ list.onChange = proc(sender: Control) =
 | Event | Description |
 |---|---|
 | `onChange` | Selection changed |
+| `onSelect` | The **user** changed the selection (after `onChange`) |
 | `onDblClick` | Row double-clicked |
 | `onData(sender, index): string` | Virtual mode: supply item text |
 | `onDrawItem` | Owner draw an item |

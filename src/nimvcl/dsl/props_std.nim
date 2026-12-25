@@ -210,6 +210,8 @@ registerClass(Container, parent = Control, abstract = true,
               kids = toObjs(self.children)):
   category Layout:
     padding: Spacing
+  category Events:
+    onPaintOver: PaintEvent
 
 registerClass(ScrollingControl, parent = Container, abstract = true,
               kids = scrollKids(self)):
@@ -233,6 +235,7 @@ registerClass(Form, parent = Container, create = newForm(owner)):
   category Behaviour:
     menu: MainMenu
     activeControl: Control
+    keyPreview: bool
   category Events:
     onCreate: NotifyEvent
     onShow: NotifyEvent
@@ -241,6 +244,7 @@ registerClass(Form, parent = Container, create = newForm(owner)):
     onDeactivate: NotifyEvent
     onClose: FormCloseEvent
     onCloseQuery: FormCloseQueryEvent
+    onDropFiles: FormDropFilesEvent
   # a MainMenu object in the form is its menu already (its constructor sets it)
   skipWhen menu, (self.menu != nil and self.menu.parent == Container(self))
 
@@ -349,6 +353,8 @@ registerClass(FileNameEdit, parent = Container, kids = noKids()):
     saveMode: bool
   category Events:
     onChange: NotifyEvent
+    onBrowse: FileNameBrowseEvent
+    onValidationError: FileNameErrorEvent
 
 registerClass(DirectoryEdit, parent = Container, kids = noKids()):
   category Data:
@@ -357,6 +363,7 @@ registerClass(DirectoryEdit, parent = Container, kids = noKids()):
     dialogTitle: string
   category Events:
     onChange: NotifyEvent
+    onBrowse: DirectoryBrowseEvent
 
 registerClass(FloatSpinEdit, parent = Container, kids = noKids()):
   category Data:
@@ -392,6 +399,7 @@ registerClass(CollapsiblePanel, parent = Container):
     headerHeight: float32
   category Events:
     onToggle: NotifyEvent
+  keepWhen expandedHeight, (not self.expanded)   # the stored height is the header's
 
 registerClass(Accordion, parent = Container):
   category Behaviour:
@@ -404,7 +412,6 @@ registerClass(BusyIndicator, parent = Control):
 
 registerClass(Toast, parent = Control):
   category Appearance:
-  keepWhen expandedHeight, (not self.expanded)   # the stored height is the header's
     kind: ToastKind
     message: string
     dismissible: bool
@@ -488,6 +495,8 @@ registerClass(ToolBar, parent = Container):
     overflowMenu: bool
   category Data:
     images: ImageList
+  category Events:
+    onBuildOverflowMenu: OverflowMenuBuilder
 
 registerClass(ToolButton, parent = Control):
   category Appearance:
@@ -579,9 +588,13 @@ registerClass(ComboBox, parent = Container, kids = noKids()):
     style: ComboStyle
     dropDownCount: int
     dropDownWidth: float32
+    dropStyle: ListBoxStyle
+    placeholder: string
   category Behaviour:
     autoComplete: bool
     sorted: bool
+    maxLength: int
+    typeAheadTimeout: int
   category Data:
     prop items, seq[string], getItems, setItems
     itemIndex: int
@@ -591,6 +604,9 @@ registerClass(ComboBox, parent = Container, kids = noKids()):
     onSelect: NotifyEvent
     onDropDown: NotifyEvent
     onCloseUp: NotifyEvent
+    onDrawItem: DrawItemEvent
+  # items with an empty text select it, as the text is empty too
+  keepWhen itemIndex, (self.itemIndex < 0 and self.items.indexOf("") >= 0)
   skipWhen text, (self.itemIndex >= 0)
 
 registerClass(ListBox, parent = ScrollingControl, kids = noKids()):
@@ -599,19 +615,23 @@ registerClass(ListBox, parent = ScrollingControl, kids = noKids()):
     style: ListBoxStyle
     itemHeight: float32
     showFocusRect: bool
+    horizontalExtent: float32
+    showClippedHints: bool
   category Behaviour:
     multiSelect: bool
     extendedSelect: bool
     sorted: bool
+    typeAheadTimeout: int
   category Data:
     prop items, seq[string], getItems, setItems
+    prop count, int, getCount, setCount
     itemIndex: int
   category Events:
     onChange: NotifyEvent
-
+    onSelect: NotifyEvent
+    onData: DataEvent
     onDrawItem: DrawItemEvent
-  # items with an empty text select it, as the text is empty too
-  keepWhen itemIndex, (self.itemIndex < 0 and self.items.indexOf("") >= 0)
+
 registerClass(CheckListBox, parent = ListBox, kids = noKids()):
   category Data:
     items: seq[string]         # not the ListBox setter: this one keeps the checks
@@ -661,6 +681,7 @@ registerClass(ScrollBar, parent = Control):
     smallChange: float32
     largeChange: float32
     showArrows: bool
+    wheelLines: int
   category Events:
     onChange: NotifyEvent
     onScroll: ScrollEvent
@@ -683,6 +704,8 @@ registerClass(TreeView, parent = ScrollingControl, kids = noKids()):
     multiSelect: bool
     extendedSelect: bool
     propagateChecks: bool
+    slowClickDelay: int
+    typeAheadTimeout: int
   category Data:
     prop items, seq[string], getTvItems, setTvItems
     prop itemImages, seq[string], getTvImages, setTvImages
@@ -697,6 +720,9 @@ registerClass(TreeView, parent = ScrollingControl, kids = noKids()):
     onExpanded: TreeNodeEvent
     onCollapsed: TreeNodeEvent
     onChecked: TreeNodeEvent
+    onEditing: TreeAllowEvent
+    onEdited: TreeEditedEvent
+    onCustomDrawItem: TreeDrawEvent
   hide itemImages, itemSelectedImages, checkedItems
 
 registerClass(ListView, parent = ScrollingControl,
@@ -711,16 +737,21 @@ registerClass(ListView, parent = ScrollingControl,
     checkboxes: bool
     itemHeight: float32
     cellWidth: float32
+    showClippedHints: bool
   category Behaviour:
     readOnly: bool
     multiSelect: bool
     extendedSelect: bool
     sortColumn: int
     sortOrder: SortOrder
+    slowClickDelay: int
+    typeAheadTimeout: int
+    ownerData: bool
   category Data:
     prop items, seq[string], getLvItems, setLvItems
     prop itemImages, seq[string], getLvImages, setLvImages
     prop checkedItems, seq[string], getLvChecked, setLvChecked
+    itemsCount: int
     smallImages: ImageList
     largeImages: ImageList
   category Events:
@@ -730,7 +761,17 @@ registerClass(ListView, parent = ScrollingControl,
     onItemDblClick: ListItemDblClickEvent
     onColumnClick: ListColumnEvent
     onColumnResize: ListColumnEvent
+    onSelectionChanged: ListSelectionEvent
+    onData: ListItemEvent
+    onEditing: ListAllowEvent
+    onEdited: ListEditedEvent
+    onCustomDrawItem: ListDrawItemEvent
+    onCustomDrawSubItem: ListDrawSubItemEvent
   hide itemImages, checkedItems
+  skipWhen itemsCount, (not self.ownerData)      # then it is the number of `items`
+
+classByName("ListView").findProp("itemsCount").available = proc(o: Obj): bool =
+  ListView(o).ownerData
 
 registerClass(ListColumn, parent = nil, create = newColumnOf(parent),
               protoParent = newListView(nil)):
@@ -741,6 +782,8 @@ registerClass(ListColumn, parent = nil, create = newColumnOf(parent),
     maxWidth: float32
     alignment: HAlign
     resizable: bool
+  category Behaviour:
+    tag: int
 
 registerClass(DrawGrid, parent = ScrollingControl, kids = noKids()):
   category Appearance:
@@ -749,6 +792,8 @@ registerClass(DrawGrid, parent = ScrollingControl, kids = noKids()):
     vertLines: bool
     defaultColWidth: float32
     defaultRowHeight: float32
+    minColWidth: float32
+    minRowHeight: float32
     prop colWidths, string, getColWidths, setColWidths
     prop rowHeights, string, getRowHeights, setRowHeights
   category Behaviour:
@@ -771,6 +816,8 @@ registerClass(DrawGrid, parent = ScrollingControl, kids = noKids()):
     onMeasureColumn: MeasureColumnEvent
 
 registerClass(StringGrid, parent = DrawGrid):
+  category Appearance:
+    prop colAlignments, string, getColAlignments, setColAlignments
   category Behaviour:
     sortOnHeaderClick: bool
   category Data:
@@ -787,6 +834,9 @@ registerClass(CodeEdit, parent = ScrollingControl, kids = noKids()):
     highlightCurrentLine: bool
     highlightBrackets: bool
     markerColumn: bool
+    showMinimap: bool
+    stickyScroll: bool
+    stickyMaxLines: int
   category Behaviour:
     language: string
     readOnly: bool
@@ -797,6 +847,7 @@ registerClass(CodeEdit, parent = ScrollingControl, kids = noKids()):
     ensureTrailingNewline: bool
     autoHighlighter: bool
     fileName: string
+    hoverDelay: float
   category Data:
     text: string
   category Events:
@@ -804,6 +855,11 @@ registerClass(CodeEdit, parent = ScrollingControl, kids = noKids()):
     onModifiedChanged: NotifyEvent
     onCaretMove: CaretMoveEvent
     onGutterClick: GutterClickEvent
+    onOverwriteChange: NotifyEvent
+    onLinesMove: LinesMoveEvent
+    onCtrlClick: CodeClickEvent
+    onHover: CodeHoverEvent
+    onHoverEnd: CodeEditEvent
 
 registerClass(RichView, parent = ScrollingControl, kids = noKids()):
   category Events:
@@ -816,8 +872,6 @@ registerClass(ColorPicker, parent = Container, kids = noKids()):
     initialColor: Color
     selectedColor: Color
     showAlpha: bool
-  category Appearance:
-    prop colAlignments, string, getColAlignments, setColAlignments
     showComparison: bool
   category Events:
     onChange: NotifyEvent

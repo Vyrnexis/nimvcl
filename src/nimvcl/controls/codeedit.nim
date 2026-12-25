@@ -167,6 +167,10 @@ type
   GutterClickEvent* = proc(sender: Control, line: int, area: GutterArea,
                            button: MouseButton, handled: var bool)
   CaretMoveEvent* = proc(sender: Control, line, col: int)
+  LinesMoveEvent* = proc(e: CodeEdit, first, last, nbFirst, nbLast: int, up: bool)
+  CodeClickEvent* = proc(e: CodeEdit, line, col: int)
+  CodeHoverEvent* = proc(e: CodeEdit, pos: CodePos, area: HoverArea, pt: PointF)
+  CodeEditEvent* = proc(e: CodeEdit)
 
   DragMode = enum dmChar, dmWord, dmLine, dmGutter, dmMinimap
 
@@ -266,20 +270,20 @@ type
     onOverwriteChange*: NotifyEvent
     onCaretMove*: CaretMoveEvent
     onGutterClick*: GutterClickEvent
-    onLinesMove*: proc(e: CodeEdit, first, last, nbFirst, nbLast: int, up: bool) {.closure.}
+    onLinesMove*: LinesMoveEvent
       ## The lines `first .. last` swap places with the neighbouring block
       ## `nbFirst .. nbLast` (above them when `up`); called before the text changes.
-    onCtrlClick*: proc(e: CodeEdit, line, col: int) {.closure.}
+    onCtrlClick*: CodeClickEvent
       ## Ctrl+left-click on an identifier character in the text area (0-based
       ## `line` and byte `col` of the character). While set, Ctrl+hover over
       ## an identifier shows `crHand`.
     gotoLineDialog*: proc(e: CodeEdit)
       ## Ctrl+G; the default asks with `inputQuery`. Replace it to use your own UI.
-    onHover*: proc(e: CodeEdit, pos: CodePos, area: HoverArea, pt: PointF) {.closure.}
+    onHover*: CodeHoverEvent
       ## The mouse rested `hoverDelay` seconds on `pos` (the character under
       ## the mouse; in the gutter `(line, 0)`); `pt` is the mouse in client
       ## coordinates. Fires once per position.
-    onHoverEnd*: proc(e: CodeEdit) {.closure.}
+    onHoverEnd*: CodeEditEvent
       ## The hover reported by `onHover` is over: the mouse moved to another
       ## position or left, the view scrolled, a key or button was pressed.
     hoverDelay*: float

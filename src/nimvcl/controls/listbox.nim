@@ -494,6 +494,10 @@ proc `count=`*(lb: ListBox, n: int) =
   lb.fCount = max(n, 0)
   if lb.fOnData != nil: lb.clampToCount()
 
+func virtualCount*(lb: ListBox): int = lb.fCount
+  ## The `count` set for virtual mode, also while `onData` is not assigned yet
+  ## (what a form file stores and the inspector shows).
+
 proc `onData=`*(lb: ListBox, v: DataEvent) =
   ## Switches to virtual mode (non-nil; `count` is the item count) or back to
   ## the stored items (nil).

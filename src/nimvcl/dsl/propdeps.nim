@@ -29,12 +29,13 @@ const propDeps* = [
   ("itemsCount", @["ownerData"]),
   ("itemImages", @["items"]),                    # per-item data needs the items
   ("itemSelectedImages", @["items"]),
-  ("checkedItems", @["items", "itemImages", "propagateChecks"]),
+  ("checkedItems", @["items", "itemImages", "propagateChecks", "itemsCount"]),
   ("checkedIndexLines", @["items"]),             # checked indices need the items
   ("valueLines", @["labels"]),                   # keep chart values ordered after labels
   ("expandedHeight", @["headerHeight", "height"]), # preserve intended height over collapsed height
   ("expanded", @["headerHeight", "expandedHeight", "height"]),
   ("imageIndex", @["images"]),
+  ("stickyScroll", @["folding"]),
   ("textRole", @["font"])]                       # the role replaces an own font colour
 
 proc depsOf*(name: string): seq[string] =

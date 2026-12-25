@@ -5,6 +5,34 @@ All notable changes to nimvcl are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Before 1.0 the API can still change
 between minor versions.
 
+## [Unreleased]
+
+### Designer
+
+- These work in the Object Inspector and in form files now, not only in code:
+  - `Form.keyPreview` and `onDropFiles`.
+  - `ListBox`: `count`, `onData`, `onSelect`, `onDrawItem`, `showClippedHints`,
+    `horizontalExtent`.
+  - `ListView`: `ownerData`, `itemsCount`, `onData`, `onEditing`, `onEdited`,
+    `onSelectionChanged`, `onCustomDrawItem`, `onCustomDrawSubItem`,
+    `showClippedHints`; `ListColumn.tag`.
+  - `TreeView`: `onEditing`, `onEdited`, `onCustomDrawItem`.
+  - `ComboBox`: `dropStyle` and `onDrawItem`.
+  - `CodeEdit`: `showMinimap`, `stickyScroll`, `stickyMaxLines`, `hoverDelay`,
+    `onHover`, `onHoverEnd`, `onCtrlClick`, `onLinesMove`, `onOverwriteChange`.
+  - `FileNameEdit.onBrowse` and `onValidationError`, `DirectoryEdit.onBrowse`,
+    `ToolBar.onBuildOverflowMenu`, `Container.onPaintOver`,
+    `ScrollBar.wheelLines`, `DrawGrid.minColWidth` and `minRowHeight`, and
+    `typeAheadTimeout` and `slowClickDelay` of the lists.
+- `StringGrid.colAlignments` can be set in the designer; in code the text form is
+  `colAlignmentsText`.
+- `ComboBox.placeholder` and `maxLength`, also in the designer.
+
+### Fixed
+
+- A `FindBar` in replace mode, an unselected `ComboBox` with an empty item and a
+  collapsed `CollapsiblePanel` load from a form file as they were saved.
+
 ## [0.10.1] - 2026-12-24
 
 - Forms without their own icon, including `messageDlg`, `inputQuery` and the

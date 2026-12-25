@@ -174,7 +174,7 @@ const reservedNames = [
   "visible", "visualRect", "wantsTextInput", "width", "win",
   "windowActivated", "windowState",
   "popupMenu", "action", "onMouseWheel", "onKeyDown", "onKeyUp", "onKeyPress",
-  "onPaint"]
+  "onPaint", "onPaintOver", "onDropFiles"]
 
 const hardReservedNames = [
   # The names the `form`/`loadForm` macros have always refused: a child of the
