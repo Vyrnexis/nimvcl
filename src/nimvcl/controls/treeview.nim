@@ -84,6 +84,7 @@
 
 import std/[sets, hashes, strutils, algorithm]
 import ../graphics/context
+import ../core/dragdrop
 import ./common, ./scrolling, ./edit, ./imagelist, ./viewsupport, ./rowview, ./hint
 export scrolling, imagelist, viewsupport.CheckBoxState, viewsupport.ItemState,
        viewsupport.ItemStates
@@ -271,6 +272,7 @@ proc layoutEdit(tv: TreeView)
 
 proc refresh(tv: TreeView) =
   if tv.fUpdating > 0: return
+  tv.dismissHint()
   if tv.fExtentStale or tv.fExtentFont != tv.font:
     tv.fExtentFont = tv.font
     tv.fExtentStale = false
@@ -370,8 +372,13 @@ proc endEdit*(tv: TreeView, cancel = false)
 method contentScrolled*(tv: TreeView) =
   procCall contentScrolled(ScrollingControl(tv))
   tv.fSlowNode = nil
+  tv.dismissHint()
   tv.hotUpdate()
   tv.layoutEdit()
+
+method doResize*(tv: TreeView) =
+  tv.dismissHint()
+  procCall doResize(ScrollingControl(tv))
 
 proc firstFullRow(tv: TreeView): int =
   int(ceil(tv.scrollPosY / float64(tv.itemHeight)))
@@ -1022,6 +1029,32 @@ proc updateLevels(n: TreeNode, level: int) =
     m.fLevel = lv
     for k in m.fKids: stack.add (k, lv + 1)
 
+proc pruneHidden(tv: TreeView) =
+  ## Drops hidden nodes from selection and transient state, moving hidden focus
+  ## to its nearest visible ancestor (caller refreshes and notifies).
+  var gone: seq[TreeNode] = @[]
+  for m in tv.fSel:
+    if m.fRow < 0: gone.add m
+  for m in gone: tv.fSel.excl m
+  if gone.len > 0: tv.touch()
+  tv.forgetHidden()
+  if tv.fFocus != nil and tv.fFocus.fRow < 0 and tv.fFocus.fTree == tv:
+    var p = tv.fFocus.fParent
+    while p != nil and p != tv.fRoot and p.fRow < 0: p = p.fParent
+    if p != nil and p != tv.fRoot: tv.fixFocusAfterHide(p)
+
+proc recomputeCheckAncestors(tv: TreeView, start: TreeNode) =
+  var p = start
+  while p != nil and p != tv.fRoot:
+    if p.fKids.len > 0:
+      var allOn = true
+      var allOff = true
+      for k in p.fKids:
+        if k.fCheck != cbChecked: allOn = false
+        if k.fCheck != cbUnchecked: allOff = false
+      p.fCheck = if allOn: cbChecked elif allOff: cbUnchecked else: cbGrayed
+    p = p.fParent
+
 proc moveTo*(n: TreeNode, dest: TreeNode, mode: NodeAttachMode) =
   ## Moves `n` (with its subtree, expanded state, data and selection) to a new
   ## place relative to `dest`. Raises `ValueError` when moving a node into
@@ -1064,11 +1097,18 @@ proc moveTo*(n: TreeNode, dest: TreeNode, mode: NodeAttachMode) =
   for j in idx ..< p.fKids.len: p.fKids[j].fIdx = j
   let newLevel = p.fLevel + 1
   if n.fLevel != newLevel: updateLevels(n, newLevel)
+  if tv.fPropagate and oldP != p:
+    tv.recomputeCheckAncestors(oldP)
+    tv.recomputeCheckAncestors(p)
   if tv.fUpdating > 0:
     tv.fRowsDirty = true
+    tv.fPruneSel = true
   else:
+    let ver = tv.fVer
     tv.rebuildRows()
     tv.refresh()
+    tv.pruneHidden()
+    tv.notifyChange(ver)
 
 proc sortKids(p: TreeNode, cmp: TreeNodeCompare, recurse: bool): bool =
   ## Sorts `p.fKids` stably; never forces lazy/virtual nodes to expand.
@@ -1217,14 +1257,7 @@ proc setCheckInternal(tv: TreeView, n: TreeNode, v: CheckBoxState) =
       let m = stack.pop()
       m.fCheck = v
       for k in m.fKids: stack.add k
-  var p = n.fParent
-  while p != nil and p != tv.fRoot:
-    var allOn, allOff = true
-    for k in p.fKids:
-      if k.fCheck != cbChecked: allOn = false
-      if k.fCheck != cbUnchecked: allOff = false
-    p.fCheck = if allOn: cbChecked elif allOff: cbUnchecked else: cbGrayed
-    p = p.fParent
+  tv.recomputeCheckAncestors(n.fParent)
 
 proc `checked=`*(n: TreeNode, v: CheckBoxState) =
   ## Sets the check state from code (propagates like a user toggle when
@@ -1280,6 +1313,7 @@ proc beginEdit*(tv: TreeView, n: TreeNode): bool {.discardable.} =
   var allow = true
   if tv.onEditing != nil: tv.onEditing(tv, n, allow)
   if not allow: return false
+  tv.dismissHint()
   tv.makeRowVisible(n.fRow)
   tv.fEditor.ensure(tv, proc(cancel: bool) = tv.endEdit(cancel))
   tv.fEditor.edit.font = tv.nodeFont(n)
@@ -1306,6 +1340,7 @@ proc `images=`*(tv: TreeView, v: ImageList) =
   tv.fExtentStale = true
   tv.refresh()
 method releaseResources*(tv: TreeView) =
+  tv.dismissHint()
   tv.fSlow.free()
   tv.images = nil
   procCall releaseResources(ScrollingControl(tv))
@@ -1402,6 +1437,7 @@ proc applyClick(tv: TreeView, n: TreeNode, shift: ShiftState) =
 method doMouseDown*(tv: TreeView, button: MouseButton, shift: ShiftState,
                     x, y: float32) =
   tv.cancelSlow()
+  tv.dismissHint()
   tv.fDownNode = nil
   tv.fDeferredSelect = nil
   if button in {mbLeft, mbRight}:
@@ -1437,7 +1473,7 @@ method doMouseUp*(tv: TreeView, button: MouseButton, shift: ShiftState,
   if button == mbLeft and tv.fDeferredSelect != nil:
     let n = tv.fDeferredSelect
     tv.fDeferredSelect = nil
-    if n.fTree == tv and n.fRow >= 0:
+    if n.fTree == tv and n.fRow >= 0 and tv.nodeAt(pointF(x, y)) == n:
       tv.applyClick(n, {})
   procCall doMouseUp(Control(tv), button, shift, x, y)
 
@@ -1447,12 +1483,14 @@ method captureLost*(tv: TreeView) =
 
 method dragStartsAt*(tv: TreeView, x, y: float32): bool =
   let (_, part) = tv.hitTestAt(pointF(x, y))
-  result = part in {thIcon, thLabel}
+  result = part in {thIcon, thLabel} or (tv.fRowSelect and part == thRow)
 
 method dragOver*(tv: TreeView, source: Control, x, y: float32, state: DragState,
                  accept: var bool) =
+  let wasDragging = source != nil and dragSource() == source
   procCall dragOver(Control(tv), source, x, y, state, accept)
-  if state == dsDragLeave or not accept:
+  if state == dsDragLeave or not accept or not tv.isVisible or
+     (wasDragging and dragSource() != source):
     tv.dropTarget = nil
   else:
     tv.dropTarget = tv.nodeAt(pointF(x, y))
@@ -1565,6 +1603,8 @@ method doKeyPress*(tv: TreeView, text: var string) =
 
 method doExit*(tv: TreeView) =
   tv.cancelSlow()
+  tv.fDeferredSelect = nil
+  tv.dismissHint()
   tv.invalidate()
   procCall doExit(Control(tv))
 
@@ -1690,6 +1730,7 @@ proc initTreeView*(tv: TreeView, owner: Component = nil) =
   tv.fExtended = true
   tv.fShowRoot = true
   tv.fShowButtons = true
+  tv.fShowClippedHints = true
   tv.slowClickDelay = 600
   tv.fType = initTypeAhead()
   tv.padding = spacing(1)

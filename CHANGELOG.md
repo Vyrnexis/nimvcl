@@ -108,8 +108,8 @@ between minor versions.
   overrides (`dragOver`, `dragDrop`, `dragStartsAt`) and deferred deselect with
   `dmAutomatic` and multi-selection.
 - `TreeView`: `TreeNode.bold` and `TreeNode.textColor`.
-- `TreeView`: `showClippedHints` and `clippedHint` show the full text of a
-  clipped label as a hint.
+- `TreeView`: `showClippedHints` (default true) and `clippedHint` show the full
+  text of a clipped label as a hint.
 - `PageControl` and `TabControl`: `images`, `TabSheet.imageIndex` / `marked`,
   and per-tab `tabImage` / `setTabImage` / `isTabMarked` / `setTabMarked`.
 - `PageControl` and `TabControl`: `allowTabReorder` and `onTabMoved` for live

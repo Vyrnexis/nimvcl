@@ -2,7 +2,7 @@
 
 import std/[unittest, os, monotimes, times, strutils]
 import nimvcl
-import nimvcl/controls/[scrolling, listbox, imagelist, treeview]
+import nimvcl/controls/[scrolling, listbox, imagelist, treeview, hint]
 
 proc feed(f: Form, kind: EventKind, x = 0'f32, y = 0'f32, button = mbLeft,
           clicks = 1, shift: ShiftState = {}) =
@@ -1150,6 +1150,8 @@ suite "treeview moveTo, sorting and drag-and-drop":
   test "showClippedHints and clippedHint return full text when clipped":
     let f = newShown()
     let tv = mkTree(f)
+    check tv.showClippedHints
+    check tv.hasKeyboardHint
     let short = tv.items.addChild(nil, "Hi")
     let longText = "A very long tree node label that definitely overflows the right edge"
     let longNode = tv.items.addChild(nil, longText)
@@ -1157,13 +1159,113 @@ suite "treeview moveTo, sorting and drag-and-drop":
     discard f.paintIfDirty()
     let lp = tv.labelRect(longNode)
     let sp = tv.labelRect(short)
-    check tv.clippedHint(pointF(lp.x + 2, lp.y + 2), false).text == ""
-    tv.showClippedHints = true
-    check tv.showClippedHints
-    check tv.hasKeyboardHint
     check tv.clippedHint(pointF(sp.x + 2, sp.y + 2), false).text == ""
     check tv.clippedHint(pointF(lp.x + 2, lp.y + 2), false).text == longText
     tv.selected = longNode
     check tv.clippedHint(pointF(0, 0), true).text == longText
     tv.showClippedHints = false
     check not tv.hasKeyboardHint
+    check tv.clippedHint(pointF(lp.x + 2, lp.y + 2), false).text == ""
+
+  test "moveTo into collapsed parent prunes selection, focus, editor and checks":
+    let f = newShown()
+    let tv = mkTree(f)
+    tv.checkboxes = true
+    tv.propagateChecks = true
+    let pOld = tv.items.addChild(nil, "Old")
+    let nMove = pOld.addChild("Move")
+    discard pOld.addChild("Stay")
+    pOld.expand()
+    nMove.checked = cbChecked
+    check pOld.checked == cbGrayed
+    let pCollapsed = tv.items.addChild(nil, "Collapsed")
+    discard pCollapsed.addChild("Existing")
+    check pCollapsed.checked == cbUnchecked
+    tv.selected = nMove
+    check tv.beginEdit(nMove)
+    check tv.isEditing
+    nMove.moveTo(pCollapsed, naAddChild)
+    check not nMove.isVisible
+    check not tv.isSelected(nMove)
+    check tv.selected != nMove
+    check not tv.isEditing
+    check pOld.checked == cbUnchecked
+    check pCollapsed.checked == cbGrayed
+
+  test "dragOver clears dropTarget when onDragOver cancels the drag":
+    let f = newShown()
+    let src = newTreeView(f, 0, 0, 100, 100)
+    let a = src.items.addChild(nil, "Src")
+    let tv = newTreeView(f, 120, 0, 150, 100)
+    let target = tv.items.addChild(nil, "Dst")
+    f.settle()
+    src.beginDrag(immediate = true)
+    let tr = tv.labelRect(target)
+    let p = tv.clientToForm(pointF(tr.x + 2, tr.y + 2))
+    tv.onDragOver = proc(s, source: Control, x, y: float32, st: DragState,
+                         accept: var bool) =
+      if st != dsDragLeave:
+        accept = true
+        endDrag(false)
+    f.feed(ekMouseMove, p.x, p.y, shift = {ssLeft})
+    check dragSource() == nil
+    check tv.dropTarget == nil
+    check a.text == "Src"
+
+  test "rowSelect allows dragStartsAt on thRow; deferred deselect requires same node":
+    let f = newShown()
+    let tv = mkTree(f)
+    tv.rowSelect = true
+    tv.multiSelect = true
+    tv.dragMode = dmAutomatic
+    let a = tv.items.addChild(nil, "A")
+    let b = tv.items.addChild(nil, "B")
+    f.settle()
+    let rr = tv.nodeRect(a)
+    check tv.dragStartsAt(rr.right - 10, rr.y + rr.h / 2)
+    # Without starting a drag (turn off dragStart via rowSelect=false after press?
+    # Better: press on row with rowSelect=true, then release far below on empty area)
+    tv.selected = a
+    b.selected = true
+    check tv.selCount == 2
+    tv.rowSelect = false
+    let lr = tv.labelRect(a)
+    let downPt = tv.clientToForm(pointF(lr.x + 2, lr.y + lr.h / 2))
+    f.feed(ekMouseDown, downPt.x, downPt.y)
+    let offPt = tv.clientToForm(pointF(tv.viewport.right - 5, tv.viewport.bottom - 5))
+    f.feed(ekMouseUp, offPt.x, offPt.y)
+    check tv.selCount == 2
+
+  test "showClippedHints dismisses hint on scroll, resize, focus loss and mutation":
+    let f = newShown()
+    let tv = mkTree(f, 82)
+    let longText = "A very long tree node label that definitely overflows the right edge"
+    let n0 = tv.items.addChild(nil, longText)
+    for i in 1 .. 10: tv.items.addChild(nil, "Item " & $i)
+    f.settle()
+    Application.showHint = true
+    Application.hintPause = 20
+    tv.selected = n0
+    tv.setFocus()
+    proc showHint() =
+      let lp = tv.labelRect(n0)
+      let p = tv.clientToForm(pointF(lp.x + 2, lp.y + lp.h / 2))
+      f.feed(ekMouseMove, p.x, p.y)
+      let t0 = getMonoTime()
+      while not hintVisible() and (getMonoTime() - t0).inMilliseconds < 500:
+        Application.processMessages(10)
+      check hintVisible()
+    showHint()
+    tv.scrollBy(0, 20)
+    check not hintVisible()
+    tv.scrollTo(0, 0)
+    showHint()
+    tv.width = 260
+    f.settle()
+    check not hintVisible()
+    showHint()
+    n0.text = longText & "!"
+    check not hintVisible()
+    showHint()
+    tv.doExit()
+    check not hintVisible()

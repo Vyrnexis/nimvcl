@@ -30,7 +30,7 @@ TreeView:
 | `multiSelect`, `extendedSelect` | bool | Multiple selection |
 | `checkboxes`, `propagateChecks` | bool | Check boxes on nodes |
 | `showLines`, `showButtons`, `showRoot`, `rowSelect` | bool | Look |
-| `showClippedHints` | bool | Show the full text of a clipped label as a hint |
+| `showClippedHints` | bool | Show the full text of a clipped label as a hint (default true) |
 | `indent`, `itemHeight` | float32 | Metrics (`itemHeight` 0 = automatic) |
 | `readOnly` | bool | Disable in-place rename |
 | `typeAheadTimeout` | int | Milliseconds before a typed prefix is forgotten (default 1000) |

@@ -471,7 +471,6 @@ proc buildLists*(ctx: Showcase, body: Container) =
   let tree = newTreeView(trSheet, 16, 16, 320, 470)
   tree.anchors = {akLeft, akTop, akBottom}
   tree.images = ctx.icons
-  tree.showClippedHints = true
   let root = tree.items.addChild(nil, "nimvcl")
   root.imageIndex = icFolder
   root.selectedIndex = icOpen
