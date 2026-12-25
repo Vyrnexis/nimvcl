@@ -54,6 +54,11 @@ method releaseResources*(c: Component) {.base.} =
   ## listeners). Overridden by components that make such links. Base: nothing.
   discard
 
+method prepareForDesign*(c: Component) {.base.} =
+  ## Called on a component created in a form designer: keep the property values
+  ## but start nothing (no timer, no tray icon). Base: nothing.
+  discard
+
 proc removeComponent*(owner, c: Component)
 
 proc insertComponent*(owner, c: Component) =

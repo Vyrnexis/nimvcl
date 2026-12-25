@@ -302,8 +302,13 @@ block toastAutoDismiss:
   let c2 = startCount
   t.show("Again", tkSuccess)
   doAssert startCount == c2 + 1 and t.isCountdownRunning
+  # hidden while hovered, then shown again: it counts down
+  t.doMouseEnter()
+  t.visible = false
+  t.show("Once more", tkInfo)
+  doAssert t.isCountdownRunning
   # design mode disables countdown
-  t.prepareForDesign()
+  Component(t).prepareForDesign()
   doAssert not t.isCountdownRunning
   # freeing clears timer
   let t2 = newToast(f, "Two", tkInfo, 0, 40, 200, 36)

@@ -348,8 +348,7 @@ proc buildTree(node: NfmNode, parent, rootOwner: Obj, file: string, opt: NfmOpti
       Control(obj).free()
       raise nfmError(file, node.line, node.col,
                      "DataModule cannot hold visual control `" & node.className & "`")
-    if opt.designMode and obj of TrayIcon: TrayIcon(obj).prepareForDesign()
-    if opt.designMode and obj of Timer: Timer(obj).prepareForDesign()
+    if opt.designMode and obj of Component: Component(obj).prepareForDesign()
   except PropError as e:
     raise nfmError(file, node.line, node.col, e.msg)
   if node.name.len > 0:

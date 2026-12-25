@@ -49,7 +49,7 @@ proc newTimer*(owner: Component = nil, interval = 1000): Timer {.discardable.} =
   result.initComponent(owner)
   result.fInterval = interval
 
-proc prepareForDesign*(t: Timer) =
+method prepareForDesign*(t: Timer) =
   ## Retain the requested enabled state without scheduling callbacks in a designer.
   t.stop()
   t.fDesignMode = true

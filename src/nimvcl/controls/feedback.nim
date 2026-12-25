@@ -43,7 +43,7 @@ proc syncTimer(b: BusyIndicator) =
   elif b.fTimer != nil:
     b.fTimer.enabled = false
 
-proc prepareForDesign*(b: BusyIndicator) =
+method prepareForDesign*(b: BusyIndicator) =
   ## Keep the indicator still while it is shown in a form designer.
   b.fDesignMode = true
   if b.fTimer != nil: b.fTimer.enabled = false
@@ -158,7 +158,7 @@ proc restartCountdown(t: Toast) =
     t.fRemaining = 0
     t.stopTimer()
 
-proc prepareForDesign*(t: Toast) =
+method prepareForDesign*(t: Toast) =
   ## Keep the toast from auto-dismissing while it is in a form designer.
   t.fDesignMode = true
   t.stopTimer()
@@ -205,6 +205,7 @@ method visibilityChanged*(t: Toast) =
   else:
     t.stopTimer()
     t.fRemaining = 0
+    t.fHovered = false          # hidden under the mouse: no leave event comes
   procCall visibilityChanged(Control(t))
 
 method releaseResources*(t: Toast) =
