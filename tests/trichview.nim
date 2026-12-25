@@ -770,3 +770,38 @@ suite "RichView selection":
     check rv.contentH < 60
     f.click(250, 20)
     check hits == 1
+
+  test "colour emoji":
+    for s in ["😀", "👍🏽", "👨‍👩‍👧", "🇩🇪", "❤️", "1️⃣", "✨"]: check isEmoji(s)
+    for s in ["a", "é", "漢", "❤", "😀\uFE0E", "→", "", "\xF0\x9F"]: check not isEmoji(s)
+    let text = "hi😀 there 👍🏽👍🏽 ❤️"
+    rv.document = RichDocument(blocks: @[para(text)])
+    var x = -1'f32                         # whole characters in order, one place each
+    var i = 0
+    while i < text.len:
+      let r = rv.rectOfPos((0, i))
+      check r.x > x
+      check rv.textPosAt(r.x + 1, r.y + 5) == (0, i)
+      x = r.x
+      i = nextCluster(text, i)
+    rv.selectAll()
+    check rv.selText == text
+    echo "  emoji font: ", emojiFont()
+    if emojiFont().len > 0:                # not on every test machine
+      let img = emojiImage("😀", 18)
+      check img.height == 18
+      check emojiImage("😀", 18) == img
+      rv.clearSelection()
+      proc yellow(): int =
+        let shot = f.shot()
+        result = 0
+        for y in 0 .. 40:
+          for x in 0 ..< 60:
+            let p = shot.getPixel(x, y)
+            if p.r > 200 and p.g > 150 and p.b < 120: inc result
+      check yellow() > 40
+      let font = emojiFont()
+      setEmojiFont("")
+      rv.document = rv.document
+      check yellow() == 0
+      setEmojiFont(font)

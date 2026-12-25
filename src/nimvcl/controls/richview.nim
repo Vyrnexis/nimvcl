@@ -13,7 +13,7 @@
 ## view while the user is there, and `maxBlocks` drops the oldest blocks.
 
 import std/[deques, strutils]
-import ../graphics/[context, image]
+import ../graphics/[context, image, emoji]
 import ./[common, scrolling, textutil, textview, richdoc, markdown]
 export richdoc, textview
 
@@ -29,6 +29,7 @@ type
   LaidSpan = object
     ## A piece of one run on one line.
     text: string
+    image: Image             # drawn instead of the text: a picture or an emoji
     rect: RectF
     font: FontSpec
     run: int                 # index in the block's runs, -1 in a code block
@@ -89,6 +90,7 @@ const
   LineGap = 3'f32
   HeadingGap = 10'f32
   MarkerPad = 4'f32
+  EmojiSize = 1.25'f32       # height of an emoji, in font sizes
 
 # ---------------------------------------------------------------- properties
 
@@ -215,7 +217,7 @@ proc `padding=`*(r: RichView, v: float32) =
 # ------------------------------------------------------------------- layout
 
 proc splitWords(text: string): seq[string] =
-  ## Splits `text` into words, whitespace runs, and explicit `\n` breaks.
+  ## Splits `text` into words, emoji, whitespace runs, and explicit `\n` breaks.
   result = @[]
   var i = 0
   while i < text.len:
@@ -227,9 +229,17 @@ proc splitWords(text: string): seq[string] =
       while i < text.len and text[i] in {' ', '\t'}: inc i
       result.add text[start ..< i]
     else:
-      let start = i
-      while i < text.len and text[i] notin {' ', '\t', '\n'}: inc i
-      result.add text[start ..< i]
+      var start = i
+      while i < text.len and text[i] notin {' ', '\t', '\n'}:
+        if text[i] >= '\x80' or (i + 1 < text.len and text[i + 1] >= '\x80'):
+          let stop = nextCluster(text, i)
+          if isEmoji(text[i ..< stop]):      # a word of its own
+            if i > start: result.add text[start ..< i]
+            result.add text[i ..< stop]
+            start = stop
+          i = stop
+        else: inc i
+      if i > start: result.add text[start ..< i]
 
 proc headingSize(base: float32, level: int): float32 =
   case level
@@ -257,6 +267,7 @@ proc layoutRuns(r: RichView, lb: var LaidBlock, baseFont: FontSpec,
   let defaultLineH = r.textHeight(baseFont)
   let hang = min(max(lb.src.hangIndent, 0'f32), maxW / 2)
   let rightX = startX + maxW
+  let scale = if r.canMeasure: r.renderCtx.scale else: 1'f32
   var lineX = startX                       # where the current line starts
   var x = startX
   var lineH = defaultLineH
@@ -284,8 +295,8 @@ proc layoutRuns(r: RichView, lb: var LaidBlock, baseFont: FontSpec,
     let first = lb.spans.len
     let th = r.textHeight(f)
 
-    template place(shown: string, at: int, itemW, itemH: float32) =
-      lb.spans.add LaidSpan(text: shown, rect: rectF(x, y, itemW, itemH), font: f,
+    template place(shown: string, img: Image, at: int, itemW, itemH: float32) =
+      lb.spans.add LaidSpan(text: shown, image: img, rect: rectF(x, y, itemW, itemH), font: f,
                             run: i, first: at)
       x += itemW
       lb.right = max(lb.right, x)
@@ -304,7 +315,7 @@ proc layoutRuns(r: RichView, lb: var LaidBlock, baseFont: FontSpec,
         lb.wrapped = true                  # its size depends on the width
         h *= (rightX - x) / w
         w = rightX - x
-      place(run.text, pos, w, h)
+      place(run.text, run.image, pos, w, h)
       pos += run.text.len
     for tok in (if run.image == nil: splitWords(run.text) else: @[]):
       let at = pos
@@ -321,14 +332,22 @@ proc layoutRuns(r: RichView, lb: var LaidBlock, baseFont: FontSpec,
       if isSpace and x == lineX:
         continue
       let shown = if hasTab: tok.replace('\t', ' ') else: tok
-      let tw = r.textWidth(shown, f)
-      let itemW = if isChip: tw + 2 * CodeChipPadX else: tw
-      let itemH = if isChip: th + 2 * CodeChipPadY else: th
+      var img: Image = nil
+      var itemW, itemH: float32
+      if not isChip and tok.len > 2 and isEmoji(tok):
+        img = emojiImage(tok, int(round(f.size * EmojiSize * scale)))
+      if img != nil:
+        itemW = float32(img.width) / scale
+        itemH = float32(img.height) / scale
+      else:
+        let tw = r.textWidth(shown, f)
+        itemW = if isChip: tw + 2 * CodeChipPadX else: tw
+        itemH = if isChip: th + 2 * CodeChipPadY else: th
       if x > lineX and x + itemW > rightX:
         lb.wrapped = true
         finishLine()
         if isSpace: continue
-      place(shown, at, itemW, itemH)
+      place(shown, img, at, itemW, itemH)
 
     if rsLink in run.styles and run.href.len > 0 and lb.spans.len > first:
       lb.links.add(first .. lb.spans.high)
@@ -593,16 +612,13 @@ proc pad(lb: LaidBlock, sp: LaidSpan): float32 =
   ## From the left edge of a span to its text.
   if sp.run >= 0 and rsCode in lb.src.runs[sp.run].styles: CodeChipPadX else: 0
 
-func isImage(lb: LaidBlock, sp: LaidSpan): bool =
-  sp.run >= 0 and lb.src.runs[sp.run].image != nil
-
 proc xOfCol(r: RichView, lb: LaidBlock, ln: LaidLine, col: int): float32 =
   ## Where byte `col` of the block's text is on a line that holds it.
   result = 0
   for i in ln.spans:
     template sp: untyped = lb.spans[i]
     if col <= sp.first: return sp.rect.x
-    if col < sp.first + sp.text.len and not lb.isImage(sp):
+    if col < sp.first + sp.text.len and sp.image == nil:
       return sp.rect.x + lb.pad(sp) + r.textWidth(sp.text[0 ..< col - sp.first], sp.font)
     result = sp.rect.right
 
@@ -634,7 +650,7 @@ method textPosAt*(r: RichView, x, y: float32): TextPos =
     template sp: untyped = lb.spans[i]
     if px < sp.rect.x: return
     if px < sp.rect.right:
-      if lb.isImage(sp):                   # selected as a whole
+      if sp.image != nil:                   # selected as a whole
         result.col = sp.first + (if px < sp.rect.x + sp.rect.w / 2: 0 else: sp.text.len)
         return
       result.col = sp.first + r.indexAtX(sp.text, sp.font, px - sp.rect.x - lb.pad(sp))
@@ -744,8 +760,8 @@ method captureLost*(r: RichView) =
 proc paintSpan(r: RichView, c: Canvas, lb: LaidBlock, sp: LaidSpan, t: Theme,
                textCol: Color, flat = false) =
   ## `flat`: only the text, in `textCol`.
-  if lb.isImage(sp):
-    c.drawImage(lb.src.runs[sp.run].image, sp.rect)
+  if sp.image != nil:
+    c.drawImage(sp.image, sp.rect)
     if flat: c.fillRect(sp.rect, t.selection.withAlpha(110))
     return
   var col = textCol

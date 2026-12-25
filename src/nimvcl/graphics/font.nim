@@ -321,8 +321,8 @@ proc ensureFontRegistry() =
   if "mono" notin families:
     families["mono"] = FontFiles(regular: bundledFont("NotoSansMono-Regular.ttf"))
   # NotoColorEmoji.ttf is deliberately NOT probed: SDL_ttf 3.2 does not scale
-  # CBDT bitmap strikes, so its glyphs render at a fixed 136x128 px. Opt in
-  # with addFallbackFontFile once colour glyph scaling is solved.
+  # CBDT bitmap strikes, so its glyphs render at a fixed 136x128 px. `RichView`
+  # shows colour emoji through `emoji.nim`, which scales them itself.
   # The Noto symbol fonts sit in different folders per distribution:
   # /usr/share/fonts/noto (Arch, openSUSE), /usr/share/fonts/google-noto
   # (Fedora, google-noto-sans-symbols2-fonts) and /usr/share/fonts/truetype/noto

@@ -154,6 +154,13 @@ links, and backslash escapes.
 or web URLs itself. Inline image syntax (`![alt](path)`) is not rendered as an
 embedded image: add a `RichRun` with an `image` for that.
 
+## Emoji
+
+Emoji are shown in colour when the system has a colour emoji font: Noto Color
+Emoji on Linux, Segoe UI Emoji on Windows, Apple Color Emoji on macOS.
+`setEmojiFont(path)` uses another font, and `setEmojiFont("")` turns them off.
+Other controls draw the plain symbols of the text font.
+
 ## Tips
 
 * Hovering a link switches the cursor to `crHand` and tints the link text.

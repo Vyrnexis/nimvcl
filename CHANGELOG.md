@@ -83,6 +83,8 @@ between minor versions.
 - `RichView` and `DiffView`: `find` marks all matches and `findNext` goes through
   them. `FindBar.textView` links a find bar, also in the designer.
 - `RichRun.image`: pictures between the text of a `RichView`.
+- `RichView` shows emoji in colour, with the system's emoji font. `setEmojiFont`
+  chooses another font or none.
 - `Label`: `ellipsisPosition` shortens text at the end or in the middle of a path;
   `showAccelChar = false` shows `&` as it is.
 - `DateEdit.allowEmpty`: the date can be left empty, with `clear` and `isEmpty`.

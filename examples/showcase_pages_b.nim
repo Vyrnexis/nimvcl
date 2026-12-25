@@ -707,7 +707,7 @@ proc buildRichView*(ctx: Showcase, body: Container) =
   let seg = newSegmentedControl(top, @["Overview", "Desktop API", "Chat log"], itemIndex = 0,
                                 0, 4, 300)
   let padSw = newToggleSwitch(top, "&Wide padding", true, 316, 8)
-  let linkStatus = ctx.mutedLabel(top, "Click a link in the document", 480, 10, 320, 22)
+  let linkStatus = ctx.mutedLabel(top, "Click a link in the document", 480, 10, 250, 22)
   linkStatus.anchors = {akLeft, akTop, akRight}
 
   let frame = newPanel(body)
@@ -724,6 +724,15 @@ proc buildRichView*(ctx: Showcase, body: Container) =
   rv.markerText = "New messages"
   let chat = newTimer(frame, 250)
   chat.enabled = false
+  let bar = newFindBar(body)              # Find: marks the matches in the document
+  bar.align = alTop
+  bar.visible = false
+  bar.textView = rv
+  let findBtn = newButton(top, "&Find", 740, 4, 60, 30)
+  findBtn.anchors = {akTop, akRight}
+  findBtn.onClick = proc(s: Control) =
+    bar.visible = true
+    bar.findEdit.setFocus()
   var lines = 0
   chat.onTimer = proc(t: Timer) =
     inc lines
@@ -732,7 +741,7 @@ proc buildRichView*(ctx: Showcase, body: Container) =
       RichRun(text: now().format("HH:mm") & "  ", color: rv.theme.textMuted),
       RichRun(text: ["ann", "bob", "cleo"][lines mod 3] & "\t", styles: {rsBold},
               color: [hex"#2563eb", hex"#16a34a", hex"#db2777"][lines mod 3]),
-      RichRun(text: "message " & $lines & repeat(" and some more words", lines mod 7))])
+      RichRun(text: ["", "👍 ", "", "😀🎉 ", ""][lines mod 5] & "message " & $lines & repeat(" and some more words", lines mod 7))])
   rv.document = docs[0]
   rv.onLinkHover = proc(s: Control, href: string) =
     linkStatus.caption = href
