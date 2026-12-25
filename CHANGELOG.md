@@ -30,6 +30,7 @@ between minor versions.
 - `Memo`: `followEnd` keeps the view scrolled to the end when text is appended.
 - `Edit` and `Memo`: `alignment` aligns text, caret, selection and placeholder.
 - `Edit`: `onPaste` receives the original clipboard text and can modify or refuse a paste.
+- `Edit` and `Memo`: `modified` tracks whether the user has edited the text.
 
 ### Designer
 

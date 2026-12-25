@@ -89,6 +89,7 @@ type
     sweeper: Timer
     fWrapW: float32
     fWrap, fWantTabs, fWantReturns, fFollowEnd, fFollowPending: bool
+    fModified: bool
     fScrollBars: MemoScrollBars
     fPlaceholder: string
     fEol: bool                ## caret drawn at the end of the previous visual line
@@ -764,6 +765,7 @@ proc `text=`*(e: Memo, v: string) =
   e.fMaxDirty = true
   let same = not e.model.setText(v)     # compared after sanitising / maxLength
   if same: e.fChanged = false
+  e.fModified = false
   e.fPristine = e.model.lineCount == 1 and e.model.line(0).len == 0
   if stayEnd:
     e.touched(follow = false)
@@ -806,6 +808,10 @@ proc `wordWrap=`*(e: Memo, v: bool) =
   e.invalidateLayouts()
   e.prepare()
   e.touched()
+
+func modified*(e: Memo): bool = e.fModified
+  ## True after a user edit; false after `text=` or `lines=`. Settable.
+proc `modified=`*(e: Memo, v: bool) = e.fModified = v
 
 proc readOnly*(e: Memo): bool = e.model.readOnly
 proc `readOnly=`*(e: Memo, v: bool) =
@@ -896,10 +902,12 @@ proc canUndo*(e: Memo): bool = e.model.canUndo
 proc canRedo*(e: Memo): bool = e.model.canRedo
 proc undo*(e: Memo): bool {.discardable.} =
   result = e.model.undo()
+  if result: e.fModified = true
   e.fEol = false
   e.touched()
 proc redo*(e: Memo): bool {.discardable.} =
   result = e.model.redo()
+  if result: e.fModified = true
   e.fEol = false
   e.touched()
 
@@ -909,7 +917,7 @@ proc copyToClipboard*(e: Memo) =
 proc cutToClipboard*(e: Memo) =
   if e.readOnly or not e.model.hasSelection: return
   editClipboardSet(e.model.selectedText)
-  discard e.model.deleteSelection()
+  if e.model.deleteSelection(): e.fModified = true
   e.fEol = false
   e.fDesiredX = -1
   e.touched()
@@ -924,7 +932,7 @@ proc pasteFromClipboard*(e: Memo) =
   if s.len > 0:
     var t = s
     if not e.fWantReturns: t = flattenBreaks(t)
-    discard e.model.insert(t)
+    if e.model.insert(t): e.fModified = true
     e.fEol = false
     e.fDesiredX = -1
     e.touched()
@@ -1211,17 +1219,17 @@ method doKeyDown*(e: Memo, key: var Key, shift: ShiftState) =
     else: m.moveEnd(shf)
   elif key == keyBackspace:
     e.fEol = false
-    discard m.deleteBackward(word = ctrl)
+    if m.deleteBackward(word = ctrl): e.fModified = true
   elif key == keyDelete:
     e.fEol = false
     if shf and not ctrl: e.cutToClipboard()
-    else: discard m.deleteForward(word = ctrl)
+    elif m.deleteForward(word = ctrl): e.fModified = true
   elif key == keyEnter and e.fWantReturns and not m.readOnly and not ctrl:
     e.fEol = false
-    discard m.insert("\n")
+    if m.insert("\n"): e.fModified = true
   elif key == keyTab and e.fWantTabs and not m.readOnly and not ctrl and not shf:
     e.fEol = false
-    discard m.insert("\t")
+    if m.insert("\t"): e.fModified = true
   elif key == keyInsert:
     if ctrl and not shf: e.copyToClipboard()
     elif shf and not ctrl: e.pasteFromClipboard()
@@ -1232,10 +1240,12 @@ method doKeyDown*(e: Memo, key: var Key, shift: ShiftState) =
   elif ctrl and key == 'v'.key: e.pasteFromClipboard()
   elif ctrl and key == 'z'.key:
     e.fEol = false
-    if shf: discard m.redo() else: discard m.undo()
+    if shf:
+      if m.redo(): e.fModified = true
+    elif m.undo(): e.fModified = true
   elif ctrl and key == 'y'.key:
     e.fEol = false
-    discard m.redo()
+    if m.redo(): e.fModified = true
   else: handled = false
   if handled:
     key = Key(0)
@@ -1253,7 +1263,7 @@ method doKeyPress*(e: Memo, text: var string) =
   if t.len > 0 and not e.readOnly:
     e.fEol = false
     e.fDesiredX = -1
-    discard e.model.insert(t)
+    if e.model.insert(t): e.fModified = true
   if had or t.len > 0: e.touched()
 
 method doTextEditing*(e: Memo, text: string, cursor, selLen: int) =

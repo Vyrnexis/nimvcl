@@ -682,6 +682,30 @@ suite "memo":
     let rLast = m.posAtPoint(m.viewport.right - 10, m.viewport.y + m.rowHeight + 2)
     check rLast.line == 0 and rLast.col > 0
 
+  test "modified tracks user edits and resets on text=":
+    let f = newShown()
+    let m = f.mkMemo("init")
+    check not m.modified
+    m.setFocus()
+    f.typeText("!")
+    check m.modified
+    m.modified = false
+    check not m.modified
+    clip = "x"
+    f.key('v'.key, {ssCtrl})
+    check m.modified
+    m.text = "reset"
+    check not m.modified
+    m.selectAll()
+    f.key('x'.key, {ssCtrl})
+    check m.modified
+    m.modified = false
+    f.key('z'.key, {ssCtrl})
+    check m.modified
+    m.modified = false
+    f.key('y'.key, {ssCtrl})
+    check m.modified
+
 suite "memo large":
   setup:
     Application.init()

@@ -23,6 +23,7 @@ pass.password = true                       # shows dots
 | `text` | string | The content. Setting it clears the undo history |
 | `placeholder` (`textHint`) | string | Muted hint shown while empty |
 | `readOnly` | bool | Blocks typing but allows selecting and copying |
+| `modified` | bool | True after a user edit; false after `text=`. Settable (runtime state, not stored in form files) |
 | `maxLength` | int | Maximum characters (0 = unlimited) |
 | `password` / `passwordChar` | bool / Rune | Mask the text with a bullet / with that character (`Rune(0)` or `""`: off). A masked edit never copies or cuts. In a form file `password = true` is the bullet and `passwordChar = '*'` any other character (a string; the first character counts) |
 | `charCase` | `EditCharCase` | `ecNormal`, `ecUpperCase`, `ecLowerCase` |

@@ -24,6 +24,7 @@ echo memo.text            # lines joined with "\n"
 | `lines` | `MemoLines` | `add`, `insert(i, s)`, `delete(i)`, `clear`, `[i]`, `count` |
 | `wordWrap` | bool | Wrap at the viewport width; removes horizontal scrolling |
 | `readOnly` | bool | No typing (programmatic edits still work) |
+| `modified` | bool | True after a user edit; false after `text=` or `lines=`. Settable (runtime state, not stored in form files) |
 | `wantTabs` | bool | Tab inserts a tab character (default: moves focus) |
 | `wantReturns` | bool | Enter inserts a line break (default true). When false, every line break, typed, IME or pasted, becomes a space |
 | `followEnd` | bool | Keep scrolled to the end when appending while already at the end (default false) |

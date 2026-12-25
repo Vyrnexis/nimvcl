@@ -636,6 +636,30 @@ suite "edit":
     e.pasteFromClipboard()
     check e.text == "one / two"
 
+  test "modified tracks user edits and resets on text=":
+    let f = newShown()
+    let e = f.mkEdit("init")
+    check not e.modified
+    e.setFocus()
+    f.typeText("!")
+    check e.modified
+    e.modified = false
+    check not e.modified
+    clip = "x"
+    f.key('v'.key, {ssCtrl})
+    check e.modified
+    e.text = "reset"
+    check not e.modified
+    e.selectAll()
+    f.key('x'.key, {ssCtrl})
+    check e.modified
+    e.modified = false
+    f.key('z'.key, {ssCtrl})
+    check e.modified
+    e.modified = false
+    f.key('y'.key, {ssCtrl})
+    check e.modified
+
   test "blink timer stops while the form is hidden":
     let f = newShown()
     let e = f.mkEdit("x")

@@ -46,6 +46,7 @@ type
     fBorderStyle: EditBorder
     fAlignment: HAlign
     fAutoSelect: bool
+    fModified: bool
     fScroll: float32
     scrollDirty: bool
     caretOn: bool
@@ -240,6 +241,7 @@ proc initEdit*(e: Edit, owner: Component = nil) =
   e.cursor = crIBeam
   e.setBounds(0, 0, 121, currentTheme().controlHeight)
   e.model.onChange = proc() =
+    e.fModified = true
     e.touched()
     if e.onChange != nil: e.onChange(e)
 
@@ -248,7 +250,9 @@ proc newEdit*(parent: Container = nil, text = "", left = 0'f32, top = 0'f32,
   ## `parent` (also the owner) gets the control appended when non-nil.
   new result
   result.initEdit(parent)
-  if text.len > 0: result.model.setText(text)
+  if text.len > 0:
+    result.model.setText(text)
+    result.fModified = false
   placeControl(result, parent, left, top, width, height)
 
 # -------------------------------------------------------------- properties
@@ -260,6 +264,7 @@ proc `text=`*(e: Edit, v: string) =
   e.composition = ""
   e.stopDrag()
   e.model.setText(v)
+  e.fModified = false
   e.touched()
 
 proc placeholder*(e: Edit): string = e.fPlaceholder
@@ -303,6 +308,10 @@ proc charCase*(e: Edit): EditCharCase = e.model.charCase
 proc `charCase=`*(e: Edit, v: EditCharCase) = e.model.charCase = v
 proc numbersOnly*(e: Edit): bool = e.model.numbersOnly
 proc `numbersOnly=`*(e: Edit, v: bool) = e.model.numbersOnly = v
+
+func modified*(e: Edit): bool = e.fModified
+  ## True after a user edit; false after `text=`. Settable.
+proc `modified=`*(e: Edit, v: bool) = e.fModified = v
 
 proc autoSelect*(e: Edit): bool = e.fAutoSelect
 proc `autoSelect=`*(e: Edit, v: bool) = e.fAutoSelect = v
