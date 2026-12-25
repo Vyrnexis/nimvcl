@@ -150,6 +150,7 @@ type
     fOwnerData: bool
     fSel: IndexSet
     fChecks: HashSet[int]
+    fToldIndex: int                   ## `fIndex` when the events were last fired
     fIndex, fAnchor, fHot, fEditIdx, fSlowIdx, fDownIdx, fDropTarget, fDeferSelectIdx: int
     fVer: int
     fUpdating: int                   ## beginUpdate nesting
@@ -930,13 +931,14 @@ proc moveSource(lv: ListView): bool =
     s.moveTo(lv.fIndex)
     if lv.hasData and s.index != lv.fIndex:
       lv.selectSilently(s.index)
-      result = s.index == before
+      result = s.index == before and lv.fIndex == lv.fToldIndex
   finally: lv.fDataSync = false
 
 proc notify(lv: ListView, ver: int, sn: SelSnap) =
   ## Fires the selection events once when the state changed since `ver`.
   if lv.fVer == ver: return
   let stayed = lv.moveSource()
+  lv.fToldIndex = lv.fIndex
   lv.invalidate()
   var gone, came: seq[int] = @[]
   if sn.active and (lv.onSelectItem != nil or lv.onSelectionChanged != nil):
@@ -2370,10 +2372,15 @@ proc dropData(lv: ListView) =
 
 proc shiftRows(lv: ListView, row: int, inserted: bool) =
   ## The other rows of a multiple selection, and the checks, stay with their data.
+  ## A selected row that is gone is told first, as in `itemsCount=`.
   let first = if inserted: row else: row + 1
   let delta = if inserted: 1 else: -1
   if not inserted:
-    lv.fSel.excl row
+    if row in lv.fSel:
+      if lv.onSelectItem != nil: lv.onSelectItem(lv, lv.bareItem(row), false)
+      lv.fSel.excl row
+      lv.touch()
+      if lv.onSelectionChanged != nil: lv.onSelectionChanged(lv, [], [row])
     lv.fChecks.excl row
     if lv.fIndex == row: lv.fIndex = -1            # `followIndex` sets it again
     if lv.fAnchor == row: lv.fAnchor = -1
@@ -2388,8 +2395,21 @@ method dataChanged(c: ListClient, change: DataChange, row: int) =
   if not lv.hasData: lv.dropData()
   elif change == dcRow: lv.refreshData()
   else:
-    if change in {dcInserted, dcDeleted}: lv.shiftRows(row, change == dcInserted)
+    var ver = lv.fVer
+    var lost = false
+    if change in {dcInserted, dcDeleted}:
+      lv.shiftRows(row, change == dcInserted)
+      if not lv.hasData: return                    # a handler took the source away
+      lost = lv.fVer != ver
+      # the other selected rows stay selected when the focused one is gone
+      if lv.fMulti and lv.fIndex < 0 and lv.fSel.len > 0: lv.fIndex = lv.fClient.source.index
+      lv.fToldIndex = lv.fIndex
+      ver = lv.fVer
     lv.bindData()
+    if lv.fEditIdx >= 0: lv.layoutEdit()
+    if lost and lv.fVer == ver:                    # nobody has told yet
+      lv.invalidate()
+      if lv.onChange != nil: lv.onChange(lv)
 
 method indexChanged(c: ListClient) =
   if c.view.hasData: c.view.followIndex()

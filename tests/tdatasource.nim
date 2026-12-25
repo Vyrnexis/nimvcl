@@ -513,3 +513,47 @@ suite "bound ListView with a multiple selection":
     lv.itemIndex = 2
     check lv.itemIndex == 2 and changes == 1 and selections == 1
     f.free()
+
+  test "deleting selected rows is told, and the others stay selected":
+    let p = people()
+    let f = newForm(nil, 300, 200)
+    let ds = newDataSource(f, p)
+    let lv = newListView(f)
+    lv.multiSelect = true
+    lv.dataSource = ds
+    var changes = 0
+    var lost, gained: seq[int]
+    lv.onChange = proc(s: Control) = inc changes
+    lv.onSelectionChanged = proc(s: Control, came, gone: openArray[int]) =
+      gained.add came
+      lost.add gone
+    lv.setSelection([0, 2], 0)
+    changes = 0
+    lost.setLen 0
+    gained.setLen 0
+    p.delete(0)                             # the focused one
+    check lv.selectedIndices == @[1] and lv.itemIndex == ds.index
+    check changes == 1 and lost == @[0] and gained.len == 0
+    lv.onSelectionChanged = nil
+    lv.setSelection([0, 1], 0)
+    changes = 0
+    p.delete(1)
+    check lv.selectedIndices == @[0] and lv.itemIndex == 0 and changes == 1
+    f.free()
+
+  test "a refused row is told when the list had no row before":
+    let p = people()
+    let f = newForm(nil, 300, 200)
+    let ds = newDataSource(f, p)
+    let lv = newListView(f)
+    lv.dataSource = ds
+    let e = newEdit(f)
+    e.dataSource = ds
+    e.dataField = "age"
+    lv.itemIndex = -1
+    var changes = 0
+    lv.onChange = proc(s: Control) = inc changes
+    e.text = "abc"
+    lv.itemIndex = 2
+    check lv.itemIndex == 0 and ds.index == 0 and changes == 1
+    f.free()
