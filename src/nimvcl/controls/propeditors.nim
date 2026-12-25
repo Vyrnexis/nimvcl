@@ -568,7 +568,7 @@ type
   ItemRec* = object
     ## One item of the items editor.
     text*: string
-    subs*: seq[string]          ## ListView sub-items
+    subs*: seq[string]          ## the texts of the columns after the first
     image*, selImage*: int      ## -1: none
     checked*: bool
     level*: int                 ## TreeView nesting (0: top level)
@@ -578,15 +578,15 @@ proc parseItemRecs*(tree: bool, lines, images, selImages, checked: seq[string]):
   ## values `items`, `itemImages`, `itemSelectedImages` and `checkedItems`.
   for l in lines:
     var r = ItemRec(image: -1, selImage: -1)
+    var line = l
     if tree:
       var depth = 0
       while depth * 2 + 1 < l.len and l[depth * 2] == ' ' and l[depth * 2 + 1] == ' ': inc depth
       r.level = min(depth, if result.len == 0: 0 else: result[^1].level + 1)
-      r.text = l[depth * 2 .. ^1]
-    else:
-      let p = l.split('\t')
-      r.text = p[0]
-      r.subs = p[1 .. ^1]
+      line = l[depth * 2 .. ^1]
+    let p = line.split('\t')
+    r.text = p[0]
+    r.subs = p[1 .. ^1]
     result.add r
   let img = parseImageIndexLines(images, result.len)
   let sel = parseImageIndexLines(selImages, result.len)
@@ -598,7 +598,7 @@ proc parseItemRecs*(tree: bool, lines, images, selImages, checked: seq[string]):
 
 func itemLinesOf*(tree: bool, recs: seq[ItemRec]): seq[string] =
   for r in recs:
-    result.add (if tree: repeat("  ", r.level) & r.text else: r.text & r.subs.mapIt('\t' & it).join)
+    result.add (if tree: repeat("  ", r.level) else: "") & r.text & r.subs.mapIt('\t' & it).join
 
 func imagesOf*(recs: seq[ItemRec], selected = false): seq[string] =
   imageIndexLines(recs.mapIt(if selected: it.selImage else: it.image))
@@ -680,13 +680,9 @@ form ItemsDlgForm:
     self.capLbl.setBounds(rx, y, rw, 18)
     self.capEdit.setBounds(rx, y + 20, rw, 26)
     y += 56
-    if self.tree:
-      self.subLbl.visible = false
-      self.subMemo.visible = false
-    else:
-      self.subLbl.setBounds(rx, y, rw, 18)
-      self.subMemo.setBounds(rx, y + 20, rw, 120)
-      y += 150
+    self.subLbl.setBounds(rx, y, rw, 18)
+    self.subMemo.setBounds(rx, y + 20, rw, 120)
+    y += 150
     self.imgLbl.setBounds(rx, y, rw / 2, 18)
     self.imgSpin.setBounds(rx, y + 20, 100, 26)
     if self.tree:

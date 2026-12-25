@@ -74,7 +74,7 @@ suite "form file round trip":
     for ci in allClasses():
       rnd = initRand(7)       # a new property of one class must not reshuffle the others
       # these cannot stand directly in a form
-      if ci.abstract or ci.name in ["Form", "DataModule", "StatusPanel", "ListColumn",
+      if ci.abstract or ci.name in ["Form", "DataModule", "StatusPanel", "ListColumn", "TreeColumn",
                                     "DockPanel"]: continue
       for _ in 0 ..< Rounds:
         let problem = problemOf(ci)

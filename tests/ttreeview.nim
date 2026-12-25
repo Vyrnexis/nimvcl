@@ -3,6 +3,7 @@
 import std/[unittest, os, monotimes, times, strutils]
 import nimvcl
 import nimvcl/controls/[scrolling, listbox, imagelist, treeview, hint]
+import nimvcl/dsl/nfm
 
 proc feed(f: Form, kind: EventKind, x = 0'f32, y = 0'f32, button = mbLeft,
           clicks = 1, shift: ShiftState = {}) =
@@ -1269,3 +1270,157 @@ suite "treeview moveTo, sorting and drag-and-drop":
     showHint()
     tv.doExit()
     check not hintVisible()
+
+suite "treeview columns":
+  setup:
+    Application.init()
+    Application.forceScale = 0
+  teardown:
+    for f in openForms(): f.freeWindow()
+
+  proc filled(f: Form): TreeView =
+    result = mkTree(f)
+    result.columns.add("Name", 120)
+    let size = result.columns.add("Size", 60, taRight)
+    size.maxWidth = 90
+    result.columns.add("Kind", 100)
+    result.nodeLines = @["src\t\tFolder", "  main.nim\t14 KB\tNim", "  a.nim\t2 KB\tNim",
+                         "docs\t\tFolder"]
+    f.settle()
+
+  test "texts of the columns":
+    let f = newShown()
+    let tv = filled(f)
+    let src = tv.items.top(0)
+    check src.text == "src" and src.subItems == @["", "Folder"]
+    check src.child(0).columnText(0) == "main.nim" and src.child(0).columnText(1) == "14 KB"
+    check src.child(0).columnText(7) == ""
+    src.child(1).setColumnText(4, "x")
+    check src.child(1).subItems == @["2 KB", "Nim", "", "x"]
+    src.child(1).setColumnText(0, "b.nim")
+    check tv.nodeLines[2] == "  b.nim\t2 KB\tNim\t\tx"
+
+  test "the header moves the rows down and the tree stays in its column":
+    let f = newShown()
+    let tv = filled(f)
+    let (src, docs) = (tv.items.top(0), tv.items.top(1))
+    check tv.headerHeight == 24
+    check tv.nodeRect(src).y == 25
+    check tv.contentSize.w == 280
+    docs.text = "a label that is far too long for its column"
+    f.settle()
+    check tv.contentSize.w == 280
+    check tv.labelRect(docs).right <= 121.5'f32
+    check tv.hitTestAt(pointF(130, tv.nodeRect(docs).y + 5)) == (docs, thRow)
+    check tv.nodeHint(docs) == docs.text
+    check tv.clippedHint(pointF(130, tv.nodeRect(src).y + 5), false).text == ""
+    src.setColumnText(1, "a size nobody can read")
+    check tv.clippedHint(pointF(130, tv.nodeRect(src).y + 5), false).text == src.columnText(1)
+    # deeper than the column is wide: nothing to hit, nothing drawn outside
+    var n = docs
+    for i in 1 .. 12: n = n.addChild("deep")
+    n.makeVisible()
+    f.settle()
+    check tv.labelRect(n).w == 0
+    tv.showHeader = false
+    check tv.headerHeight == 0 and tv.nodeRect(tv.nodeAtRow(0)).y <= 1
+    while tv.columns.len > 0: tv.columns.delete(0)
+    f.settle()
+    check tv.contentSize.w > 280
+
+  test "header: click, resize, fit":
+    let f = newShown()
+    let tv = filled(f)
+    var log: seq[string]
+    tv.onColumnClick = proc(s: Control, c: TreeColumn) =
+      log.add c.caption
+      tv.sortByColumn(c.index, if tv.sortOrder == soAscending: soDescending else: soAscending)
+    tv.onColumnResize = proc(s: Control, c: TreeColumn) = log.add c.caption & " " & $c.width
+    let o = tv.clientToForm(pointF(0, 0))
+    tv.items.top(0).expand()
+    f.click(o.x + 150, o.y + 10)                    # Size
+    check log == @["Size"] and tv.sortColumn == 1
+    check tv.rowTexts == "docs,src,main.nim,a.nim" or tv.rowTexts == "src,main.nim,a.nim,docs"
+    check tv.selected == nil                        # the header selects nothing
+    f.click(o.x + 50, o.y + 10)
+    f.click(o.x + 50, o.y + 10)
+    check tv.sortOrder == soAscending or tv.sortOrder == soDescending
+    log.setLen(0)
+    # pressed on one column, released on another: no click
+    f.feed(ekMouseDown, o.x + 50, o.y + 10)
+    f.feed(ekMouseMove, o.x + 150, o.y + 10, shift = {ssLeft})
+    f.feed(ekMouseUp, o.x + 150, o.y + 10)
+    check log.len == 0
+    f.feed(ekMouseMove, o.x + 121, o.y + 10)
+    check tv.cursor == crSizeWE and tv.columnBorderAt(pointF(121, 10)) == 0
+    f.feed(ekMouseDown, o.x + 121, o.y + 10)
+    f.feed(ekMouseMove, o.x + 141, o.y + 10, shift = {ssLeft})
+    f.feed(ekMouseMove, o.x - 400, o.y + 10, shift = {ssLeft})
+    f.feed(ekMouseUp, o.x - 400, o.y + 10)
+    check log == @["Name 140.0", "Name 20.0"]
+    f.feed(ekMouseMove, o.x + 60, o.y + 60)
+    check tv.cursor == crDefault
+    f.click(o.x + 21, o.y + 10, clicks = 2)          # fits
+    check tv.columns[0].width > 60
+    tv.columns[1].width = 500
+    check tv.columns[1].width == 90
+    tv.columns[1].resizable = false
+    check tv.columnBorderAt(pointF(1 + tv.columns[0].width + 90, 10)) == -1
+
+  test "sorting and moving columns":
+    let f = newShown()
+    let tv = filled(f)
+    tv.expandAll()
+    tv.sortByColumn(1)
+    check tv.rowTexts == "src,main.nim,a.nim,docs"   # "14 KB" before "2 KB"
+    tv.sortByColumn(0, soDescending)
+    check tv.rowTexts == "src,main.nim,a.nim,docs"
+    tv.sortByColumn(0)
+    check tv.rowTexts == "docs,src,a.nim,main.nim"
+    tv.columns.move(0, 2)
+    check tv.sortColumn == 2 and tv.columns[2].caption == "Name"
+    check tv.nodeLines == @["\tFolder\tdocs", "\tFolder\tsrc", "  2 KB\tNim\ta.nim",
+                            "  14 KB\tNim\tmain.nim"]
+    tv.columns.move(2, 0)
+    check tv.rowTexts == "docs,src,a.nim,main.nim"
+    tv.columns.delete(1)
+    check tv.columns.len == 2 and tv.sortColumn == 0
+    tv.columns.delete(0)
+    check tv.sortColumn == -1
+
+  test "painting, own cells, and other parts of the tree":
+    let f = newShown()
+    let tv = filled(f)
+    tv.expandAll()
+    var cells: seq[string]
+    tv.onCustomDrawSubItem = proc(s: Control, c: Canvas, n: TreeNode, column: int, r: RectF,
+                                  st: ItemStates, def: var bool) =
+      if n.level == 0: cells.add n.text & $column
+    tv.gridLines = true
+    tv.rowSelect = true
+    tv.sortColumn = 0
+    tv.sortOrder = soDescending
+    tv.selected = tv.items.top(1)
+    f.settle()
+    check cells == @["src1", "src2", "docs1", "docs2"]
+    check tv.beginEdit(tv.items.top(1))
+    check tv.editControl.left + tv.editControl.width <= 122
+    tv.endEdit(cancel = true)
+    tv.scrollTo(60, 0)
+    f.settle()
+    let o = tv.clientToForm(pointF(0, 0))
+    check tv.columnAt(pointF(70, 10)) == 1           # scrolls with the rows
+    f.click(o.x + 180, o.y + 24 + 30)                # rowSelect: any cell
+    check tv.selected.text == "main.nim"
+
+  test "form files":
+    let f = newShown()
+    f.name = "F"
+    let tv = filled(f)
+    tv.name = "tv"
+    tv.gridLines = true
+    let g = loadNfm(formToNfm(f))
+    let back = TreeView(g.findComponent("tv"))
+    check back.columns.len == 3 and back.gridLines
+    check back.columns[1].alignment == taRight and back.columns[1].maxWidth == 90
+    check back.nodeLines == tv.nodeLines

@@ -8,7 +8,7 @@
 ## Item data is stored as string lists:
 ##
 ## * `TreeView.items` is an indented outline (two spaces per level),
-##   `ListView.items` has one line per item with its sub-items separated by
+##   `ListView.items` has one line per item, both with the sub-items separated by
 ##   tabs, `StringGrid.cells` one line per row with its cells separated by tabs.
 ## * `ListView` and `TreeView` add `itemImages` (the image index of each item,
 ##   in order; `TreeView` also `itemSelectedImages`) and `checkedItems` (the
@@ -122,6 +122,11 @@ proc newColumnOf(parent: Obj): ListColumn =
     raise newException(PropError, "a list column needs a ListView as parent")
   ListView(parent).columns.add()
 
+proc newTreeColumnOf(parent: Obj): TreeColumn =
+  if parent == nil or not (parent of TreeView):
+    raise newException(PropError, "a tree column needs a TreeView as parent")
+  TreeView(parent).columns.add()
+
 proc newActionOf(owner: Component, parent: Obj): Action =
   if parent != nil and parent of ActionList: newAction(ActionList(parent))
   else: newAction(owner)
@@ -132,6 +137,10 @@ proc actionKids(l: ActionList): seq[Obj] =
 
 proc columnKids(lv: ListView): seq[Obj] =
   for c in lv.columns: result.add Obj(c)
+
+proc treeColumnKids(tv: TreeView): seq[Obj] =
+  result = @[]
+  for c in tv.columns: result.add Obj(c)
 
 # ----------------------------------------------------------------- base
 
@@ -882,7 +891,8 @@ registerClass(ScrollBar, parent = Control):
 
 # ------------------------------------------------------------ views
 
-registerClass(TreeView, parent = ScrollingControl, kids = noKids()):
+registerClass(TreeView, parent = ScrollingControl,
+              kids = treeColumnKids(self)):
   category Appearance:
     borderStyle: BorderStyle
     showLines: bool
@@ -892,6 +902,8 @@ registerClass(TreeView, parent = ScrollingControl, kids = noKids()):
     hideSelection: bool
     showClippedHints: bool
     checkboxes: bool
+    showHeader: bool
+    gridLines: bool
     indent: float32
     itemHeight: float32
   category Behaviour:
@@ -899,6 +911,8 @@ registerClass(TreeView, parent = ScrollingControl, kids = noKids()):
     multiSelect: bool
     extendedSelect: bool
     propagateChecks: bool
+    sortColumn: int
+    sortOrder: SortOrder
     slowClickDelay: int
     typeAheadTimeout: int
   category Data:
@@ -918,7 +932,22 @@ registerClass(TreeView, parent = ScrollingControl, kids = noKids()):
     onEditing: TreeAllowEvent
     onEdited: TreeEditedEvent
     onCustomDrawItem: TreeDrawEvent
+    onCustomDrawSubItem: TreeDrawSubItemEvent
+    onColumnClick: TreeColumnEvent
+    onColumnResize: TreeColumnEvent
   hide itemImages, itemSelectedImages, checkedItems
+
+registerClass(TreeColumn, parent = nil, create = newTreeColumnOf(parent),
+              protoParent = newTreeView(nil)):
+  category Appearance:
+    caption: string
+    width: float32
+    minWidth: float32
+    maxWidth: float32
+    alignment: HAlign
+    resizable: bool
+  category Behaviour:
+    tag: int
 
 registerClass(ListView, parent = ScrollingControl,
               kids = columnKids(self)):
@@ -1430,6 +1459,14 @@ proc columnOps(): CollectionOps =
     move: proc(o, child: Obj, newIndex: int) =
       ListView(o).columns.move(ListColumn(child).index, newIndex))
 
+proc treeColumnOps(): CollectionOps =
+  CollectionOps(
+    items: proc(o: Obj): seq[Obj] = treeColumnKids(TreeView(o)),
+    add: proc(o: Obj): Obj = classByName("TreeColumn").createObject(Component(o), o),
+    remove: proc(o, child: Obj) = TreeView(o).columns.delete(TreeColumn(child).index),
+    move: proc(o, child: Obj, newIndex: int) =
+      TreeView(o).columns.move(TreeColumn(child).index, newIndex))
+
 proc actionOps(): CollectionOps =
   CollectionOps(
     items: proc(o: Obj): seq[Obj] = actionKids(ActionList(o)),
@@ -1440,6 +1477,7 @@ proc addColl(cls, name, childClass: string, ops: CollectionOps) =
   classByName(cls).addCollection(name, childClass, ops)
 
 addColl "ListView", "columns", "ListColumn", columnOps()
+addColl "TreeView", "columns", "TreeColumn", treeColumnOps()
 addColl "StatusBar", "panels", "StatusPanel", panelOps()
 addColl "MainMenu", "items", "MenuItem", menuOps()
 addColl "PopupMenu", "items", "MenuItem", menuOps()

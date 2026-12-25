@@ -553,6 +553,24 @@ proc buildLists*(ctx: Showcase, body: Container) =
   hintL.autoSize = false
   hintL.wordWrap = true
 
+  let table = newTreeView(trSheet, 360, 300, 434, 186)      # a tree with columns
+  table.anchors = {akLeft, akTop, akRight, akBottom}
+  table.images = ctx.icons
+  table.rowSelect = true
+  table.gridLines = true
+  table.columns.add("Task", 210)
+  table.columns.add("Hours", 80, taRight)
+  table.columns.add("Who", 120)
+  table.nodeLines = @["Release 1.0\t34\tAda", "  Write the manual\t12\tGrace",
+                      "  Test on Windows\t6\tLinus", "Release 1.1\t9\tAda",
+                      "  Printing\t9\tKen"]
+  table.itemImages = @[$icFolder, $icFile, $icFile, $icFolder, $icFile]
+  table.expandAll()
+  table.onColumnClick = proc(s: Control, column: TreeColumn) =
+    let again = table.sortColumn == column.index and table.sortOrder == soAscending
+    table.sortByColumn(column.index, if again: soDescending else: soAscending)
+  if ctx.shotMode: table.sortByColumn(0)
+
   # ------------------------------------------------ ListView
   let lvSheet = newTabSheet(pages, "List&View")
   let lv = newListView(lvSheet, 16, 56, 790, 436)

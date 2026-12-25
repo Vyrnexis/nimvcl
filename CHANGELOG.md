@@ -210,6 +210,11 @@ between minor versions.
 - `TreeView`: `TreeNode.moveTo`, `customSort`, `alphaSort`, `dropTarget`, drag
   overrides (`dragOver`, `dragDrop`, `dragStartsAt`) and deferred deselect with
   `dmAutomatic` and multi-selection.
+- `TreeView` columns with a header: `columns.add(caption, width, alignment)`,
+  `TreeNode.subItems`, `columnText` and `setColumnText`, `showHeader`,
+  `gridLines`, `sortColumn`, `sortOrder`, `sortByColumn`, `autoFitColumn`,
+  `onColumnClick`, `onColumnResize` and `onCustomDrawSubItem`. In `nodeLines` and
+  form files a tab now starts a sub-item; before, it was part of the label.
 - `TreeView`: `TreeNode.bold` and `TreeNode.textColor`.
 - `TreeView`: `showClippedHints` (default true) and `clippedHint` show the full
   text of a clipped label as a hint.

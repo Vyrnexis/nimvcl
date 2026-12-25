@@ -94,17 +94,17 @@
 ## selection / hover background; set `defaultDraw = false` to replace the
 ## default content. `hotTrack` underlines the caption under the mouse.
 
-import std/[sets, algorithm, strutils]
+import std/[sets, strutils]
+from std/algorithm import sort, sorted
 import ../core/dragdrop
 import ../graphics/context
 import ./common, ./scrolling, ./edit, ./imagelist, ./viewsupport, ./indexset,
        ./rowview, ./hint, ./datasource
 export scrolling, imagelist, viewsupport.CheckBoxState, viewsupport.ItemState,
-       viewsupport.ItemStates
+       viewsupport.ItemStates, viewsupport.SortOrder
 
 type
   ListViewStyle* = enum vsIcon, vsSmallIcon, vsList, vsReport
-  SortOrder* = enum soNone, soAscending, soDescending
   ListHit* = enum lhNone, lhItem, lhCheck, lhIcon, lhLabel
 
   ListColumn* = ref object of RootObj
@@ -215,7 +215,6 @@ type
 const
   PadX = 6'f32
   DragScrollMs = 45
-  BorderGrab = 4'f32       ## header border hot zone (each side)
   DefaultColumnWidth = 100'f32
   MaxAutoFitRows = 500     ## beyond this, autoFitColumn samples around the viewport
   AutoFitMargin = 50       ## extra rows measured above/below the viewport
@@ -2160,10 +2159,8 @@ proc paintHeader(lv: ListView, c: Canvas) =
   c.pushClip(hr)
   let bg = lv.fieldFill(t, true)
   let hbg = lv.headerFill(t, bg)
-  let hink = lv.ink(t, hbg)
   c.fillRect(hr, hbg)
   var x = vp.x - lv.scrollPos.x
-  let bold = lv.font.bold
   var dropX = -1'f32
   for d in 0 ..< lv.fColumns.len:
     if lv.fColDragging and d == lv.fColDropDisp: dropX = x
@@ -2172,21 +2169,15 @@ proc paintHeader(lv: ListView, c: Canvas) =
     let cell = rectF(x, hr.y, col.fWidth, hr.h)
     x += col.fWidth
     if cell.right < vp.x or cell.x > vp.right: continue
-    c.pushClip(rectF(max(cell.x, vp.x), cell.y, min(cell.right, vp.right) - max(cell.x, vp.x), cell.h))
-    if lv.fColDragging and lv.fColDragIdx == k:
-      c.fillRect(cell, if lv.ownColor: shade(hbg, 0.14'f32) else: t.pressed)
-    elif lv.fHdrDown == k and not lv.fColDragging and lv.columnAt(pointF(lv.fMouseX, lv.fMouseY)) == k:
-      c.fillRect(cell, if lv.ownColor: shade(hbg, 0.14'f32) else: t.pressed)
-    elif lv.fHdrHot == k and lv.fHdrDown < 0:
-      c.fillRect(cell, if lv.ownColor: shade(hbg, 0.08'f32) else: t.hover)
-    var tr = rectF(cell.x + PadX, cell.y, max(cell.w - 2 * PadX, 0), cell.h)
-    if k == lv.fSortCol and lv.fSortOrder != soNone: tr.w = max(tr.w - 14, 0)
-    c.textRect(col.fCaption, bold, tr, hink, col.alignment, vaCenter)
-    if k == lv.fSortCol and lv.fSortOrder != soNone:
-      drawArrow(c, pointF(cell.right - 11, cell.y + cell.h / 2), 3.5,
-                if lv.fSortOrder == soAscending: adUp else: adDown, legible(t.textMuted, hbg))
+    c.pushClip(rectF(vp.x, cell.y, vp.w, cell.h))
+    let down = if lv.fColDragging: lv.fColDragIdx == k
+               else: lv.fHdrDown == k and lv.columnAt(pointF(lv.fMouseX, lv.fMouseY)) == k
+    c.drawHeaderCell(lv, cell, col.fCaption, col.alignment, hbg,
+                     if down: hcPressed
+                     elif lv.fHdrHot == k and lv.fHdrDown < 0: hcHot
+                     else: hcNormal,
+                     if k == lv.fSortCol: lv.fSortOrder else: soNone)
     c.popClip()
-    c.fillRect(rectF(cell.right - 1, cell.y + 4, 1, cell.h - 8), t.border)
   if lv.fColDragging and lv.fColDropDisp == lv.fColumns.len: dropX = x
   if lv.fColDragging and dropX >= vp.x - 1 and dropX <= vp.right + 1:
     c.fillRect(rectF(dropX - 1, hr.y + 2, 2, max(hr.h - 4, 0)), t.accent)

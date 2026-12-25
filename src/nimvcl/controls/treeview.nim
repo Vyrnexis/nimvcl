@@ -61,6 +61,15 @@
 ## `propagateChecks = true` a user toggle is applied to all descendants and the
 ## ancestors become checked / grayed / unchecked from their children.
 ##
+## Columns
+## -------
+## `columns.add("Size", 80)` turns the tree into a tree with columns: column 0
+## holds the tree, `node.subItems[k]` is the text of column k + 1. A header
+## (`showHeader`) names them; dragging a border resizes a column, a double click
+## on it fits the column to its content (`autoFitColumn`), a click fires
+## `onColumnClick`. `sortColumn` and `sortOrder` show an arrow; `sortByColumn`
+## sorts too. Rows are usually easier to follow with `rowSelect` or `gridLines`.
+##
 ## Label editing
 ## -------------
 ## F2, or a second click on the label of the selected node after
@@ -82,12 +91,13 @@
 ## expander, check box, icon and text. `tv.nodeRect(node)`, `tv.labelRect(node)`
 ## and `tv.hitTestAt(point)` help.
 
-import std/[sets, hashes, strutils, algorithm]
+import std/[sets, hashes, strutils]
+from std/algorithm import reversed, sort, sorted
 import ../graphics/context
 import ../core/dragdrop
 import ./common, ./scrolling, ./edit, ./imagelist, ./viewsupport, ./rowview, ./hint
 export scrolling, imagelist, viewsupport.CheckBoxState, viewsupport.ItemState,
-       viewsupport.ItemStates
+       viewsupport.ItemStates, viewsupport.SortOrder
 
 type
   NodeAttachMode* = enum
@@ -100,12 +110,23 @@ type
     fParent: TreeNode            ## the hidden root for top-level nodes
     fKids: seq[TreeNode]
     fText: string
+    fSubs: seq[string]           ## the texts of columns 1 and up
     fIdx, fRow, fLevel: int      ## row: index in the visible list, -1 = hidden
     fExpanded, fLazy, fBold: bool
     fTextColor: Color
     fCheck: CheckBoxState
     fImage, fSelImage: int
     data*: RootRef
+    tag*: int
+
+  TreeColumn* = ref object of RootObj
+    ## A column of a tree; made by `tree.columns.add`.
+    fTree: TreeView
+    fCaption: string
+    fWidth: float32
+    fAlignment: HAlign
+    minWidth*, maxWidth*: float32   ## maxWidth 0 = unlimited
+    resizable*: bool
     tag*: int
 
   TreeHit* = enum
@@ -116,6 +137,10 @@ type
   TreeEditedEvent* = proc(sender: Control, node: TreeNode, text: var string)
   TreeDrawEvent* = proc(sender: Control, canvas: Canvas, node: TreeNode,
                         rect: RectF, state: ItemStates, defaultDraw: var bool)
+  TreeColumnEvent* = proc(sender: Control, column: TreeColumn)
+  TreeDrawSubItemEvent* = proc(sender: Control, canvas: Canvas, node: TreeNode,
+                               column: int, rect: RectF, state: ItemStates,
+                               defaultDraw: var bool)
 
   TreeView* = ref object of ScrollingControl
     fBorder: BorderStyle
@@ -140,7 +165,14 @@ type
     fSkipPress: bool             # doKeyDown already handled the + - * text
     fMulti, fExtended, fShowLines, fShowRoot, fShowButtons: bool
     fRowSelect, fHideSel, fReadOnly, fCheckboxes, fPropagate, fMouseIn: bool
-    fShowClippedHints: bool
+    fShowClippedHints, fShowHeader, fGridLines: bool
+    fColumns: seq[TreeColumn]    # empty: a plain tree
+    fSortCol: int
+    fSortOrder: SortOrder
+    fHdrHot, fHdrDown, fResizeCol: int   # columns, -1 = none
+    fResizeX0, fResizeW0: float32
+    fOnBorder: bool              # the resize cursor is shown instead of `fOldCursor`
+    fOldCursor: Cursor
     fIndent, fItemHeight, fLastIh, fExtent, fMouseY: float32
     fImages: ImageListRef
     fEditor: InPlaceEditor
@@ -155,9 +187,14 @@ type
     onEdited*: TreeEditedEvent
     onChecked*: TreeNodeEvent
     onCustomDrawItem*: TreeDrawEvent
+    onCustomDrawSubItem*: TreeDrawSubItemEvent   ## a cell of column 1 and up
+    onColumnClick*, onColumnResize*: TreeColumnEvent
 
   TreeItems* = object
     ## `tv.items`: creating and deleting nodes.
+    tv: TreeView
+  TreeColumns* = object
+    ## `tv.columns`: the columns of the tree.
     tv: TreeView
 
   NodeGeom = object
@@ -170,6 +207,10 @@ proc hash*(n: TreeNode): Hash = hash(cast[pointer](n))
 const
   LeftPad = 2'f32
   LabelPad = 4'f32
+  CellPad = 6'f32
+  DefaultColumnWidth = 100'f32
+  MinColumnWidth = 20'f32
+  MaxAutoFitRows = 500          ## with more rows, only those around the view are measured
   KeyKpMultiply = Key(0x40000055)
   KeyKpMinus = Key(0x40000056)
   KeyKpPlus = Key(0x40000057)
@@ -249,6 +290,10 @@ func nodeCount*(tv: TreeView): int = tv.fCount
 func isEditing*(tv: TreeView): bool = tv.fEditNode != nil
 func editingNode*(tv: TreeView): TreeNode = tv.fEditNode
 func editControl*(tv: TreeView): Edit = tv.fEditor.edit
+func showHeader*(tv: TreeView): bool = tv.fShowHeader
+func gridLines*(tv: TreeView): bool = tv.fGridLines
+func sortColumn*(tv: TreeView): int = tv.fSortCol
+func sortOrder*(tv: TreeView): SortOrder = tv.fSortOrder
 func typeAheadTimeout*(tv: TreeView): int = tv.fType.timeout
 proc `typeAheadTimeout=`*(tv: TreeView, ms: int) = tv.fType.timeout = ms
   ## The in-place editor (nil until the first edit).
@@ -265,6 +310,10 @@ proc itemHeight*(tv: TreeView): float32 =
     max(max(ceil(tv.renderCtx.fontMetrics(tv.font).lineHeight) + 6, 18), icon)
   else: max(22'f32, icon)
 
+proc headerHeight*(tv: TreeView): float32 =
+  ## Height of the column header (0 when there is none).
+  if tv.fShowHeader and tv.fColumns.len > 0: max(tv.itemHeight + 2, 24) else: 0
+
 method scrollLineSize*(tv: TreeView): SizeF = sizeF(24, tv.itemHeight)
 
 proc measureExtent(tv: TreeView): float32
@@ -278,7 +327,12 @@ proc refresh(tv: TreeView) =
     tv.fExtentStale = false
     tv.fExtent = tv.measureExtent()
   let ih = tv.itemHeight
-  let csW = float64(tv.fExtent)
+  let pad = spacing(1, 1 + tv.headerHeight, 1, 1)
+  if tv.padding != pad: tv.padding = pad
+  var csW = float64(tv.fExtent)
+  if tv.fColumns.len > 0:
+    csW = 0
+    for c in tv.fColumns: csW += float64(c.fWidth)
   let csH = float64(tv.fRows.len) * float64(ih)   # float64: exact for huge trees
   if tv.fLastIh > 0 and ih != tv.fLastIh:
     let old = tv.fLastIh
@@ -397,6 +451,13 @@ proc rowTop(tv: TreeView, i: int, ih: float32): float32 =
 proc nodeFont(tv: TreeView, n: TreeNode): FontSpec =
   if n.fBold: tv.font.bold else: tv.font
 
+proc columnRect(tv: TreeView, k: int): RectF =
+  ## Column `k` over the height of the rows, in client coordinates.
+  let vp = tv.viewport
+  var x = vp.x - tv.scrollPos.x
+  for i in 0 ..< k: x += tv.fColumns[i].fWidth
+  rectF(x, vp.y, tv.fColumns[k].fWidth, vp.h)
+
 proc geom(tv: TreeView, n: TreeNode, y: float32, ih: float32): NodeGeom =
   let vp = tv.viewport
   let x0 = vp.x - tv.scrollPos.x + LeftPad
@@ -415,6 +476,8 @@ proc geom(tv: TreeView, n: TreeNode, y: float32, ih: float32): NodeGeom =
   result.labelW = tv.textWidth(n.fText, tv.nodeFont(n)) + 2 * LabelPad
   if tv.fImages.list != nil: result.selX = result.icon.x - 2
   else: result.selX = result.labelX
+  if tv.fColumns.len > 0:                # the tree ends where column 1 starts
+    result.labelW = min(result.labelW, max(x0 - LeftPad + tv.fColumns[0].fWidth - x, 0))
 
 proc prepareMeasure(tv: TreeView) =
   ## Builds the glyph-advance table of the current font (once per font and
@@ -547,7 +610,8 @@ proc hitTestAt*(tv: TreeView, p: PointF): tuple[node: TreeNode, part: TreeHit] =
   let ih = tv.itemHeight
   let g = tv.geom(n, tv.rowTop(i, ih), ih)
   result.node = n
-  if g.expander.w > 0 and p.x >= g.expander.x and p.x < g.expander.right:
+  if tv.fColumns.len > 0 and p.x >= tv.columnRect(0).right: result.part = thRow
+  elif g.expander.w > 0 and p.x >= g.expander.x and p.x < g.expander.right:
     result.part = thButton
   elif g.check.w > 0 and p.x >= g.check.x - 2 and p.x < g.check.right + 2:
     result.part = thCheck
@@ -1330,6 +1394,225 @@ proc `readOnly=`*(tv: TreeView, v: bool) =
   tv.fReadOnly = v
   if v: tv.endEdit(cancel = true)
 
+# ----------------------------------------------------------------- columns
+
+func subItems*(n: TreeNode): lent seq[string] = n.fSubs
+proc `subItems=`*(n: TreeNode, v: seq[string]) =
+  ## The texts of the columns after the first.
+  n.fSubs = v
+  n.invalidateTree()
+
+func columnText*(n: TreeNode, col: int): string =
+  ## Column 0 is `text`, column k is `subItems[k - 1]`.
+  if col <= 0: n.fText
+  elif col - 1 < n.fSubs.len: n.fSubs[col - 1]
+  else: ""
+
+proc setColumnText*(n: TreeNode, col: int, v: string) =
+  ## Changes one cell; missing cells before it become empty.
+  if col <= 0:
+    n.text = v
+    return
+  if n.fSubs.len < col: n.fSubs.setLen(col)
+  n.fSubs[col - 1] = v
+  n.invalidateTree()
+
+func columns*(tv: TreeView): TreeColumns = TreeColumns(tv: tv)
+func len*(l: TreeColumns): int = l.tv.fColumns.len
+func count*(l: TreeColumns): int = l.tv.fColumns.len
+func `[]`*(l: TreeColumns, i: int): TreeColumn =
+  if i in 0 ..< l.tv.fColumns.len: l.tv.fColumns[i] else: nil
+iterator items*(l: TreeColumns): TreeColumn =
+  for c in l.tv.fColumns: yield c
+
+func index*(c: TreeColumn): int =
+  if c.fTree == nil: -1 else: c.fTree.fColumns.find(c)
+func caption*(c: TreeColumn): string = c.fCaption
+func width*(c: TreeColumn): float32 = c.fWidth
+func alignment*(c: TreeColumn): HAlign = c.fAlignment
+
+proc `caption=`*(c: TreeColumn, v: string) =
+  c.fCaption = v
+  if c.fTree != nil: c.fTree.invalidate()
+proc `alignment=`*(c: TreeColumn, v: HAlign) =
+  ## Of the cells and the caption; the tree in column 0 always starts at the left.
+  c.fAlignment = v
+  if c.fTree != nil: c.fTree.invalidate()
+proc `width=`*(c: TreeColumn, v: float32) =
+  var w = max(v, max(c.minWidth, 8))
+  if c.maxWidth > 0: w = min(w, c.maxWidth)
+  if w == c.fWidth: return
+  c.fWidth = w
+  if c.fTree != nil: c.fTree.refresh()
+
+proc headerReset(tv: TreeView) =
+  tv.fHdrHot = -1
+  tv.fHdrDown = -1
+  tv.fResizeCol = -1
+
+proc add*(l: TreeColumns, caption = "", width = DefaultColumnWidth,
+          alignment = taLeft): TreeColumn {.discardable.} =
+  result = TreeColumn(fTree: l.tv, fCaption: caption, fWidth: max(width, MinColumnWidth),
+                      minWidth: MinColumnWidth, fAlignment: alignment, resizable: true)
+  l.tv.fColumns.add result
+  l.tv.refresh()
+
+proc delete*(l: TreeColumns, i: int) =
+  ## Removes a column; the texts of the nodes stay as they are.
+  let tv = l.tv
+  if i notin 0 ..< tv.fColumns.len: return
+  tv.headerReset()
+  tv.fColumns[i].fTree = nil
+  tv.fColumns.delete(i)
+  if tv.fSortCol == i: tv.fSortCol = -1
+  elif tv.fSortCol > i: dec tv.fSortCol
+  if tv.fColumns.len == 0: tv.fExtentStale = true
+  tv.refresh()
+
+proc allNodes(tv: TreeView): seq[TreeNode]
+
+proc move*(l: TreeColumns, from0, to0: int) =
+  ## Moves a column with the texts under it and the sort arrow. The texts that
+  ## come first become the labels of the tree.
+  let tv = l.tv
+  let n = tv.fColumns.len
+  if from0 notin 0 ..< n or to0 notin 0 ..< n or from0 == to0: return
+  tv.headerReset()
+  tv.endEdit(cancel = true)
+  for node in tv.allNodes:
+    if node.fSubs.len < n - 1: node.fSubs.setLen(n - 1)
+    var cells = @[node.fText] & node.fSubs
+    let c = cells[from0]
+    cells.delete(from0)
+    cells.insert(c, to0)
+    node.fText = cells[0]
+    node.fSubs = cells[1 .. ^1]
+  let sorted = if tv.fSortCol in 0 ..< n: tv.fColumns[tv.fSortCol] else: nil
+  let c = tv.fColumns[from0]
+  tv.fColumns.delete(from0)
+  tv.fColumns.insert(c, to0)
+  if sorted != nil: tv.fSortCol = tv.fColumns.find(sorted)
+  tv.fExtentStale = true
+  tv.refresh()
+
+proc `showHeader=`*(tv: TreeView, v: bool) =
+  if v == tv.fShowHeader: return
+  tv.fShowHeader = v
+  tv.headerReset()
+  tv.refresh()
+proc `gridLines=`*(tv: TreeView, v: bool) = tv.fGridLines = v; tv.invalidate()
+proc `sortColumn=`*(tv: TreeView, v: int) = tv.fSortCol = v; tv.invalidate()
+proc `sortOrder=`*(tv: TreeView, v: SortOrder) = tv.fSortOrder = v; tv.invalidate()
+
+proc sortByColumn*(tv: TreeView, col: int, order = soAscending) =
+  ## Sorts the children of every node by the text of a column (letter case does
+  ## not count) and shows the arrow on it. Handy in `onColumnClick`.
+  tv.fSortCol = col
+  tv.fSortOrder = order
+  if order == soNone: tv.invalidate()
+  else:
+    tv.customSort(proc(a, b: TreeNode): int =
+      result = cmpIgnoreCase(a.columnText(col), b.columnText(col))
+      if order == soDescending: result = -result)
+    tv.invalidate()
+
+proc headerRect(tv: TreeView): RectF = rectF(1, 1, max(tv.width - 2, 0), tv.headerHeight)
+
+proc columnAtX(tv: TreeView, px: float32): int =
+  let vp = tv.viewport
+  result = -1
+  if px < vp.x or px >= vp.right: return
+  var x = vp.x - tv.scrollPos.x
+  for k, c in tv.fColumns:
+    x += c.fWidth
+    if px < x: return k
+
+proc columnAt*(tv: TreeView, p: PointF): int =
+  ## The column whose header is under `p` (client coordinates), -1 for none.
+  if tv.headerRect.contains(p): tv.columnAtX(p.x) else: -1
+
+proc columnBorderAt*(tv: TreeView, p: PointF): int =
+  ## The resizable column whose right border is under `p` in the header, -1 for none.
+  let vp = tv.viewport
+  result = -1
+  if not tv.headerRect.contains(p) or p.x < vp.x or p.x > vp.right: return
+  var x = vp.x - tv.scrollPos.x
+  for k, c in tv.fColumns:
+    x += c.fWidth
+    if abs(p.x - x) <= BorderGrab and c.resizable: return k
+
+proc autoFitColumn*(tv: TreeView, index: int) =
+  ## Makes a column as wide as its caption and texts, within `minWidth` and
+  ## `maxWidth`. With more than 500 rows only those around the view count.
+  if index notin 0 ..< tv.fColumns.len: return
+  tv.prepareMeasure()
+  var w = ceil(tv.textWidth(tv.fColumns[index].fCaption, tv.font.bold)) + 2 * CellPad
+  if index == tv.fSortCol and tv.fSortOrder != soNone: w += SortArrowRoom
+  var lo = 0
+  var hi = tv.fRows.len
+  if hi > MaxAutoFitRows:
+    lo = max(tv.firstFullRow - 50, 0)
+    hi = min(tv.lastFullRow + 51, hi)
+  for i in lo ..< hi:
+    let n = tv.fRows[i]
+    w = max(w, if index == 0: tv.rowExtent(n)
+               else: ceil(tv.textWidth(n.columnText(index), tv.font)) + 2 * CellPad)
+  tv.fColumns[index].width = max(w, MinColumnWidth)
+
+proc cellHint(tv: TreeView, n: TreeNode, col: int): string =
+  ## The text of a cell of column 1 and up when it does not fit.
+  let text = n.columnText(col)
+  let r = tv.columnRect(col)
+  let room = min(r.right, tv.viewport.right) - max(r.x, tv.viewport.x) - 2 * CellPad
+  if '\n' in text or tv.textWidth(text, tv.font) > room + 0.5'f32: text else: ""
+
+proc showBorderCursor(tv: TreeView, on: bool) =
+  if on == tv.fOnBorder: return
+  tv.fOnBorder = on
+  if on:
+    tv.fOldCursor = tv.cursor
+    tv.cursor = crSizeWE
+  else: tv.cursor = tv.fOldCursor
+
+proc headerDown(tv: TreeView, p: PointF, double: bool): bool =
+  ## The left button in the header; false below it.
+  if not tv.headerRect.contains(p): return false
+  let border = tv.columnBorderAt(p)
+  if border < 0: tv.fHdrDown = tv.columnAt(p)
+  elif double:
+    let c = tv.fColumns[border]
+    let before = c.fWidth
+    tv.autoFitColumn(border)
+    if c.fWidth != before and tv.onColumnResize != nil: tv.onColumnResize(tv, c)
+  else:
+    tv.fResizeCol = border
+    tv.fResizeX0 = p.x
+    tv.fResizeW0 = tv.fColumns[border].fWidth
+  tv.invalidate()
+  true
+
+proc headerMove(tv: TreeView, p: PointF, pressed: bool) =
+  if tv.fResizeCol >= 0:
+    if pressed:
+      let c = tv.fColumns[tv.fResizeCol]
+      let before = c.fWidth
+      c.width = tv.fResizeW0 + p.x - tv.fResizeX0
+      if c.fWidth != before and tv.onColumnResize != nil: tv.onColumnResize(tv, c)
+    else: tv.fResizeCol = -1
+  let hot = if tv.fResizeCol >= 0: -1 else: tv.columnAt(p)
+  if hot != tv.fHdrHot:
+    tv.fHdrHot = hot
+    tv.invalidate()
+  tv.showBorderCursor(tv.fResizeCol >= 0 or tv.columnBorderAt(p) >= 0)
+
+proc headerUp(tv: TreeView, p: PointF) =
+  let k = tv.fHdrDown
+  tv.fHdrDown = -1
+  tv.fResizeCol = -1
+  if k < 0: return
+  tv.invalidate()
+  if tv.columnAt(p) == k and tv.onColumnClick != nil: tv.onColumnClick(tv, tv.fColumns[k])
+
 # ---------------------------------------------------------- property setters
 
 proc `images=`*(tv: TreeView, v: ImageList) =
@@ -1380,7 +1663,8 @@ proc nodeHint*(tv: TreeView, n: TreeNode): string =
   let startX = g.labelX + LabelPad
   if '\n' in n.fText or startX < vp.x:
     return n.fText
-  let availW = max(vp.right - startX, 0'f32)
+  let edge = if tv.fColumns.len > 0: min(vp.right, tv.columnRect(0).right) else: vp.right
+  let availW = max(edge - startX, 0'f32)
   let nf = tv.nodeFont(n)
   let clipped =
     if availW <= 0: true
@@ -1398,6 +1682,13 @@ method clippedHint*(tv: TreeView, local: PointF, keyboard: bool): tuple[text: st
   if not tv.fShowClippedHints or tv.isEditing: return
   let n = if keyboard: tv.fFocus else: tv.nodeAt(local)
   if n == nil or n.fRow < 0: return
+  let col = if keyboard: -1 else: tv.columnAtX(local.x)
+  if col > 0:
+    result.text = tv.cellHint(n, col)
+    let cr = tv.columnRect(col)
+    result.anchor = rectF(cr.x, tv.rowTop(n.fRow, tv.itemHeight), cr.w,
+                          tv.itemHeight).intersect(tv.viewport)
+    return
   result.anchor = tv.labelRect(n).intersect(tv.viewport)
   if not result.anchor.isEmpty: result.text = tv.nodeHint(n)
 
@@ -1424,6 +1715,10 @@ method doMouseEnter*(tv: TreeView) =
 method doMouseLeave*(tv: TreeView) =
   tv.fMouseIn = false
   tv.hotUpdate()
+  if tv.fHdrHot >= 0:
+    tv.fHdrHot = -1
+    tv.invalidate()
+  if tv.fResizeCol < 0: tv.showBorderCursor(false)
   procCall doMouseLeave(Control(tv))
 
 proc applyClick(tv: TreeView, n: TreeNode, shift: ShiftState) =
@@ -1440,7 +1735,8 @@ method doMouseDown*(tv: TreeView, button: MouseButton, shift: ShiftState,
   tv.dismissHint()
   tv.fDownNode = nil
   tv.fDeferredSelect = nil
-  if button in {mbLeft, mbRight}:
+  if button == mbLeft and tv.headerDown(pointF(x, y), ssDouble in shift): discard
+  elif button in {mbLeft, mbRight}:
     let (n, part) = tv.hitTestAt(pointF(x, y))
     if n != nil:
       tv.fDownNode = n
@@ -1475,10 +1771,13 @@ method doMouseUp*(tv: TreeView, button: MouseButton, shift: ShiftState,
     tv.fDeferredSelect = nil
     if n.fTree == tv and n.fRow >= 0 and tv.nodeAt(pointF(x, y)) == n:
       tv.applyClick(n, {})
+  if button == mbLeft: tv.headerUp(pointF(x, y))
   procCall doMouseUp(Control(tv), button, shift, x, y)
 
 method captureLost*(tv: TreeView) =
   tv.fDeferredSelect = nil
+  tv.headerReset()
+  tv.showBorderCursor(false)
   procCall captureLost(Control(tv))
 
 method dragStartsAt*(tv: TreeView, x, y: float32): bool =
@@ -1513,6 +1812,7 @@ method doMouseMove*(tv: TreeView, shift: ShiftState, x, y: float32) =
   tv.fMouseIn = true
   tv.fMouseY = y
   tv.hotUpdate()
+  if tv.fColumns.len > 0: tv.headerMove(pointF(x, y), ssLeft in shift)
   procCall doMouseMove(Control(tv), shift, x, y)
 
 proc moveFocus(tv: TreeView, n: TreeNode, shift: ShiftState) =
@@ -1639,6 +1939,46 @@ proc drawLines(tv: TreeView, c: Canvas, n: TreeNode, y, ih: float32) =
   if n.hasNext: c.line(cx, cy + gap, cx, y + ih, lc, 1)
   c.line(cx + gap, cy, x0 + float32(col + 1) * ind - 2, cy, lc, 1)
 
+proc paintCells(tv: TreeView, c: Canvas, n: TreeNode, row: RectF, st: ItemStates,
+                color: Color) =
+  ## The cells of column 1 and up of one row.
+  let vp = tv.viewport
+  var x = row.x + tv.fColumns[0].fWidth
+  for k in 1 ..< tv.fColumns.len:
+    let col = tv.fColumns[k]
+    let cell = rectF(x, row.y, col.fWidth, row.h)
+    x += col.fWidth
+    if cell.right < vp.x: continue
+    if cell.x > vp.right: break
+    var def = true
+    if tv.onCustomDrawSubItem != nil: tv.onCustomDrawSubItem(tv, c, n, k, cell, st, def)
+    if def and n.columnText(k).len > 0:
+      c.textRect(n.columnText(k), tv.font,
+                 rectF(cell.x + CellPad, cell.y, max(cell.w - 2 * CellPad, 0), cell.h),
+                 color, col.fAlignment, vaCenter)
+
+proc paintHeader(tv: TreeView, c: Canvas, bg: Color) =
+  let hr = tv.headerRect
+  let vp = tv.viewport
+  let fill = tv.headerFill(tv.theme, bg)
+  c.pushClip(hr)
+  c.fillRect(hr, fill)
+  var x = vp.x - tv.scrollPos.x
+  c.pushClip(rectF(vp.x, hr.y, vp.w, hr.h))
+  for k, col in tv.fColumns:
+    let cell = rectF(x, hr.y, col.fWidth, hr.h)
+    x += col.fWidth
+    if cell.right < vp.x: continue
+    if cell.x > vp.right: break
+    c.drawHeaderCell(tv, cell, col.fCaption, col.fAlignment, fill,
+                     if tv.fHdrDown == k and tv.fHdrHot == k: hcPressed
+                     elif tv.fHdrHot == k and tv.fHdrDown < 0: hcHot
+                     else: hcNormal,
+                     if k == tv.fSortCol: tv.fSortOrder else: soNone)
+  c.popClip()
+  c.popClip()
+  c.fillRect(rectF(hr.x, hr.bottom - 1, hr.w, 1), tv.theme.border)
+
 method paint*(tv: TreeView, c: Canvas) =
   let t = tv.theme
   let enabled = tv.isEnabled
@@ -1666,7 +2006,7 @@ method paint*(tv: TreeView, c: Canvas) =
     let row = rectF(vp.x - tv.scrollPos.x, y, max(vp.w, tv.contentSize.w), ih)
     let box =
       if tv.fRowSelect: rectF(row.x + 2, y + 1, row.w - 4, ih - 2)
-      else: rectF(g.selX, y + 1, g.labelX + g.labelW - g.selX, ih - 2)
+      else: rectF(g.selX, y + 1, max(g.labelX + g.labelW - g.selX, 0), ih - 2)
     let isDrop = node == tv.fDropTarget
     if isSelected in st:
       c.fillRoundRect(box, rad, if focused and enabled: t.selection
@@ -1683,6 +2023,13 @@ method paint*(tv: TreeView, c: Canvas) =
     if tv.onCustomDrawItem != nil:
       tv.onCustomDrawItem(tv, c, node, row, st, def)
     if not def: continue
+    if tv.fColumns.len > 0:
+      tv.paintCells(c, node, row, st,
+                    if isDisabled in st: t.textDisabled
+                    elif isSelected in st and focused: t.selectionText
+                    elif tv.hasFontColor: mix(tv.font.color, bg, 0.25'f32)
+                    else: legible(t.textMuted, bg))
+      c.pushClip(tv.columnRect(0))
     if tv.fShowLines: tv.drawLines(c, node, y, ih)
     let col = if isDisabled in st: t.textDisabled
               elif isSelected in st and focused: t.selectionText
@@ -1702,7 +2049,15 @@ method paint*(tv: TreeView, c: Canvas) =
     c.textRect(node.fText, tv.nodeFont(node),
                rectF(g.labelX + LabelPad, y, g.labelW - LabelPad, ih), col,
                taLeft, vaCenter)
+    if tv.fColumns.len > 0: c.popClip()
+  if tv.fGridLines and tv.fColumns.len > 0:
+    let gc = t.border.withAlpha(150)
+    for i in first ..< last: c.fillRect(rectF(vp.x, tv.rowTop(i + 1, ih) - 1, vp.w, 1), gc)
+    for k in 0 ..< tv.fColumns.len:
+      let x = tv.columnRect(k).right - 1
+      if x >= vp.x and x < vp.right: c.fillRect(rectF(x, vp.y, 1, vp.h), gc)
   c.popClip()
+  if tv.headerHeight > 0: tv.paintHeader(c, bg)
   let ring = focused
   c.strokeFrame(r, t, tv.fBorder, if ring: t.focusRing else: t.borderStrong,
                     if ring: t.focusRingWidth else: t.borderWidth)
@@ -1731,6 +2086,9 @@ proc initTreeView*(tv: TreeView, owner: Component = nil) =
   tv.fShowRoot = true
   tv.fShowButtons = true
   tv.fShowClippedHints = true
+  tv.fShowHeader = true
+  tv.fSortCol = -1
+  tv.headerReset()
   tv.slowClickDelay = 600
   tv.fType = initTypeAhead()
   tv.padding = spacing(1)
@@ -1745,10 +2103,13 @@ proc newTreeView*(parent: Container = nil, left = 0'f32, top = 0'f32,
 
 proc nodeLines*(tv: TreeView): seq[string] =
   ## The nodes as an outline, one line per node in tree order, indented by
-  ## two spaces per level (what a form file stores for `items`).
+  ## two spaces per level, with a tab before each sub-item (what a form file
+  ## stores for `items`).
   proc walk(n: TreeNode, acc: var seq[string]) =
     for k in n.children:
-      acc.add repeat("  ", k.level) & k.text
+      var line = repeat("  ", k.level) & k.text
+      for s in k.fSubs: line.add '\t' & s
+      acc.add line
       walk(k, acc)
   walk(tv.fRoot, result)
 
@@ -1761,10 +2122,12 @@ proc `nodeLines=`*(tv: TreeView, v: seq[string]) =
   for l in v:
     var depth = 0
     while depth * 2 + 1 < l.len and l[depth * 2] == ' ' and l[depth * 2 + 1] == ' ': inc depth
-    let text = l[depth * 2 .. ^1]
+    let cells = l[depth * 2 .. ^1].split('\t')
+    let text = cells[0]
     depth = min(depth, stack.len)
     stack.setLen(depth)
     let n = if depth == 0: tv.items.addChild(nil, text) else: stack[depth - 1].addChild(text)
+    n.fSubs = cells[1 .. ^1]
     stack.add n
   tv.endUpdate()
 
@@ -1816,3 +2179,7 @@ proc `checkedItems=`*(tv: TreeView, v: seq[string]) =
   let idx = parseIndexLines(v, ns.len)
   for n in ns: n.checked = cbUnchecked
   for i in idx: ns[i].checked = cbChecked
+
+proc nfmMake*(T: typedesc[TreeColumn], parent: TreeView): TreeColumn =
+  ## For `loadForm`, see `ListColumn`.
+  parent.columns.add()

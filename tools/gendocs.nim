@@ -84,7 +84,7 @@ proc categoryOf(ci: ClassInfo): string =
      "GroupBox", "Panel", "ScrollBox", "TrackBar", "RangeSlider", "ProgressBar", "ScrollBar",
      "ColorPicker", "ColorSwatchGrid":
     "standard"
-  of "ListView", "ListColumn", "TreeView", "DrawGrid", "StringGrid", "ValueListEditor",
+  of "ListView", "ListColumn", "TreeView", "TreeColumn", "DrawGrid", "StringGrid", "ValueListEditor",
      "RichView", "CodeEdit", "DiffView", "FindBar", "ObjectInspector":
     "data"
   of "Form", "PageControl", "TabControl", "TabSheet", "Splitter", "Bevel",
@@ -149,6 +149,7 @@ const Descriptions = {
   "TreeView": "A scrolling tree of nodes with check boxes, icons, in-place rename and fast handling of 100,000 nodes.",
   "ListView": "Items shown as a report with columns, as a list or as icons, with check boxes and sorting arrows.",
   "ListColumn": "One column of a ListView report: caption, width, limits and alignment.",
+  "TreeColumn": "One column of a TreeView: caption, width, limits and alignment.",
   "DrawGrid": "A scrolling grid with frozen header cells that you paint yourself: suits big or computed data.",
   "StringGrid": "A DrawGrid that stores text per cell, with in-place editing and sortable columns.",
   "CodeEdit": "A source code editor: syntax highlighting, line numbers, folding, bracket matching, find and replace.",
@@ -223,7 +224,7 @@ proc moduleOf(name: string): string =
   of "RangeSlider": "nimvcl/controls/rangeslider"
   of "ProgressBar": "nimvcl/controls/progressbar"
   of "ScrollBar": "nimvcl/controls/scrollbar"
-  of "TreeView": "nimvcl/controls/treeview"
+  of "TreeView", "TreeColumn": "nimvcl/controls/treeview"
   of "ListView", "ListColumn": "nimvcl/controls/listview"
   of "DrawGrid", "StringGrid": "nimvcl/controls/grids"
   of "CodeEdit": "nimvcl/controls/codeedit"
@@ -253,6 +254,7 @@ proc hostOf(name: string): string =
   of "ToolButton": "ToolBar"
   of "StatusPanel": "StatusBar"
   of "ListColumn": "ListView"
+  of "TreeColumn": "TreeView"
   of "MenuItem": "MainMenu"
   of "DockPanel": "DockSite"
   else: ""
@@ -974,6 +976,14 @@ name.minWidth = 80
 let size = lv.columns.add("Size", 80)
 size.alignment = taRight
 lv.items.add("readme.md", "2 KB")""")
+  result["TreeColumn"] = (480, 260, """
+let tree = newTreeView(form, 16, 16, 420, 200)
+let name = tree.columns.add("Name", 260)   # add returns the TreeColumn
+name.minWidth = 80
+tree.columns.add("Size", 80, taRight)
+let src = tree.items.addChild(nil, "src")
+src.addChild("main.nim").subItems = @["14 KB"]
+src.expand()""")
   result["DrawGrid"] = (480, 220, """
 let big = newDrawGrid(form, 16, 16, 420, 160)
 big.colCount = 50
@@ -1666,6 +1676,16 @@ init:
   let sizeCol = self.lv.columns.add("Size", 80)
   sizeCol.alignment = taRight
   self.lv.items.add("readme.md", "2 KB")""")
+  result["TreeColumn"] = ("", """
+TreeView tree:
+  left = 16; top = 16; width = 420; height = 200
+init:
+  let nameCol = self.tree.columns.add("Name", 260)   # add returns the TreeColumn
+  nameCol.minWidth = 80
+  self.tree.columns.add("Size", 80, taRight)
+  let src = self.tree.items.addChild(nil, "src")
+  src.addChild("main.nim").subItems = @["14 KB"]
+  src.expand()""")
   result["DrawGrid"] = ("", """
 DrawGrid big:
   left = 16; top = 16; width = 420; height = 160

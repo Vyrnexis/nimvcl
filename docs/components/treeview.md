@@ -1,6 +1,7 @@
 # TreeView
 
-A scrolling tree of nodes (Delphi `TTreeView`), fast with 100,000 nodes.
+A scrolling tree of nodes (Delphi `TTreeView`), fast with 100,000 nodes, with
+optional columns.
 
 ## Quick example
 
@@ -30,6 +31,9 @@ TreeView:
 | `multiSelect`, `extendedSelect` | bool | Multiple selection |
 | `checkboxes`, `propagateChecks` | bool | Check boxes on nodes |
 | `showLines`, `showButtons`, `showRoot`, `rowSelect` | bool | Look |
+| `columns` | `TreeColumns` | Empty for a plain tree, see [Columns](#columns) |
+| `showHeader`, `gridLines` | bool | The header (default true) and lines of a tree with columns |
+| `sortColumn`, `sortOrder` | int, `SortOrder` | Where the header shows an arrow (-1: nowhere) |
 | `showClippedHints` | bool | Show the full text of a clipped label as a hint (default true) |
 | `indent`, `itemHeight` | float32 | Metrics (`itemHeight` 0 = automatic) |
 | `readOnly` | bool | Disable in-place rename |
@@ -39,7 +43,7 @@ TreeView:
 | `font.color` | Color | Text color (VCL `Font.Color`); alpha 0 (the default) uses the theme's text color. `fontColor` is a shortcut |
 
 TreeNode: `text`, `bold`, `textColor` (alpha 0 = theme colour), `data` (`RootRef`),
-`tag`, `imageIndex`, `selectedIndex`, `expanded`, `hasChildren`, `checked`,
+`tag`, `subItems`, `imageIndex`, `selectedIndex`, `expanded`, `hasChildren`, `checked`,
 `parent`, `level`, `index`, `children`, `childCount`.
 
 ## Events
@@ -51,7 +55,9 @@ TreeNode: `text`, `bold`, `textColor` (alpha 0 = theme colour), `data` (`RootRef
 | `onExpanding`, `onCollapsing` (`allow`), `onExpanded`, `onCollapsed` | Expand and collapse |
 | `onEditing`, `onEdited(sender, node, text: var string)` | In-place rename |
 | `onChecked(sender, node)` | A check box toggled |
+| `onColumnClick`, `onColumnResize(sender, column)` | The header was clicked, or a border dragged |
 | `onCustomDrawItem` | Owner draw |
+| `onCustomDrawSubItem` | Owner draw of one cell after the first column |
 
 ## Methods
 
@@ -66,6 +72,34 @@ TreeNode: `text`, `bold`, `textColor` (alpha 0 = theme colour), `data` (`RootRef
 | `beginEdit(node)` / `endEdit(cancel)` | Rename |
 | `selectedNodes()`, `isSelected(node)` | Multi-select |
 | `nodeAt(point)` | Hit test |
+
+## Columns
+
+```nim
+tree.columns.add("Name", 180)
+tree.columns.add("Size", 80, taRight)
+tree.rowSelect = true
+let src = tree.items.addChild(nil, "src")
+src.addChild("main.nim").subItems = @["14 KB"]
+
+tree.onColumnClick = proc(sender: Control, column: TreeColumn) =
+  tree.sortByColumn(column.index,
+    if tree.sortColumn == column.index and tree.sortOrder == soAscending: soDescending
+    else: soAscending)
+```
+
+Column 0 holds the tree, `node.subItems[k]` is the text of column k + 1, as in a
+[ListView](listview.md). `node.columnText(col)` reads and
+`node.setColumnText(col, text)` changes one cell. Drag a border in the header to
+resize a column, or double click it to fit the column to its content
+(`tree.autoFitColumn(index)`). The header scrolls sideways with the rows.
+
+TreeColumn: `caption`, `width`, `minWidth` (20), `maxWidth` (0 = no limit),
+`alignment`, `resizable`, `tag`, `index`. `tree.columns` has `add`, `delete(index)`,
+`move(from, to)` (the texts move too), `len` and `[]`.
+
+`sortByColumn` compares texts, so "14 KB" comes before "2 KB"; use
+`customSort` for numbers.
 
 ## Tips
 
@@ -84,14 +118,14 @@ TreeNode: `text`, `bold`, `textColor` (alpha 0 = theme colour), `data` (`RootRef
 `items` opens the items editor (`ItemsDlgForm` of `nimvcl/controls/propeditors`,
 like Delphi's): the nodes with Add (a sibling), Add child, Delete (with the
 sub-tree), Up, Down (past a sibling with its sub-tree), Indent and Outdent, and
-for the selected node its text, image index, selected image index and check
+for the selected node its text, sub-items, image index, selected image index and check
 state. In the form file the data is four string lists, applied in this order
 (expansion is not stored):
 
 ```
 items = (
   'Root'
-  '  Child'                # two spaces per level
+  '  Child'                # two spaces per level, a tab before each sub-item
   'Second'
 )
 itemImages = (
@@ -107,7 +141,7 @@ checkedItems = (
 )
 ```
 
-In code: `nodeLines`, `itemImages`, `itemSelectedImages` and `checkedItems`. With
+`columns` opens the collection editor. In code: `nodeLines`, `itemImages`, `itemSelectedImages` and `checkedItems`. With
 `propagateChecks`, a grayed parent is derived from its children and not listed.
 The inspector lists only `items`; the other lists are edited by its dialog.
 
