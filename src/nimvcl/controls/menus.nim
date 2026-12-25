@@ -70,6 +70,7 @@ type
     fTargets: seq[Control]
     fShown: PopupWindow           # the last popup window this menu opened
     fImgRef: ImageListRef         # the menu's icons subscription
+    fFreeHooks: seq[tuple[owner: RootRef, cb: proc()]]
     onPopup*: PopupEvent
 
   MenuPanel = ref object of Container
@@ -765,12 +766,32 @@ proc close*(m: PopupMenu) =
     m.fShown = nil
     if p.isOpen: closePopup(p)
 
+proc addFreeHook*(m: PopupMenu, owner: RootRef, cb: proc()) =
+  ## Runs `cb` when `m` is freed (used by controls that hold a menu reference).
+  if m == nil or cb == nil: return
+  for i in 0 ..< m.fFreeHooks.len:
+    if m.fFreeHooks[i].owner == owner:
+      m.fFreeHooks[i].cb = cb
+      return
+  m.fFreeHooks.add (owner, cb)
+
+proc removeFreeHook*(m: PopupMenu, owner: RootRef) =
+  ## Removes a free hook registered for `owner`.
+  if m == nil: return
+  for i in countdown(m.fFreeHooks.high, 0):
+    if m.fFreeHooks[i].owner == owner:
+      m.fFreeHooks.delete(i)
+
 proc unlink(m: PopupMenu) =
   ## Closes the menu, unlinks the actions of its items, drops its image list
   ## subscription and takes it out of the controls and forms it was attached to.
   m.close()
   m.images = nil
   m.fRoot.clear()                   # releases the action links; no shortcut fires
+  let hooks = m.fFreeHooks
+  m.fFreeHooks.setLen(0)
+  for h in hooks:
+    if h.cb != nil: h.cb()
   for t in m.fTargets:
     if t.popupMenuRef == RootRef(m): t.popupMenuRef = nil
     let f = t.menuForm

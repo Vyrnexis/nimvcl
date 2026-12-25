@@ -195,6 +195,13 @@ form ShowcaseForm:
       b.onMouseEnter = proc(s: Control) = self.say s.hint
       b.onMouseLeave = proc(s: Control) = self.say PageNames[max(self.current, 0)]
       if sepAfter: discard newToolButton(bar, kind = tbsDivider)
+    discard newToolButton(bar, kind = tbsDivider)
+    let ddMenu = newPopupMenu(self)
+    ddMenu.addItem("Light theme", proc(s: MenuItem) = self.setDark(false))
+    ddMenu.addItem("Dark theme", proc(s: MenuItem) = self.setDark(true))
+    let themeBtn = newToolButton(bar, "Theme", tbsDropDown)
+    themeBtn.dropDownMenu = ddMenu
+    themeBtn.hint = "Choose a theme"
 
   proc buildNav(self: ShowcaseForm) =
     let tree = self.nav

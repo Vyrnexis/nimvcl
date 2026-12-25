@@ -350,3 +350,130 @@ suite "toolbar overflow":
     var caps: seq[string]
     for i in 0 ..< m.items.count: caps.add m.items[i].caption
     check "Hinted" in caps or "Last" in caps
+
+suite "ToolButton tbsDropDown":
+  test "width includes arrow, clicking arrow opens menu, main part fires onClick":
+    let f = newForm(nil, 400, 200)
+    f.show()
+    let bar = newToolBar(f)
+    let plain = newToolButton(bar, "Save", tbsButton)
+    let dd = newToolButton(bar, "Save", tbsDropDown)
+    let pm = newPopupMenu(f)
+    var chosen = 0
+    pm.addItem("Save As", proc(s: MenuItem) = inc chosen)
+    dd.dropDownMenu = pm
+    var clicks = 0
+    dd.onClick = proc(s: Control) = inc clicks
+    layoutIfNeeded(f)
+    check dd.preferredSize.w > plain.preferredSize.w
+    check dd.arrowRect.w > 0
+    # clicking main part fires onClick, not menu
+    dd.doMouseDown(mbLeft, {}, 4, dd.height / 2)
+    dd.doMouseUp(mbLeft, {}, 4, dd.height / 2)
+    dd.doClick()
+    check clicks == 1
+    check not dd.dropDownOpen
+    # clicking arrow opens menu below button without firing onClick
+    dd.doMouseDown(mbLeft, {}, dd.arrowRect.x + 2, dd.height / 2)
+    check dd.dropDownOpen
+    check clicks == 1
+    let pop = topPopup(f)
+    check pop != nil
+    closePopup(pop)
+    check not dd.dropDownOpen
+    check clicks == 1
+    # subsequent main-part click still fires onClick
+    dd.doClick()
+    check clicks == 2
+    f.freeWindow()
+
+  test "main part opens menu when no onClick and no action":
+    let f = newForm(nil, 400, 200)
+    f.show()
+    let bar = newToolBar(f)
+    let dd = newToolButton(bar, "More", tbsDropDown)
+    let pm = newPopupMenu(f)
+    pm.addItem("One")
+    dd.dropDownMenu = pm
+    layoutIfNeeded(f)
+    dd.doClick()
+    check dd.dropDownOpen
+    let pop = topPopup(f)
+    check pop != nil
+    closePopup(pop)
+    check not dd.dropDownOpen
+    f.freeWindow()
+
+  test "disabled button ignores arrow click and keyboard":
+    let f = newForm(nil, 400, 200)
+    f.show()
+    let bar = newToolBar(f)
+    let dd = newToolButton(bar, "More", tbsDropDown)
+    let pm = newPopupMenu(f)
+    pm.addItem("One")
+    dd.dropDownMenu = pm
+    dd.enabled = false
+    layoutIfNeeded(f)
+    dd.doMouseDown(mbLeft, {}, dd.arrowRect.x + 2, dd.height / 2)
+    check not dd.dropDownOpen
+    var k = keyF4
+    dd.doKeyDown(k, {})
+    check not dd.dropDownOpen
+    f.freeWindow()
+
+  test "Alt+Down and F4 open menu when enabled":
+    let f = newForm(nil, 400, 200)
+    f.show()
+    let bar = newToolBar(f)
+    let dd = newToolButton(bar, "More", tbsDropDown)
+    let pm = newPopupMenu(f)
+    pm.addItem("One")
+    dd.dropDownMenu = pm
+    layoutIfNeeded(f)
+    var k = keyDown
+    dd.doKeyDown(k, {ssAlt})
+    check k == Key(0) and dd.dropDownOpen
+    closePopup(topPopup(f))
+    check not dd.dropDownOpen
+    k = keyF4
+    dd.doKeyDown(k, {})
+    check k == Key(0) and dd.dropDownOpen
+    closePopup(topPopup(f))
+    check not dd.dropDownOpen
+    f.freeWindow()
+
+  test "freeing dropDownMenu clears button reference":
+    let f = newForm(nil, 400, 200)
+    let bar = newToolBar(f)
+    let dd = newToolButton(bar, "More", tbsDropDown)
+    let pm = newPopupMenu(f)
+    pm.addItem("One")
+    dd.dropDownMenu = pm
+    check dd.dropDownMenu == pm
+    pm.free()
+    check dd.dropDownMenu == nil
+    f.freeWindow()
+
+  test "overflow menu exposes tbsDropDown items as submenu":
+    let f = newForm(nil, 160, 200)
+    f.show()
+    let bar = newToolBar(f)
+    discard newToolButton(bar, "FirstButton")
+    discard newToolButton(bar, "SecondButton")
+    let dd = newToolButton(bar, "Export", tbsDropDown)
+    let pm = newPopupMenu(f)
+    var hit = 0
+    pm.addItem("PDF", proc(s: MenuItem) = inc hit)
+    dd.dropDownMenu = pm
+    layoutIfNeeded(f)
+    check bar.overflowCount > 0
+    bar.showOverflowMenu()
+    let ov = bar.overflowPopup
+    check ov != nil
+    var found: MenuItem
+    for it in ov.items:
+      if it.caption == "Export": found = it
+    check found != nil and found.hasSubmenu and found[0].caption == "PDF"
+    found[0].click()
+    check hit == 1
+    f.freeWindow()

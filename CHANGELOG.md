@@ -12,6 +12,9 @@ between minor versions.
 - `FloatSpinEdit`: `value`, `minValue`, `maxValue` and `increment` are `float64`
   instead of `float32`, so 1234567.89 keeps its cents. Change variables declared
   as `float32`, or convert with `float32(edit.value)`.
+- `ToolButton` gains `tbsDropDown` and `dropDownMenu: PopupMenu` with an arrow
+  button part, `Alt+Down`/`F4` keyboard opening, overflow submenu support, and
+  automatic reference clearing when the menu is freed.
 - `Toast` gains `duration` (ms, default `0`) to dismiss itself after a delay,
   pausing while hovered and restarting when shown again or updated.
 

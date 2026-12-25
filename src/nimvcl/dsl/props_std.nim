@@ -512,6 +512,7 @@ registerClass(ToolButton, parent = Control):
     groupIndex: int
     allowAllUp: bool
     down: bool
+    dropDownMenu: PopupMenu
   category Data:
     imageIndex: int
 

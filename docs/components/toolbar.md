@@ -45,7 +45,8 @@ ToolButton:
 
 | Name | Type | Description |
 |---|---|---|
-| `kind` | `ToolButtonKind` | `tbsButton`, `tbsCheck`, `tbsSeparator`, `tbsDivider` |
+| `kind` | `ToolButtonKind` | `tbsButton`, `tbsCheck`, `tbsSeparator`, `tbsDivider`, `tbsDropDown` |
+| `dropDownMenu` | `PopupMenu` | Menu opened from the arrow part of a `tbsDropDown` button (or main part if no `onClick`/`action`) |
 | `caption` | string | Text |
 | `showCaption` | bool | Hide the text when false |
 | `down` | bool | Pressed state of a check button |

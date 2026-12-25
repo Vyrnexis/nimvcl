@@ -45,7 +45,7 @@ import ./common, ./imagelist, ./menus, ./segmentedcontrol
 export image, imagelist
 
 type
-  ToolButtonKind* = enum tbsButton, tbsCheck, tbsSeparator, tbsDivider
+  ToolButtonKind* = enum tbsButton, tbsCheck, tbsSeparator, tbsDivider, tbsDropDown
   GlyphProc* = proc(c: Canvas, r: RectF, color: Color)
   OverflowMenuBuilder* = proc(bar: ToolBar, child: Control, menu: PopupMenu): bool
     ## Opt-in callback that adds overflow menu items for a non-`ToolButton`
@@ -58,6 +58,10 @@ type
     fGlyph: GlyphProc
     fImage: Image
     fImageIndex: int
+    fDropDownMenu: PopupMenu
+    fDropDownOpen: bool
+    fArrowHot: bool
+    fArrowPressed: bool
     fOverflowed: bool        # hidden by the bar's overflow (set by layout)
 
   ToolBar* = ref object of Container
@@ -83,6 +87,7 @@ const
   BtnPad = 7'f32
   SepWidth = 8'f32
   ChevronWidth = 16'f32
+  DropArrowWidth = 14'f32
 
 # -------------------------------------------------------------- ToolButton
 
@@ -90,8 +95,66 @@ func kind*(b: ToolButton): ToolButtonKind = b.fKind
 proc `kind=`*(b: ToolButton, v: ToolButtonKind) =
   if v == b.fKind: return
   b.fKind = v
+  if v != tbsDropDown:
+    b.fDropDownOpen = false
+    b.fArrowHot = false
+    b.fArrowPressed = false
   b.invalidate()
   b.requestLayout()
+
+func dropDownMenu*(b: ToolButton): PopupMenu = b.fDropDownMenu
+  ## Menu opened from the arrow part of a `tbsDropDown` button.
+
+proc `dropDownMenu=`*(b: ToolButton, m: PopupMenu) =
+  if m == b.fDropDownMenu: return
+  if b.fDropDownMenu != nil:
+    b.fDropDownMenu.removeFreeHook(RootRef(b))
+  b.fDropDownMenu = m
+  if m != nil:
+    let btn = b
+    m.addFreeHook(RootRef(b), proc() =
+      if btn.fDropDownMenu == m:
+        btn.fDropDownMenu = nil
+        btn.fDropDownOpen = false
+        btn.invalidate())
+  b.invalidate()
+
+func dropDownOpen*(b: ToolButton): bool = b.fDropDownOpen
+  ## Whether the button's `dropDownMenu` is currently open.
+
+func arrowRect*(b: ToolButton): RectF =
+  ## Client rectangle of the drop-down arrow part (empty unless `tbsDropDown`).
+  if b.fKind == tbsDropDown:
+    rectF(max(b.width - DropArrowWidth, 0'f32), 0'f32, DropArrowWidth, b.height)
+  else:
+    RectF()
+
+proc showDropDown*(b: ToolButton, selectFirst = false): PopupWindow {.discardable.} =
+  ## Opens `dropDownMenu` below the button (nil when unavailable or disabled).
+  if b.fKind != tbsDropDown or b.fDropDownMenu == nil or not b.isEnabled or not b.isVisible:
+    return nil
+  b.fDropDownOpen = true
+  b.invalidate()
+  result = b.fDropDownMenu.popupAt(b, selectFirst)
+  if result == nil:
+    b.fDropDownOpen = false
+    b.invalidate()
+  else:
+    let prev = result.onClosed
+    let btn = b
+    result.onClosed = proc(q: PopupWindow) =
+      if prev != nil: prev(q)
+      btn.fDropDownOpen = false
+      btn.fArrowHot = false
+      btn.fArrowPressed = false
+      btn.invalidate()
+
+method releaseResources*(b: ToolButton) =
+  if b.fDropDownMenu != nil:
+    b.fDropDownMenu.removeFreeHook(RootRef(b))
+    b.fDropDownMenu = nil
+  b.fDropDownOpen = false
+  procCall releaseResources(Control(b))
 
 func down*(b: ToolButton): bool = b.fDown
 proc `down=`*(b: ToolButton, v: bool) =
@@ -163,14 +226,22 @@ method preferredSize*(b: ToolButton): SizeF =
     if showText:
       if b.hasIcon: w += 5
       w += b.textWidth(b.caption, b.font)
+    if b.fKind == tbsDropDown: w += DropArrowWidth
     sizeF(max(w, h), h)
 
 method canFocus*(b: ToolButton): bool = false    # never takes the keyboard focus
 
 method hitTest*(b: ToolButton, p: PointF): bool =
-  not b.fOverflowed and b.fKind in {tbsButton, tbsCheck}
+  not b.fOverflowed and b.fKind in {tbsButton, tbsCheck, tbsDropDown}
 
 method doClick*(b: ToolButton) =
+  if b.fKind == tbsDropDown:
+    if b.fArrowPressed:
+      b.fArrowPressed = false
+      return
+    if b.onClick == nil and b.actionLink == nil:
+      discard b.showDropDown()
+      return
   if b.fKind == tbsCheck:
     if b.fGroup > 0:
       if not b.fDown: b.down = true
@@ -178,6 +249,36 @@ method doClick*(b: ToolButton) =
     else:
       b.down = not b.fDown
   procCall doClick(Control(b))
+
+method doMouseMove*(b: ToolButton, shift: ShiftState, x, y: float32) =
+  if b.fKind == tbsDropDown:
+    let hot = b.arrowRect.contains(pointF(x, y))
+    if hot != b.fArrowHot:
+      b.fArrowHot = hot
+      b.invalidate()
+  procCall doMouseMove(ClickableControl(b), shift, x, y)
+
+method doMouseLeave*(b: ToolButton) =
+  if b.fArrowHot:
+    b.fArrowHot = false
+    b.invalidate()
+  procCall doMouseLeave(ClickableControl(b))
+
+method doMouseDown*(b: ToolButton, button: MouseButton, shift: ShiftState,
+                    x, y: float32) =
+  if button == mbLeft and b.fKind == tbsDropDown and b.isEnabled and
+     b.arrowRect.contains(pointF(x, y)):
+    b.fArrowPressed = true
+    discard b.showDropDown()
+    return
+  procCall doMouseDown(ClickableControl(b), button, shift, x, y)
+
+method doKeyDown*(b: ToolButton, key: var Key, shift: ShiftState) =
+  procCall doKeyDown(ClickableControl(b), key, shift)
+  if key == Key(0) or b.fKind != tbsDropDown or not b.isEnabled: return
+  if (key == keyDown and shift == {ssAlt}) or (key == keyF4 and shift == {}):
+    key = Key(0)
+    discard b.showDropDown(selectFirst = true)
 
 method paint*(b: ToolButton, c: Canvas) =
   let t = b.theme
@@ -187,7 +288,7 @@ method paint*(b: ToolButton, c: Canvas) =
     c.line(r.w / 2, 5, r.w / 2, r.h - 5, t.border, 1)
     return
   let en = b.isEnabled
-  let st = b.visualState
+  let st = if b.fDropDownOpen and en: vsPressed else: b.visualState
   let flat = b.parent == nil or not (b.parent of ToolBar) or ToolBar(b.parent).fFlat
   let face = r.inflate(-1)
   let own = b.parent != nil and Control(b.parent).ownColor
@@ -210,12 +311,14 @@ method paint*(b: ToolButton, c: Canvas) =
     if not flat or st in {vsHover, vsPressed}:
       c.strokeRoundRect(face, t.radius, t.border, 1)
   let col = b.ink(t, bar, en)
+  let ar = b.arrowRect
+  let mainW = if b.fKind == tbsDropDown: max(r.w - ar.w, 0'f32) else: r.w
   let showText = b.fShowCaption and b.caption.len > 0
   let tw = if showText: b.textWidth(b.caption, b.font) else: 0'f32
   let isz = b.iconSize
   let iconW = if b.hasIcon: isz.w else: 0'f32
   let gap = if b.hasIcon and showText: 5'f32 else: 0'f32
-  var x = floor((r.w - (iconW + gap + tw)) / 2)
+  var x = floor((mainW - (iconW + gap + tw)) / 2)
   if b.hasIcon:
     let ir = rectF(x, floor((r.h - isz.h) / 2), isz.w, isz.h)
     if b.fGlyph != nil: b.fGlyph(c, ir, col)
@@ -224,6 +327,13 @@ method paint*(b: ToolButton, c: Canvas) =
     x += iconW + gap
   if showText:
     c.textRect(b.caption, b.font, rectF(x, 0, tw + 1, r.h), col, taLeft, vaCenter)
+  if b.fKind == tbsDropDown:
+    if not flat or st in {vsHover, vsPressed}:
+      c.line(ar.x, 4, ar.x, r.h - 4, t.border, 1)
+    let cx = ar.x + ar.w / 2
+    let cy = ar.y + ar.h / 2
+    c.fillPolygon([pointF(cx - 3.5, cy - 1.5), pointF(cx + 3.5, cy - 1.5),
+                   pointF(cx, cy + 2.5)], col)
   procCall paint(Control(b), c)
 
 proc initToolButton*(b: ToolButton, owner: Component = nil) =
@@ -456,6 +566,22 @@ proc addSegmentedOverflowItems*(menu: PopupMenu, seg: SegmentedControl,
     it.checked = (idx == cur)
   true
 
+proc cloneMenuTree(dst, src: MenuItem) =
+  for ch in src:
+    if not ch.visible: continue
+    if ch.isSeparator:
+      dst.addSeparator()
+      continue
+    let target = ch
+    let copyItem = dst.addItem(ch.caption, proc(s: MenuItem) = target.click(), ch.shortcut)
+    copyItem.enabled = ch.enabled
+    copyItem.checked = ch.checked
+    copyItem.radioItem = ch.radioItem
+    copyItem.groupIndex = ch.groupIndex
+    copyItem.imageIndex = ch.imageIndex
+    if ch.hasSubmenu:
+      cloneMenuTree(copyItem, ch)
+
 proc showOverflowMenu*(t: ToolBar, selectFirst = false): PopupWindow {.discardable.} =
   ## Opens the chevron menu below the chevron (nil when nothing overflows,
   ## all overflowed items were suppressed, or the form is not shown).
@@ -486,11 +612,18 @@ proc showOverflowMenu*(t: ToolBar, selectFirst = false): PopupWindow {.discardab
         targets.add nil
         pendingSep = false
       let b = ToolButton(c)
-      let it = m.addItem(buttonText(c, i), h)
-      targets.add c
-      it.enabled = c.isEnabled
-      if b.fKind == tbsCheck: it.checked = b.fDown
-      if il != nil and b.listIcon: it.imageIndex = b.fImageIndex
+      if b.fKind == tbsDropDown and b.fDropDownMenu != nil and b.fDropDownMenu.items.count > 0:
+        let it = m.addItem(buttonText(c, i))
+        targets.add nil
+        it.enabled = c.isEnabled
+        if il != nil and b.listIcon: it.imageIndex = b.fImageIndex
+        cloneMenuTree(it, b.fDropDownMenu.items)
+      else:
+        let it = m.addItem(buttonText(c, i), h)
+        targets.add c
+        it.enabled = c.isEnabled
+        if b.fKind == tbsCheck: it.checked = b.fDown
+        if il != nil and b.listIcon: it.imageIndex = b.fImageIndex
     elif t.onBuildOverflowMenu != nil or c of SegmentedControl:
       var sepIdx = -1
       if pendingSep:
