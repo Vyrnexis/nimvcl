@@ -271,7 +271,7 @@ The work runs on subscription limits, so context size matters as much as the amo
 | 2 (0.12) | Done, desktop check passed on Linux | All packages, 12a to 12f. Tests pass on Linux (debug, release) and Windows; NimRAD's too. The review's 16 findings are fixed |
 | 3 (0.13) | Done, desktop check passed on Linux | 13a to 13e, except ListView groups (V3). Tests pass on Linux (debug, release) and Windows; NimRAD's too. The findings of three reviews are fixed |
 | 4 (0.14) | Done, desktop check passed on Linux | 14a to 14f, except ListView groups (V3). Tests pass on Linux (debug, release) and Windows; NimRAD's too. The 13 findings of the last review are fixed |
-| 5 (0.15) | Built, waiting for the desktop check | All of 15a to 15e, reviewed by a second model |
+| 5 (0.15) | Done | Passed the desktop check, which found that the status bar's size grip was only drawn; it works now |
 | 6 (0.16) | Not started | |
 
 ### Decisions made in stage 1
