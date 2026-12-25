@@ -336,3 +336,24 @@ block floatSpinPrecision:
   defer: g.free()
   doAssert FloatSpinEdit(g.findComponent("Amount")).value == 98765432109.87
   doAssert formatNumber(float64(0.1'f32)) == "0.1" and formatNumber(16777217) == "16777217"
+
+block checkListBoxHandlerMovesItems:
+  let f = newForm(width = 300, height = 240)
+  defer: f.free()
+  let clb = newCheckListBox(f, 10, 10, 200, 160)
+  proc clickSecond(change: proc()) =
+    clb.onChange = nil
+    clb.items = @["first", "second", "third"]
+    clb.checkAll(false)
+    clb.itemIndex = -1
+    clb.onChange = proc(s: Control) =
+      clb.onChange = nil
+      change()
+    let r = clb.itemRect(1)
+    clb.doMouseDown(mbLeft, {}, r.x + 40, r.y + 4)
+  clickSecond(proc() = clb.delete(0))
+  doAssert clb.checkedItems == @["second"]
+  clickSecond(proc() = clb.insert(0, "zero"))
+  doAssert clb.checkedItems == @["second"]
+  clickSecond(proc() = clb.delete(1))
+  doAssert clb.checkedItems.len == 0
