@@ -649,8 +649,13 @@ suite "edit":
     clip = "x"
     f.key('v'.key, {ssCtrl})
     check e.modified
+    var seen: seq[bool]
+    e.onChange = proc(s: Control) = seen.add e.modified
     e.text = "reset"
     check not e.modified
+    f.typeText("?")
+    check seen == @[false, true]
+    e.onChange = nil
     e.selectAll()
     f.key('x'.key, {ssCtrl})
     check e.modified

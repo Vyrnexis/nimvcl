@@ -838,6 +838,8 @@ proc wantReturns*(e: Memo): bool = e.fWantReturns
 proc `wantReturns=`*(e: Memo, v: bool) = e.fWantReturns = v
 func followEnd*(e: Memo): bool = e.fFollowEnd
 proc `followEnd=`*(e: Memo, v: bool) = e.fFollowEnd = v
+  ## When true, text appended while the memo is scrolled to the end keeps it
+  ## there, as in a log (default false).
 
 proc scrollBars*(e: Memo): MemoScrollBars = e.fScrollBars
 proc `scrollBars=`*(e: Memo, v: MemoScrollBars) =

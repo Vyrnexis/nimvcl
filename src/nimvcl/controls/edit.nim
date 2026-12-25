@@ -48,6 +48,7 @@ type
     fAutoSelect: bool
     fHideSelection: bool
     fModified: bool
+    fSettingText: bool                 ## the next model change comes from `text=`
     fScroll: float32
     scrollDirty: bool
     caretOn: bool
@@ -243,7 +244,8 @@ proc initEdit*(e: Edit, owner: Component = nil) =
   e.cursor = crIBeam
   e.setBounds(0, 0, 121, currentTheme().controlHeight)
   e.model.onChange = proc() =
-    e.fModified = true
+    e.fModified = not e.fSettingText    # `onChange` already sees the new state
+    e.fSettingText = false
     e.touched()
     if e.onChange != nil: e.onChange(e)
 
@@ -253,8 +255,9 @@ proc newEdit*(parent: Container = nil, text = "", left = 0'f32, top = 0'f32,
   new result
   result.initEdit(parent)
   if text.len > 0:
+    result.fSettingText = true
     result.model.setText(text)
-    result.fModified = false
+    result.fSettingText = false
   placeControl(result, parent, left, top, width, height)
 
 # -------------------------------------------------------------- properties
@@ -265,8 +268,10 @@ proc `text=`*(e: Edit, v: string) =
   ## `onChange` when the text differs.
   e.composition = ""
   e.stopDrag()
+  e.fModified = false                   # also when the text stays the same
+  e.fSettingText = true
   e.model.setText(v)
-  e.fModified = false
+  e.fSettingText = false
   e.touched()
 
 proc placeholder*(e: Edit): string = e.fPlaceholder
