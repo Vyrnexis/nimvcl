@@ -256,7 +256,7 @@ The work runs on subscription limits, so context size matters as much as the amo
 | 1 (0.11) | Done, desktop check passed on Linux | All packages, 11a to 11g. Debug, release and Windows: 104 tests each; NimRAD's tests and the warning check are clean; reviewed |
 | 2 (0.12) | Done, desktop check passed on Linux | All packages, 12a to 12f. Tests pass on Linux (debug, release) and Windows; NimRAD's too. The review's 16 findings are fixed |
 | 3 (0.13) | Done, desktop check passed on Linux | 13a to 13e, except ListView groups (V3). Tests pass on Linux (debug, release) and Windows; NimRAD's too. The findings of three reviews are fixed |
-| 4 (0.14) | Built, end-of-stage checks running | 14a to 14f, except ListView groups (V3). Showcase page Data entry; NimRAD's palette, icons and import entries are done |
+| 4 (0.14) | Done, waiting for the desktop check | 14a to 14f, except ListView groups (V3). Tests pass on Linux (debug, release) and Windows; NimRAD's too. The 13 findings of the last review are fixed |
 | 5 and 6 (0.15, 0.16) | Not started | |
 
 ### Decisions made in stage 1
@@ -301,5 +301,7 @@ The work runs on subscription limits, so context size matters as much as the amo
 - **Suggestions:** the list closes on Enter, and Enter still reaches the default button when nothing was chosen.
 - **Data binding (14f):** as designed: every change is saved when its field is left, with no Post or Cancel. `DataRows` is the only thing `DataSource` knows about the data; `DataList` keeps objects in memory.
 - **Databases, later:** wanted, perhaps more than one kind, after research. A database becomes another `DataRows` descendant in a module of its own, so nimvcl itself gets no database dependency. Reading rows only when shown, and transactions, are to be settled then.
+- **Popups without focus:** they still get the keys, as code completion needs. The suggestion list sets `PopupWindow.inputToOwner`, so the edit keeps them.
+- **`tcrud`:** its time limits can fail when several suites run at once; run it alone before looking for a slowdown.
 - **Design mode:** a bound control keeps its own text and the grid its columns in the designer; nothing is bound there.
 - **Trying it:** the showcase, page Data entry, tabs Fields, Grids and Data binding.
