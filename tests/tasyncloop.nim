@@ -132,6 +132,36 @@ suite "asyncloop":
     pumpUntil(proc(): bool = readDone, 1000)
     check readDone
 
+  test "I/O begun in an idle handler wakes a loop that waits long":
+    let server = newAsyncSocket()
+    server.setSockOpt(OptReuseAddr, true)
+    server.bindAddr(Port(0), "127.0.0.1")
+    server.listen()
+    let (_, port) = server.getLocalAddr()
+    var began = false
+    var accepted = false
+    proc serve() {.async.} =
+      let c = await server.accept()
+      accepted = true
+      c.close()
+    proc visit() {.async.} =
+      let sock = newAsyncSocket()
+      await sock.connect("127.0.0.1", port)
+      sock.close()
+    Application.onIdle = proc() =
+      if not began:
+        began = true
+        spawnAsync(serve())
+        spawnAsync(visit())
+    Application.processMessages(0)
+    check began
+    let start = getMonoTime()
+    while not accepted and getMonoTime() - start < initDuration(seconds = 4):
+      Application.processMessages(4000)
+    check accepted
+    check getMonoTime() - start < initDuration(seconds = 2)
+    server.close()
+
   test "stopAsyncDispatch followed by useAsyncDispatch works again":
     check Application.isAsyncDispatchActive
     Application.stopAsyncDispatch()

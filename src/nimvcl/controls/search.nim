@@ -232,7 +232,7 @@ proc countAll*(s: Searcher, m: CodeModel): int =
 proc replacementForLine*(s: Searcher, line: string, col: int, replacement: string): string =
   ## Like `replacementFor`, operating directly on a single line string.
   if not s.opts.regex: return replacement
-  var rm: RegexMatch
+  var rm = RegexMatch()
   if s.re.findAt(line, col, rm) and rm.a == col:
     return expandReplacement(rm, line, replacement)
   if rm.aborted: s.fAborted = true

@@ -48,7 +48,6 @@ when UsePosixWatcher:
 
 var
   asyncEnabled = false
-  pollDepth = 0
   shutdownRegistered = false
 
 proc selectorFd(): cint =
@@ -157,6 +156,7 @@ proc asyncMaxWait(timeoutMs: int): int =
   let d = getGlobalDispatcher()
   if d == nil:
     return
+  armWatcher()                    # a timer or an idle handler may have begun something
   if d.callbacks.len > 0:
     return 0
   if d.timers.len > 0:
@@ -165,7 +165,6 @@ proc asyncMaxWait(timeoutMs: int): int =
     let ms = if us <= 0: 0 else: max(1, int((us + 999) div 1000))
     if result < 0 or ms < result:
       result = ms
-    return
   when not UsePosixWatcher:
     if hasPendingOperations():
       if result < 0 or WindowsPollMs < result:
@@ -176,9 +175,7 @@ proc drainOnce() =
     return
   if not hasPendingOperations():
     return
-  inc pollDepth
   defer:
-    dec pollDepth
     if asyncEnabled and hasPendingOperations():
       armWatcher()
   try:

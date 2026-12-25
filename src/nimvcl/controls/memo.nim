@@ -128,7 +128,7 @@ const
   TabSpaces = 4
   BreakMark = 5'f32           ## width of the selected line break
   MatchColor = hex"#f59e0b"   ## match highlight tint (as in CodeEdit / TextView)
-  MaxCountScanLines = 50_000  ## cap for live counter scans on huge texts
+  MaxCountScanLines = 20_000  ## the counter looks at no more lines after each key
 
 # ----------------------------------------------------------------- metrics
 
@@ -1557,7 +1557,9 @@ proc updateFindStatus(e: Memo) =
         break
     if capped and count >= 1000:
       break
-  if count == 0:
+  if count == 0 and capped and e.model.hasSelection:
+    e.fFindBar.setStatus("Found")            # past the lines counted
+  elif count == 0:
     e.fFindBar.setStatus("No results", true)
   elif current > 0 and not capped:
     e.fFindBar.setStatus($current & " of " & $count)
@@ -1663,6 +1665,7 @@ proc replaceAll*(e: Memo, pattern, replacement: string,
   ## Replaces every match of `pattern` with `replacement` in ONE undo step,
   ## honouring `readOnly`, `maxLength`, `wantReturns` and regex capture groups
   ## (`$1`). Returns the number of replaced matches.
+  result = 0
   if e.readOnly or pattern.len == 0:
     return 0
   var s: Searcher = nil
