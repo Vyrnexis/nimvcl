@@ -706,6 +706,29 @@ suite "memo":
     f.key('y'.key, {ssCtrl})
     check m.modified
 
+  test "hideSelection controls unfocused selection painting":
+    let f = newShown()
+    let m = f.mkMemo("selected", x = 20, y = 20, w = 160, h = 60)
+    let other = f.mkMemo("other", x = 20, y = 100, w = 160, h = 40)
+    check not m.hideSelection
+    m.selectAll()
+    other.setFocus()
+    settle(f)
+    proc pxAt(x, y: int): Color =
+      let raw = renderReadPixels(f.win.renderer, nil)
+      doAssert raw != nil
+      let surf = convertSurface(raw, PIXELFORMAT_RGBA32)
+      destroySurface raw
+      defer: destroySurface surf
+      let o = y * surf.pitch + x * 4
+      rgb(int(surf.pixels[o]), int(surf.pixels[o + 1]), int(surf.pixels[o + 2]))
+    let sx = int(m.left + 10)
+    let sy = int(m.top + 6)
+    check pxAt(sx, sy) == m.theme.selectionInactive
+    m.hideSelection = true
+    settle(f)
+    check pxAt(sx, sy) == m.theme.surface
+
 suite "memo large":
   setup:
     Application.init()

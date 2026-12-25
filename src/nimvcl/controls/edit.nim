@@ -46,6 +46,7 @@ type
     fBorderStyle: EditBorder
     fAlignment: HAlign
     fAutoSelect: bool
+    fHideSelection: bool
     fModified: bool
     fScroll: float32
     scrollDirty: bool
@@ -237,6 +238,7 @@ proc initEdit*(e: Edit, owner: Component = nil) =
   e.initControl(owner)
   e.model = newEditModel()
   e.fBorderStyle = ebSingle
+  e.fHideSelection = true
   e.tabStop = true
   e.cursor = crIBeam
   e.setBounds(0, 0, 121, currentTheme().controlHeight)
@@ -315,6 +317,13 @@ proc `modified=`*(e: Edit, v: bool) = e.fModified = v
 
 proc autoSelect*(e: Edit): bool = e.fAutoSelect
 proc `autoSelect=`*(e: Edit, v: bool) = e.fAutoSelect = v
+
+func hideSelection*(e: Edit): bool = e.fHideSelection
+proc `hideSelection=`*(e: Edit, v: bool) =
+  ## When true (default), an unfocused edit does not paint its selection.
+  if v == e.fHideSelection: return
+  e.fHideSelection = v
+  e.invalidate()
 
 proc borderStyle*(e: Edit): EditBorder = e.fBorderStyle
 proc `borderStyle=`*(e: Edit, v: EditBorder) =
@@ -679,12 +688,14 @@ method paint*(e: Edit, c: Canvas) =
                if enabled: legible(t.textMuted, bg) else: t.textDisabled)
   elif sh.text.len > 0:
     template xOf(i: int): float32 = tx + e.textWidth(sh.text[0 ..< i])
-    if foc and enabled and sh.selA != sh.selB:
+    if enabled and sh.selA != sh.selB and (foc or not e.fHideSelection):
       let x0 = xOf(sh.selA)
       let x1 = xOf(sh.selB)
-      c.fillRect(rectF(x0, ty, x1 - x0, lh), t.selection)
+      let selCol = if foc: t.selection else: t.selectionInactive
+      let selTxt = if foc: t.selectionText else: textCol
+      c.fillRect(rectF(x0, ty, x1 - x0, lh), selCol)
       c.drawText(sh.text[0 ..< sh.selA], font, tx, ty, textCol)
-      c.drawText(sh.text[sh.selA ..< sh.selB], font, x0, ty, t.selectionText)
+      c.drawText(sh.text[sh.selA ..< sh.selB], font, x0, ty, selTxt)
       c.drawText(sh.text[sh.selB .. ^1], font, x1, ty, textCol)
     else:
       c.drawText(sh.text, font, tx, ty, textCol)

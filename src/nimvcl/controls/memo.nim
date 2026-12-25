@@ -89,6 +89,7 @@ type
     sweeper: Timer
     fWrapW: float32
     fWrap, fWantTabs, fWantReturns, fFollowEnd, fFollowPending: bool
+    fHideSelection: bool
     fModified: bool
     fScrollBars: MemoScrollBars
     fPlaceholder: string
@@ -809,6 +810,13 @@ proc `wordWrap=`*(e: Memo, v: bool) =
   e.prepare()
   e.touched()
 
+func hideSelection*(e: Memo): bool = e.fHideSelection
+proc `hideSelection=`*(e: Memo, v: bool) =
+  ## When true, an unfocused memo does not paint its selection (default false).
+  if v == e.fHideSelection: return
+  e.fHideSelection = v
+  e.invalidate()
+
 func modified*(e: Memo): bool = e.fModified
   ## True after a user edit; false after `text=` or `lines=`. Settable.
 proc `modified=`*(e: Memo, v: bool) = e.fModified = v
@@ -1346,7 +1354,7 @@ method paint*(e: Memo, c: Canvas) =
     let selA = model.selStartPos
     let selB = model.selEndPos
     let composing = e.composition.len > 0
-    let showSel = not composing and selA != selB and enabled
+    let showSel = not composing and selA != selB and enabled and (foc or not e.fHideSelection)
     let selCol = if foc: t.selection else: t.selectionInactive
     let selTxt = if foc: t.selectionText else: textCol
     while line < n and e.rowTop(row) < vp.bottom:

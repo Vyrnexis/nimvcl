@@ -31,6 +31,7 @@ between minor versions.
 - `Edit` and `Memo`: `alignment` aligns text, caret, selection and placeholder.
 - `Edit`: `onPaste` receives the original clipboard text and can modify or refuse a paste.
 - `Edit` and `Memo`: `modified` tracks whether the user has edited the text.
+- `Edit` and `Memo`: `hideSelection` controls whether selection stays visible when unfocused (defaults: Edit true, Memo false).
 
 ### Designer
 

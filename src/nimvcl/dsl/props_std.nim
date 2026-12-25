@@ -554,6 +554,7 @@ registerClass(Edit, parent = Control):
   category Appearance:
     borderStyle: EditBorder
     alignment: HAlign
+    hideSelection: bool
     placeholder: string
   category Behaviour:
     password: bool
@@ -575,6 +576,7 @@ registerClass(Memo, parent = ScrollingControl):
   category Appearance:
     borderStyle: BorderStyle
     alignment: HAlign
+    hideSelection: bool
     scrollBars: MemoScrollBars
     placeholder: string
   category Behaviour:

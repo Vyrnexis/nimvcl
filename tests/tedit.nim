@@ -2,9 +2,10 @@
 ## like the loop does.
 
 import std/[unittest, unicode, monotimes, times, importutils, strutils]
-import nimvcl/core/[types, control, form, application, input, timer]
+import sdl3 except Color
+import nimvcl/core/[types, control, form, application, input, timer, theme]
 import nimvcl/platform/[events, window]
-import nimvcl/graphics/context
+import nimvcl/graphics/[context, color]
 import nimvcl/controls/[edit, editmodel]
 import nimvcl/dsl/[props, props_std, nfm]
 privateAccess(Edit)
@@ -659,6 +660,30 @@ suite "edit":
     e.modified = false
     f.key('y'.key, {ssCtrl})
     check e.modified
+
+  test "hideSelection controls unfocused selection painting":
+    let f = newShown()
+    let e = f.mkEdit("selected")
+    let other = f.mkEdit("other", y = 50)
+    check e.hideSelection
+    e.selectAll()
+    other.setFocus()
+    f.settle()
+    let bg = e.theme.surface
+    proc pxAt(x, y: int): Color =
+      let raw = renderReadPixels(f.win.renderer, nil)
+      doAssert raw != nil
+      let surf = convertSurface(raw, PIXELFORMAT_RGBA32)
+      destroySurface raw
+      defer: destroySurface surf
+      let o = y * surf.pitch + x * 4
+      rgb(int(surf.pixels[o]), int(surf.pixels[o + 1]), int(surf.pixels[o + 2]))
+    let sx = int(e.left + 10)
+    let sy = int(e.top + 4)
+    check pxAt(sx, sy) == bg
+    e.hideSelection = false
+    f.settle()
+    check pxAt(sx, sy) == e.theme.selectionInactive
 
   test "blink timer stops while the form is hidden":
     let f = newShown()
