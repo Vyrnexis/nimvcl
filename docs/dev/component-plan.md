@@ -169,11 +169,11 @@ A script builds a separate `nimrad-dev` from the two local branches. NimRAD buil
 
 The `win11` virtual machine on this computer can replace the Windows CI job and do more, because it has a real desktop.
 
-1. **Once (done):** SSH access with a key made for this machine. Nim 2.4.4, its C compiler and Git were already installed. Everything else lives in `C:\nimvcl-test`: the SDL files CI uses, the Nim packages and copies of the projects.
-2. **After each stage:** a script sends both branches over the virtual network, runs the test suite headless and brings the logs back. GitHub is not involved.
-3. **On the desktop:** the script also builds the showcase and `nimrad-dev`, to be tried by hand. Screenshots can be taken from Linux.
+1. **Once (done):** SSH access with a key made for this machine. Nim 2.4.4, its C compiler and Git were already installed. Everything else lives in `C:\nimvcl-test`: the SDL files CI uses, Graphviz, the Nim packages and copies of the projects.
+2. **After each stage:** `scripts/test_windows.sh` sends the current nimvcl commit over the virtual network, runs the test suite headless and brings the logs back. It takes about ten minutes; give test names to run only those. NimRAD still has to be added.
+3. **On the desktop:** a script, still to be written, builds the showcase and `nimrad-dev`, to be tried by hand. Screenshots can be taken from Linux.
 
-The tests run on Windows in CI today, but nobody has tried the library on a Windows desktop. Expect the first run to find existing problems; those are listed separately from the plan's own work.
+**Baseline, 25 December 2026:** all 103 test files of 0.10.1 pass there, and the showcase opens and draws correctly on the desktop. A failure from now on comes from new work. To open a window from SSH, start the program from a scheduled task of the signed-in user; `virsh screenshot win11` then shows it.
 
 macOS stays untested until the final CI run.
 
@@ -206,5 +206,5 @@ The work runs on subscription limits, so context size matters as much as the amo
 
 | Stage | State | Notes |
 |---|---|---|
-| Planning | Done | |
+| Planning | Done | Windows baseline is clean |
 | 1 to 6 (0.11 to 0.16) | Not started | |
