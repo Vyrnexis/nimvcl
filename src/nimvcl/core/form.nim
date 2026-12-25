@@ -33,7 +33,7 @@
 ##
 ## Freeing order (UI thread): RenderContext.close, renderer, window.
 
-import std/[os, math, sets, strutils]
+import std/[math, sets, strutils]
 import ../graphics/[context, image]
 import ../graphics/geometry
 import ../platform/[window, events]

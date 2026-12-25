@@ -1661,6 +1661,7 @@ proc replaceCurrent*(e: Memo, replacement: string): bool {.discardable.} =
   discard e.findNext(true)
 
 proc tooComplex(e: Memo): int =
+  result = 0
   if e.fFindBar != nil:
     e.fFindBar.setStatus("Pattern too complex: nothing replaced", true)
 
