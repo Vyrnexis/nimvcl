@@ -23,6 +23,7 @@ Useful `Application` members:
 | `run(form)` | Show the form and run the loop |
 | `terminate()` | Leave the loop |
 | `mainForm`, `activeForm`, `forms` | The registry of open forms |
+| `onActivate`, `onDeactivate: proc()` | The application got or lost the keyboard focus; moving between its own windows fires neither. `active` tells the state |
 | `onIdle: proc()` | Called after each batch of events |
 | `showError(message, details = "")` | Show an error in the system's message box, see [Errors](#errors) |
 | `onException: proc(e: ref Exception)` | Replaces what happens to an exception that leaves a handler, a queued job, layout or paint, see [Errors](#errors) |

@@ -47,6 +47,7 @@ from sdl3 import setHint, HINT_APP_ID
 when not (defined(gcOrc) or defined(gcArc) or defined(gcAtomicArc)):
   {.error: "nimvcl: runOnUi and the file dialog callbacks hand values to the UI thread by moving them; they are only safe with --mm:orc, --mm:arc or --mm:atomicArc.".}
 import ../platform/[events, cursors, sdlutil]
+from ../platform/window import keyboardFocusId
 import ./theme, ./control, ./form, ./timer, ./input, ./popup
 import ../private/postgate
 export popup
@@ -56,6 +57,10 @@ type
     terminated: bool
     fAppId: string
     stayAliveWhenHidden*: bool            ## keep `run` alive when all forms are hidden until `terminate`
+    onActivate*, onDeactivate*: proc()
+      ## One of the application's windows got the keyboard focus / none has it
+      ## any more. Moving between its own windows fires neither.
+    fActive: bool
     onIdle*: proc()                       ## after each batch of events, before blocking
     onException*: proc(e: ref Exception)
       ## Replaces what happens to an exception that leaves a handler, a queued
@@ -123,6 +128,7 @@ proc init*(a: TApplication) =
   uiThread = getThreadId()
   a.shuttingDown = false
   a.terminated = false
+  a.fActive = false
 
 proc forms*(a: TApplication): seq[Form] = openForms()
 proc mainForm*(a: TApplication): Form = form.mainForm()
@@ -581,6 +587,20 @@ proc runPendingQuit(a: TApplication): bool =
     try: a.requestQuit()
     except Exception as e: a.handleError(e)
 
+func active*(a: TApplication): bool = a.fActive
+  ## One of the application's windows has the keyboard focus.
+
+proc trackActivation(a: TApplication) =
+  ## After a whole batch of events: going from one window to another is a lost
+  ## and a gained focus. A popup window can have the focus instead of a form.
+  let now = a.activeForm != nil or keyboardFocusId() != 0
+  if now == a.fActive: return
+  a.fActive = now
+  let h = if now: a.onActivate else: a.onDeactivate
+  if h != nil:
+    try: h()
+    except Exception as e: a.handleError(e)
+
 proc pump(a: TApplication, timeoutMs: int) =
   ## Waits up to `timeoutMs` (-1 = forever) for one event, drains the pending
   ## ones, runs queued procs and the idle hook.
@@ -591,6 +611,7 @@ proc pump(a: TApplication, timeoutMs: int) =
   if waitPlatformEvent(pe, timeoutMs):
     a.safeDispatch(pe)
     while pollPlatformEvent(pe): a.safeDispatch(pe)
+  a.trackActivation()
   a.runQueued()
   discard a.runPendingQuit()
   let idle = a.onIdle           # a copy: the handler may change `onIdle`

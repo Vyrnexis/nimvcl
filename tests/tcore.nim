@@ -951,6 +951,34 @@ suite "misc (findings 13, 14, 15, 19, 20)":
     check Application.cursor == crCross
     Application.cursor = crDefault
 
+  test "onActivate and onDeactivate of the application":
+    Application.processMessages()
+    var log: seq[string]
+    Application.onActivate = proc() = log.add "on"
+    Application.onDeactivate = proc() = log.add "off"
+    defer:
+      Application.onActivate = nil
+      Application.onDeactivate = nil
+    let a = newForm(nil, 200, 100)
+    let b = newForm(nil, 200, 100)
+    a.show()
+    b.show()
+    Application.processMessages()
+    log.setLen 0
+    let was = Application.active
+    a.windowActivated(true)
+    Application.processMessages()
+    check Application.active and log == (if was: newSeq[string]() else: @["on"])
+    log.setLen 0
+    a.windowActivated(false)            # on to another window of ours
+    b.windowActivated(true)
+    Application.processMessages()
+    check log.len == 0
+    b.windowActivated(false)
+    if keyboardFocusId() == 0:          # else the video driver gave one the focus
+      Application.processMessages()
+      check log == @["off"] and not Application.active
+
   test "openUrl and openFile":
     let real = openUrlImpl
     var got: seq[string]
