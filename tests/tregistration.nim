@@ -67,7 +67,7 @@ const
       "FloatSpinEdit.upButton", "FloatSpinEdit.downButton",
       "FileNameEdit.button",
       "DirectoryEdit.button",
-      "DateEdit.button",
+      "DateEdit.button", "TimeEdit.buttons",
       "ColorPicker.preview", "ColorPicker.swatches", "ColorPicker.presetsLbl",
       "ColorPicker.hexLbl", "ColorPicker.hexEdit", "ColorPicker.errorLbl",
       "ColorPicker.rLbl", "ColorPicker.rSpin", "ColorPicker.gLbl",

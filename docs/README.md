@@ -69,7 +69,7 @@ quick example, then tables for properties, events and methods.
 | [CodeEdit](components/codeedit.md) | Source code editor: gutter, highlighting, folding, find bar, regex |
 | [SpinEdit](components/spinedit.md) | Integer edit with up and down buttons |
 | [FileNameEdit, DirectoryEdit and FloatSpinEdit](components/path-and-float-edits.md) | File/folder browse edits and floating-point spin edit |
-| [CalendarView and DateEdit](components/calendar.md) | Month-grid calendar and ISO date input |
+| [CalendarView, DateEdit and TimeEdit](components/calendar.md) | Month-grid calendar, date input and time input |
 | [ComboBox](components/combobox.md) | Edit or list with a drop-down, owner-drawn rows |
 | [TrackBar](components/trackbar.md) | Slider |
 | [RangeSlider](components/rangeslider.md) | Two-thumb range slider |

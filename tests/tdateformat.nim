@@ -63,3 +63,18 @@ suite "dateformat":
     let p2 = parseDate($((future mod 100)) & "-01-15", "yy-mm-dd", eng)
     check p1.ok and p1.y == past
     check p2.ok and p2.y == future
+
+suite "timeformat":
+  test "parseTime accepts lenient formats":
+    check parseTime("9") == (true, 9, 0, 0)
+    check parseTime("930") == (true, 9, 30, 0)
+    check parseTime("093045") == (true, 9, 30, 45)
+    check parseTime("9:30") == (true, 9, 30, 0)
+    check parseTime("9.30") == (true, 9, 30, 0)
+    check parseTime("9:30:15") == (true, 9, 30, 15)
+    check parseTime("9:30 pm") == (true, 21, 30, 0)
+    check parseTime("12:00 am") == (true, 0, 0, 0)
+    check parseTime("12:00 pm") == (true, 12, 0, 0)
+    check not parseTime("24:00").ok
+    check not parseTime("9:60").ok
+    check not parseTime("").ok

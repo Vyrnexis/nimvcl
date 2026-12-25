@@ -301,7 +301,7 @@ proc inferRole(c: Control): A11yRole =
   elif c of MainMenu: arMenuBar
   elif c of StatusBar: arStatusBar
   elif c of ImageControl or c of Shape: arImage
-  elif c of FloatSpinEdit or c of DateEdit or c of FileNameEdit or
+  elif c of FloatSpinEdit or c of DateEdit or c of TimeEdit or c of FileNameEdit or
        c of DirectoryEdit: arTextField
   elif c of CalendarView: arCalendar
   elif c of SimpleChart: arChart
@@ -319,6 +319,7 @@ proc inferValue(c: Control): string =
   elif c of SpinEdit: $SpinEdit(c).value
   elif c of FloatSpinEdit: FloatSpinEdit(c).edit.text
   elif c of DateEdit: DateEdit(c).dateIso
+  elif c of TimeEdit: TimeEdit(c).timeIso
   elif c of FileNameEdit: FileNameEdit(c).fileName
   elif c of DirectoryEdit: DirectoryEdit(c).directory
   elif c of CalendarView: CalendarView(c).dateIso

@@ -708,3 +708,79 @@ block dateEditDropDownAndFormat:
   de.edit.text = ""
   de.commitText()
   doAssert de.isEmpty and de.dateIso == "" and de.valueText == ""
+
+block timeEditBehaviour:
+  let eng = englishDateSettings()
+  dateSettings = eng
+  defer: resetDateSettings()
+  let f = newForm(width = 360, height = 160)
+  f.show()
+  defer: f.freeWindow()
+  let te = newTimeEdit(f, "09:30", 10, 10, 130, 28)
+  te.name = "StartTime"
+  let log = EditBaseValueLog()
+  te.addValueLink(log)
+  var changes = 0
+  te.onChange = proc(s: Control) = inc changes
+
+  doAssert te.hasValue and te.timeIso == "09:30" and te.valueText == "09:30"
+  doAssert (te.hour, te.minute, te.second) == (9, 30, 0)
+  # Lenient parsing via edit text + commitText.
+  for (raw, expected) in [("9", "09:00"), ("930", "09:30"), ("9.45", "09:45"), ("9:30 pm", "21:30")]:
+    te.edit.text = raw
+    te.commitText()
+    doAssert te.timeIso == expected
+  # Stepping hour wraps within day without range.
+  te.timeIso = "23:15"
+  te.edit.caretPos = 1
+  var k = keyUp
+  te.edit.doKeyDown(k, {})
+  doAssert k == Key(0) and te.timeIso == "00:15"
+  doAssert te.edit.selStart == 0 and te.edit.selLength == 2
+  # Stepping minute wraps within day.
+  te.edit.caretPos = 4
+  k = keyDown
+  te.edit.doKeyDown(k, {})
+  doAssert k == Key(0) and te.timeIso == "00:14"
+  doAssert te.edit.selStart == 3 and te.edit.selLength == 2
+  # showSeconds.
+  te.showSeconds = true
+  te.timeIso = "08:05:59"
+  te.edit.caretPos = 7
+  k = keyUp
+  te.edit.doKeyDown(k, {})
+  doAssert te.timeIso == "08:06:00"
+  # 12-hour format and AM/PM stepping.
+  te.showSeconds = false
+  te.timeFormat = "hh:nn am/pm"
+  te.timeIso = "09:15"
+  doAssert te.edit.text == "09:15 AM" and te.timeIso == "09:15"
+  te.edit.caretPos = te.edit.text.len
+  k = keyUp
+  te.edit.doKeyDown(k, {})
+  doAssert te.timeIso == "21:15" and te.edit.text == "09:15 PM"
+  # Range clamping.
+  te.timeFormat = "hh:nn"
+  te.minTime = "08:00"
+  te.maxTime = "18:00"
+  te.timeIso = "22:00"
+  doAssert te.timeIso == "18:00"
+  te.timeIso = "06:00"
+  doAssert te.timeIso == "08:00"
+  # allowEmpty.
+  te.minTime = ""
+  te.maxTime = ""
+  te.allowEmpty = true
+  te.edit.text = ""
+  te.commitText()
+  doAssert te.isEmpty and te.timeIso == "" and te.valueText == ""
+  # Value link notified.
+  doAssert log.seen.len > 0 and changes > 0
+  # Round-trip.
+  te.allowEmpty = false
+  te.timeIso = "14:25"
+  let saved = formToNfm(f)
+  let loaded = loadNfm(saved)
+  defer: loaded.free()
+  let te2 = TimeEdit(loaded.findComponent("StartTime"))
+  doAssert te2 != nil and te2.timeIso == "14:25"

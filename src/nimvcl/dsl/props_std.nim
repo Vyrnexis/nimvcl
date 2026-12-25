@@ -429,6 +429,21 @@ registerClass(DateEdit, parent = Container, kids = noKids()):
     onDropDown: NotifyEvent
     onCloseUp: NotifyEvent
 
+registerClass(TimeEdit, parent = Container, kids = noKids()):
+  category Behaviour:
+    allowEmpty: bool
+    showSeconds: bool
+  category Data:
+    timeIso: string
+    timeFormat: string
+    minTime: string
+    maxTime: string
+    hour: int
+    minute: int
+    second: int
+  category Events:
+    onChange: NotifyEvent
+
 registerClass(CollapsiblePanel, parent = Container):
   category Layout:
     expandedHeight: float32
@@ -1284,7 +1299,7 @@ block:
   for cls in ["Edit", "Memo", "ComboBox", "ListBox", "CheckBox", "RadioButton",
               "ToggleSwitch", "SegmentedControl", "TrackBar", "RangeSlider", "ScrollBar", "SpinEdit",
               "CheckListBox", "RadioGroup", "CheckGroup", "FileNameEdit", "DirectoryEdit",
-              "FloatSpinEdit", "CalendarView", "DateEdit"]:
+              "FloatSpinEdit", "CalendarView", "DateEdit", "TimeEdit"]:
     setDefaultEvent cls, "onChange"
   setDefaultEvent "PaintBox", "onPaint"
   setDefaultEvent "ColorPicker", "onChange"

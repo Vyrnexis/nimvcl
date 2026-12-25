@@ -2,9 +2,9 @@
 ## (`YYYY-MM-DD`) with leap-year validation and keyboard navigation.
 
 import std/[strutils, math, times]
-import ../core/[form, popup]
+import ../core/[form, popup, timer]
 import ../platform/localedate
-import ./common, ./edit, ./editbase, ./button, ./dateformat
+import ./common, ./edit, ./editbase, ./button, ./spinedit, ./dateformat
 export localedate, dateformat
 
 # --------------------------------------------------------------- CalendarView
@@ -637,4 +637,311 @@ proc newDateEdit*(parent: Container = nil, dateIso = "2026-01-01",
   new result
   result.initDateEdit(parent)
   result.dateIso = dateIso
+  result.placeControl(parent, left, top, width, height)
+
+# ------------------------------------------------------------------- TimeEdit
+
+type
+  TimePart = enum tpHour, tpMinute, tpSecond, tpAmPm
+
+  TimeEdit* = ref object of EditBase
+    buttons*: SpinButtons
+    fHour, fMinute, fSecond: int
+    fEmpty: bool
+    fAllowEmpty: bool
+    fShowSeconds: bool
+    fTimeFormat: string
+    fMinTime, fMaxTime: string
+    fSyncing: bool
+    repeat: Timer
+    repeatDir: int
+
+func hour*(te: TimeEdit): int = (if te.fEmpty: 0 else: te.fHour)
+func minute*(te: TimeEdit): int = (if te.fEmpty: 0 else: te.fMinute)
+func second*(te: TimeEdit): int = (if te.fEmpty: 0 else: te.fSecond)
+func isEmpty*(te: TimeEdit): bool = te.fEmpty
+func allowEmpty*(te: TimeEdit): bool = te.fAllowEmpty
+func showSeconds*(te: TimeEdit): bool = te.fShowSeconds
+func timeFormat*(te: TimeEdit): string = te.fTimeFormat
+func minTime*(te: TimeEdit): string = te.fMinTime
+func maxTime*(te: TimeEdit): string = te.fMaxTime
+
+func timeIso*(te: TimeEdit): string =
+  if te.fEmpty: ""
+  else: formatIsoTime(te.fHour, te.fMinute, te.fSecond, te.fShowSeconds)
+
+proc clampTimeToRange(minIso, maxIso: string, h, m, s: int): tuple[h, m, s: int] =
+  var total = timeToSeconds(h, m, s)
+  if minIso.len > 0:
+    let p = parseIsoTime(minIso)
+    if p.ok:
+      let lo = timeToSeconds(p.h, p.m, p.sec)
+      if total < lo: total = lo
+  if maxIso.len > 0:
+    let p = parseIsoTime(maxIso)
+    if p.ok:
+      let hi = timeToSeconds(p.h, p.m, p.sec)
+      if total > hi: total = hi
+  secondsToTime(total)
+
+proc syncTimeText(te: TimeEdit) =
+  if te.edit == nil: return
+  te.fSyncing = true
+  te.edit.text =
+    if te.fEmpty: ""
+    else: formatTime(te.fHour, te.fMinute, te.fSecond, te.fTimeFormat,
+                     dateSettings, te.fShowSeconds)
+  te.fSyncing = false
+
+proc stopRepeat(te: TimeEdit) =
+  te.repeatDir = 0
+  if te.repeat != nil: te.repeat.enabled = false
+
+proc setTime*(te: TimeEdit, h, m, s: int) =
+  let (nh, nm, ns) = clampTimeToRange(te.fMinTime, te.fMaxTime, h, m, s)
+  let changed = te.fEmpty or nh != te.fHour or nm != te.fMinute or ns != te.fSecond
+  te.fEmpty = false
+  te.fHour = nh
+  te.fMinute = nm
+  te.fSecond = ns
+  te.syncTimeText()
+  if changed:
+    te.notifyValue()
+    let cb = te.onChange
+    if cb != nil: cb(te)
+
+proc `hour=`*(te: TimeEdit, h: int) = te.setTime(h, te.minute, te.second)
+proc `minute=`*(te: TimeEdit, m: int) = te.setTime(te.hour, m, te.second)
+proc `second=`*(te: TimeEdit, s: int) = te.setTime(te.hour, te.minute, s)
+
+proc clear*(te: TimeEdit) =
+  ## Makes the time empty. Does nothing unless `allowEmpty` is set.
+  if not te.fAllowEmpty: return
+  let changed = not te.fEmpty
+  te.fEmpty = true
+  te.fHour = 0
+  te.fMinute = 0
+  te.fSecond = 0
+  te.syncTimeText()
+  if changed:
+    te.notifyValue()
+    let cb = te.onChange
+    if cb != nil: cb(te)
+
+proc `allowEmpty=`*(te: TimeEdit, v: bool) =
+  if v == te.fAllowEmpty: return
+  te.fAllowEmpty = v
+  if not v and te.fEmpty:
+    te.setTime(0, 0, 0)
+
+proc `showSeconds=`*(te: TimeEdit, v: bool) =
+  if v == te.fShowSeconds: return
+  te.fShowSeconds = v
+  te.syncTimeText()
+
+proc `timeFormat=`*(te: TimeEdit, fmt: string) =
+  if fmt == te.fTimeFormat: return
+  te.fTimeFormat = fmt
+  te.syncTimeText()
+
+proc `minTime=`*(te: TimeEdit, s: string) =
+  let trimmed = s.strip()
+  if trimmed.len == 0:
+    te.fMinTime = ""
+    return
+  let p = parseIsoTime(trimmed)
+  if not p.ok: return
+  let norm = formatIsoTime(p.h, p.m, p.sec, showSeconds = true)
+  te.fMinTime = norm
+  if te.fMaxTime.len > 0:
+    let mp = parseIsoTime(te.fMaxTime)
+    if mp.ok and timeToSeconds(p.h, p.m, p.sec) > timeToSeconds(mp.h, mp.m, mp.sec):
+      te.fMaxTime = norm
+  if not te.fEmpty:
+    te.setTime(te.fHour, te.fMinute, te.fSecond)
+
+proc `maxTime=`*(te: TimeEdit, s: string) =
+  let trimmed = s.strip()
+  if trimmed.len == 0:
+    te.fMaxTime = ""
+    return
+  let p = parseIsoTime(trimmed)
+  if not p.ok: return
+  let norm = formatIsoTime(p.h, p.m, p.sec, showSeconds = true)
+  te.fMaxTime = norm
+  if te.fMinTime.len > 0:
+    let mp = parseIsoTime(te.fMinTime)
+    if mp.ok and timeToSeconds(p.h, p.m, p.sec) < timeToSeconds(mp.h, mp.m, mp.sec):
+      te.fMinTime = norm
+  if not te.fEmpty:
+    te.setTime(te.fHour, te.fMinute, te.fSecond)
+
+proc `timeIso=`*(te: TimeEdit, s: string) =
+  let trimmed = s.strip()
+  if trimmed.len == 0:
+    if te.fAllowEmpty: te.clear()
+    else: te.syncTimeText()
+    return
+  let p = parseTime(trimmed)
+  if p.ok: te.setTime(p.h, p.m, p.sec)
+  else: te.syncTimeText()
+
+method hasValue*(te: TimeEdit): bool = true
+method valueText*(te: TimeEdit): string = te.timeIso
+method setValueText*(te: TimeEdit, s: string): bool =
+  if s.len == 0:
+    if te.fAllowEmpty:
+      te.clear()
+      return true
+    return false
+  let p = parseIsoTime(s)
+  if p.ok:
+    te.setTime(p.h, p.m, p.sec)
+    return true
+  false
+
+method commitText*(te: TimeEdit) =
+  if te.edit == nil: return
+  let txt = te.edit.text.strip()
+  if txt.len == 0:
+    if te.fAllowEmpty: te.clear()
+    else: te.syncTimeText()
+    return
+  let p = parseTime(txt)
+  if p.ok: te.setTime(p.h, p.m, p.sec)
+  else: te.syncTimeText()
+
+proc partSpan(txt: string, part: TimePart): tuple[start, length: int] =
+  let c1 = txt.find(':')
+  if c1 < 0: return (0, txt.len)
+  let c2 = txt.find(':', c1 + 1)
+  let sp = txt.find(' ')
+  case part
+  of tpHour:
+    (0, c1)
+  of tpMinute:
+    let finish = if c2 >= 0: c2 elif sp >= 0: sp else: txt.len
+    (c1 + 1, max(0, finish - c1 - 1))
+  of tpSecond:
+    if c2 >= 0:
+      let finish = if sp >= 0: sp else: txt.len
+      (c2 + 1, max(0, finish - c2 - 1))
+    else:
+      let finish = if sp >= 0: sp else: txt.len
+      (c1 + 1, max(0, finish - c1 - 1))
+  of tpAmPm:
+    if sp >= 0: (sp + 1, max(0, txt.len - sp - 1))
+    else: (0, c1)
+
+proc partAtCaret(te: TimeEdit): TimePart =
+  if te.edit == nil: return tpHour
+  let txt = te.edit.text
+  let pos = te.edit.caretPos
+  let sp = txt.find(' ')
+  if sp >= 0 and pos > sp: return tpAmPm
+  let c1 = txt.find(':')
+  if c1 < 0 or pos <= c1: return tpHour
+  let c2 = txt.find(':', c1 + 1)
+  if c2 >= 0 and pos > c2: return tpSecond
+  tpMinute
+
+method canStep*(te: TimeEdit): bool = true
+
+proc stepTime*(te: TimeEdit, dir: int, count = 1) =
+  ## Steps the part holding the caret (`hour`, `minute`, `second`, `am/pm`)
+  ## and keeps that part selected. Wraps within the day without a range.
+  let part = te.partAtCaret()
+  te.commitText()
+  if te.fEmpty:
+    te.setTime(0, 0, 0)
+  else:
+    let step = dir * count
+    let hasRange = te.fMinTime.len > 0 or te.fMaxTime.len > 0
+    var total = timeToSeconds(te.fHour, te.fMinute, te.fSecond)
+    case part
+    of tpHour: total += step * 3600
+    of tpMinute: total += step * 60
+    of tpSecond: total += step
+    of tpAmPm: total += (if step mod 2 == 0: 0 else: 12 * 3600)
+    if hasRange:
+      let day = 24 * 3600
+      total = clamp(total, 0, day - 1)
+      let (nh, nm, ns) = secondsToTime(total)
+      te.setTime(nh, nm, ns)
+    else:
+      let (nh, nm, ns) = secondsToTime(total)
+      te.setTime(nh, nm, ns)
+  if te.edit != nil:
+    let span = partSpan(te.edit.text, part)
+    te.edit.select(span.start, span.length)
+
+method stepValue*(te: TimeEdit, dir: int, count = 1) =
+  te.stepTime(dir, count)
+
+proc repeatTick*(te: TimeEdit) =
+  if te.repeatDir == 0: return
+  if not te.buttons.isPressed:
+    te.stopRepeat()
+    return
+  te.stepTime(te.repeatDir)
+  if te.repeat.interval != RepeatRateMs: te.repeat.interval = RepeatRateMs
+
+method onEditExit*(te: TimeEdit) =
+  te.stopRepeat()
+  te.commitText()
+
+method onEditEnter*(te: TimeEdit) =
+  te.invalidate()
+
+method doExit*(te: TimeEdit) =
+  te.stopRepeat()
+  procCall doExit(Control(te))
+
+method releaseResources*(te: TimeEdit) =
+  te.repeatDir = 0
+  if te.repeat != nil: te.repeat.free()
+  procCall releaseResources(Container(te))
+
+method paint*(te: TimeEdit, c: Canvas) =
+  let t = te.theme
+  let enabled = te.isEnabled
+  let r = te.clientRect
+  let foc = te.edit.focused and enabled
+  c.fillRoundRect(r, t.radius, te.fieldFill(t, enabled))
+  c.strokeRoundRect(r, t.radius,
+                    if not enabled: t.border elif foc: t.accent else: t.borderStrong,
+                    t.borderWidth)
+  if foc: drawFocusRing(c, r, t)
+  procCall paint(Control(te), c)
+
+proc initTimeEdit*(te: TimeEdit, owner: Component = nil) =
+  te.initEditBase(owner, borderless = true)
+  te.fHour = 0
+  te.fMinute = 0
+  te.fSecond = 0
+  te.fTimeFormat = "hh:nn"
+  te.setBounds(0, 0, 110, currentTheme().controlHeight)
+  te.padding = spacing(2)
+  te.repeat = newTimer(nil, RepeatDelayMs)
+  te.repeat.onTimer = proc(t: Timer) = te.repeatTick()
+  let b = SpinButtons()
+  b.initControl(te)
+  b.setBounds(0, 0, 20'f32, te.height)
+  b.align = alRight
+  b.onPress = proc(dir: int) =
+    te.edit.setFocus()
+    te.stepTime(dir)
+    te.repeatDir = dir
+    te.repeat.interval = RepeatDelayMs
+    te.repeat.enabled = true
+  b.onRelease = proc() = te.stopRepeat()
+  te.insertControl b
+  te.buttons = b
+  te.syncTimeText()
+
+proc newTimeEdit*(parent: Container = nil, timeIso = "00:00",
+                  left = 0'f32, top = 0'f32, width = 110'f32, height = 28'f32): TimeEdit {.discardable.} =
+  new result
+  result.initTimeEdit(parent)
+  result.timeIso = timeIso
   result.placeControl(parent, left, top, width, height)

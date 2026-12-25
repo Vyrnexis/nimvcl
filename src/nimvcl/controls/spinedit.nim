@@ -40,6 +40,7 @@ const
 
 # ---------------------------------------------------------- SpinButtons
 
+func isPressed*(b: SpinButtons): bool = b.pressedDir != 0
 func halfAt(b: SpinButtons, y: float32): int =
   if y < b.height / 2: 1 else: -1
 
