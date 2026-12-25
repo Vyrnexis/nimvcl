@@ -1024,3 +1024,31 @@ suite "docking":
     p.activate(focus = true)
     f.tap(keyF4, {ssCtrl})
     check p.state == dpHidden
+
+  test "only a visible site has the keys":
+    let f = newForm(nil, 600, 300)
+    mainForm = f
+    let s1 = newDockSite(f, 0, 0, 300, 300)
+    let s2 = newDockSite(f, 300, 0, 300, 300)
+    let p1 = newDockPanel(s1, "P1", "One")
+    let p2 = newDockPanel(s2, "P2", "Two")
+    s1.dock(p1)
+    s2.dock(p2)
+    f.show()
+    proc hooks(f: Form): int =
+      for i in 0 .. 200:
+        if f.ui.hasKeyHandler("dock" & $i): inc result
+    check f.hooks == 2
+    s1.visible = false
+    f.ui.focusControl(nil)
+    f.tap(keyF4, {ssCtrl})
+    check p1.state == dpDocked and p2.state == dpHidden
+    f.removeControl(s1)
+    check f.hooks == 1
+    p2.show()
+    p2.makeFloating()
+    let window = p2.floatForm
+    check window.hooks == 1
+    p2.dockBack()
+    settle()
+    check window.hooks == 0

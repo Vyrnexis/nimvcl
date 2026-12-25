@@ -693,7 +693,13 @@ proc floatRectOf(s: DockSite): RectF =
   let o = screenOrigin(f)
   rectF(o.x, o.y, f.width, f.height)
 
+proc dropKeyHook(s: DockSite) =
+  ## The handler holds the site.
+  if s.fKeyUi != nil: s.fKeyUi.removeKeyHandler(s.fKeyId)
+  s.fKeyUi = nil
+
 proc disposeFloat(s: DockSite) =
+  s.dropKeyHook()
   let ps = s.primary
   let i = ps.fFloats.find(s)
   if i >= 0: ps.fFloats.delete(i)
@@ -1789,17 +1795,13 @@ proc observeEvent(f: Form, pe: PlatformEvent) =
   let p = DockPanel(c)
   if p.fSite != nil and p.group != nil and p.fSite.fActive != p: p.activate()
 
-proc dropKeyHook(s: DockSite) =
-  ## The handler holds the site.
-  if s.fKeyUi != nil: s.fKeyUi.removeKeyHandler(s.fKeyId)
-  s.fKeyUi = nil
-
 method visibilityChanged*(s: DockSite) =
   if not gObserving:
     gObserving = true
     Application.addEventObserver(observeEvent)
   let h = s.host
-  let ui = if h of UiRoot: UiRoot(h) else: nil
+  let disposed = s.isFloating and s.fForm == nil      # its window closes in a moment
+  let ui = if h of UiRoot and s.isVisible and not disposed: UiRoot(h) else: nil
   if ui == s.fKeyUi: return
   s.dropKeyHook()
   if ui == nil: return
