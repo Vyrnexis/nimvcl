@@ -62,7 +62,7 @@ between minor versions.
 
 ### Controls
 
-- `ListView`: `autoFitColumn(index)` sizes a column to its header and cells, and double-clicking the border at the right of a header does the same (with `ownerData` or more than 500 rows it samples around the visible rows). `ListColumn.stretch` shares the leftover report-view width among stretched columns, respecting `minWidth` and updating on resize and scrollbar changes.
+- `ListView`: `autoFitColumn(index)` sizes a column to its header and cells, and double-clicking the border at the right of a header does the same (with `ownerData` or more than 500 rows it samples around the visible rows). `ListColumn.stretch` shares the leftover report-view width among stretched columns, respecting `minWidth` and updating on resize and scrollbar changes. `allowColumnReorder` lets users drag report headers to reorder columns visually with an insertion mark, edge scrolling, Escape/capture-loss cancel, and `onColumnMoved`.
 
 - `LinkLabel`: static text with clickable inline `<a>` links, keyboard navigation
   and `onLinkClick`.

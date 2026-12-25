@@ -1298,3 +1298,59 @@ suite "listview clipped hints":
     check lv.columns[1].width >= 60
     check lv.columns[2].width >= 140
     lv.releaseResources()
+
+  test "allowColumnReorder: drag header, Escape cancel, click still sorts, indices preserved":
+    let f = newShown()
+    let lv = mkList(f, vsReport, 3, 340, 200)
+    lv.allowColumnReorder = true
+    lv.sortColumn = 0
+    lv.sortOrder = soAscending
+    var clickedCol: ListColumn = nil
+    var movedFrom = -1
+    var movedTo = -1
+    lv.onColumnClick = proc(s: Control, col: ListColumn) = clickedCol = col
+    lv.onColumnMoved = proc(s: Control, fi, ti: int) =
+      movedFrom = fi
+      movedTo = ti
+    settle f
+    let hy = 1 + lv.headerHeight / 2
+    # Press without move still fires onColumnClick
+    let pClick = lv.fpos(pointF(50, hy))
+    f.click(pClick.x, pClick.y)
+    check clickedCol == lv.columns[0]
+    check movedFrom == -1
+    # Drag column 0 past column 1 and 2 to the end
+    clickedCol = nil
+    let pStart = lv.fpos(pointF(50, hy))
+    let pEnd = lv.fpos(pointF(275, hy))
+    f.feed(ekMouseDown, pStart.x, pStart.y, shift = {ssLeft})
+    f.feed(ekMouseMove, pStart.x + 20, pStart.y, shift = {ssLeft})
+    f.feed(ekMouseMove, pEnd.x, pEnd.y, shift = {ssLeft})
+    f.feed(ekMouseUp, pEnd.x, pEnd.y, shift = {})
+    check clickedCol == nil
+    check movedFrom == 0 and movedTo == 2
+    check lv.displayColumnOrder == @[1, 2, 0]
+    # Logical column indices, sortColumn, and subItems stay unchanged
+    check lv.sortColumn == 0
+    check lv.columns[0].caption == "Name"
+    check lv.items[0].caption == "Item 0"
+    check lv.items[0].subItems[0] == "0"
+    check lv.columnLeft(1) < lv.columnLeft(2)
+    check lv.columnLeft(2) < lv.columnLeft(0)
+    # Escape cancels a drag
+    movedFrom = -1
+    let pEsc = lv.fpos(pointF(lv.columnLeft(1) + 20, hy))
+    f.feed(ekMouseDown, pEsc.x, pEsc.y, shift = {ssLeft})
+    f.feed(ekMouseMove, pEsc.x + 80, pEsc.y, shift = {ssLeft})
+    f.tap(keyEscape)
+    f.feed(ekMouseUp, pEsc.x + 80, pEsc.y, shift = {})
+    check movedFrom == -1
+    check lv.displayColumnOrder == @[1, 2, 0]
+    # captureLost cancels a drag
+    f.feed(ekMouseDown, pEsc.x, pEsc.y, shift = {ssLeft})
+    f.feed(ekMouseMove, pEsc.x + 80, pEsc.y, shift = {ssLeft})
+    lv.captureLost()
+    f.feed(ekMouseUp, pEsc.x + 80, pEsc.y, shift = {})
+    check movedFrom == -1
+    check lv.displayColumnOrder == @[1, 2, 0]
+    lv.releaseResources()

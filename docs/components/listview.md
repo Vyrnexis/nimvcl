@@ -31,6 +31,7 @@ lv.onSelectItem = proc(sender: Control, item: ListItem, selected: bool) =
 | `showClippedHints` | bool | Expose clipped captions and sub-items in a tooltip on hover and keyboard focus (default true; cells suppressed by custom draw are skipped) |
 | `smallImages`, `largeImages` | `ImageList` | Icons; items use `imageIndex` |
 | `sortColumn`, `sortOrder` | int, `SortOrder` | Arrow in the header (you do the sorting) |
+| `allowColumnReorder` | bool | Drag report headers to reorder columns visually (display order; default false) |
 | `readOnly` | bool | Disable in-place rename |
 | `typeAheadTimeout` | int | Milliseconds before a typed prefix is forgotten (default 1000) |
 | `borderStyle` | `BorderStyle` | `bsSingle` (default) or `bsNone`: no border, no focus ring and square corners, so the control can sit flush in a panel |
@@ -49,7 +50,7 @@ ListItem: `caption`, `subItems`, `imageIndex`, `checked`, `selected`, `data`, `t
 | `onItemDblClick(sender, index, column)` | Double click on an item (not the header or empty space); `column` is the report-view column under the pointer, -1 in other views |
 | `onItemChecked(sender, item)` | A check box toggled |
 | `onColumnClick(sender, column)` | Header clicked: sort here |
-| `onColumnResize`, `onEditing`, `onEdited` | Resize and rename |
+| `onColumnResize`, `onColumnMoved(sender, fromIndex, toIndex)`, `onEditing`, `onEdited` | Resize, reorder and rename |
 | `onData(sender, item)` | Virtual mode: fill an item |
 | `onCustomDrawItem`, `onCustomDrawSubItem` | Owner draw |
 
@@ -122,8 +123,11 @@ ListItem: `caption`, `subItems`, `imageIndex`, `checked`, `selected`, `data`, `t
   `autoFitColumn` measures only the visible rows and a bounded margin (50 rows)
   around them. Set `ListColumn.stretch = true` to share leftover width among
   columns (at least `minWidth`, updated on resize and when the vertical scroll
-  bar appears). (Dragging headers to reorder columns is not supported; the grids
-  have `goColMoving`.)
+  bar appears). Set `allowColumnReorder = true` to drag report headers to
+  reorder columns visually (uses a display order so `columns[i]`, `sortColumn`,
+  and `subItems` keep their logical indices, including in `ownerData` mode;
+  `onColumnMoved(sender, fromIndex, toIndex)` reports the display positions;
+  Escape or lost capture cancels).
 
 ## At design time
 

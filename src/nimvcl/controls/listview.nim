@@ -129,6 +129,7 @@ type
   ListSelectEvent* = proc(sender: Control, item: ListItem, selected: bool)
   ListSelectionEvent* = proc(sender: Control, added, removed: openArray[int])
   ListColumnEvent* = proc(sender: Control, column: ListColumn)
+  ListColumnMovedEvent* = proc(sender: Control, fromIndex, toIndex: int)
   ListItemDblClickEvent* = proc(sender: Control, index, column: int)
   ListAllowEvent* = proc(sender: Control, item: ListItem, allow: var bool)
   ListEditedEvent* = proc(sender: Control, item: ListItem, text: var string)
@@ -164,6 +165,9 @@ type
     fHdrHot, fHdrDown, fResizeCol: int
     fResizeX0, fResizeW0: float32
     fHdrDownX: float32
+    fAllowColReorder, fColDragging: bool
+    fColDragIdx, fColDropDisp: int
+    fColOrder: seq[int]              ## display position -> logical column index (empty = identity)
     fEditor: InPlaceEditor
     fSlow: SlowClick
     fDragScroll: DragScroll
@@ -179,6 +183,7 @@ type
     onItemDblClick*: ListItemDblClickEvent
     onColumnClick*: ListColumnEvent
     onColumnResize*: ListColumnEvent
+    onColumnMoved*: ListColumnMovedEvent
     onData*: ListItemEvent
     onEditing*: ListAllowEvent
     onEdited*: ListEditedEvent
@@ -221,6 +226,28 @@ func largeImages*(lv: ListView): ImageList = lv.fLarge.list
 func cellWidth*(lv: ListView): float32 = lv.fCellW
 func sortColumn*(lv: ListView): int = lv.fSortCol
 func sortOrder*(lv: ListView): SortOrder = lv.fSortOrder
+func allowColumnReorder*(lv: ListView): bool = lv.fAllowColReorder
+  ## Whether dragging a report header reorders columns visually (display order).
+  ## Logical column indices, `sortColumn`, and `subItems` keep their meaning.
+proc `allowColumnReorder=`*(lv: ListView, v: bool) =
+  lv.fAllowColReorder = v
+func displayColumnOrder*(lv: ListView): seq[int] =
+  ## Logical column index at each visual display position.
+  let n = lv.fColumns.len
+  if lv.fColOrder.len == n: lv.fColOrder
+  else:
+    var s = newSeq[int](n)
+    for i in 0 ..< n: s[i] = i
+    s
+func displayCol(lv: ListView, disp: int): int =
+  if lv.fColOrder.len == lv.fColumns.len: lv.fColOrder[disp] else: disp
+func colDisplayPos(lv: ListView, col: int): int =
+  if lv.fColOrder.len == lv.fColumns.len: lv.fColOrder.find(col) else: col
+proc ensureColOrder(lv: ListView) =
+  let n = lv.fColumns.len
+  if lv.fColOrder.len != n:
+    lv.fColOrder = newSeq[int](n)
+    for i in 0 ..< n: lv.fColOrder[i] = i
 func typeAheadTimeout*(lv: ListView): int = lv.fType.timeout
 proc `typeAheadTimeout=`*(lv: ListView, ms: int) = lv.fType.timeout = ms
 func isEditing*(lv: ListView): bool = lv.fEditIdx >= 0
@@ -424,9 +451,17 @@ proc itemRect*(lv: ListView, i: int): RectF =
         c.w, c.h)
 
 proc columnLeft*(lv: ListView, col: int): float32 =
-  ## Left edge of column `col` in client coordinates (as scrolled).
+  ## Left edge of logical column `col` in client coordinates (as scrolled and
+  ## ordered by display position).
   result = lv.viewport.x - lv.scrollPos.x
-  for k in 0 ..< min(col, lv.fColumns.len): result += lv.fColumns[k].fWidth
+  let n = lv.fColumns.len
+  if col < 0 or col >= n:
+    for d in 0 ..< n: result += lv.fColumns[lv.displayCol(d)].fWidth
+    return
+  for d in 0 ..< n:
+    let k = lv.displayCol(d)
+    if k == col: break
+    result += lv.fColumns[k].fWidth
 
 proc captionRectIn(lv: ListView, i: int, cell: RectF): RectF =
   ## Caption area inside the item rect `cell`.
@@ -448,7 +483,11 @@ proc captionRectIn(lv: ListView, i: int, cell: RectF): RectF =
 
 proc captionRect*(lv: ListView, i: int): RectF =
   ## The caption area of item `i` in client coordinates.
-  lv.captionRectIn(i, lv.itemRect(i))
+  var cell = lv.itemRect(i)
+  if lv.fStyle == vsReport and lv.fColumns.len > 0:
+    cell.x = lv.columnLeft(0)
+    cell.w = lv.fColumns[0].fWidth
+  lv.captionRectIn(i, cell)
 
 proc iconRect*(lv: ListView, i: int): RectF =
   ## Where the icon of item `i` is drawn (empty when there is no image list).
@@ -460,7 +499,8 @@ proc iconRect*(lv: ListView, i: int): RectF =
     rectF(cell.x + floor((cell.w - s.w) / 2), cell.y + 6, s.w, s.h)
   else:
     if lv.fSmall.list == nil: return rectF(0, 0, 0, 0)
-    var x = cell.x + (if lv.fStyle == vsReport: PadX else: 4)
+    let baseX = if lv.fStyle == vsReport and lv.fColumns.len > 0: lv.columnLeft(0) else: cell.x
+    var x = baseX + (if lv.fStyle == vsReport: PadX else: 4)
     if lv.fCheckboxes: x += CheckSize + 4
     rectF(x, cell.y + floor((cell.h - lv.fSmall.list.height) / 2),
           lv.fSmall.list.width, lv.fSmall.list.height)
@@ -472,7 +512,8 @@ proc checkRect*(lv: ListView, i: int): RectF =
   if lv.fStyle == vsIcon:
     rectF(cell.x + 4, cell.y + 4, CheckSize, CheckSize)
   else:
-    rectF(cell.x + (if lv.fStyle == vsReport: PadX else: 4),
+    let baseX = if lv.fStyle == vsReport and lv.fColumns.len > 0: lv.columnLeft(0) else: cell.x
+    rectF(baseX + (if lv.fStyle == vsReport: PadX else: 4),
           cell.y + floor((cell.h - CheckSize) / 2), CheckSize, CheckSize)
 
 proc rowRange(lv: ListView): (int, int) =
@@ -495,6 +536,8 @@ proc rowRange(lv: ListView): (int, int) =
     (max(int(floor(lv.scrollPosX / float64(cw))), 0) * rpc,
      min(int(ceil((lv.scrollPosX + float64(vp.w)) / float64(cw))) * rpc, n))
 
+proc reportColumnAtX(lv: ListView, px: float32): int
+
 proc itemAt*(lv: ListView, p: PointF): int =
   ## Item under `p` (client coordinates); -1 where there is none.
   let vp = lv.viewport
@@ -505,8 +548,8 @@ proc itemAt*(lv: ListView, p: PointF): int =
   case lv.fStyle
   of vsReport:
     i = int(floor(cy / float64(lv.itemHeight)))
-    if not lv.fRowSelect and lv.fColumns.len > 0 and
-       cx >= float64(lv.fColumns[0].fWidth): return -1
+    if not lv.fRowSelect and lv.fColumns.len > 0:
+      if lv.reportColumnAtX(p.x) != 0: return -1
   of vsIcon, vsSmallIcon:
     let col = int(floor(cx / float64(lv.cellW)))
     let per = max(lv.fPer, 1)
@@ -556,26 +599,39 @@ proc headerRect(lv: ListView): RectF =
   rectF(1, 1, max(lv.width - 2, 0), hh)
 
 proc columnAt*(lv: ListView, p: PointF): int =
-  ## Header cell under `p` (client coordinates); -1 when not on a column.
+  ## Logical header column under `p` (client coordinates); -1 when not on a column.
   let hh = lv.headerHeight
   if hh <= 0 or not lv.headerRect.contains(p): return -1
   if p.x < lv.viewport.x or p.x >= lv.viewport.right: return -1
   var x = lv.viewport.x - lv.scrollPos.x
-  for k, c in lv.fColumns:
-    if p.x >= x and p.x < x + c.fWidth: return k
-    x += c.fWidth
+  for d in 0 ..< lv.fColumns.len:
+    let k = lv.displayCol(d)
+    let w = lv.fColumns[k].fWidth
+    if p.x >= x and p.x < x + w: return k
+    x += w
   -1
 
 proc columnBorderAt*(lv: ListView, p: PointF): int =
-  ## The column whose right border is under `p` in the header; -1 for none.
+  ## The logical column whose right border is under `p` in the header; -1 for none.
   let hh = lv.headerHeight
   if hh <= 0 or not lv.headerRect.contains(p): return -1
   var x = lv.viewport.x - lv.scrollPos.x
-  for k, c in lv.fColumns:
+  for d in 0 ..< lv.fColumns.len:
+    let k = lv.displayCol(d)
+    let c = lv.fColumns[k]
     x += c.fWidth
     if abs(p.x - x) <= BorderGrab and p.x >= lv.viewport.x and
        p.x <= lv.viewport.right and c.resizable: return k
   -1
+
+proc colDropSlotAt(lv: ListView, px: float32): int =
+  var x = lv.viewport.x - lv.scrollPos.x
+  let n = lv.fColumns.len
+  for d in 0 ..< n:
+    let w = lv.fColumns[lv.displayCol(d)].fWidth
+    if px < x + w * 0.5'f32: return d
+    x += w
+  n
 
 # ---------------------------------------------------------------- refresh
 
@@ -691,7 +747,6 @@ proc endUpdate*(lv: ListView) =
 
 func isUpdating*(lv: ListView): bool = lv.fUpdating > 0
 
-proc reportColumnAtX(lv: ListView, px: float32): int
 proc columnText*(it: ListItem, col: int): string
 
 proc isLineClipped(lv: ListView, text: string, startX, availRight: float32): bool =
@@ -1214,6 +1269,7 @@ proc add*(l: ListColumns, caption = "", width = DefaultColumnWidth,
   l.lv.dismissHint()
   l.lv.clearCustomDrawCache()
   l.lv.fColumns.add result
+  if l.lv.fColOrder.len > 0: l.lv.fColOrder.add l.lv.fColumns.len - 1
   l.lv.refresh()
 proc delete*(l: ListColumns, i: int) =
   if i in 0 ..< l.lv.fColumns.len:
@@ -1221,6 +1277,12 @@ proc delete*(l: ListColumns, i: int) =
     l.lv.clearCustomDrawCache()
     l.lv.fColumns[i].fView = nil
     l.lv.fColumns.delete(i)
+    if l.lv.fColOrder.len > 0:
+      var next: seq[int] = @[]
+      for k in l.lv.fColOrder:
+        if k == i: continue
+        next.add(if k > i: k - 1 else: k)
+      l.lv.fColOrder = next
     if l.lv.fSortCol == i: l.lv.fSortCol = -1
     elif l.lv.fSortCol > i: dec l.lv.fSortCol
     l.lv.refresh()
@@ -1248,6 +1310,7 @@ proc move*(l: ListColumns, from0, to0: int) =
   l.lv.fColumns.delete(from0)
   l.lv.fColumns.insert(c, to0)
   if sc != nil: l.lv.fSortCol = l.lv.fColumns.find(sc)
+  l.lv.fColOrder.setLen(0)
   l.lv.refresh()
 proc autoFitColumn*(lv: ListView, index: int) =
   ## Sizes column `index` to fit its header caption and cell texts, clamped to
@@ -1293,6 +1356,7 @@ proc clear*(l: ListColumns) =
   l.lv.clearCustomDrawCache()
   for c in l.lv.fColumns: c.fView = nil
   l.lv.fColumns.setLen(0)
+  l.lv.fColOrder.setLen(0)
   l.lv.fSortCol = -1
   l.lv.refresh()
 iterator items*(l: ListColumns): ListColumn =
@@ -1508,6 +1572,15 @@ proc stopDrag(lv: ListView) =
   lv.fDragging = false
   lv.fDragScroll.stop()
 
+proc cancelColDrag(lv: ListView) =
+  if lv.fColDragging or lv.fHdrDown >= 0:
+    lv.fColDragging = false
+    lv.fColDragIdx = -1
+    lv.fColDropDisp = -1
+    lv.fHdrDown = -1
+    lv.fDragScroll.stop()
+    lv.invalidate()
+
 proc dragExtend(lv: ListView) =
   ## Extends the drag selection to the item under (or nearest to) the pointer.
   let i = lv.dragTarget(pointF(lv.fMouseX, lv.fMouseY))
@@ -1546,6 +1619,35 @@ method doMouseMove*(lv: ListView, shift: ShiftState, x, y: float32) =
       if c.fWidth != before and lv.onColumnResize != nil: lv.onColumnResize(lv, c)
     else:
       lv.fResizeCol = -1
+  elif lv.fHdrDown >= 0 and lv.fAllowColReorder and lv.fColumns.len > 1 and
+       lv.headerHeight > 0:
+    if ssLeft notin shift:
+      lv.cancelColDrag()
+    elif not lv.fColDragging:
+      if abs(x - lv.fHdrDownX) >= 5'f32:
+        lv.fColDragging = true
+        lv.fColDragIdx = lv.fHdrDown
+        lv.fColDropDisp = lv.colDropSlotAt(x)
+        lv.invalidate()
+    else:
+      let vp = lv.viewport
+      let slot = lv.colDropSlotAt(x)
+      if slot != lv.fColDropDisp:
+        lv.fColDropDisp = slot
+        lv.invalidate()
+      if x < vp.x + 16 or x > vp.right - 16:
+        lv.fDragScroll.start(DragScrollMs, proc(): bool =
+          if not lv.fColDragging: return false
+          let vp = lv.viewport
+          if lv.fMouseX < vp.x + 16: lv.scrollBy(-18, 0)
+          elif lv.fMouseX > vp.right - 16: lv.scrollBy(18, 0)
+          let ns = lv.colDropSlotAt(lv.fMouseX)
+          if ns != lv.fColDropDisp:
+            lv.fColDropDisp = ns
+            lv.invalidate()
+          true)
+      else:
+        lv.fDragScroll.stop()
   elif lv.fDragging and ssLeft in shift and lv.count > 0:
     lv.dragExtend()
     let vp = lv.viewport
@@ -1561,11 +1663,11 @@ method doMouseMove*(lv: ListView, shift: ShiftState, x, y: float32) =
     lv.stopDrag()
   # header hover / cursor
   if lv.headerHeight > 0:
-    let hot = if lv.fResizeCol >= 0: -1 else: lv.columnAt(p)
+    let hot = if lv.fResizeCol >= 0 or lv.fColDragging: -1 else: lv.columnAt(p)
     if hot != lv.fHdrHot:
       lv.fHdrHot = hot
       lv.invalidate()
-    let onBorder = lv.fResizeCol >= 0 or lv.columnBorderAt(p) >= 0
+    let onBorder = lv.fResizeCol >= 0 or (not lv.fColDragging and lv.columnBorderAt(p) >= 0)
     let want = if onBorder: crSizeWE else: crDefault
     if lv.cursor != want: lv.cursor = want
   lv.hotUpdate()
@@ -1576,7 +1678,28 @@ method doMouseUp*(lv: ListView, button: MouseButton, shift: ShiftState,
   if button == mbLeft:
     lv.stopDrag()
     lv.fResizeCol = -1
-    if lv.fHdrDown >= 0:
+    if lv.fColDragging:
+      let n = lv.fColumns.len
+      let fromDisp = lv.colDisplayPos(lv.fColDragIdx)
+      var toDisp = lv.fColDropDisp
+      if toDisp > fromDisp: dec toDisp
+      toDisp = min(max(toDisp, 0), max(n - 1, 0))
+      lv.fColDragging = false
+      lv.fColDragIdx = -1
+      lv.fColDropDisp = -1
+      lv.fHdrDown = -1
+      if fromDisp >= 0 and toDisp != fromDisp and n > 1:
+        lv.ensureColOrder()
+        let moved = lv.fColOrder[fromDisp]
+        lv.fColOrder.delete(fromDisp)
+        lv.fColOrder.insert(moved, toDisp)
+        lv.dismissHint()
+        lv.clearCustomDrawCache()
+        lv.invalidate()
+        if lv.onColumnMoved != nil: lv.onColumnMoved(lv, fromDisp, toDisp)
+      else:
+        lv.invalidate()
+    elif lv.fHdrDown >= 0:
       let down = lv.fHdrDown
       lv.fHdrDown = -1
       lv.invalidate()
@@ -1587,9 +1710,9 @@ method doMouseUp*(lv: ListView, button: MouseButton, shift: ShiftState,
 
 method captureLost*(lv: ListView) =
   lv.stopDrag()
-  if lv.fResizeCol >= 0 or lv.fHdrDown >= 0:
+  lv.cancelColDrag()
+  if lv.fResizeCol >= 0:
     lv.fResizeCol = -1
-    lv.fHdrDown = -1
     lv.cursor = crDefault
     lv.invalidate()
   procCall captureLost(ScrollingControl(lv))
@@ -1597,9 +1720,11 @@ method captureLost*(lv: ListView) =
 proc reportColumnAtX(lv: ListView, px: float32): int =
   if lv.fStyle != vsReport: return -1
   var x = lv.viewport.x - lv.scrollPos.x
-  for k, c in lv.fColumns:
-    if px >= x and px < x + c.fWidth: return k
-    x += c.fWidth
+  for d in 0 ..< lv.fColumns.len:
+    let k = lv.displayCol(d)
+    let w = lv.fColumns[k].fWidth
+    if px >= x and px < x + w: return k
+    x += w
   -1
 
 method doDblClick*(lv: ListView) =
@@ -1681,6 +1806,10 @@ proc navTarget(lv: ListView, key: Key, cur: int): int =
 method doKeyDown*(lv: ListView, key: var Key, shift: ShiftState) =
   procCall doKeyDown(Control(lv), key, shift)
   if key == Key(0) or not lv.isEnabled or lv.fEditIdx >= 0: return
+  if key == keyEscape and lv.fColDragging:
+    key = Key(0)
+    lv.cancelColDrag()
+    return
   lv.cancelSlow()
   if shift * {ssAlt} != {}: return
   let n = lv.count
@@ -1717,9 +1846,9 @@ method doKeyDown*(lv: ListView, key: var Key, shift: ShiftState) =
 
 method doExit*(lv: ListView) =
   lv.stopDrag()
+  lv.cancelColDrag()
   lv.dismissHint()
   lv.fResizeCol = -1
-  lv.fHdrDown = -1
   lv.cancelSlow()
   lv.invalidate()
   procCall doExit(Control(lv))
@@ -1773,12 +1902,18 @@ proc paintHeader(lv: ListView, c: Canvas) =
   c.fillRect(hr, hbg)
   var x = vp.x - lv.scrollPos.x
   let bold = lv.font.bold
-  for k, col in lv.fColumns:
+  var dropX = -1'f32
+  for d in 0 ..< lv.fColumns.len:
+    if lv.fColDragging and d == lv.fColDropDisp: dropX = x
+    let k = lv.displayCol(d)
+    let col = lv.fColumns[k]
     let cell = rectF(x, hr.y, col.fWidth, hr.h)
     x += col.fWidth
     if cell.right < vp.x or cell.x > vp.right: continue
     c.pushClip(rectF(max(cell.x, vp.x), cell.y, min(cell.right, vp.right) - max(cell.x, vp.x), cell.h))
-    if lv.fHdrDown == k and lv.columnAt(pointF(lv.fMouseX, lv.fMouseY)) == k:
+    if lv.fColDragging and lv.fColDragIdx == k:
+      c.fillRect(cell, if lv.ownColor: shade(hbg, 0.14'f32) else: t.pressed)
+    elif lv.fHdrDown == k and not lv.fColDragging and lv.columnAt(pointF(lv.fMouseX, lv.fMouseY)) == k:
       c.fillRect(cell, if lv.ownColor: shade(hbg, 0.14'f32) else: t.pressed)
     elif lv.fHdrHot == k and lv.fHdrDown < 0:
       c.fillRect(cell, if lv.ownColor: shade(hbg, 0.08'f32) else: t.hover)
@@ -1790,6 +1925,9 @@ proc paintHeader(lv: ListView, c: Canvas) =
                 if lv.fSortOrder == soAscending: adUp else: adDown, legible(t.textMuted, hbg))
     c.popClip()
     c.fillRect(rectF(cell.right - 1, cell.y + 4, 1, cell.h - 8), t.border)
+  if lv.fColDragging and lv.fColDropDisp == lv.fColumns.len: dropX = x
+  if lv.fColDragging and dropX >= vp.x - 1 and dropX <= vp.right + 1:
+    c.fillRect(rectF(dropX - 1, hr.y + 2, 2, max(hr.h - 4, 0)), t.accent)
   c.popClip()
   c.fillRect(rectF(hr.x, hr.bottom - 1, hr.w, 1), t.border)
 
@@ -1864,7 +2002,9 @@ method paint*(lv: ListView, c: Canvas) =
       lv.drawCaptionAndIcon(c, item, i, cell, st, focused, col, taLeft)
       continue
     var x = cell.x
-    for k, column in lv.fColumns:
+    for d in 0 ..< lv.fColumns.len:
+      let k = lv.displayCol(d)
+      let column = lv.fColumns[k]
       let cr = rectF(x, cell.y, column.fWidth, cell.h)
       x += column.fWidth
       if cr.right < vp.x: continue
@@ -1875,7 +2015,8 @@ method paint*(lv: ListView, c: Canvas) =
       if not defCell: continue
       if trackCustomSub: lv.fCustomDefaultCells.incl (i, k)
       if k == 0:
-        lv.drawCaptionAndIcon(c, item, i, cell, st, focused, col, column.alignment)
+        let shiftCell = rectF(cr.x, cell.y, cr.w, cell.h)
+        lv.drawCaptionAndIcon(c, item, i, shiftCell, st, focused, col, column.alignment)
       else:
         let tr = rectF(cr.x + PadX, cr.y, max(cr.w - 2 * PadX, 0), cr.h)
         let sc = if isDisabled in st: t.textDisabled
@@ -1886,8 +2027,8 @@ method paint*(lv: ListView, c: Canvas) =
     let gc = t.border.withAlpha(150)
     for y in gridRows: c.fillRect(rectF(vp.x, y, vp.w, 1), gc)
     var x = vp.x - lv.scrollPos.x
-    for column in lv.fColumns:
-      x += column.fWidth
+    for d in 0 ..< lv.fColumns.len:
+      x += lv.fColumns[lv.displayCol(d)].fWidth
       if x >= vp.x and x <= vp.right: c.fillRect(rectF(x - 1, vp.y, 1, vp.h), gc)
   c.popClip()
   if lv.fStyle == vsReport and lv.headerHeight > 0: lv.paintHeader(c)
@@ -1920,6 +2061,8 @@ proc initListView*(lv: ListView, owner: Component = nil) =
   lv.fHdrHot = -1
   lv.fHdrDown = -1
   lv.fResizeCol = -1
+  lv.fColDragIdx = -1
+  lv.fColDropDisp = -1
   lv.fSortCol = -1
   lv.fExtended = true
   lv.fShowHeader = true

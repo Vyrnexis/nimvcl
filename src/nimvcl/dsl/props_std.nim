@@ -792,6 +792,7 @@ registerClass(ListView, parent = ScrollingControl,
     readOnly: bool
     multiSelect: bool
     extendedSelect: bool
+    allowColumnReorder: bool
     sortColumn: int
     sortOrder: SortOrder
     slowClickDelay: int
@@ -811,6 +812,7 @@ registerClass(ListView, parent = ScrollingControl,
     onItemDblClick: ListItemDblClickEvent
     onColumnClick: ListColumnEvent
     onColumnResize: ListColumnEvent
+    onColumnMoved: ListColumnMovedEvent
     onSelectionChanged: ListSelectionEvent
     onData: ListItemEvent
     onEditing: ListAllowEvent
