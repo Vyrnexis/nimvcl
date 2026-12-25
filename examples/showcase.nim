@@ -306,6 +306,8 @@ proc shots(dir: string) =
   f.shoot(dir, "page4c-listview-light")
   f.ctx.listPages.tabIndex = 3
   f.shoot(dir, "page4d-drag-light")
+  f.ctx.listPages.tabIndex = 4
+  f.shoot(dir, "page4e-files-light")
   f.ctx.listPages.tabIndex = 0
   f.showPage(7)
   f.ctx.popupMenu.popup(f, 360, 470)

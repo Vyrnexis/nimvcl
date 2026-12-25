@@ -478,7 +478,9 @@ proc classOf*(o: Obj): ClassInfo =
   for ci in classList:
     if ci.matches != nil and ci.matches(o):
       let d = ci.depth
-      if d > best:
+      # equally deep: a class registered without its Nim base (`ShellListView`,
+      # which does not publish the properties of `ListView`) comes after it
+      if d >= best:
         best = d
         result = ci
   classOfCache[key] = result

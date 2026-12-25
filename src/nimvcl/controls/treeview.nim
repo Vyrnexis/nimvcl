@@ -356,13 +356,22 @@ proc touch(tv: TreeView) =
   inc tv.fVer
   tv.fRangeLo = -1
 
+method doChange*(tv: TreeView) {.base.} =
+  ## The focus or the selection changed. Base: fires `onChange`.
+  if tv.onChange != nil: tv.onChange(tv, tv.fFocus)
+
+method doExpanding*(tv: TreeView, n: TreeNode, allow: var bool) {.base.} =
+  ## `n` is about to be expanded; a descendant can add its children here. Base:
+  ## fires `onExpanding`.
+  if tv.onExpanding != nil: tv.onExpanding(tv, n, allow)
+
 proc notifyChange(tv: TreeView, ver: int) =
   if tv.fVer != ver:
     tv.invalidate()
     if tv.fUpdating > 0:                 # one onChange at endUpdate
       tv.fPendingChange = true
       return
-    if tv.onChange != nil: tv.onChange(tv, tv.fFocus)
+    tv.doChange()
 
 # ------------------------------------------------------ the visible row list
 
@@ -846,10 +855,9 @@ proc doCollapse(tv: TreeView, n: TreeNode): bool {.discardable.} =
 proc doExpand(tv: TreeView, n: TreeNode): bool {.discardable.} =
   if n.fExpanded: return true
   if not n.hasChildren: return false
-  if tv.onExpanding != nil:
-    var allow = true
-    tv.onExpanding(tv, n, allow)
-    if not allow: return false
+  var allow = true
+  tv.doExpanding(n, allow)
+  if not allow: return false
   n.fLazy = false
   if n.fKids.len == 0:
     tv.invalidate()
@@ -896,7 +904,7 @@ proc endUpdate*(tv: TreeView) =
     if tv.fPendingChange or tv.fVer != ver:
       tv.fPendingChange = false
       tv.invalidate()
-      if tv.onChange != nil: tv.onChange(tv, tv.fFocus)
+      tv.doChange()
 
 proc expand*(n: TreeNode, recursive = false) =
   ## Expands `n` (and with `recursive` everything below it).

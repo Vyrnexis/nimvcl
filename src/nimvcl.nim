@@ -20,7 +20,7 @@ import nimvcl/controls/[common, label, linklabel, button, checkbox, radiobutton,
                         progressbar, trackbar, rangeslider, validator, datarows, datasource, spinedit, splitter, statusbar,
                         toolbar, pagecontrol, flowpanel, dialogs, taskdialog, printer, formstorage, colordialog,
                         fontdialog, memomodel, memo, combobox,
-                        imagelist, viewsupport, virtualization, treeview, listview,
+                        imagelist, viewsupport, virtualization, treeview, listview, shellviews,
                         gridmodel, grids, valuelist, actions, shortcutprofiles,
                         toggleswitch, segmentedcontrol, richview, trayicon, notifier,
                         checklistbox, pathedit, searchedit, shortcutedit, maskmodel, maskedit, calendar, collapsible, feedback, shapes]
@@ -41,7 +41,7 @@ export common, label, linklabel, button, checkbox, radiobutton, panel, paintbox,
        imagectl, edit, editbase, frame, scrollbar, scrolling, scrollbox, listbox, menus,
        hint, progressbar, trackbar, rangeslider, validator, datarows, datasource, spinedit, splitter, statusbar, toolbar,
        pagecontrol, flowpanel, taskdialog, printer, formstorage, colordialog, fontdialog, memomodel, memo, combobox,
-       imagelist, viewsupport, virtualization, treeview, listview, gridmodel, grids, valuelist, actions, shortcutprofiles,
+       imagelist, viewsupport, virtualization, treeview, listview, shellviews, gridmodel, grids, valuelist, actions, shortcutprofiles,
        toggleswitch, segmentedcontrol, richview, trayicon, notifier, checklistbox, pathedit, searchedit,
        shortcutedit, maskmodel, maskedit, calendar, collapsible, feedback, shapes
 export docking

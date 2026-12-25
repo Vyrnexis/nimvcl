@@ -44,6 +44,7 @@ const propDeps* = [
   ("dateIso", @["allowEmpty", "minDate", "maxDate"]),
   ("timeIso", @["allowEmpty", "showSeconds", "minTime", "maxTime"]),
   ("stickyScroll", @["folding"]),
+  ("path", @["root", "showHidden", "showFiles"]),   # a folder tree must show it
   ("textRole", @["font"])]                       # the role replaces an own font colour
 
 proc depsOf*(name: string): seq[string] =

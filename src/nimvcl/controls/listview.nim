@@ -403,6 +403,15 @@ method scrollLineSize*(lv: ListView): SizeF =
 func hasData(lv: ListView): bool =
   lv.fClient != nil and lv.fClient.source != nil and lv.fClient.source.isActive
 
+method fillItem*(lv: ListView, item: ListItem) {.base.} =
+  ## Virtual mode: the texts and the image of row `item.index` are needed. Base:
+  ## fires `onData`.
+  if lv.onData != nil: lv.onData(lv, item)
+
+method doColumnClick*(lv: ListView, column: ListColumn) {.base.} =
+  ## The header of `column` was clicked. Base: fires `onColumnClick`.
+  if lv.onColumnClick != nil: lv.onColumnClick(lv, column)
+
 proc getItem*(lv: ListView, i: int): ListItem =
   ## Item `i` (nil when out of range). Virtual mode: a scratch item filled by
   ## `onData` (one call per `getItem`).
@@ -413,7 +422,7 @@ proc getItem*(lv: ListView, i: int): ListItem =
       for k, f in lv.fFieldIdx:
         let text = lv.fClient.source.data.getField(i, f).text
         if k == 0: result.fCaption = text else: result.subItems.add text
-    if lv.onData != nil: lv.onData(lv, result)
+    lv.fillItem(result)
   else:
     result = lv.fItems[i]
 
@@ -1968,9 +1977,8 @@ method doMouseUp*(lv: ListView, button: MouseButton, shift: ShiftState,
       let down = lv.fHdrDown
       lv.fHdrDown = -1
       lv.invalidate()
-      if lv.columnAt(pointF(x, y)) == down and down < lv.fColumns.len and
-         lv.onColumnClick != nil:
-        lv.onColumnClick(lv, lv.fColumns[down])
+      if lv.columnAt(pointF(x, y)) == down and down < lv.fColumns.len:
+        lv.doColumnClick(lv.fColumns[down])
   procCall doMouseUp(Control(lv), button, shift, x, y)
 
 method captureLost*(lv: ListView) =

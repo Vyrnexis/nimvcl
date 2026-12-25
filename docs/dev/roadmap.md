@@ -54,5 +54,4 @@ Internal clean-up with no intended change in behaviour. Paths are below `src/nim
 |---|---|---|---|
 | Later | Windows & macOS parity | Physical desktop verification and polish for native dialogs, IME, HiDPI, popups, native tray/notification backends, macOS global menu bar, and Windows UIA / macOS NSAccessibility bridges. | Large |
 | Later | Calibration-normalized perf budgets & damage self-check | Headless render/CPU regression suite normalized by a calibration loop (pattern from `nimui/tools/perf/`, MIT), frame-timing stats toggle, and a debug pixel-diff self-check for `RasterSurface` dirty-rect uploads. | Small–medium |
-| Later | Canvas vector APIs & Printing | Vector paths, gradients, and transforms on `Canvas`, plus a basic `Printer` / `PrintDialog` subsystem. | Large |
 | Later | BiDi / RTL text layout | Full right-to-left shaping and layout support beyond current CJK fallback and IME composition. | Large |

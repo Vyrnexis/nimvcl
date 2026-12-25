@@ -210,6 +210,8 @@ between minor versions.
 - `TreeView`: `TreeNode.moveTo`, `customSort`, `alphaSort`, `dropTarget`, drag
   overrides (`dragOver`, `dragDrop`, `dragStartsAt`) and deferred deselect with
   `dmAutomatic` and multi-selection.
+- `ShellTreeView` and `ShellListView`, the folders of the computer and the files
+  in one of them. `tree.fileList = list` makes them follow each other.
 - `TreeView` columns with a header: `columns.add(caption, width, alignment)`,
   `TreeNode.subItems`, `columnText` and `setColumnText`, `showHeader`,
   `gridLines`, `sortColumn`, `sortOrder`, `sortByColumn`, `autoFitColumn`,

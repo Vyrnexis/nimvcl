@@ -139,7 +139,7 @@ written. `loadImage(path)` records its path.
 
 `ListView.items` is one string per row, the cells separated by a tab
 character (`\09`); `TreeView.items` is an outline, one node per entry, indented by two
-spaces per level; `StringGrid.cells` is one string per row, the cells separated
+spaces per level, with a tab before each sub-item; `StringGrid.cells` is one string per row, the cells separated
 by tabs. Per-item data are parallel string lists, written after `items`:
 
 | Property | Class | Content |

@@ -25,7 +25,7 @@ import ../controls/[common, label, linklabel, button, checkbox, radiobutton, pan
                     bevel, imagectl, edit, frame, scrollbar, scrolling, scrollbox,
                     listbox, menus, progressbar, trackbar, rangeslider, validator, datasource, spinedit, splitter,
                     statusbar, toolbar, pagecontrol, flowpanel, memo, combobox,
-                    imagelist, treeview, listview, grids, valuelist, actions, codeedit,
+                    imagelist, treeview, listview, shellviews, grids, valuelist, actions, codeedit,
                     codemodel, toggleswitch, segmentedcontrol, richview,
                     colordialog, fontdialog, dialogs, taskdialog, printer, formstorage, trayicon, notifier, docking, diffview, findbar,
                     checklistbox, pathedit, searchedit, shortcutedit, maskedit, calendar, collapsible, feedback, shapes]
@@ -1014,6 +1014,78 @@ registerClass(ListColumn, parent = nil, create = newColumnOf(parent),
   category Behaviour:
     tag: int
 
+# Their items, columns and pictures are their own business, so these do not
+# inherit the properties of `TreeView` and `ListView`.
+registerClass(ShellTreeView, parent = ScrollingControl, kids = noKids()):
+  category Appearance:
+    borderStyle: BorderStyle
+    showLines: bool
+    showRoot: bool
+    showButtons: bool
+    rowSelect: bool
+    hideSelection: bool
+    showClippedHints: bool
+    indent: float32
+    itemHeight: float32
+  category Behaviour:
+    root: string
+    path: string
+    showHidden: bool
+    showFiles: bool
+    readOnly: bool
+    multiSelect: bool
+    typeAheadTimeout: int
+  category Data:
+    fileList: ShellListView
+  category Events:
+    onChange: TreeNodeEvent
+    onChanging: TreeAllowEvent
+    onExpanding: TreeAllowEvent
+    onCollapsing: TreeAllowEvent
+    onExpanded: TreeNodeEvent
+    onCollapsed: TreeNodeEvent
+    onEditing: TreeAllowEvent
+    onEdited: TreeEditedEvent
+    onCustomDrawItem: TreeDrawEvent
+
+registerClass(ShellListView, parent = ScrollingControl, kids = noKids()):
+  category Appearance:
+    borderStyle: BorderStyle
+    viewStyle: ListViewStyle
+    showHeader: bool
+    gridLines: bool
+    rowSelect: bool
+    hotTrack: bool
+    itemHeight: float32
+    cellWidth: float32
+    showClippedHints: bool
+  category Behaviour:
+    directory: string
+    filter: string
+    showHidden: bool
+    showFolders: bool
+    autoNavigate: bool
+    sortColumn: int
+    sortOrder: SortOrder
+    readOnly: bool
+    multiSelect: bool
+    allowColumnReorder: bool
+    typeAheadTimeout: int
+  category Events:
+    onChange: NotifyEvent
+    onDirectoryChange: NotifyEvent
+    onOpenFile: OpenFileEvent
+    onSelectItem: ListSelectEvent
+    onSelectionChanged: ListSelectionEvent
+    onItemDblClick: ListItemDblClickEvent
+    onColumnClick: ListColumnEvent
+    onColumnResize: ListColumnEvent
+    onData: ListItemEvent
+    onEditing: ListAllowEvent
+    onEdited: ListEditedEvent
+    onCustomDrawItem: ListDrawItemEvent
+    onCustomDrawSubItem: ListDrawSubItemEvent
+
 registerClass(DrawGrid, parent = ScrollingControl, kids = noKids()):
   category Appearance:
     borderStyle: BorderStyle
@@ -1498,8 +1570,10 @@ block:
   for cls in ["Edit", "Memo", "ComboBox", "ListBox", "CheckBox", "RadioButton",
               "ToggleSwitch", "SegmentedControl", "TrackBar", "RangeSlider", "ScrollBar", "SpinEdit",
               "CheckListBox", "RadioGroup", "CheckGroup", "FileNameEdit", "DirectoryEdit",
-              "FloatSpinEdit", "CalendarView", "DateEdit", "TimeEdit", "SearchEdit", "ShortcutEdit", "MaskEdit"]:
+              "FloatSpinEdit", "CalendarView", "DateEdit", "TimeEdit", "SearchEdit", "ShortcutEdit", "MaskEdit",
+              "ShellTreeView"]:
     setDefaultEvent cls, "onChange"
+  setDefaultEvent "ShellListView", "onOpenFile"
   setDefaultEvent "PaintBox", "onPaint"
   setDefaultEvent "ColorPicker", "onChange"
   setDefaultEvent "ColorSwatchGrid", "onPick"

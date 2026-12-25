@@ -1,7 +1,7 @@
 ## Showcase pages 1 to 4: buttons and choices, text input, ranges, lists and trees.
 ## Each `buildXxx` fills the body panel of one page with plain constructors.
 
-import std/[strutils, sequtils, unicode]
+import std/[os, strutils, sequtils, unicode]
 import nimvcl
 import ./showcase_common
 
@@ -668,3 +668,39 @@ proc buildLists*(ctx: Showcase, body: Container) =
     if img != nil: pic.picture = img
     ctx.say(if img == nil: "No picture on the clipboard"
             else: "Pasted " & $img.width & " x " & $img.height)
+
+  # ------------------------------------------------ ShellTreeView and ShellListView
+  let flSheet = newTabSheet(pages, "&Files")
+  flSheet.imageIndex = icFolder
+  let bar = newPanel(flSheet, "", 0, 0, 800, 44)
+  bar.align = alTop
+  bar.borderStyle = pbNone
+  let up = newButton(bar, "&Up", 12, 7, 60, 30)
+  up.hint = "The parent folder (Backspace)"
+  let filter = newEdit(bar, "", 84, 8, 160, 28)
+  filter.placeholder = "Filter: *.nim;*.md"
+  let icons = newCheckBox(bar, "Large &icons", false, 260, 10)
+  let hidden = newCheckBox(bar, "&Hidden files", false, 380, 10)
+  let where = ctx.mutedLabel(flSheet, "", 12, 0, 780, 26)
+  where.align = alBottom
+  let folders = newShellTreeView(flSheet, "", 0, 0, 230, 400)
+  folders.align = alLeft
+  newSplitter(flSheet, alLeft)
+  let files = newShellListView(flSheet)
+  files.align = alClient
+  files.multiSelect = true
+  up.onClick = proc(s: Control) = files.goUp()
+  filter.onChange = proc(s: Control) = files.filter = filter.text
+  icons.onChange = proc(s: Control) =
+    files.viewStyle = if icons.checked: vsIcon else: vsReport
+  hidden.onChange = proc(s: Control) =
+    files.showHidden = hidden.checked
+    folders.showHidden = hidden.checked
+  files.onDirectoryChange = proc(s: Control) = where.caption = files.directory
+  files.onOpenFile = proc(s: Control, path: string) = Application.openFile(path)
+  folders.fileList = files
+  if ctx.shotMode:
+    folders.root = "src"
+    folders.path = "src/nimvcl"
+  ctx.addHook(3, proc(on: bool) =               # reads the disk when it is first seen
+    if on and files.directory.len == 0: folders.path = getHomeDir())

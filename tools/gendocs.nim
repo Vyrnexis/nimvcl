@@ -84,7 +84,7 @@ proc categoryOf(ci: ClassInfo): string =
      "GroupBox", "Panel", "ScrollBox", "TrackBar", "RangeSlider", "ProgressBar", "ScrollBar",
      "ColorPicker", "ColorSwatchGrid":
     "standard"
-  of "ListView", "ListColumn", "TreeView", "TreeColumn", "DrawGrid", "StringGrid", "ValueListEditor",
+  of "ListView", "ListColumn", "TreeView", "TreeColumn", "ShellTreeView", "ShellListView", "DrawGrid", "StringGrid", "ValueListEditor",
      "RichView", "CodeEdit", "DiffView", "FindBar", "ObjectInspector":
     "data"
   of "Form", "PageControl", "TabControl", "TabSheet", "Splitter", "Bevel",
@@ -149,6 +149,8 @@ const Descriptions = {
   "TreeView": "A scrolling tree of nodes with check boxes, icons, in-place rename and fast handling of 100,000 nodes.",
   "ListView": "Items shown as a report with columns, as a list or as icons, with check boxes and sorting arrows.",
   "ListColumn": "One column of a ListView report: caption, width, limits and alignment.",
+  "ShellTreeView": "The folders of the computer as a tree, read as they are opened.",
+  "ShellListView": "The files of a folder with size, type and date, sorted by a click on the header.",
   "TreeColumn": "One column of a TreeView: caption, width, limits and alignment.",
   "DrawGrid": "A scrolling grid with frozen header cells that you paint yourself: suits big or computed data.",
   "StringGrid": "A DrawGrid that stores text per cell, with in-place editing and sortable columns.",
@@ -225,6 +227,7 @@ proc moduleOf(name: string): string =
   of "ProgressBar": "nimvcl/controls/progressbar"
   of "ScrollBar": "nimvcl/controls/scrollbar"
   of "TreeView", "TreeColumn": "nimvcl/controls/treeview"
+  of "ShellTreeView", "ShellListView": "nimvcl/controls/shellviews"
   of "ListView", "ListColumn": "nimvcl/controls/listview"
   of "DrawGrid", "StringGrid": "nimvcl/controls/grids"
   of "CodeEdit": "nimvcl/controls/codeedit"
@@ -260,7 +263,7 @@ proc hostOf(name: string): string =
   else: ""
 
 proc isLarge(name: string): bool =
-  name in ["Form", "Memo", "ListBox", "TreeView", "ListView", "DrawGrid",
+  name in ["Form", "Memo", "ListBox", "TreeView", "ListView", "ShellTreeView", "ShellListView", "DrawGrid",
            "StringGrid", "CodeEdit", "RichView", "PageControl", "TabControl",
            "ScrollBox", "FlowPanel", "GridPanel", "GroupBox", "Panel", "Frame",
            "ColorPicker", "DiffView", "DockSite", "ObjectInspector"]
@@ -523,6 +526,11 @@ proc buildPreview(name: string, f: Form): bool =
     root.addChild("nimvcl.nimble")
     root.expand()
     src.expand()
+  of "ShellTreeView":
+    let folders = newShellTreeView(f, "src", 16, 16, 260, 190)
+    folders.path = "src/nimvcl/core"
+  of "ShellListView":
+    newShellListView(f, "src/nimvcl", 16, 16, 390, 190)
   of "ListView":
     let lv = newListView(f, 16, 16, 390, 190)
     lv.viewStyle = vsReport
@@ -957,6 +965,17 @@ root.expand()
 
 tree.onChange = proc(sender: Control, node: TreeNode) =
   echo "selected ", node.text""")
+  result["ShellTreeView"] = (420, 260, """
+let folders = newShellTreeView(form, "", 16, 16, 240, 220)   # "" = the whole computer
+folders.path = "~"                    # the home folder
+
+folders.onChange = proc(sender: Control, node: TreeNode) =
+  echo "selected ", folders.path""")
+  result["ShellListView"] = (480, 260, """
+let files = newShellListView(form, "~", 16, 16, 420, 200)
+files.filter = "*.txt;*.md"
+files.onOpenFile = proc(sender: Control, path: string) =
+  Application.openFile(path)""")
   result["ListView"] = (480, 260, """
 let lv = newListView(form, 16, 16, 420, 200)
 lv.viewStyle = vsReport
@@ -1655,6 +1674,21 @@ init:
   app.addChild("util.nim")
   root.addChild("docs")
   root.expand()""")
+  result["ShellTreeView"] = ("", """
+ShellTreeView folders:
+  left = 16; top = 16; width = 240; height = 220
+  onChange = proc(sender: Control, node: TreeNode) =
+    echo "selected ", self.folders.path
+init:
+  self.folders.path = "~"""")
+  result["ShellListView"] = ("", """
+ShellListView files:
+  left = 16; top = 16; width = 420; height = 200
+  filter = "*.txt;*.md"
+  onOpenFile = proc(sender: Control, path: string) =
+    Application.openFile(path)
+init:
+  self.files.directory = "~"""")
   result["ListView"] = ("", """
 ListView lv:
   left = 16; top = 16; width = 420; height = 200
