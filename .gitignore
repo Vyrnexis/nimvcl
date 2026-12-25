@@ -10,6 +10,7 @@ outputGotten.txt
 !/examples/*.nif
 /tests/*
 !/tests/*.nim
+!/tests/times.txt
 !/tests/golden/
 !/tests/macro_fail/
 !/tests/nfm/
