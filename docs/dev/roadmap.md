@@ -41,7 +41,6 @@ Internal clean-up with no intended change in behaviour. Paths are below `src/nim
 
 | Priority | Refactoring | Scope and notes | Effort |
 |---|---|---|---|
-| Next (1st) | Shared libdbus module | `platform/dbus.nim`, `sni.nim` and `atspi.nim` each load libdbus and declare their own bindings; keep one loader and one set of bindings. FFI code, so review the diff with extra care. | Medium |
 | Next (2nd) | Slimmer `CodeEdit` | In `controls/codeedit.nim`, merge `moveHoriz` / `moveHorizSel` and `moveRows` / `moveRowsSel`, then move painting to its own module. | Medium |
 | Next (3rd) | Shared base for edit-with-button controls | `DateEdit`, `SpinEdit`, `FloatSpinEdit`, `FileNameEdit` and `DirectoryEdit` repeat the same key, commit and focus code. | Medium |
 | Later | Shared `RadioGroup` / `CheckGroup` code | They already share the grid layout; share the item rebuild code in `controls/checklistbox.nim` too. | Small |

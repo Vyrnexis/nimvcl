@@ -259,28 +259,10 @@ proc noAtBridge(): bool =
 # ================================================================== bridge
 
 when defined(linux):
-  import std/dynlib
   import ../graphics/geometry
+  import ./libdbus
 
   const
-    DbusBusSession = 0.cint
-    DbusTypeInvalid = 0.cint
-    DbusTypeInt32 = ord('i').cint
-    DbusTypeInt16 = ord('n').cint
-    DbusTypeUint32 = ord('u').cint
-    DbusTypeBoolean = ord('b').cint
-    DbusTypeDouble = ord('d').cint
-    DbusTypeString = ord('s').cint
-    DbusTypeObjectPath = ord('o').cint
-    DbusTypeArray = ord('a').cint
-    DbusTypeVariant = ord('v').cint
-    DbusTypeStruct = ord('r').cint
-    DbusTypeDictEntry = ord('e').cint
-    DbusMessageTypeMethodCall = 1.cint
-    DbusHandlerHandled = 0.cint
-    DbusHandlerNotYetHandled = 1.cint
-    DbusDispatchDataRemains = 0.cint
-
     IfaceIntrospectable = "org.freedesktop.DBus.Introspectable"
     IfaceProperties = "org.freedesktop.DBus.Properties"
     IfaceAccessible = "org.a11y.atspi.Accessible"
@@ -293,147 +275,15 @@ when defined(linux):
     ErrInvalidArgs = "org.freedesktop.DBus.Error.InvalidArgs"
 
   type
-    DBusBool = uint32
-    DBusConnection = pointer
-    DBusMessage = pointer
-
-    DBusError {.bycopy.} = object
-      name: cstring
-      message: cstring
-      flags: cuint
-      padding1: pointer
-
-    DBusMessageIter {.bycopy.} = object   # 72 bytes on 64-bit, as in libdbus
-      dummy1: pointer
-      dummy2: pointer
-      dummy3: uint32
-      dummy4, dummy5, dummy6, dummy7, dummy8, dummy9, dummy10, dummy11: cint
-      pad1: cint
-      pad2: pointer
-      pad3: pointer
-
-    MessageFn = proc(conn: DBusConnection, msg: DBusMessage,
-                     user: pointer): cint {.cdecl, raises: [].}
-    UnregisterFn = proc(conn: DBusConnection, user: pointer) {.cdecl, raises: [].}
-
-    DBusObjectPathVTable {.bycopy.} = object
-      unregister: UnregisterFn
-      message: MessageFn
-      pad1, pad2, pad3, pad4: pointer
-
     It = ptr DBusMessageIter
-
-    AtspiApi = object
-      loaded, available: bool
-      lib: LibHandle
-      errorInit: proc(err: ptr DBusError) {.cdecl, raises: [].}
-      errorFree: proc(err: ptr DBusError) {.cdecl, raises: [].}
-      errorIsSet: proc(err: ptr DBusError): DBusBool {.cdecl, raises: [].}
-      busGetPrivate: proc(busType: cint, err: ptr DBusError): DBusConnection {.cdecl, raises: [].}
-      openPrivate: proc(address: cstring, err: ptr DBusError): DBusConnection {.cdecl, raises: [].}
-      busRegister: proc(conn: DBusConnection, err: ptr DBusError): DBusBool {.cdecl, raises: [].}
-      uniqueName: proc(conn: DBusConnection): cstring {.cdecl, raises: [].}
-      setExitOnDisconnect: proc(conn: DBusConnection, v: DBusBool) {.cdecl, raises: [].}
-      connectionClose: proc(conn: DBusConnection) {.cdecl, raises: [].}
-      connectionUnref: proc(conn: DBusConnection) {.cdecl, raises: [].}
-      readWrite: proc(conn: DBusConnection, timeoutMs: cint): DBusBool {.cdecl, raises: [].}
-      dispatch: proc(conn: DBusConnection): cint {.cdecl, raises: [].}
-      send: proc(conn: DBusConnection, msg: DBusMessage, serial: ptr uint32): DBusBool {.cdecl, raises: [].}
-      flush: proc(conn: DBusConnection) {.cdecl, raises: [].}
-      sendWithReplyAndBlock: proc(conn: DBusConnection, msg: DBusMessage,
-                                  timeoutMs: cint, err: ptr DBusError): DBusMessage {.cdecl, raises: [].}
-      registerFallback: proc(conn: DBusConnection, path: cstring,
-                             vtable: ptr DBusObjectPathVTable,
-                             user: pointer): DBusBool {.cdecl, raises: [].}
-      unregisterPath: proc(conn: DBusConnection, path: cstring): DBusBool {.cdecl, raises: [].}
-      newMethodCall: proc(busName, path, iface, meth: cstring): DBusMessage {.cdecl, raises: [].}
-      newMethodReturn: proc(call: DBusMessage): DBusMessage {.cdecl, raises: [].}
-      newError: proc(call: DBusMessage, name, text: cstring): DBusMessage {.cdecl, raises: [].}
-      messageUnref: proc(msg: DBusMessage) {.cdecl, raises: [].}
-      messageGetType: proc(msg: DBusMessage): cint {.cdecl, raises: [].}
-      messageGetPath: proc(msg: DBusMessage): cstring {.cdecl, raises: [].}
-      messageGetInterface: proc(msg: DBusMessage): cstring {.cdecl, raises: [].}
-      messageGetMember: proc(msg: DBusMessage): cstring {.cdecl, raises: [].}
-      messageGetNoReply: proc(msg: DBusMessage): DBusBool {.cdecl, raises: [].}
-      messageHasSignature: proc(msg: DBusMessage, sig: cstring): DBusBool {.cdecl, raises: [].}
-      iterInitAppend: proc(msg: DBusMessage, iter: It) {.cdecl, raises: [].}
-      iterAppendBasic: proc(iter: It, kind: cint, value: pointer): DBusBool {.cdecl, raises: [].}
-      iterOpenContainer: proc(iter: It, kind: cint, sig: cstring, sub: It): DBusBool {.cdecl, raises: [].}
-      iterCloseContainer: proc(iter: It, sub: It): DBusBool {.cdecl, raises: [].}
-      iterInit: proc(msg: DBusMessage, iter: It): DBusBool {.cdecl, raises: [].}
-      iterGetArgType: proc(iter: It): cint {.cdecl, raises: [].}
-      iterGetBasic: proc(iter: It, value: pointer) {.cdecl, raises: [].}
-      iterNext: proc(iter: It): DBusBool {.cdecl, raises: [].}
-      iterRecurse: proc(iter: It, sub: It) {.cdecl, raises: [].}
 
     AtspiLink = object
       ## Owns the private bus connection; closing it unregisters the handler.
       conn: DBusConnection
 
-  var api: AtspiApi
-
-  proc loadSym[T](lib: LibHandle, name: string, target: var T): bool =
-    let p = lib.symAddr(name)
-    if p == nil: return false
-    target = cast[T](p)
-    true
-
-  proc ensureLoaded(): bool =
-    if api.loaded: return api.available
-    api.loaded = true
-    var lib = loadLib("libdbus-1.so.3")
-    if lib == nil: lib = loadLib("libdbus-1.so")
-    if lib == nil: return false
-    let ok =
-      loadSym(lib, "dbus_error_init", api.errorInit) and
-      loadSym(lib, "dbus_error_free", api.errorFree) and
-      loadSym(lib, "dbus_error_is_set", api.errorIsSet) and
-      loadSym(lib, "dbus_bus_get_private", api.busGetPrivate) and
-      loadSym(lib, "dbus_connection_open_private", api.openPrivate) and
-      loadSym(lib, "dbus_bus_register", api.busRegister) and
-      loadSym(lib, "dbus_bus_get_unique_name", api.uniqueName) and
-      loadSym(lib, "dbus_connection_set_exit_on_disconnect", api.setExitOnDisconnect) and
-      loadSym(lib, "dbus_connection_close", api.connectionClose) and
-      loadSym(lib, "dbus_connection_unref", api.connectionUnref) and
-      loadSym(lib, "dbus_connection_read_write", api.readWrite) and
-      loadSym(lib, "dbus_connection_dispatch", api.dispatch) and
-      loadSym(lib, "dbus_connection_send", api.send) and
-      loadSym(lib, "dbus_connection_flush", api.flush) and
-      loadSym(lib, "dbus_connection_send_with_reply_and_block", api.sendWithReplyAndBlock) and
-      loadSym(lib, "dbus_connection_register_fallback", api.registerFallback) and
-      loadSym(lib, "dbus_connection_unregister_object_path", api.unregisterPath) and
-      loadSym(lib, "dbus_message_new_method_call", api.newMethodCall) and
-      loadSym(lib, "dbus_message_new_method_return", api.newMethodReturn) and
-      loadSym(lib, "dbus_message_new_error", api.newError) and
-      loadSym(lib, "dbus_message_unref", api.messageUnref) and
-      loadSym(lib, "dbus_message_get_type", api.messageGetType) and
-      loadSym(lib, "dbus_message_get_path", api.messageGetPath) and
-      loadSym(lib, "dbus_message_get_interface", api.messageGetInterface) and
-      loadSym(lib, "dbus_message_get_member", api.messageGetMember) and
-      loadSym(lib, "dbus_message_get_no_reply", api.messageGetNoReply) and
-      loadSym(lib, "dbus_message_has_signature", api.messageHasSignature) and
-      loadSym(lib, "dbus_message_iter_init_append", api.iterInitAppend) and
-      loadSym(lib, "dbus_message_iter_append_basic", api.iterAppendBasic) and
-      loadSym(lib, "dbus_message_iter_open_container", api.iterOpenContainer) and
-      loadSym(lib, "dbus_message_iter_close_container", api.iterCloseContainer) and
-      loadSym(lib, "dbus_message_iter_init", api.iterInit) and
-      loadSym(lib, "dbus_message_iter_get_arg_type", api.iterGetArgType) and
-      loadSym(lib, "dbus_message_iter_get_basic", api.iterGetBasic) and
-      loadSym(lib, "dbus_message_iter_next", api.iterNext) and
-      loadSym(lib, "dbus_message_iter_recurse", api.iterRecurse)
-    if not ok:
-      unloadLib(lib)
-      return false
-    api.lib = lib
-    api.available = true
-    true
-
   proc closeConn(conn: var DBusConnection) =
-    if conn != nil and api.available:
-      discard api.unregisterPath(conn, AtspiPathPrefix.cstring)
-      api.connectionClose(conn)
-      api.connectionUnref(conn)
-    conn = nil
+    if conn != nil: discard api.unregisterPath(conn, AtspiPathPrefix.cstring)
+    closeBus(conn)
 
   proc `=destroy`(x: AtspiLink) =
     var c = x.conn
@@ -898,20 +748,11 @@ when defined(linux):
   proc a11yBusAddress(): string =
     result = getEnv("AT_SPI_BUS_ADDRESS")
     if result.len > 0 or not sessionBusUsable(): return
-    var err: DBusError
-    api.errorInit(addr err)
-    var conn = api.busGetPrivate(DbusBusSession, addr err)
-    let failed = api.errorIsSet(addr err) != 0
-    api.errorFree(addr err)
-    if failed or conn == nil:
-      if conn != nil:
-        api.connectionClose(conn); api.connectionUnref(conn)
-      return ""
-    api.setExitOnDisconnect(conn, 0)
+    var conn = openSessionBus()
+    if conn == nil: return
     result = callForString(conn, "org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus",
                            "GetAddress")
-    api.connectionClose(conn)
-    api.connectionUnref(conn)
+    closeBus(conn)
 
   proc embed(b: AtspiBridge) =
     ## Registers the application with the AT-SPI registry
@@ -955,8 +796,7 @@ when defined(linux):
     var failed = api.errorIsSet(addr err) != 0
     api.errorFree(addr err)
     if failed or conn == nil:
-      if conn != nil:
-        api.connectionClose(conn); api.connectionUnref(conn)
+      closeBus(conn)
       return false
     api.setExitOnDisconnect(conn, 0)
     api.errorInit(addr err)
@@ -966,7 +806,7 @@ when defined(linux):
     if failed or not registered or
        api.registerFallback(conn, AtspiPathPrefix.cstring, addr vtable,
                             cast[pointer](b)) == 0:
-      api.connectionClose(conn); api.connectionUnref(conn)
+      closeBus(conn)
       return false
     let un = api.uniqueName(conn)
     b.busName = if un == nil: "" else: $un
@@ -985,7 +825,7 @@ proc newAtspiBridge*(appName = "nimvcl", connect = true): AtspiBridge =
                                      name: appName)
   result.snapshot.index[A11yRootId] = 0
   when defined(linux):
-    if connect and not noAtBridge() and ensureLoaded():
+    if connect and not noAtBridge() and dbusLoaded():
       discard result.connect(a11yBusAddress())
 
 proc pump*(b: AtspiBridge) =
