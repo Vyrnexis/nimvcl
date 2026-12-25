@@ -271,7 +271,7 @@ The work runs on subscription limits, so context size matters as much as the amo
 | 2 (0.12) | Done, desktop check passed on Linux | All packages, 12a to 12f. Tests pass on Linux (debug, release) and Windows; NimRAD's too. The review's 16 findings are fixed |
 | 3 (0.13) | Done, desktop check passed on Linux | 13a to 13e, except ListView groups (V3). Tests pass on Linux (debug, release) and Windows; NimRAD's too. The findings of three reviews are fixed |
 | 4 (0.14) | Done, desktop check passed on Linux | 14a to 14f, except ListView groups (V3). Tests pass on Linux (debug, release) and Windows; NimRAD's too. The 13 findings of the last review are fixed |
-| 5 (0.15) | In progress | Done: 15a, C1 (word wrap), M3, S14, S16. Being built: 15c (C2, C3), 15d (S6, S12, S13). Then: showcase page, NimRAD palette, review |
+| 5 (0.15) | Built, waiting for the desktop check | All of 15a to 15e, reviewed by a second model |
 | 6 (0.16) | Not started | |
 
 ### Decisions made in stage 1
@@ -320,3 +320,15 @@ The work runs on subscription limits, so context size matters as much as the amo
 - **`tcrud`:** its time limits can fail when several suites run at once; run it alone before looking for a slowdown.
 - **Design mode:** a bound control keeps its own text and the grid its columns in the designer; nothing is bound there.
 - **Trying it:** the showcase, page Data entry, tabs Fields, Grids and Data binding.
+
+### Decisions made in stage 5
+
+- **Word wrap (C1):** as designed above. Without a window glyphs are estimated, so the rows are counted again once they can be measured.
+- **Encodings (C2):** an 8-bit encoding is never guessed; the program names it (`loadFromFile(path, encoding)`). UTF-16 always ends up recognizable: a file that would not be without its mark is saved with one. `text=` means UTF-8.
+- **Completion (C3):** one list for a handler, late answers and words nearby. Late answers count only for the word last asked about. NimRAD keeps its own completion for now.
+- **Memo find (M3):** Replace All changes nothing when the result would pass `maxLength`.
+- **`FormStorage` (S6):** a file it cannot read is never written over. It rewrites the INI file without its comments, so it should have a file of its own.
+- **`TaskDialog` (S12):** own buttons give `mrOk` and `buttonIndex`; Escape always cancels.
+- **`Notifier` (S14):** connects at the first notification; Linux only.
+- **`asyncloop` (S16):** a module of its own that `import nimvcl` leaves out. On Linux and macOS a thread watches the dispatcher; Windows looks every 15 ms while something is pending.
+- **Trying it:** the showcase, page Editor & dialogs; the window itself uses `FormStorage`.

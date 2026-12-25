@@ -94,6 +94,23 @@ proc buildAsking(ctx: Showcase, host: Container) =
     if inputPassword("Unlock", "Password for this file", value):
       ctx.say $value.len & " characters entered"
 
+  discard ctx.mutedLabel(b, "A task dialog: own buttons, details and a check box", 16, 104)
+  let task = newButton(b, "Close file...", 16, 128, 130, 32)
+  let td = newTaskDialog(host)
+  td.caption = "nimvcl showcase"
+  td.title = "Save the changes to report.txt?"
+  td.text = "The file was changed ten minutes ago and has not been saved since."
+  td.mainIcon = tdiWarning
+  td.buttons = @["&Save", "&Don't save"]
+  td.commonButtons = {mbCancel}
+  td.expandedText = "/home/ada/documents/report.txt\n214 lines, UTF-8\n12 lines changed"
+  td.verificationText = "Do the same for all files"
+  task.onClick = proc(s: Control) =
+    if td.execute():
+      ctx.say ["Saved", "Not saved"][max(td.buttonIndex, 0)] &
+        (if td.verificationChecked: ", and so for all files" else: "")
+    else: ctx.say "Cancelled"
+
   let c = card(host, "Notify", 409, 220, 385, 220, {akLeft, akTop, akRight})
   let note = newNotifier(host)
   note.appName = "nimvcl showcase"

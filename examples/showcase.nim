@@ -37,7 +37,7 @@ const
     "A reusable `frame` in a few lines of the form macro. The main window and the About box are `form`s too.",
     "RichView: headings, paragraphs, bulleted lists, inline code chips, fenced code blocks and clickable links.",
     "Suggestions, masks, dates, times, validators, cell editors, and fields bound to a list of objects.",
-    "CodeEdit with word wrap and completion, find in a Memo, input boxes and desktop notifications."]
+    "CodeEdit with word wrap and completion, find in a Memo, dialogs that ask, and notifications."]
 
 var gShotMode = false                    ## set by `--shots` before the form is built
 
@@ -273,6 +273,13 @@ form ShowcaseForm:
     self.buildActions()
     self.buildMenusAndToolbar()
     self.buildNav()
+    let storage = newFormStorage(self)     # window size, place, splitter and page
+    storage.active = not gShotMode
+    storage.section = "Showcase"
+    storage.onSave = proc(s: FormStorage) = s["page"] = $self.current
+    storage.onRestore = proc(s: FormStorage) =
+      for i in 0 ..< self.pages.len:
+        if s.get("page") == $i: self.showPage(i)
     self.buildPages()
     self.showPage(0)
 
