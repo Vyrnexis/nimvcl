@@ -82,13 +82,18 @@
 ## expander, check box, icon and text. `tv.nodeRect(node)`, `tv.labelRect(node)`
 ## and `tv.hitTestAt(point)` help.
 
-import std/[sets, hashes, strutils]
+import std/[sets, hashes, strutils, algorithm]
 import ../graphics/context
 import ./common, ./scrolling, ./edit, ./imagelist, ./viewsupport, ./rowview
 export scrolling, imagelist, viewsupport.CheckBoxState, viewsupport.ItemState,
        viewsupport.ItemStates
 
 type
+  NodeAttachMode* = enum
+    naAdd, naAddFirst, naAddChild, naAddChildFirst, naInsert
+
+  TreeNodeCompare* = proc(a, b: TreeNode): int
+
   TreeNode* = ref object
     fTree: TreeView
     fParent: TreeNode            ## the hidden root for top-level nodes
@@ -116,6 +121,7 @@ type
     fRows: seq[TreeNode]
     fSel: HashSet[TreeNode]
     fFocus, fAnchor, fHot, fDownNode, fSlowNode, fEditNode: TreeNode
+    fDropTarget, fDeferredSelect: TreeNode
     fDownPart: TreeHit
     fCount: int
     fVer: int
@@ -221,6 +227,12 @@ func readOnly*(tv: TreeView): bool = tv.fReadOnly
 func checkboxes*(tv: TreeView): bool = tv.fCheckboxes
 func propagateChecks*(tv: TreeView): bool = tv.fPropagate
 func selected*(tv: TreeView): TreeNode = tv.fFocus
+func dropTarget*(tv: TreeView): TreeNode = tv.fDropTarget
+proc `dropTarget=`*(tv: TreeView, n: TreeNode) =
+  if n != nil and n.fTree != tv: return
+  if tv.fDropTarget == n: return
+  tv.fDropTarget = n
+  tv.invalidate()
 func rowCount*(tv: TreeView): int = tv.fRows.len
   ## Number of visible rows.
 func nodeCount*(tv: TreeView): int = tv.fCount
@@ -697,6 +709,8 @@ proc forgetHidden(tv: TreeView) =
   if tv.fHot != nil and tv.fHot.fRow < 0: tv.fHot = nil
   if tv.fDownNode != nil and tv.fDownNode.fRow < 0: tv.fDownNode = nil
   if tv.fSlowNode != nil and tv.fSlowNode.fRow < 0: tv.fSlowNode = nil
+  if tv.fDropTarget != nil and tv.fDropTarget.fRow < 0: tv.fDropTarget = nil
+  if tv.fDeferredSelect != nil and tv.fDeferredSelect.fRow < 0: tv.fDeferredSelect = nil
   if tv.fEditNode != nil and tv.fEditNode.fRow < 0: tv.endEdit(cancel = true)
 
 proc doCollapse(tv: TreeView, n: TreeNode): bool {.discardable.} =
@@ -935,6 +949,8 @@ proc detach(tv: TreeView, n: TreeNode) =
     if m == tv.fHot: tv.fHot = nil
     if m == tv.fDownNode: tv.fDownNode = nil
     if m == tv.fSlowNode: tv.fSlowNode = nil
+    if m == tv.fDropTarget: tv.fDropTarget = nil
+    if m == tv.fDeferredSelect: tv.fDeferredSelect = nil
     m.fTree = nil
     m.fRow = -1
     dec tv.fCount
@@ -969,6 +985,110 @@ proc delete*(n: TreeNode) =
   let tv = n.fTree
   if tv == nil: return
   tv.detach(n)
+
+proc updateLevels(n: TreeNode, level: int) =
+  var stack = @[(n, level)]
+  while stack.len > 0:
+    let (m, lv) = stack.pop()
+    m.fLevel = lv
+    for k in m.fKids: stack.add (k, lv + 1)
+
+proc moveTo*(n: TreeNode, dest: TreeNode, mode: NodeAttachMode) =
+  ## Moves `n` (with its subtree, expanded state, data and selection) to a new
+  ## place relative to `dest`. Raises `ValueError` when moving a node into
+  ## itself or its own subtree, or to a node from another tree.
+  let tv = n.fTree
+  if tv == nil: return
+  if dest != nil and dest.fTree != tv:
+    raise newException(ValueError, "destination node belongs to another TreeView")
+  var p: TreeNode = nil
+  var idx = 0
+  case mode
+  of naAdd:
+    p = if dest == nil: tv.fRoot else: dest.fParent
+    idx = p.fKids.len
+  of naAddFirst:
+    p = if dest == nil: tv.fRoot else: dest.fParent
+    idx = 0
+  of naAddChild:
+    p = if dest == nil: tv.fRoot else: dest
+    idx = p.fKids.len
+  of naAddChildFirst:
+    p = if dest == nil: tv.fRoot else: dest
+    idx = 0
+  of naInsert:
+    p = if dest == nil: tv.fRoot else: dest.fParent
+    idx = if dest == nil: 0 else: dest.fIdx
+  if p == n or n.isAncestorOf(p):
+    raise newException(ValueError, "cannot move a tree node into itself or its subtree")
+  if mode == naInsert and dest == n: return
+  let oldP = n.fParent
+  let oldIdx = n.fIdx
+  if p == oldP and oldIdx < idx: dec idx
+  if p == oldP and oldIdx == idx: return
+  oldP.fKids.delete(oldIdx)
+  for j in oldIdx ..< oldP.fKids.len: oldP.fKids[j].fIdx = j
+  if oldP != tv.fRoot and oldP.fKids.len == 0 and not oldP.fLazy:
+    oldP.fExpanded = false
+  n.fParent = p
+  p.fKids.insert(n, idx)
+  for j in idx ..< p.fKids.len: p.fKids[j].fIdx = j
+  let newLevel = p.fLevel + 1
+  if n.fLevel != newLevel: updateLevels(n, newLevel)
+  if tv.fUpdating > 0:
+    tv.fRowsDirty = true
+  else:
+    tv.rebuildRows()
+    tv.refresh()
+
+proc sortKids(p: TreeNode, cmp: TreeNodeCompare, recurse: bool): bool =
+  ## Sorts `p.fKids` stably; never forces lazy/virtual nodes to expand.
+  var changed = false
+  if p.fKids.len > 1:
+    let before = p.fKids
+    p.fKids.sort(proc(a, b: TreeNode): int = cmp(a, b))
+    for i in 0 ..< p.fKids.len:
+      if p.fKids[i] != before[i]:
+        changed = true
+        break
+    if changed:
+      for i in 0 ..< p.fKids.len: p.fKids[i].fIdx = i
+  if recurse:
+    for k in p.fKids:
+      if k.fKids.len > 0:
+        if sortKids(k, cmp, true): changed = true
+  result = changed
+
+proc applySort(tv: TreeView, root: TreeNode, cmp: TreeNodeCompare, recurse: bool) =
+  if tv == nil or cmp == nil: return
+  let selRow = if tv.fFocus != nil and tv.fFocus.fRow >= 0: tv.fFocus.fRow else: -1
+  let ih = tv.itemHeight
+  let offsetY = if selRow >= 0: float64(selRow) * float64(ih) - tv.scrollPosY else: 0.0
+  if not sortKids(root, cmp, recurse): return
+  if tv.fUpdating > 0:
+    tv.fRowsDirty = true
+  else:
+    tv.rebuildRows()
+    tv.refresh()
+    if selRow >= 0 and tv.fFocus != nil and tv.fFocus.fRow >= 0:
+      tv.scrollTo(tv.scrollPosX, float64(tv.fFocus.fRow) * float64(ih) - offsetY)
+
+proc customSort*(tv: TreeView, cmp: TreeNodeCompare, recurse = true) =
+  ## Sorts the tree's nodes stably with `cmp` (does not expand lazy nodes).
+  tv.applySort(tv.fRoot, cmp, recurse)
+
+proc alphaSort*(tv: TreeView, recurse = true) =
+  ## Sorts the tree's nodes alphabetically (case-insensitive, stable).
+  tv.customSort(proc(a, b: TreeNode): int = cmpIgnoreCase(a.fText, b.fText), recurse)
+
+proc customSort*(n: TreeNode, cmp: TreeNodeCompare, recurse = true) =
+  ## Sorts the children of `n` stably with `cmp` (does not expand lazy nodes).
+  if n == nil or n.fTree == nil: return
+  n.fTree.applySort(n, cmp, recurse)
+
+proc alphaSort*(n: TreeNode, recurse = true) =
+  ## Sorts the children of `n` alphabetically (case-insensitive, stable).
+  n.customSort(proc(a, b: TreeNode): int = cmpIgnoreCase(a.fText, b.fText), recurse)
 
 proc clear*(n: TreeNode) =
   ## Removes all children of `n`.
@@ -1217,6 +1337,7 @@ method doMouseDown*(tv: TreeView, button: MouseButton, shift: ShiftState,
                     x, y: float32) =
   tv.cancelSlow()
   tv.fDownNode = nil
+  tv.fDeferredSelect = nil
   if button in {mbLeft, mbRight}:
     let (n, part) = tv.hitTestAt(pointF(x, y))
     if n != nil:
@@ -1233,6 +1354,9 @@ method doMouseDown*(tv: TreeView, button: MouseButton, shift: ShiftState,
           if button == mbRight:
             if not tv.isSelected(n):
               tv.applyClick(n, {})
+          elif tv.dragMode == dmAutomatic and tv.fMulti and tv.fSel.len > 1 and
+               tv.isSelected(n) and shift * {ssShift, ssCtrl, ssDouble} == {}:
+            tv.fDeferredSelect = n
           else:
             let wasOnly = n == tv.fFocus and tv.fSel.len == 1 and
                           shift * {ssShift, ssCtrl, ssDouble} == {} and
@@ -1241,6 +1365,37 @@ method doMouseDown*(tv: TreeView, button: MouseButton, shift: ShiftState,
             if wasOnly and not tv.fReadOnly: tv.armSlow(n)
       else: discard
   procCall doMouseDown(Control(tv), button, shift, x, y)
+
+method doMouseUp*(tv: TreeView, button: MouseButton, shift: ShiftState,
+                  x, y: float32) =
+  if button == mbLeft and tv.fDeferredSelect != nil:
+    let n = tv.fDeferredSelect
+    tv.fDeferredSelect = nil
+    if n.fTree == tv and n.fRow >= 0:
+      tv.applyClick(n, {})
+  procCall doMouseUp(Control(tv), button, shift, x, y)
+
+method captureLost*(tv: TreeView) =
+  tv.fDeferredSelect = nil
+  procCall captureLost(Control(tv))
+
+method dragStartsAt*(tv: TreeView, x, y: float32): bool =
+  let (_, part) = tv.hitTestAt(pointF(x, y))
+  result = part in {thIcon, thLabel}
+
+method dragOver*(tv: TreeView, source: Control, x, y: float32, state: DragState,
+                 accept: var bool) =
+  procCall dragOver(Control(tv), source, x, y, state, accept)
+  if state == dsDragLeave or not accept:
+    tv.dropTarget = nil
+  else:
+    tv.dropTarget = tv.nodeAt(pointF(x, y))
+
+method dragDrop*(tv: TreeView, source: Control, x, y: float32) =
+  try:
+    procCall dragDrop(Control(tv), source, x, y)
+  finally:
+    tv.dropTarget = nil
 
 method doDblClick*(tv: TreeView) =
   tv.cancelSlow()
@@ -1406,12 +1561,17 @@ method paint*(tv: TreeView, c: Canvas) =
     let box =
       if tv.fRowSelect: rectF(row.x + 2, y + 1, row.w - 4, ih - 2)
       else: rectF(g.selX, y + 1, g.labelX + g.labelW - g.selX, ih - 2)
+    let isDrop = node == tv.fDropTarget
     if isSelected in st:
       c.fillRoundRect(box, rad, if focused and enabled: t.selection
                                 else: t.selectionInactive)
+    elif isDrop:
+      c.fillRoundRect(box, rad, t.accent.withAlpha(38))
     elif isHot in st:
       c.fillRoundRect(box, rad, tv.rowHover(t, bg))
-    if isFocused in st and tv.fMulti:
+    if isDrop:
+      c.strokeRoundRect(box, rad, t.accent, 2)
+    elif isFocused in st and tv.fMulti:
       c.strokeRoundRect(box, rad, t.focusRing, 1)
     var def = true
     if tv.onCustomDrawItem != nil:

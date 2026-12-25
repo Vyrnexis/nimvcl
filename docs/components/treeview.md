@@ -25,6 +25,7 @@ TreeView:
 |---|---|---|
 | `items` | `TreeItems` | `addChild(parent, text)`, `add(sibling, text)`, `insert(sibling, text)`, `delete(node)`, `clear`, `find(text)`, `count`, `top(i)` |
 | `selected` | `TreeNode` | Focused node (nil = none). Settable |
+| `dropTarget` | `TreeNode` | Node highlighted as the current drag-over target (nil = none) |
 | `images` | `ImageList` | Icons for `imageIndex` |
 | `multiSelect`, `extendedSelect` | bool | Multiple selection |
 | `checkboxes`, `propagateChecks` | bool | Check boxes on nodes |
@@ -55,6 +56,8 @@ TreeNode: `text`, `data` (`RootRef`), `tag`, `imageIndex`, `selectedIndex`, `exp
 | Method | Description |
 |---|---|
 | `node.addChild(text)`, `node.insert(index, text)`, `node.delete()`, `node.clear()` | Edit the tree |
+| `node.moveTo(dest, mode)` | Move a node (and its subtree) relative to `dest` (`naAdd`, `naAddFirst`, `naAddChild`, `naAddChildFirst`, `naInsert`) |
+| `customSort(cmp, recurse)`, `alphaSort(recurse)` | Sort the tree or a node's children stably without expanding lazy nodes |
 | `node.expand(recursive)`, `collapse`, `expandAll()`, `collapseAll()` | Open and close |
 | `node.makeVisible()`, `tree.ensureVisible(node)` | Scroll into view |
 | `beginUpdate()` / `endUpdate()` | Batch many changes |

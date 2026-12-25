@@ -518,6 +518,19 @@ proc buildLists*(ctx: Showcase, body: Container) =
     info.caption = "level " & $n.level & ", " & $n.childCount & " children"
     ctx.say "Tree: " & path.caption
   tree.selected = core.children[1]
+  tree.dragMode = dmAutomatic
+  tree.onDragOver = proc(s, src: Control, x, y: float32, st: DragState, accept: var bool) =
+    let dragged = tree.selected
+    let target = tree.nodeAt(pointF(x, y))
+    accept = src == tree and dragged != nil and target != nil and
+             target != dragged and not dragged.isAncestorOf(target)
+  tree.onDragDrop = proc(s, src: Control, x, y: float32) =
+    let dragged = tree.selected
+    let target = tree.dropTarget
+    if src == tree and dragged != nil and target != nil and
+       target != dragged and not dragged.isAncestorOf(target):
+      dragged.moveTo(target, naAddChild)
+      ctx.say "Moved " & dragged.text & " into " & target.text
   let lines = newCheckBox(trSheet, "Show &lines", true, 360, 120)
   lines.onChange = proc(s: Control) = tree.showLines = lines.checked
   let chk = newCheckBox(trSheet, "Check &boxes", false, 360, 150)

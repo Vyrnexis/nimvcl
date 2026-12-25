@@ -1009,3 +1009,118 @@ suite "treeview design-time node data":
     check tv.checkedItems == @["0", "1", "2"]
     tv.checkedItems = @[]
     check tv.items[0].checked == cbUnchecked and tv.items[0].children[0].checked == cbUnchecked
+
+suite "treeview moveTo, sorting and drag-and-drop":
+  setup:
+    Application.init()
+    Application.forceScale = 0
+  teardown:
+    for f in openForms(): f.freeWindow()
+
+  test "moveTo covers all attach modes and preserves state":
+    let f = newShown()
+    let tv = mkTree(f)
+    let a = tv.items.addChild(nil, "A")
+    let a1 = a.addChild("A1")
+    a.expanded = true
+    let marker = new Button
+    a.data = marker
+    let b = tv.items.addChild(nil, "B")
+    let c = tv.items.addChild(nil, "C")
+    tv.selected = a
+    a.moveTo(c, naAdd)
+    check tv.items.top(0) == b and tv.items.top(1) == c and tv.items.top(2) == a
+    check a.data == marker and a.expanded and a.child(0) == a1 and tv.selected == a
+    a.moveTo(b, naAddFirst)
+    check tv.items.top(0) == a
+    a.moveTo(c, naInsert)
+    check tv.items.top(0) == b and tv.items.top(1) == a and tv.items.top(2) == c
+    a.moveTo(b, naAddChild)
+    check b.child(0) == a and a.level == 1 and a1.level == 2
+    let d = b.addChild("D")
+    a.moveTo(b, naAddChildFirst)
+    check b.child(0) == a and b.child(1) == d
+    a.moveTo(nil, naAdd)
+    check tv.items.top(tv.items.topCount - 1) == a and a.level == 0 and a1.level == 1
+    expect ValueError:
+      a.moveTo(a, naAddChild)
+    expect ValueError:
+      a.moveTo(a1, naAddChild)
+    check a.level == 0 and a1.parent == a
+
+  test "alphaSort and customSort are stable, preserve selection and do not expand lazy nodes":
+    let f = newShown()
+    let tv = mkTree(f)
+    let c = tv.items.addChild(nil, "c")
+    let a1 = tv.items.addChild(nil, "a")
+    let a2 = tv.items.addChild(nil, "A")
+    let b = tv.items.addChild(nil, "b")
+    let lazy = tv.items.addChild(nil, "lazy")
+    lazy.hasChildren = true
+    var expandedCalls = 0
+    tv.onExpanding = proc(s: Control, n: TreeNode, allow: var bool) = inc expandedCalls
+    tv.selected = b
+    tv.alphaSort()
+    check tv.items.top(0) == a1 and tv.items.top(1) == a2
+    check tv.items.top(2) == b and tv.items.top(3) == c
+    check tv.selected == b and expandedCalls == 0
+    c.addChild("z")
+    c.addChild("m")
+    c.alphaSort(recurse = false)
+    check c.child(0).text == "m" and c.child(1).text == "z"
+    tv.customSort(proc(x, y: TreeNode): int = cmp(y.text, x.text))
+    check tv.items.top(0).text == "lazy"
+
+  test "dragStartsAt, dropTarget, dragOver and dragDrop":
+    let f = newShown()
+    let tv = mkTree(f)
+    let a = tv.items.addChild(nil, "Alpha")
+    let a1 = a.addChild("sub")
+    let b = tv.items.addChild(nil, "Beta")
+    tv.checkboxes = true
+    f.settle()
+    let lr = tv.labelRect(a)
+    let er = tv.expanderRect(a)
+    let cr = tv.checkRect(a)
+    check tv.dragStartsAt(lr.x + 2, lr.y + lr.h / 2)
+    check not tv.dragStartsAt(er.x + 2, er.y + er.h / 2)
+    check not tv.dragStartsAt(cr.x + 2, cr.y + cr.h / 2)
+    check not tv.dragStartsAt(tv.viewport.right - 2, tv.viewport.bottom - 2)
+    tv.onDragOver = proc(s, src: Control, x, y: float32, st: DragState, accept: var bool) =
+      accept = true
+    var accept = true
+    let bRect = tv.labelRect(b)
+    tv.dragOver(tv, bRect.x + 2, bRect.y + 2, dsDragMove, accept)
+    check tv.dropTarget == b
+    accept = false
+    tv.dragOver(tv, bRect.x + 2, bRect.y + 2, dsDragLeave, accept)
+    check tv.dropTarget == nil
+    accept = true
+    tv.dragOver(tv, bRect.x + 2, bRect.y + 2, dsDragMove, accept)
+    check tv.dropTarget == b
+    var sawTarget: TreeNode = nil
+    tv.onDragDrop = proc(s, src: Control, x, y: float32) =
+      sawTarget = tv.dropTarget
+      raise newException(ValueError, "boom")
+    expect ValueError:
+      tv.dragDrop(tv, bRect.x + 2, bRect.y + 2)
+    check sawTarget == b and tv.dropTarget == nil
+    check a1.parent == a
+
+  test "dmAutomatic multi-select defers deselect until mouse up without drag":
+    let f = newShown()
+    let tv = mkTree(f)
+    tv.multiSelect = true
+    tv.dragMode = dmAutomatic
+    let a = tv.items.addChild(nil, "Alpha")
+    let b = tv.items.addChild(nil, "Beta")
+    tv.selected = a
+    b.selected = true
+    check tv.selCount == 2
+    f.settle()
+    let ar = tv.labelRect(a)
+    let p = tv.clientToForm(pointF(ar.x + 4, ar.y + ar.h / 2))
+    f.feed(ekMouseDown, p.x, p.y)
+    check tv.selCount == 2
+    f.feed(ekMouseUp, p.x, p.y)
+    check tv.selCount == 1 and tv.selected == a

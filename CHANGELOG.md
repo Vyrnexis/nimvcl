@@ -99,6 +99,9 @@ between minor versions.
 - `StatusBar`: `onPanelClick`, `onPanelDblClick`, and icons with `images` and
   `StatusPanel.imageIndex`.
 - `Toast.duration` closes a toast by itself; it waits while the mouse is over it.
+- `TreeView`: `TreeNode.moveTo`, `customSort`, `alphaSort`, `dropTarget`, drag
+  overrides (`dragOver`, `dragDrop`, `dragStartsAt`) and deferred deselect with
+  `dmAutomatic` and multi-selection.
 
 ### Designer
 
