@@ -471,3 +471,45 @@ suite "form files":
     d2.free()
     d.free()
     src.free()
+
+suite "bound ListView with a multiple selection":
+  test "other selected rows and checks stay with their data":
+    let p = people()
+    let f = newForm(nil, 300, 200)
+    let ds = newDataSource(f, p)
+    let lv = newListView(f)
+    lv.multiSelect = true
+    lv.checkboxes = true
+    lv.dataSource = ds
+    lv.setSelection([1, 2], 1)
+    lv.setChecked(2, true)
+    p.insert(Person(name: "Zero"), 0)
+    check lv.selectedIndices == @[2, 3] and lv.itemIndex == 2 and ds.index == 2
+    check lv.itemChecked(3) and not lv.itemChecked(2)
+    p.delete(0)
+    check lv.selectedIndices == @[1, 2] and lv.itemIndex == 1
+    check lv.itemChecked(2)
+    p.delete(1)                             # the current one
+    check lv.count == 2 and lv.itemIndex == ds.index
+    f.free()
+
+  test "a row that cannot be left changes nothing":
+    let p = people()
+    let f = newForm(nil, 300, 200)
+    let ds = newDataSource(f, p)
+    let lv = newListView(f)
+    lv.dataSource = ds
+    let e = newEdit(f)
+    e.dataSource = ds
+    e.dataField = "age"
+    var changes, selections = 0
+    lv.onChange = proc(s: Control) = inc changes
+    lv.onSelectionChanged = proc(s: Control, came, gone: openArray[int]) = inc selections
+    e.text = "abc"
+    lv.itemIndex = 2
+    check lv.itemIndex == 0 and ds.index == 0 and lv.selectedIndices == @[0]
+    check changes == 0 and selections == 0
+    e.text = "50"
+    lv.itemIndex = 2
+    check lv.itemIndex == 2 and changes == 1 and selections == 1
+    f.free()

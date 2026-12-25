@@ -916,23 +916,30 @@ proc snap(lv: ListView): SelSnap =
 
 proc `itemIndex=`*(lv: ListView, i: int)
 
-proc moveSource(lv: ListView) =
-  ## The user went to another row: so does the data source, or both stay.
+proc selectSilently(lv: ListView, i: int)
+
+proc moveSource(lv: ListView): bool =
+  ## The user went to another row: so does the data source, or both stay. True
+  ## when they stayed.
+  result = false
   if not lv.hasData or lv.fDataSync or lv.fIndex < 0: return
   let s = lv.fClient.source
+  let before = s.index
   lv.fDataSync = true
   try:
     s.moveTo(lv.fIndex)
-    if lv.hasData and s.index != lv.fIndex: lv.itemIndex = s.index
+    if lv.hasData and s.index != lv.fIndex:
+      lv.selectSilently(s.index)
+      result = s.index == before
   finally: lv.fDataSync = false
 
 proc notify(lv: ListView, ver: int, sn: SelSnap) =
   ## Fires the selection events once when the state changed since `ver`.
   if lv.fVer == ver: return
-  lv.moveSource()
+  let stayed = lv.moveSource()
   lv.invalidate()
+  var gone, came: seq[int] = @[]
   if sn.active and (lv.onSelectItem != nil or lv.onSelectionChanged != nil):
-    var gone, came: seq[int]
     for i in sn.old.minus(lv.fSel): gone.add i
     for i in lv.fSel.minus(sn.old): came.add i
     if lv.onSelectItem != nil:
@@ -944,6 +951,7 @@ proc notify(lv: ListView, ver: int, sn: SelSnap) =
         if it != nil: lv.onSelectItem(lv, it, true)
     if lv.onSelectionChanged != nil and (gone.len > 0 or came.len > 0):
       lv.onSelectionChanged(lv, came, gone)
+  if stayed and gone.len == 0 and came.len == 0 and (sn.active or not lv.fMulti): return
   if lv.onChange != nil: lv.onChange(lv)
 
 proc selectOnly(lv: ListView, i: int) =
@@ -994,15 +1002,18 @@ proc selectedIndices*(lv: ListView): seq[int] =
   result = @[]
   for i in lv.fSel: result.add i
 
-proc `itemIndex=`*(lv: ListView, i: int) =
-  ## Selects exactly item `i` (-1: nothing) and scrolls it into view.
-  let v = lv.fVer
-  let sn = lv.snap()
+proc selectSilently(lv: ListView, i: int) =
   let n = if i < 0 or i >= lv.count: -1 else: i
   lv.selectOnly(n)
   lv.setFocusRow(n)
   lv.fAnchor = n
   lv.makeVisible(n)
+
+proc `itemIndex=`*(lv: ListView, i: int) =
+  ## Selects exactly item `i` (-1: nothing) and scrolls it into view.
+  let v = lv.fVer
+  let sn = lv.snap()
+  lv.selectSilently(i)
   lv.notify(v, sn)
 
 proc setSelection*(lv: ListView, indices: openArray[int], focus = -1) =
@@ -2094,7 +2105,7 @@ method doKeyDown*(lv: ListView, key: var Key, shift: ShiftState) =
     lv.scrollBy(if key == keyLeft: -24 else: 24, 0)
     key = Key(0)
     return
-  if key == keyF2 and lv.fIndex >= 0:
+  if key == keyF2 and lv.fIndex >= 0 and not lv.fReadOnly:
     key = Key(0)
     lv.beginEdit(lv.fIndex)
   elif key == keySpace and lv.fIndex >= 0 and (lv.fCheckboxes or
@@ -2357,11 +2368,28 @@ proc dropData(lv: ListView) =
   lv.fShowsData = false
   lv.itemsCount = 0
 
+proc shiftRows(lv: ListView, row: int, inserted: bool) =
+  ## The other rows of a multiple selection, and the checks, stay with their data.
+  let first = if inserted: row else: row + 1
+  let delta = if inserted: 1 else: -1
+  if not inserted:
+    lv.fSel.excl row
+    lv.fChecks.excl row
+    if lv.fIndex == row: lv.fIndex = -1            # `followIndex` sets it again
+    if lv.fAnchor == row: lv.fAnchor = -1
+    if lv.fEditIdx == row: lv.endEdit(cancel = true)
+  lv.shiftIndices(first, delta)
+  var checks = initHashSet[int]()
+  for i in lv.fChecks: checks.incl(if i >= first: i + delta else: i)
+  lv.fChecks = checks
+
 method dataChanged(c: ListClient, change: DataChange, row: int) =
   let lv = c.view
   if not lv.hasData: lv.dropData()
   elif change == dcRow: lv.refreshData()
-  else: lv.bindData()
+  else:
+    if change in {dcInserted, dcDeleted}: lv.shiftRows(row, change == dcInserted)
+    lv.bindData()
 
 method indexChanged(c: ListClient) =
   if c.view.hasData: c.view.followIndex()
