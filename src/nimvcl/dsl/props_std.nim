@@ -551,6 +551,8 @@ registerClass(TabBase, parent = Container, abstract = true):
     closeButtons: bool
   category Behaviour:
     tabIndex: int
+  category Data:
+    images: ImageList
   category Events:
     onChange: NotifyEvent
     onChanging: TabChangingEvent
@@ -569,6 +571,8 @@ registerClass(TabSheet, parent = Container):
   category Appearance:
     caption: string
     tabVisible: bool
+    imageIndex: int
+    marked: bool
 
 # ----------------------------------------------------------- input
 

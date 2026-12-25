@@ -808,6 +808,38 @@ suite "standard controls":
     c.tabVisible = true
     check pc.tabRect(2).w > 0
 
+  test "pagecontrol and tabcontrol: images and marked dot widen tabs":
+    let f = newShown()
+    let pc = newPageControl(f, 0, 0, 400, 200)
+    let il = newImageList(16, 16)
+    il.add(newImage(16, 16, rgb(10, 20, 30)))
+    pc.images = il
+    let a = newTabSheet(pc, "Tab")
+    let b = newTabSheet(pc, "Tab")
+    lay f
+    let wPlain = pc.tabRect(0).w
+    a.imageIndex = 0
+    b.marked = true
+    check pc.tabRect(0).w > wPlain
+    check pc.tabRect(1).w > wPlain
+    check a.imageIndex == 0 and b.marked
+    a.imageIndex = -1
+    b.marked = false
+    check pc.tabRect(0).w == wPlain
+    check pc.tabRect(1).w == wPlain
+    let tc = newTabControl(f, @["One", "Two"], 0, 0, 300, 100)
+    tc.images = il
+    let tw0 = tc.tabRect(0).w
+    let tw1 = tc.tabRect(1).w
+    tc.setTabImage(0, 0)
+    tc.setTabMarked(1, true)
+    check tc.tabImage(0) == 0 and tc.isTabMarked(1)
+    check tc.tabRect(0).w > tw0
+    check tc.tabRect(1).w > tw1
+    tc.closeTab(0)
+    check tc.tabImage(0) == -1 and tc.isTabMarked(0)
+    f.freeWindow()
+
   # -------------------------------------------------------------- FlowPanel
   test "flowpanel: wraps left to right":
     let f = newShown()

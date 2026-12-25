@@ -418,9 +418,11 @@ proc sizeText(n: int): string =
 proc buildLists*(ctx: Showcase, body: Container) =
   let pages = newPageControl(body)
   pages.align = alClient
+  pages.images = ctx.icons
   ctx.listPages = pages
   # ------------------------------------------------ ListBox
   let lbSheet = newTabSheet(pages, "&ListBox")
+  lbSheet.imageIndex = icFile
   let fruit = ["Apple", "Apricot", "Banana", "Blackberry", "Blueberry", "Cherry",
                "Coconut", "Cranberry", "Date", "Fig", "Grape", "Grapefruit", "Guava",
                "Kiwi", "Lemon", "Lime", "Lychee", "Mango", "Melon", "Nectarine",

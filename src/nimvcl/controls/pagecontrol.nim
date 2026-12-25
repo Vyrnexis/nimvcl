@@ -51,7 +51,8 @@
 ## children can be placed in, below the strip.
 
 import ../core/[input, form]
-import ./common
+import ./common, ./imagelist
+export imagelist
 
 type
   TabPosition* = enum
@@ -65,8 +66,11 @@ type
     ## measuring ability change (checked when the strip is used).
     texts: seq[string]
     shown: seq[bool]
+    images: seq[int]
+    marks: seq[bool]
     xs: seq[float32]            # xs[i]: left edge of tab i from StripLeft; xs[n]: end
     font: FontSpec
+    imgW, imgH: float32
     measured: bool
     close: bool                 # the tabs were measured with a close button
     valid: bool
@@ -74,6 +78,7 @@ type
   TabBase* = ref object of Container
     fMetrics: StripMetrics
     fMetricsDirty: bool         # a tab was added, removed, renamed or hidden: re-measure
+    fImages: ImageListRef
     fIndex: int
     fFirst: int                 # first tab shown (strip scroll position)
     fHotTab: int                # -1 none, tab index, or -2/-3 scroll arrows
@@ -89,9 +94,13 @@ type
 
   TabControl* = ref object of TabBase
     fTabs: seq[string]
+    fTabImages: seq[int]
+    fTabMarked: seq[bool]
 
   TabSheet* = ref object of Container
     fTabHidden: bool
+    fImageIndex: int
+    fMarked: bool
 
   PageControl* = ref object of TabBase
     fActive: TabSheet           # the active sheet (tracked by identity)
@@ -103,6 +112,9 @@ const
   ArrowW = 20'f32
   StripLeft = 2'f32
   CloseBox = 16'f32           # width of the close button area of a tab
+  IconGap = 4'f32
+  MarkW = 10'f32              # width reserved for the modified/unread dot
+  MarkRadius = 3'f32
 
 # --------------------------------------------------------------- base API
 
@@ -120,11 +132,27 @@ method tabPage*(t: TabBase, i: int): Control {.base.} =
 method tabEnabled*(t: TabBase, i: int): bool {.base.} = true
 method tabVisible*(t: TabBase, i: int): bool {.base.} = true
   ## Whether tab `i` is shown in the strip.
+method tabImageIndex*(t: TabBase, i: int): int {.base.} = -1
+  ## Image index into `images` for tab `i`, or -1 for none.
+method tabMarked*(t: TabBase, i: int): bool {.base.} = false
+  ## Whether tab `i` shows the modified/unread dot.
 method collectTabs*(t: TabBase, texts: var seq[string], shown: var seq[bool]) {.base.} =
   ## The caption and strip visibility of every tab, in one pass.
   for i in 0 ..< t.tabCount:
     texts.add t.tabText(i)
     shown.add t.tabVisible(i)
+
+func images*(t: TabBase): ImageList = t.fImages.list
+proc `images=`*(t: TabBase, v: ImageList) =
+  t.fImages.attach(v, proc() =
+    t.fMetricsDirty = true
+    t.invalidate())
+  t.fMetricsDirty = true
+  t.invalidate()
+
+method releaseResources*(t: TabBase) =
+  t.images = nil
+  procCall releaseResources(Container(t))
 
 func tabIndex*(t: TabBase): int = t.fIndex
 
@@ -201,24 +229,41 @@ proc refreshMetrics(t: TabBase, force = false) =
   let measured = t.canMeasure
   let m = addr t.fMetrics
   let close = t.fCloseBtn
+  let imgW = if t.fImages.list != nil: t.fImages.list.width else: 0'f32
+  let imgH = if t.fImages.list != nil: t.fImages.list.height else: 0'f32
   if not force and not t.fMetricsDirty and m.valid and m.measured == measured and
-     m.font == f and m.close == close: return
+     m.font == f and m.close == close and m.imgW == imgW and m.imgH == imgH: return
   var texts: seq[string]
   var shown: seq[bool]
   t.collectTabs(texts, shown)
+  var imgs: seq[int]
+  var marks: seq[bool]
+  imgs.setLen(texts.len)
+  marks.setLen(texts.len)
+  for i in 0 ..< texts.len:
+    imgs[i] = t.tabImageIndex(i)
+    marks[i] = t.tabMarked(i)
   t.fMetricsDirty = false
   if m.valid and m.measured == measured and m.font == f and m.texts == texts and
-     m.shown == shown and m.close == close: return
+     m.shown == shown and m.images == imgs and m.marks == marks and
+     m.close == close and m.imgW == imgW and m.imgH == imgH: return
   m.xs.setLen(texts.len + 1)
   m.xs[0] = 0
   for i in 0 ..< texts.len:
+    let extraImg = if imgW > 0 and imgs[i] >= 0: imgW + IconGap else: 0'f32
+    let extraMark = if marks[i]: MarkW else: 0'f32
     let w = if shown[i]: max(t.textWidth(displayText(texts[i]), f) + 2 * TabPad +
+                             extraImg + extraMark +
                              (if close: CloseBox else: 0'f32), MinTabW)
             else: 0'f32
     m.xs[i + 1] = m.xs[i] + w
   m.texts = texts
   m.shown = shown
+  m.images = imgs
+  m.marks = marks
   m.font = f
+  m.imgW = imgW
+  m.imgH = imgH
   m.measured = measured
   m.close = close
   m.valid = true
@@ -461,6 +506,31 @@ proc drawTabClose(t: TabBase, c: Canvas, i: int, bg, ink: Color) =
   c.line(cx - 3, cy - 3, cx + 3, cy + 3, col, 1.3)
   c.line(cx - 3, cy + 3, cx + 3, cy - 3, col, 1.3)
 
+proc drawTabContent(t: TabBase, c: Canvas, i: int, r: RectF, ink: Color,
+                    en: bool, textDrop: float32) =
+  let th = t.theme
+  let availW = r.w - (if t.fCloseBtn: CloseBox else: 0'f32)
+  let imgIdx = if i in 0 ..< t.fMetrics.images.len: t.fMetrics.images[i] else: -1
+  let hasImg = t.fImages.list != nil and imgIdx >= 0 and t.fMetrics.imgW > 0
+  let hasMark = i in 0 ..< t.fMetrics.marks.len and t.fMetrics.marks[i]
+  var textLeft = r.x + 4
+  if hasImg:
+    let ix = r.x + 8
+    let iy = r.y + floor((r.h - t.fMetrics.imgH) / 2)
+    let dst = t.place(rectF(ix, iy, t.fMetrics.imgW, t.fMetrics.imgH))
+    t.fImages.list.draw(c, imgIdx, dst.x, dst.y, en)
+    textLeft = ix + t.fMetrics.imgW + IconGap
+  var textRight = r.x + availW - 4
+  if hasMark:
+    let mx = r.x + availW - MarkW / 2 - 2
+    let my = r.y + r.h / 2
+    let dot = t.place(rectF(mx - MarkRadius, my - MarkRadius,
+                            MarkRadius * 2, MarkRadius * 2))
+    c.fillEllipse(dot, if en: th.accent else: th.textDisabled)
+    textRight = r.x + availW - MarkW - 2
+  let tr = t.place(rectF(textLeft, r.y, max(textRight - textLeft, 0), r.h - textDrop))
+  c.drawMnemonic(t.fMetrics.texts[i], t.font, tr, ink, t.altHeld, taCenter, vaCenter)
+
 method paint*(t: TabBase, c: Canvas) =
   let th = t.theme
   let en = t.isEnabled
@@ -499,9 +569,7 @@ method paint*(t: TabBase, c: Canvas) =
     c.popClip()
     let ink = if t.hasFontColor: t.ink(th, fill, en)
               elif en: legible(th.textMuted, fill) else: th.textDisabled
-    let tw = if t.fCloseBtn: CloseBox else: 0'f32
-    c.drawMnemonic(t.fMetrics.texts[i], t.font, t.place(rectF(r.x + 4, r.y, r.w - 8 - tw, r.h - 1)),
-                   ink, t.altHeld, taCenter, vaCenter)
+    t.drawTabContent(c, i, r, ink, en, 1)
     c.pushClip(t.place(rectF(r.x - 1, 0, r.w + 2, h)))
     t.drawTabClose(c, i, fill, ink)
     c.popClip()
@@ -511,11 +579,9 @@ method paint*(t: TabBase, c: Canvas) =
     c.fillRoundRect(full, th.radius, bodyBg)
     c.strokeRoundRect(full, th.radius, th.borderStrong, 1)
     c.popClip()
-    c.drawMnemonic(t.fMetrics.texts[t.fIndex], t.font,
-                   t.place(rectF(selR.x + 4, selR.y, selR.w - 8 -
-                                 (if t.fCloseBtn: CloseBox else: 0'f32), selR.h)),
-                   t.ink(th, bodyBg, en), t.altHeld, taCenter, vaCenter)
-    t.drawTabClose(c, t.fIndex, bodyBg, t.ink(th, bodyBg, en))
+    let selInk = t.ink(th, bodyBg, en)
+    t.drawTabContent(c, t.fIndex, selR, selInk, en, 0)
+    t.drawTabClose(c, t.fIndex, bodyBg, selInk)
     if t.focused:
       drawFocusRing(c, t.place(rectF(selR.x, selR.y, selR.w, selR.h)), th)
   c.popClip()
@@ -549,10 +615,44 @@ proc initTabBase(t: TabBase, owner: Component) =
 
 method tabCount*(t: TabControl): int = t.fTabs.len
 method tabText*(t: TabControl, i: int): string = t.fTabs[i]
+method tabImageIndex*(t: TabControl, i: int): int =
+  if i in 0 ..< t.fTabImages.len: t.fTabImages[i] else: -1
+method tabMarked*(t: TabControl, i: int): bool =
+  if i in 0 ..< t.fTabMarked.len: t.fTabMarked[i] else: false
+
+func tabImage*(t: TabControl, i: int): int =
+  if i in 0 ..< t.fTabImages.len: t.fTabImages[i] else: -1
+
+proc setTabImage*(t: TabControl, i: int, imageIndex: int) =
+  if i notin 0 ..< t.fTabs.len: return
+  if t.fTabImages.len < t.fTabs.len:
+    let old = t.fTabImages.len
+    t.fTabImages.setLen(t.fTabs.len)
+    for k in old ..< t.fTabs.len: t.fTabImages[k] = -1
+  if t.fTabImages[i] == imageIndex: return
+  t.fTabImages[i] = imageIndex
+  t.fMetricsDirty = true
+  t.invalidate()
+
+func isTabMarked*(t: TabControl, i: int): bool =
+  if i in 0 ..< t.fTabMarked.len: t.fTabMarked[i] else: false
+
+proc setTabMarked*(t: TabControl, i: int, v: bool) =
+  if i notin 0 ..< t.fTabs.len: return
+  if t.fTabMarked.len < t.fTabs.len:
+    t.fTabMarked.setLen(t.fTabs.len)
+  if t.fTabMarked[i] == v: return
+  t.fTabMarked[i] = v
+  t.fMetricsDirty = true
+  t.invalidate()
 
 func tabs*(t: TabControl): seq[string] = t.fTabs
 proc `tabs=`*(t: TabControl, v: seq[string]) =
   t.fTabs = v
+  let oldImgs = t.fTabImages.len
+  t.fTabImages.setLen(v.len)
+  for k in oldImgs ..< v.len: t.fTabImages[k] = -1
+  t.fTabMarked.setLen(v.len)
   t.fMetricsDirty = true
   if t.fIndex >= v.len: t.fIndex = v.high
   if t.fIndex < 0 and v.len > 0: t.fIndex = 0
@@ -562,6 +662,8 @@ proc `tabs=`*(t: TabControl, v: seq[string]) =
 method removeTab*(t: TabControl, i: int) =
   if i < 0 or i >= t.fTabs.len: return
   t.fTabs.delete i
+  if i < t.fTabImages.len: t.fTabImages.delete i
+  if i < t.fTabMarked.len: t.fTabMarked.delete i
   t.fMetricsDirty = true
   let old = t.fIndex
   if i < t.fIndex: dec t.fIndex
@@ -570,8 +672,10 @@ method removeTab*(t: TabControl, i: int) =
   t.invalidate()
   if i == old and t.fIndex >= 0 and t.onChange != nil: t.onChange(t)
 
-proc addTab*(t: TabControl, caption: string): int {.discardable.} =
+proc addTab*(t: TabControl, caption: string, imageIndex = -1): int {.discardable.} =
   t.fTabs.add caption
+  t.fTabImages.add imageIndex
+  t.fTabMarked.add false
   t.fMetricsDirty = true
   if t.fIndex < 0: t.fIndex = 0
   t.invalidate()
@@ -607,9 +711,26 @@ proc `caption=`*(s: TabSheet, v: string) =
 func caption*(s: TabSheet): string = Control(s).caption
 
 func tabVisible*(s: TabSheet): bool = not s.fTabHidden
+func imageIndex*(s: TabSheet): int = s.fImageIndex
+func marked*(s: TabSheet): bool = s.fMarked
+
+proc `imageIndex=`*(s: TabSheet, v: int) =
+  if s.fImageIndex == v: return
+  s.fImageIndex = v
+  if s.parent != nil:
+    if s.parent of PageControl: PageControl(s.parent).fMetricsDirty = true
+    s.parent.invalidate()
+
+proc `marked=`*(s: TabSheet, v: bool) =
+  if s.fMarked == v: return
+  s.fMarked = v
+  if s.parent != nil:
+    if s.parent of PageControl: PageControl(s.parent).fMetricsDirty = true
+    s.parent.invalidate()
 
 proc initTabSheet*(s: TabSheet, owner: Component = nil) =
   s.initContainer(owner)
+  s.fImageIndex = -1
   s.setBounds(0, 0, 200, 100)
   s.designSet = false      # sized by the page control: its first layout is the design
   s.align = alClient
@@ -667,6 +788,14 @@ method tabEnabled*(p: PageControl, i: int): bool =
 method tabVisible*(p: PageControl, i: int): bool =
   let s = p.sheetAt(i)
   s != nil and s.tabVisible
+
+method tabImageIndex*(p: PageControl, i: int): int =
+  let s = p.sheetAt(i)
+  if s == nil: -1 else: s.fImageIndex
+
+method tabMarked*(p: PageControl, i: int): bool =
+  let s = p.sheetAt(i)
+  s != nil and s.fMarked
 
 method collectTabs*(p: PageControl, texts: var seq[string], shown: var seq[bool]) =
   for c in p.children:

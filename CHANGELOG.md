@@ -105,6 +105,8 @@ between minor versions.
 - `TreeView`: `TreeNode.bold` and `TreeNode.textColor`.
 - `TreeView`: `showClippedHints` and `clippedHint` show the full text of a
   clipped label as a hint.
+- `PageControl` and `TabControl`: `images`, `TabSheet.imageIndex` / `marked`,
+  and per-tab `tabImage` / `setTabImage` / `isTabMarked` / `setTabMarked`.
 
 ### Designer
 
