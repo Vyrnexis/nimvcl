@@ -37,8 +37,7 @@ func marqueePhase*(p: ProgressBar): float32 = p.fPhase
 
 func fraction*(p: ProgressBar): float32 =
   ## 0..1 share of the range that is filled.
-  if p.fRng.hi <= p.fRng.lo: 0'f32
-  else: float32(p.fRng.pos - p.fRng.lo) / float32(p.fRng.hi - p.fRng.lo)
+  float32(fraction(p.fRng.lo, p.fRng.hi, p.fRng.pos))
 
 proc syncTaskbar(p: ProgressBar) =
   ## The taskbar shows the bar while it is on screen and the task is under way:

@@ -198,19 +198,16 @@ method selectAllAfterStep*(s: SpinEdit): bool = true
 proc stepBy*(s: SpinEdit, dir: int, count = 1) =
   ## Commits pending text, then moves `value` by `dir * count * increment`.
   s.commit()
-  let d = dir * count * s.fInc
-  s.value =                      # saturating: a range up to high(int) cannot overflow
-    if d > 0 and s.fRng.pos > high(int) - d: high(int)
-    elif d < 0 and s.fRng.pos < low(int) - d: low(int)
-    else: s.fRng.pos + d
+  let d = (if dir < 0: -1 else: 1) * satMul(satMul(abs(dir), count), s.fInc)
+  s.value = satAdd(s.fRng.pos, d, s.fRng.lo, s.fRng.hi)
 
 method stepValue*(s: SpinEdit, dir: int, count = 1) = s.stepBy(dir, count)
 
 proc repeatTick*(s: SpinEdit) =
   ## One auto-repeat step (the timer's handler); no-op, and the repeat stops,
-  ## when no button is held.
+  ## when no button is held or the value can no longer be edited.
   if s.repeatDir == 0: return
-  if s.buttons.pressedDir == 0:
+  if s.buttons.pressedDir == 0 or s.edit.readOnly or not s.isEnabled:
     s.stopRepeat()
     return
   s.stepBy(s.repeatDir)

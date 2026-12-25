@@ -44,27 +44,6 @@ const
 
 # ------------------------------------------------------- overflow-safe math
 
-func spanU64(lo, hi: int): uint64 =
-  ## Exact distance `hi - lo` for any `lo <= hi`, including `low(int)..high(int)`.
-  if hi <= lo: 0'u64
-  else: cast[uint64](hi) - cast[uint64](lo)
-
-func addOffset(lo: int, offset: uint64): int =
-  cast[int](cast[uint64](lo) + offset)
-
-func subOffset(hi: int, offset: uint64): int =
-  cast[int](cast[uint64](hi) - offset)
-
-func satAdd(pos, delta, lo, hi: int): int =
-  if delta >= 0:
-    let room = spanU64(pos, hi)
-    let d = cast[uint64](delta)
-    if d >= room: hi else: addOffset(pos, d)
-  else:
-    let room = spanU64(lo, pos)
-    let d = 0'u64 - cast[uint64](delta)
-    if d >= room: lo else: subOffset(pos, d)
-
 func effectiveGap(lo, hi, minGap: int): uint64 =
   let total = spanU64(lo, hi)
   let g = if minGap > 0: uint64(minGap) else: 0'u64
@@ -235,21 +214,10 @@ func travel(r: RangeSlider): float32 =
   system.max(r.axisLen - ThumbSize, 1'f32)
 
 func posToAxis*(r: RangeSlider, pos: int): float32 =
-  let span = spanU64(r.fMin, r.fMax)
-  let f = if span == 0'u64: 0'f64
-          else: float64(spanU64(r.fMin, clamp(pos, r.fMin, r.fMax))) / float64(span)
-  ThumbSize / 2 + float32(f * float64(r.travel))
+  ThumbSize / 2 + float32(fraction(r.fMin, r.fMax, pos) * float64(r.travel))
 
 func axisToPos(r: RangeSlider, a: float32): int =
-  let span = spanU64(r.fMin, r.fMax)
-  if span == 0'u64: return r.fMin
-  let f = clamp((float64(a) - float64(ThumbSize / 2)) / float64(r.travel), 0'f64, 1'f64)
-  if f >= 1'f64: return r.fMax
-  let prod = f * float64(span)
-  # Avoid float64 -> uint64 overflow when span is near high(uint64).
-  if prod >= 18446744073709550592.0 or prod >= float64(span): return r.fMax
-  let off = uint64(round(prod))
-  if off >= span: r.fMax else: addOffset(r.fMin, off)
+  atFraction(r.fMin, r.fMax, float64(a - ThumbSize / 2) / float64(r.travel))
 
 func lineCoord(r: RangeSlider): float32 =
   if r.horiz: (if r.fFreq > 0: r.height * 0.4 else: r.height / 2)
@@ -429,8 +397,7 @@ method doMouseWheel*(r: RangeSlider, shift: ShiftState, dx, dy: float32,
   if not handled and dy != 0 and r.focused and r.isEnabled:
     let n = system.max(int(abs(dy)), 1)
     let dir = if dy > 0: 1 else: -1
-    for _ in 0 ..< n:
-      r.moveActiveBy(dir * r.fLine)
+    r.moveActiveBy(dir * satMul(n, r.fLine))       # one change, one `onChange`
     handled = true
   procCall doMouseWheel(Control(r), shift, dx, dy, handled)
 
@@ -493,14 +460,9 @@ method paint*(r: RangeSlider, c: Canvas) =
   # ticks (overflow-safe for large ranges)
   let span = spanU64(r.fMin, r.fMax)
   if r.fFreq > 0 and span > 0'u64:
-    let f = uint64(r.fFreq)
     let tickCol = if en: th.borderStrong else: th.border
     let offCoord = if r.horiz: r.height * 0.4 else: r.width * 0.4
-    let travelPx = system.max(len - ThumbSize, 1'f32)
-    let estTicks = float64(span div f) + 1.0
-    let skipF = system.max(1.0, ceil(float64(MinTickGap) * estTicks / float64(travelPx)))
-    let stepF = float64(f) * skipF
-    let step = if stepF >= float64(span): span else: uint64(stepF)
+    let step = tickStep(span, r.fFreq, r.travel / MinTickGap)
     var off = 0'u64
     while off <= span:
       let p = r.posToAxis(addOffset(r.fMin, off))

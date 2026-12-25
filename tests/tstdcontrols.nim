@@ -1359,3 +1359,42 @@ suite "button images":
     b.free
     check il.listenerCount == 0
     f.freeWindow()
+
+  test "TrackBar takes the whole range of an int":
+    let f = newShown()
+    let t = newTrackBar(f)
+    t.setBounds(0, 0, 200, 32)
+    t.min = low(int)
+    t.max = high(int)
+    check t.posToAxis(low(int)) == 8 and t.posToAxis(high(int)) == 192
+    check abs(t.posToAxis(0) - 100) < 0.1
+    t.frequency = 1
+    discard f.paintIfDirty()
+    t.position = high(int) - 1
+    f.activeControl = t
+    f.tap(keyRight)
+    check t.position == high(int)
+    f.tap(keyRight)
+    check t.position == high(int)
+    t.pageSize = high(int)
+    f.tap(keyPageUp)
+    check t.position == 0
+    let p = newProgressBar(f)
+    p.min = low(int)
+    p.max = high(int)
+    f.invalidate()
+    discard f.paintIfDirty()
+    f.freeWindow()
+
+  test "SpinEdit stops repeating when it becomes read-only":
+    let f = newShown()
+    let s = newSpinEdit(f, 5)
+    s.setBounds(10, 10, 100, 28)
+    f.lay()
+    f.down(s.fx(s.width - 6), s.fy(5))
+    check s.value == 6
+    s.edit.readOnly = true
+    s.repeatTick()
+    check s.value == 6
+    f.up(s.fx(s.width - 6), s.fy(5))
+    f.freeWindow()

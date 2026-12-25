@@ -196,3 +196,20 @@ suite "RangeSlider":
     let grs = RangeSlider(g.findComponent("price"))
     check grs != nil and grs.min == -50 and grs.max == 50 and grs.minGap == 10
     check grs.lowValue == -20 and grs.highValue == 30
+
+  test "one wheel event is one change":
+    let f = newForm(nil, 400, 200)
+    let rs = newRangeSlider(f, 10, 10, 200, 32)
+    rs.setRange(20, 80)
+    f.show()
+    f.activeControl = rs
+    var changes = 0
+    rs.onChange = proc(s: Control) = inc changes
+    var handled = false
+    rs.doMouseWheel({}, 0, 5, handled)
+    check handled and changes == 1 and rs.lowValue == 25
+    rs.lineSize = high(int)
+    handled = false
+    rs.doMouseWheel({}, 0, 5, handled)
+    check rs.lowValue == 80
+    f.freeWindow()
