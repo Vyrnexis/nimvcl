@@ -224,6 +224,11 @@ proc show*(w: PlatformWindow) = discard showWindow(w.window)
 proc hide*(w: PlatformWindow) = discard hideWindow(w.window)
 proc raiseWindow*(w: PlatformWindow) = discard sdl3.raiseWindow(w.window)
 
+proc flash*(w: PlatformWindow, on: bool): bool =
+  ## Marks the window's taskbar entry until the window gets the focus (or takes
+  ## the mark away); false when the platform does not support it.
+  flashWindow(w.window, if on: FLASH_UNTIL_FOCUSED else: FLASH_CANCEL)
+
 proc setBordered*(w: PlatformWindow, v: bool) = discard setWindowBordered(w.window, v)
 proc setResizable*(w: PlatformWindow, v: bool) = discard setWindowResizable(w.window, v)
 proc setStayOnTop*(w: PlatformWindow, v: bool) = discard setWindowAlwaysOnTop(w.window, v)

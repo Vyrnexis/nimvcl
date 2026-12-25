@@ -531,6 +531,14 @@ proc bringToFront*(f: Form, activationToken: string) =
 method bringToFront*(f: Form) =
   f.bringToFront("")
 
+proc flash*(f: Form, on = true): bool {.discardable.} =
+  ## Asks for the user's attention, without taking the focus: the taskbar button
+  ## flashes or is highlighted until the form is activated. `on = false` ends it
+  ## early. False when the form is not shown or the platform cannot do it; does
+  ## nothing while the form is active.
+  if not f.fShown or f.fUi.win == nil or (on and gActive == f): return false
+  f.fUi.win.flash(on)
+
 proc close*(f: Form) =
   ## Closes the form (see the module comment). No-op while closing or hidden.
   if f.fClosing or not f.fShown: return

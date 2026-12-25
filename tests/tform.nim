@@ -859,6 +859,15 @@ suite "window state":
     check not f.win.isMaximized and not f.win.isMinimized
     f.freeWindow()
 
+suite "attention, opacity, full screen":
+  test "flash needs a shown form":
+    let f = newForm(nil, 200, 100)
+    check not f.flash()
+    f.show()
+    f.flash()                  # what it answers depends on the platform
+    f.flash(on = false)
+    f.freeWindow()
+
 suite "file drop":
   test "batches files between drop begin and complete":
     let f = newForm(nil, 200, 100)
