@@ -103,6 +103,8 @@ between minor versions.
   overrides (`dragOver`, `dragDrop`, `dragStartsAt`) and deferred deselect with
   `dmAutomatic` and multi-selection.
 - `TreeView`: `TreeNode.bold` and `TreeNode.textColor`.
+- `TreeView`: `showClippedHints` and `clippedHint` show the full text of a
+  clipped label as a hint.
 
 ### Designer
 

@@ -736,6 +736,7 @@ registerClass(TreeView, parent = ScrollingControl, kids = noKids()):
     showButtons: bool
     rowSelect: bool
     hideSelection: bool
+    showClippedHints: bool
     checkboxes: bool
     indent: float32
     itemHeight: float32

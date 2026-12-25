@@ -84,7 +84,7 @@
 
 import std/[sets, hashes, strutils, algorithm]
 import ../graphics/context
-import ./common, ./scrolling, ./edit, ./imagelist, ./viewsupport, ./rowview
+import ./common, ./scrolling, ./edit, ./imagelist, ./viewsupport, ./rowview, ./hint
 export scrolling, imagelist, viewsupport.CheckBoxState, viewsupport.ItemState,
        viewsupport.ItemStates
 
@@ -139,6 +139,7 @@ type
     fSkipPress: bool             # doKeyDown already handled the + - * text
     fMulti, fExtended, fShowLines, fShowRoot, fShowButtons: bool
     fRowSelect, fHideSel, fReadOnly, fCheckboxes, fPropagate, fMouseIn: bool
+    fShowClippedHints: bool
     fIndent, fItemHeight, fLastIh, fExtent, fMouseY: float32
     fImages: ImageListRef
     fEditor: InPlaceEditor
@@ -233,6 +234,7 @@ func hideSelection*(tv: TreeView): bool = tv.fHideSel
 func readOnly*(tv: TreeView): bool = tv.fReadOnly
 func checkboxes*(tv: TreeView): bool = tv.fCheckboxes
 func propagateChecks*(tv: TreeView): bool = tv.fPropagate
+func showClippedHints*(tv: TreeView): bool = tv.fShowClippedHints
 func selected*(tv: TreeView): TreeNode = tv.fFocus
 func dropTarget*(tv: TreeView): TreeNode = tv.fDropTarget
 proc `dropTarget=`*(tv: TreeView, n: TreeNode) =
@@ -1327,6 +1329,41 @@ proc `checkboxes=`*(tv: TreeView, v: bool) =
   tv.fExtentStale = true
   tv.refresh()
 proc `propagateChecks=`*(tv: TreeView, v: bool) = tv.fPropagate = v
+proc `showClippedHints=`*(tv: TreeView, v: bool) =
+  if tv.fShowClippedHints == v: return
+  tv.fShowClippedHints = v
+  if not v: tv.dismissHint()
+
+proc nodeHint*(tv: TreeView, n: TreeNode): string =
+  ## Full text for `n` when clipped by the viewport edge ("" otherwise).
+  result = ""
+  if not tv.fShowClippedHints or n == nil or n.fTree != tv or n.fRow < 0: return
+  if n.fText.len == 0: return
+  let vp = tv.viewport
+  let ih = tv.itemHeight
+  let g = tv.geom(n, tv.rowTop(n.fRow, ih), ih)
+  let startX = g.labelX + LabelPad
+  if '\n' in n.fText or startX < vp.x:
+    return n.fText
+  let availW = max(vp.right - startX, 0'f32)
+  let nf = tv.nodeFont(n)
+  let clipped =
+    if availW <= 0: true
+    elif tv.canMeasure:
+      let ctx = tv.renderCtx
+      ctx.measureDevice(n.fText, nf).w > availW * ctx.scale + 0.5'f32
+    else:
+      tv.textWidth(n.fText, nf) > availW
+  if clipped: result = n.fText
+
+method hasKeyboardHint*(tv: TreeView): bool = tv.fShowClippedHints
+
+method clippedHint*(tv: TreeView, local: PointF, keyboard: bool): tuple[text: string, anchor: RectF] =
+  if not tv.fShowClippedHints or tv.isEditing: return
+  let n = if keyboard: tv.fFocus else: tv.nodeAt(local)
+  if n == nil or n.fRow < 0: return
+  result.anchor = tv.labelRect(n).intersect(tv.viewport)
+  if not result.anchor.isEmpty: result.text = tv.nodeHint(n)
 
 # ---------------------------------------------------------------- user input
 

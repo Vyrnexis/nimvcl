@@ -1146,3 +1146,24 @@ suite "treeview moveTo, sorting and drag-and-drop":
     n.bold = false
     check not n.bold and f.paintIfDirty()
     check tv.labelRect(n).w == w0
+
+  test "showClippedHints and clippedHint return full text when clipped":
+    let f = newShown()
+    let tv = mkTree(f)
+    let short = tv.items.addChild(nil, "Hi")
+    let longText = "A very long tree node label that definitely overflows the right edge"
+    let longNode = tv.items.addChild(nil, longText)
+    f.settle()
+    discard f.paintIfDirty()
+    let lp = tv.labelRect(longNode)
+    let sp = tv.labelRect(short)
+    check tv.clippedHint(pointF(lp.x + 2, lp.y + 2), false).text == ""
+    tv.showClippedHints = true
+    check tv.showClippedHints
+    check tv.hasKeyboardHint
+    check tv.clippedHint(pointF(sp.x + 2, sp.y + 2), false).text == ""
+    check tv.clippedHint(pointF(lp.x + 2, lp.y + 2), false).text == longText
+    tv.selected = longNode
+    check tv.clippedHint(pointF(0, 0), true).text == longText
+    tv.showClippedHints = false
+    check not tv.hasKeyboardHint
