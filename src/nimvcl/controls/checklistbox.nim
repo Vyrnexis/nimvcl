@@ -135,8 +135,14 @@ method doMouseDown*(c: CheckListBox, b: MouseButton, sh: ShiftState, x, y: float
     return
   let text = c.itemText(i)
   let n = c.count
+  var twin = false
+  for k in 0 ..< n:
+    if k != i and c.itemText(k) == text:
+      twin = true
+      break
   procCall doMouseDown(ListBox(c), b, sh, x, y)
   if not c.isEnabled: return
+  if twin and c.count < n: return      # the one left may not be the one clicked
   # a handler may have moved the item (the focus moves along), deleted or renamed it
   let at = if i < c.count and c.itemText(i) == text: i else: c.itemIndex
   if at >= 0 and (c.itemText(at) == text or (at == i and c.count == n)): c.toggle(at)

@@ -357,6 +357,14 @@ block checkListBoxHandlerMovesItems:
   doAssert clb.checkedItems == @["second"]
   clickSecond(proc() = clb.delete(1))
   doAssert clb.checkedItems.len == 0
+  # of two items with the same text the clicked one goes: the other stays as it is
+  clb.items = @["same", "same"]
+  clb.onChange = proc(s: Control) =
+    clb.onChange = nil
+    clb.delete(0)
+  let r = clb.itemRect(0)
+  clb.doMouseDown(mbLeft, {}, r.x + 40, r.y + 4)
+  doAssert clb.count == 1 and clb.checkedItems.len == 0
 
 block clickWithHandlers:
   let f = newForm(width = 300, height = 240)
