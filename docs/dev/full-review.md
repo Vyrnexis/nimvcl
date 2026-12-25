@@ -7,17 +7,16 @@ keeps what is left: decisions, notes for the port, and what was not covered.
 
 ## Decisions to make
 
-These change behaviour or the public API, so nothing was done yet.
+These change behaviour or the public API, so nothing was done yet. Rows 1, 3, 4 and 7
+(`PrintDialog` asks before it replaces a file, keys for `Splitter`, wheel and Page keys
+for `FloatSpinEdit`, `CodeEdit.deleteSelection` and `pasteText`) were agreed on and done
+on 26 December 2026.
 
 | # | Now | Recommendation |
 |---|---|---|
-| 1 | `PrintDialog` and `Printer` overwrite an existing PDF without a question when its name was typed | Ask first in the dialog; leave `Printer` as it is |
 | 2 | A `Notifier` stops listening after five minutes for a notification without a time limit | Listen until it is closed, at a slower pace after five minutes |
-| 3 | A `Splitter` cannot be moved with the keyboard | Make it a tab stop on request: arrows move it, Escape goes back |
-| 4 | `FloatSpinEdit` ignores the mouse wheel, PageUp and PageDown; `SpinEdit` does not | Do the same as `SpinEdit` |
 | 5 | Screen readers get no role or name for dock tabs, `ColorSwatchGrid`, `Splitter` and the panels of a `StatusBar`, and do not see the single links of a `LinkLabel` or `RichView` | Add a link role and virtual items, together with the roadmap item "Controls describe their own accessibility role" |
 | 6 | `RadioGroup.items =` moves the choice to the last item without an event when the list gets shorter | Set `itemIndex` to -1, as `ComboBox` does |
-| 7 | `CodeEdit` has no way to delete the selection or paste a text without the clipboard. NimRAD swaps `editClipboardSet` and `editClipboardGet` for a moment to do it | Add `CodeEdit.deleteSelection` and `CodeEdit.pasteText`, as `Edit` has |
 | 8 | A saved window position is checked against the screens by NimRAD itself (`onSomeDisplay`), with a copy of nimvcl's scaling rules | Offer that check in nimvcl; `FormStorage` needs the same |
 | 9 | NimRAD sends screen readers a whole new picture of its windows ten times a second | Report changes from the controls, with the roadmap item of row 5 |
 

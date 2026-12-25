@@ -231,6 +231,11 @@ between minor versions.
   drag reordering and Ctrl+Shift+PageUp/PageDown.
 - `Splitter`: `collapsible`, `collapsed` and `onCollapsedChange` (double-click,
   Enter when focusable, or drag from collapsed).
+- `Splitter`: with `tabStop = true` the arrow keys move it (with Ctrl by one pixel)
+  and Escape goes back.
+- `FloatSpinEdit`: the mouse wheel, Page Up and Page Down step the value, as in
+  `SpinEdit`.
+- `CodeEdit.deleteSelection` and `pasteText` delete and paste without the clipboard.
 - `ScrollBox`: with `tabStop = true`, takes focus by Tab or click on empty area
   and scrolls with arrows, PageUp, PageDown, Home and End (Ctrl for horizontal ends).
 - `CodeEdit.wordWrap`: long lines go on in further rows, indented like the line,
@@ -259,14 +264,15 @@ between minor versions.
 
 ### Fixed
 
+- `PrintDialog` asks before it saves over a PDF file whose name was typed.
 - `StatusBar.sizeGrip` can be dragged to resize the form; it was only drawn.
 - `CodeEdit`: a click in a long run of CJK characters no longer lands a few
   characters off, and an editor filled before its form is shown uses the measured
   font afterwards.
 - `DateEdit`, `FloatSpinEdit`, `FileNameEdit` and `DirectoryEdit` keep working when
   the application sets `onExit`, `onKeyDown` or `onChange` of their inner edit.
-- `SpinEdit` and `FloatSpinEdit` no longer step with the keys when their edit is
-  read-only.
+- `SpinEdit` and `FloatSpinEdit` no longer step with the keys or the wheel when
+  their edit is read-only.
 - A dialog opened while a native file dialog is pending can be used; it ignored
   all input before.
 - The line between the columns of the Object Inspector is easier to grab, the
