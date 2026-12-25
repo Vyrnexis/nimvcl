@@ -40,6 +40,19 @@ suite "asyncloop":
     pumpUntil(proc(): bool = gotMsg.len > 0, 1500)
     check gotMsg == "async boom"
 
+  test "an error is reported once, also when onException raises it again":
+    var reports = 0
+    Application.onException = proc(e: ref Exception) =
+      inc reports
+      raise e
+    proc boom() {.async.} = raise newException(IOError, "async boom")
+    spawnAsync(boom())
+    var raised = 0
+    for _ in 1 .. 4:
+      try: Application.processMessages(10)
+      except IOError: inc raised
+    check reports == 1 and raised == 1
+
   test "local TCP echo on 127.0.0.1":
     var reply = ""
     var serverDone = false

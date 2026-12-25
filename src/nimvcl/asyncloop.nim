@@ -89,6 +89,7 @@ when UsePosixWatcher:
         continue
       if (fds[0].revents and (POLLIN or POLLHUP or POLLERR or POLLNVAL)) != 0:
         let n = posix.read(args.cmdR, addr buf[0], buf.len)
+        if n < 0 and errno == EINTR: continue
         if n <= 0:
           quit = true
           break
@@ -133,8 +134,8 @@ when UsePosixWatcher:
     cmdW = pfd[1]
     watcherSelFd = sfd
     watcherArmed = false
-    watcherRunning = true
     createThread(watcherThread, watcherProc, WatcherArgs(selFd: sfd, cmdR: cmdR))
+    watcherRunning = true          # the next `stopWatcher` closes the pipe if it raised
 
   proc armWatcher() =
     if not asyncEnabled or (watcherArmed and watcherSelFd == selectorFd()):
@@ -179,10 +180,7 @@ proc drainOnce() =
   defer:
     if asyncEnabled and hasPendingOperations():
       armWatcher()
-  try:
-    asyncdispatch.poll(0)
-  except Exception as e:
-    Application.reportError(e)
+  asyncdispatch.poll(0)            # the event loop reports what it raises
 
 proc asyncTick() =
   drainOnce()
@@ -219,12 +217,15 @@ proc isAsyncDispatchActive*(a: TApplication): bool =
 
 proc spawnAsync*[T](fut: Future[T]) =
   ## Like `asyncCheck`, but forwards any failure to `Application`'s normal
-  ## error path (`onException` / `reraiseErrors` / `showError`).
+  ## error path (`onException` / `reraiseErrors` / `showError`), from the event
+  ## loop.
   if fut == nil:
     return
   fut.addCallback(proc() {.gcsafe.} =
     if fut.failed:
       let err = fut.error
       if err != nil:
+        # raised by a job of its own, so the event loop reports it, once: `poll`
+        # must not run the event loop of an error box
         {.cast(gcsafe).}:
-          Application.reportError(err))
+          Application.queue(proc() = raise err))
