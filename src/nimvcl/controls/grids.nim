@@ -753,6 +753,7 @@ proc cellHint*(g: DrawGrid, col, row: int): string =
 method hasKeyboardHint*(g: DrawGrid): bool = g.fShowClippedHints
 
 method clippedHint*(g: DrawGrid, local: PointF, keyboard: bool): tuple[text: string, anchor: RectF] =
+  result = ("", rectF(0, 0, 0, 0))
   if not g.fShowClippedHints or g.fEditing or g.fDrag != dmNone: return
   let coord = if keyboard: (col: g.fCol, row: g.fRow) else: g.cellAt(local)
   if coord.col < 0 or coord.row < 0: return
