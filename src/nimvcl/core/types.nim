@@ -33,6 +33,11 @@ type
 
   MouseButton* = enum mbLeft, mbRight, mbMiddle, mbX1, mbX2
 
+  EditCommand* = enum
+    ## The standard editing commands of a text control (its context menu, and
+    ## `Action.editCommand`).
+    cmdNone, cmdUndo, cmdRedo, cmdCut, cmdCopy, cmdPaste, cmdDelete, cmdSelectAll
+
   ShiftKey* = enum
     ssShift, ssCtrl, ssAlt, ssSuper, ssLeft, ssRight, ssMiddle, ssDouble
   ShiftState* = set[ShiftKey]

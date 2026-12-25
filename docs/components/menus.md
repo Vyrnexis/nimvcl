@@ -56,6 +56,14 @@ attachPopupMenu(area, ctx)                    # right click, Shift+F10, Menu key
 | `popup.popupComponent` | The control (or tray icon) it last opened for |
 | `form.menu`, `form.menu = menu` | Get or set the form's main menu |
 
+## The menu of text controls
+
+`Edit`, `Memo`, `CodeEdit` and the edits inside other controls show Undo, Redo,
+Cut, Copy, Paste, Delete and Select All on a right click, when neither they nor
+their parents have a `popupMenu`. To show nothing, set `handled = true` in
+`onContextPopup`. For the same commands in your own menus use
+[`Action.editCommand`](../guide/actions.md).
+
 ## Tips
 
 * Menu items are components, not controls. Create loose ones with

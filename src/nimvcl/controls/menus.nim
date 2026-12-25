@@ -922,10 +922,46 @@ proc popupMenuOfControl(f: Form, c: Control): PopupMenu =
     if result != nil: return
     x = Control(x.parent)
 
+var editMenuCaptions*: array[EditCommand, string] = [
+  "", "&Undo", "&Redo", "Cu&t", "&Copy", "&Paste", "&Delete", "Select &All"]
+  ## Captions of the standard edit menu and of `Action.editCommand` actions.
+  ## Change them once at start-up to translate them.
+
+func editShortcut*(cmd: EditCommand): Shortcut =
+  ## The usual shortcut of an editing command, as text controls handle it.
+  case cmd
+  of cmdNone: noShortcut
+  of cmdUndo: shortcut(key('z'), {ssCtrl})
+  of cmdRedo: shortcut(key('y'), {ssCtrl})
+  of cmdCut: shortcut(key('x'), {ssCtrl})
+  of cmdCopy: shortcut(key('c'), {ssCtrl})
+  of cmdPaste: shortcut(key('v'), {ssCtrl})
+  of cmdDelete: shortcut(keyDelete, {})
+  of cmdSelectAll: shortcut(key('a'), {ssCtrl})
+
+proc openEditMenu(f: Form, c: Control, at: PointF, keyboard: bool) =
+  ## The standard menu of a text control. It is not registered with the form:
+  ## its shortcuts are only shown, the control handles them itself.
+  let root = newMenuItem()
+  var can = c.editCommands
+  if cmdPaste in can and Application.clipboard.len == 0: can.excl cmdPaste
+  proc add(cmd: EditCommand) =
+    let it = root.addItem(editMenuCaptions[cmd],
+                          (proc(s: MenuItem) = c.runEditCommand(cmd)), editShortcut(cmd))
+    it.enabled = cmd in can
+  add cmdUndo
+  add cmdRedo
+  root.addSeparator()
+  for cmd in [cmdCut, cmdCopy, cmdPaste, cmdDelete]: add cmd
+  root.addSeparator()
+  add cmdSelectAll
+  discard showPanel(f, root, rectF(at.x, at.y, 0, 0), plBelow, nil, keyboard)
+
 proc openContextMenu(f: Form, c: Control, at: PointF, keyboard = false): bool =
   ## Serves a context menu request for `c`, from `c` up to the form: each
-  ## control's `onContextPopup`, then its menu; the first to answer wins. `at`
-  ## is in form coordinates. False when nothing answered.
+  ## control's `onContextPopup`, then its menu; the first to answer wins. A text
+  ## control nobody answered for shows the standard edit menu. `at` is in form
+  ## coordinates. False when nothing answered.
   var x = c
   while x != nil:
     if x.onContextPopup != nil:
@@ -938,7 +974,10 @@ proc openContextMenu(f: Form, c: Control, at: PointF, keyboard = false): bool =
       pm.popup(f, at.x, at.y, selectFirst = keyboard)
       return true
     x = Control(x.parent)
-  false
+  if not c.hasEditMenu: return false
+  let r = c.textInputRect                                  # by keyboard: below the caret
+  openEditMenu(f, c, (if keyboard: c.clientToForm(pointF(r.x, r.bottom)) else: at), keyboard)
+  true
 
 proc popupMenuOf*(c: Control): PopupMenu = popupMenuOfControl(c.menuForm, c)
 
@@ -949,9 +988,10 @@ proc serveContextMenus(c: Control, kind: PopupHookKind, button: MouseButton,
   ## form (so its shortcuts work), and a right-button release asks for one.
   let f = c.menuForm
   if f == nil: return
+  if c.hasEditMenu: registerForm(f)                  # for Shift+F10 / the Menu key
   var x = c
   while x != nil and x.popupMenuRef == nil:
-    if x.onContextPopup != nil: registerForm(f)      # for Shift+F10 / the Menu key
+    if x.onContextPopup != nil: registerForm(f)
     x = Control(x.parent)
   if x != nil: PopupMenu(x.popupMenuRef).resolveMenu x
   if kind == phMouseUp and button == mbRight: discard openContextMenu(f, c, p)

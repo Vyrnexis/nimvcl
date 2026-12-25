@@ -1059,6 +1059,7 @@ registerClass(Action, parent = Component, create = newActionOf(owner, parent)):
     prop shortcut, string, getShortcut, setShortcut
     prop secondaryShortcuts, seq[string], getSecondary, setSecondary
   category Behaviour:
+    editCommand: EditCommand
     category: string
     enabled: bool
     visible: bool

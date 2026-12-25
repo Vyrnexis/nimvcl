@@ -753,6 +753,59 @@ suite "main menu":
     check n == 1
     f.freeWindow()
 
+  test "text controls have a standard edit menu":
+    let f = newForm(nil, 400, 300)
+    f.show()
+    let e = newEdit(f, "hello", 10, 10, 120, 26)
+    let m = newMemo(f, "one", 10, 50, 150, 60)
+    let s = newSpinEdit(f, 12, 10, 130, 100, 26)
+    let box = newPanel(f, "", 200, 10, 150, 150)
+    let inBox = newEdit(box, "in", 5, 5, 100, 26)
+    layoutIfNeeded(f)
+    f.win.click(20, 20, mbRight)
+    check chainLen(f) == 1
+    e.selectAll()
+    closeAllPopups(f)
+    f.win.click(20, 20, mbRight)
+    f.tap('t')
+    check e.text == "" and Application.clipboard == "hello" and chainLen(f) == 0
+    f.win.click(20, 60, mbRight)
+    f.tap('a')
+    check m.selText == "one"
+    f.activeControl = m
+    f.tap(keyApplication)
+    check chainLen(f) == 1
+    f.tap('d')
+    check m.text == "" and m.modified
+    # a number field pastes digits only from the menu too
+    Application.clipboard = "7x8"
+    s.edit.selectAll()
+    f.win.click(20, 143, mbRight)
+    f.tap('p')
+    check s.edit.text == "78"
+    # a read-only edit can only be copied from
+    e.text = "ro"
+    e.readOnly = true
+    check e.editCommands == {cmdSelectAll}
+    e.selectAll()
+    check e.editCommands == {cmdCopy, cmdSelectAll}
+    let c = newCodeEdit(f, "", 200, 180, 100, 60)
+    c.text = "abc"
+    c.selectAll()
+    c.runEditCommand(cmdDelete)
+    check c.text == ""
+    # a parent's menu goes first; `handled` shows nothing
+    let pm = newPopupMenu(f)
+    pm.addItem("&Own", mk("own"))
+    box.popupMenu = pm
+    f.win.click(210, 25, mbRight)
+    check pm.popupComponent == Component(box)
+    closeAllPopups(f)
+    inBox.onContextPopup = proc(s: Control, pos: PointF, handled: var bool) = handled = true
+    f.win.click(210, 25, mbRight)
+    check chainLen(f) == 0
+    f.freeWindow()
+
   test "PopupMenu.close closes only its own popup (review 11)":
     let x = build()
     let pm = newPopupMenu(x.f)                      # not attached to any control

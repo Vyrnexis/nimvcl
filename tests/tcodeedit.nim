@@ -626,6 +626,7 @@ suite "codeedit":
     f.mouse(ekMouseDown, x1, y1, button = mbRight)
     f.mouse(ekMouseUp, x1, y1, button = mbRight)
     check e.selectedText == "hello"
+    closeAllPopups(f)                       # its edit menu
     let (x2, y2) = f.pt(e, 1, 3)
     f.mouse(ekMouseDown, x2, y2, button = mbRight)
     f.mouse(ekMouseUp, x2, y2, button = mbRight)

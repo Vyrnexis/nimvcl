@@ -79,6 +79,7 @@ type
     fGroup, fImageIndex: int
     fShortcut: Shortcut
     fSecondary: seq[Shortcut]
+    fCommand: EditCommand
     fList: ActionList
     fLinks: seq[ActionLink]
     onExecute*, onUpdate*: ActionEvent
@@ -230,6 +231,21 @@ proc `shortcut=`*(a: Action, v: Shortcut) =
   a.fShortcut = v
   a.notify({acShortcut})
 
+func editCommand*(a: Action): EditCommand = a.fCommand
+proc `editCommand=`*(a: Action, v: EditCommand) =
+  ## Makes this a ready-made Cut, Copy, Paste, ... action (VCL `TEditCut` etc.):
+  ## it acts on the text control that has the focus and, in an `ActionList`, is
+  ## enabled only while that control can do it. Also gives the usual caption and
+  ## shortcut unless you set your own. `onExecute` and `onUpdate`, when set,
+  ## replace the built-in behaviour.
+  if v == a.fCommand: return
+  let old = a.fCommand
+  a.fCommand = v
+  if a.fCaption.len == 0 or a.fCaption == editMenuCaptions[old]:
+    a.caption = editMenuCaptions[v]
+  if a.fShortcut == noShortcut or a.fShortcut == editShortcut(old):
+    a.shortcut = editShortcut(v)
+
 func secondaryShortcuts*(a: Action): seq[Shortcut] = a.fSecondary
 proc `secondaryShortcuts=`*(a: Action, v: seq[Shortcut]) =
   ## Further shortcuts that run the action like `shortcut` does (Delphi's
@@ -269,13 +285,31 @@ proc `checked=`*(a: Action, v: bool) =
 func list*(a: Action): ActionList = a.fList
 func clientCount*(a: Action): int = a.fLinks.len
 
+proc formOf(c: Component): Form =
+  var x = c
+  while x != nil:
+    if x of Form: return Form(x)
+    x = x.owner
+
+proc editTarget(a: Action): Control =
+  ## The focused control an `editCommand` action would act on now, else nil.
+  if a.fCommand == cmdNone: return nil
+  let f = if Application.activeForm != nil: Application.activeForm else: formOf(a)
+  if f == nil or f.activeControl == nil: return nil
+  if a.fCommand in f.activeControl.editCommands: result = f.activeControl
+
 proc run(a: Action): bool =
-  ## The event chain (no auto-check): list hook, then `onExecute`.
+  ## The event chain (no auto-check): list hook, `onExecute`, `editCommand`.
   var handled = false
   if a.fList != nil and a.fList.onExecute != nil: a.fList.onExecute(a, handled)
   if not handled and a.onExecute != nil:
     a.onExecute(a)
     handled = true
+  if not handled:
+    let c = a.editTarget
+    if c != nil:
+      c.runEditCommand(a.fCommand)
+      handled = true
   handled
 
 proc execute*(a: Action): bool {.discardable.} =
@@ -294,7 +328,9 @@ proc update*(a: Action) =
   ## Runs the list's and the action's `onUpdate` (done by the idle hook).
   var handled = false
   if a.fList != nil and a.fList.onUpdate != nil: a.fList.onUpdate(a, handled)
-  if not handled and a.onUpdate != nil: a.onUpdate(a)
+  if handled: return
+  if a.onUpdate != nil: a.onUpdate(a)
+  elif a.fCommand != cmdNone and a.onExecute == nil: a.enabled = a.editTarget != nil
 
 # ------------------------------------------------------------- the links
 
@@ -329,7 +365,10 @@ method clientClicked(l: ActionLink) =
     discard a.execute()
 
 method shortcutHandled(l: ActionLink): bool =
-  l.action != nil and l.action.fList != nil and l.action.fList.fHooked
+  ## Also for an edit command outside a list: the text control has the key.
+  let a = l.action
+  a != nil and ((a.fList != nil and a.fList.fHooked) or
+                (a.fCommand != cmdNone and a.fShortcut == editShortcut(a.fCommand)))
 
 proc detach(l: ActionLink) =
   if l.item != nil and l.item.actionLink == ActionLinkBase(l): l.item.actionLink = nil
@@ -431,12 +470,6 @@ proc find*(l: ActionList, name: string): Action =
   for a in l.fActions:
     if a.name == name: return a
 
-proc formOf(c: Component): Form =
-  var x = c
-  while x != nil:
-    if x of Form: return Form(x)
-    x = x.owner
-
 proc ensureHook(l: ActionList) =
   ## One key handler per list in the owner form (idempotent).
   if l.fHooked: return
@@ -461,8 +494,10 @@ proc ensureHook(l: ActionList) =
     let sc = shortcut(k, mods)
     let actions = list.fActions   # an action may edit the list when it runs
     for a in actions:
-      if a.hasShortcut(sc) and not a.fDisabled and
-         not a.fHidden:
+      if a.hasShortcut(sc) and not a.fDisabled and not a.fHidden:
+        if a.fCommand != cmdNone and a.onExecute == nil and a.fList != nil and
+           a.fList.onExecute == nil and a.editTarget == nil:
+          continue         # not a text control: a grid may want Ctrl+C itself
         key = Key(0)
         a.execute()
         return)
@@ -540,7 +575,7 @@ method releaseResources*(l: ActionList) =
 proc hasUpdateHandler(l: ActionList): bool =
   if l.onUpdate != nil: return true
   for a in l.fActions:
-    if a.onUpdate != nil: return true
+    if a.onUpdate != nil or a.fCommand != cmdNone: return true
 
 var
   actionUpdateIntervalMs* = 100

@@ -480,6 +480,20 @@ method wantsTextInput*(c: Control): bool {.base.} =
   ## (soft keyboard / IME) while it has focus. Base: false.
   false
 
+method hasEditMenu*(c: Control): bool {.base.} =
+  ## Whether a right click shows the standard Undo / Cut / Copy / Paste menu when
+  ## neither the control nor its parents have a `popupMenu`. Base: false.
+  false
+
+method editCommands*(c: Control): set[EditCommand] {.base.} =
+  ## The editing commands that would do something now. `cmdPaste` only means that
+  ## the control can be changed: the clipboard is not looked at. Base: none.
+  {}
+
+method runEditCommand*(c: Control, cmd: EditCommand) {.base.} =
+  ## Runs an editing command. Base: does nothing.
+  discard
+
 method textInputRect*(c: Control): RectF {.base.} =
   ## IME candidate area in the control's client coordinates. Base: client rect.
   c.clientRect

@@ -422,6 +422,31 @@ proc pasteFromClipboard*(e: Edit) =
     inc i
   discard e.model.insert(t)
 
+method hasEditMenu*(e: Edit): bool = true
+
+method editCommands*(e: Edit): set[EditCommand] =
+  let sel = e.model.hasSelection
+  if sel and not e.isPassword: result.incl cmdCopy
+  if e.model.text.len > 0: result.incl cmdSelectAll
+  if e.readOnly: return
+  result.incl cmdPaste
+  if sel:
+    result.incl cmdDelete
+    if not e.isPassword: result.incl cmdCut
+  if e.canUndo: result.incl cmdUndo
+  if e.canRedo: result.incl cmdRedo
+
+method runEditCommand*(e: Edit, cmd: EditCommand) =
+  case cmd
+  of cmdNone: discard
+  of cmdUndo: e.undo()
+  of cmdRedo: e.redo()
+  of cmdCut: e.cutToClipboard()
+  of cmdCopy: e.copyToClipboard()
+  of cmdPaste: e.pasteFromClipboard()
+  of cmdDelete: discard e.model.deleteSelection()
+  of cmdSelectAll: e.selectAll()
+
 # --------------------------------------------------------------- state queries
 
 proc scrollOffset*(e: Edit): float32 =

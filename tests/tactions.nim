@@ -194,6 +194,48 @@ suite "actions":
     setProp(a, "secondaryShortcuts", pvStrings(@["F7", "Ctrl+H"]))
     check a.secondaryShortcuts == @[shortcut("F7"), shortcut("Ctrl+H")]
 
+  test "editCommand acts on the focused text control":
+    let x = fixture()
+    let cut = newAction(x.acts)
+    cut.editCommand = cmdCut
+    check cut.caption == "Cu&t" and cut.shortcut == shortcut("Ctrl+X")
+    let e = newEdit(x.f, "hello", 10, 100, 120, 26)
+    let b = newButton(x.f, "b", 10, 140, 80, 28)
+    x.f.activeControl = b
+    updateActions()
+    check not cut.enabled and not cut.execute()
+    x.f.activeControl = e
+    e.clearSelection()
+    updateActions()
+    check not cut.enabled                       # nothing selected
+    e.selectAll()
+    updateActions()
+    check cut.enabled and cut.execute()
+    check e.text == "" and Application.clipboard == "hello"
+    e.undo()
+    e.selectAll()
+    updateActions()
+    x.f.tap('x', {ssCtrl})
+    check e.text == ""
+    # the key stays with a control that is not a text control
+    cut.enabled = true
+    var got = 0
+    b.onKeyDown = proc(s: Control, k: var Key, sh: ShiftState) =
+      if k == key('x') and ssCtrl in sh: inc got
+    x.f.activeControl = b
+    cut.enabled = true
+    x.f.tap('x', {ssCtrl})
+    check got == 1
+    # changing the command changes what was not set by hand
+    cut.caption = "Snip"
+    cut.editCommand = cmdCopy
+    check cut.caption == "Snip" and cut.shortcut == shortcut("Ctrl+C")
+    # onExecute replaces it
+    var own = 0
+    let p = newAction(x.acts, "", proc(a: Action) = inc own)
+    p.editCommand = cmdPaste
+    check p.execute() and own == 1 and e.text == ""
+
   test "list level onExecute sees the action first and can handle it":
     let x = fixture()
     var seen, own = 0

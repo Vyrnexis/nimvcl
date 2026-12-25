@@ -1032,6 +1032,34 @@ method canFocus*(e: Memo): bool = e.isVisible and e.isEnabled
 method wantsTextInput*(e: Memo): bool = not e.model.readOnly
 method textInputRect*(e: Memo): RectF = e.caretRect
 
+method hasEditMenu*(e: Memo): bool = true
+
+method editCommands*(e: Memo): set[EditCommand] =
+  let sel = e.model.hasSelection
+  if sel: result.incl cmdCopy
+  if e.model.docEnd != (0, 0): result.incl cmdSelectAll
+  if e.readOnly: return
+  result.incl cmdPaste
+  if sel: result = result + {cmdCut, cmdDelete}
+  if e.canUndo: result.incl cmdUndo
+  if e.canRedo: result.incl cmdRedo
+
+method runEditCommand*(e: Memo, cmd: EditCommand) =
+  case cmd
+  of cmdNone: discard
+  of cmdUndo: e.undo()
+  of cmdRedo: e.redo()
+  of cmdCut: e.cutToClipboard()
+  of cmdCopy: e.copyToClipboard()
+  of cmdPaste: e.pasteFromClipboard()
+  of cmdDelete:
+    if e.model.deleteSelection():
+      e.fModified = true
+      e.fEol = false
+      e.fDesiredX = -1
+      e.touched()
+  of cmdSelectAll: e.selectAll()
+
 method preferredSize*(e: Memo): SizeF = sizeF(e.width, e.height)
 
 method doEnter*(e: Memo) =

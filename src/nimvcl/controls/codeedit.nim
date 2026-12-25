@@ -2607,6 +2607,31 @@ proc typeChars(e: CodeEdit, t: string) =
 method canFocus*(e: CodeEdit): bool = e.isVisible and e.isEnabled
 method wantsTextInput*(e: CodeEdit): bool = not e.fModel.readOnly
 method textInputRect*(e: CodeEdit): RectF = e.caretRect
+
+method hasEditMenu*(e: CodeEdit): bool = true
+
+method editCommands*(e: CodeEdit): set[EditCommand] =
+  result = {cmdCopy, cmdSelectAll}      # without a selection the line is copied
+  if e.readOnly: return
+  result = result + {cmdCut, cmdPaste}
+  if e.hasSelection: result.incl cmdDelete
+  if e.canUndo: result.incl cmdUndo
+  if e.canRedo: result.incl cmdRedo
+
+method runEditCommand*(e: CodeEdit, cmd: EditCommand) =
+  case cmd
+  of cmdNone: discard
+  of cmdUndo: e.undo()
+  of cmdRedo: e.redo()
+  of cmdCut: e.cutToClipboard()
+  of cmdCopy: e.copyToClipboard()
+  of cmdPaste: e.pasteFromClipboard()
+  of cmdDelete:
+    if e.hasSelection:
+      e.deleteForward(word = false)     # knows several carets
+      e.fDesiredX = -1
+      e.touched()
+  of cmdSelectAll: e.selectAll()
 method preferredSize*(e: CodeEdit): SizeF = sizeF(e.width, e.height)
 
 method scrollLineSize*(e: CodeEdit): SizeF = sizeF(e.adv * 4, e.rowH)

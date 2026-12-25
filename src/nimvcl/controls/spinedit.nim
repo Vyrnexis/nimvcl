@@ -231,6 +231,13 @@ proc spinFilter(s: SpinEdit, text: string): string =
     if ch in {'0'..'9'} or
        (ch == '-' and s.fRng.lo < 0 and i == 0 and s.edit.selStart == 0): result.add ch
 
+proc pasteDigits(e: SpinField) =
+  if not e.readOnly: discard e.insertText(e.spin.spinFilter(editClipboardGet()))
+
+method runEditCommand*(e: SpinField, cmd: EditCommand) =
+  if cmd == cmdPaste: e.pasteDigits()
+  else: procCall runEditCommand(Edit(e), cmd)
+
 method doExit*(s: SpinEdit) =
   s.stopRepeat()
   procCall doExit(Control(s))
@@ -263,8 +270,7 @@ proc initSpinEdit*(s: SpinEdit, owner: Component = nil) =
   e.onKeyDown = proc(sender: Control, key: var Key, shift: ShiftState) =
     if (ssCtrl in shift and key == 'v'.key) or
        (ssShift in shift and key == keyInsert and ssCtrl notin shift):
-      if not e.readOnly:                 # paste keeps the digits only
-        discard e.insertText(s.spinFilter(editClipboardGet()))
+      e.pasteDigits()
       key = Key(0)
       return
     if shift * {ssCtrl, ssAlt, ssSuper} != {}: return
