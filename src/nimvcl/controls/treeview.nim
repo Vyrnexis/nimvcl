@@ -1360,7 +1360,8 @@ proc layoutEdit(tv: TreeView) =
   let vp = tv.viewport
   let x = g.labelX - 3
   let w = max(g.labelW + 24, 80)
-  let vis = rectF(x, y, min(w, max(vp.right - x, 40)), ih).intersect(vp)
+  var vis = rectF(x, y, min(w, max(vp.right - x, 40)), ih).intersect(vp)
+  if tv.fColumns.len > 0: vis = vis.intersect(tv.columnRect(0))
   if vis.isEmpty: tv.fEditor.edit.setBounds(-100, -100, 1, 1)
   else: tv.fEditor.edit.setBounds(vis.x, vis.y, vis.w, vis.h)
 
@@ -1453,7 +1454,16 @@ proc `width=`*(c: TreeColumn, v: float32) =
   c.fWidth = w
   if c.fTree != nil: c.fTree.refresh()
 
+proc showBorderCursor(tv: TreeView, on: bool) =
+  if on == tv.fOnBorder: return
+  tv.fOnBorder = on
+  if on:
+    tv.fOldCursor = tv.cursor
+    tv.cursor = crSizeWE
+  else: tv.cursor = tv.fOldCursor
+
 proc headerReset(tv: TreeView) =
+  tv.showBorderCursor(false)
   tv.fHdrHot = -1
   tv.fHdrDown = -1
   tv.fResizeCol = -1
@@ -1574,14 +1584,6 @@ proc cellHint(tv: TreeView, n: TreeNode, col: int): string =
   let room = min(r.right, tv.viewport.right) - max(r.x, tv.viewport.x) - 2 * CellPad
   if '\n' in text or tv.textWidth(text, tv.font) > room + 0.5'f32: text else: ""
 
-proc showBorderCursor(tv: TreeView, on: bool) =
-  if on == tv.fOnBorder: return
-  tv.fOnBorder = on
-  if on:
-    tv.fOldCursor = tv.cursor
-    tv.cursor = crSizeWE
-  else: tv.cursor = tv.fOldCursor
-
 proc headerDown(tv: TreeView, p: PointF, double: bool): bool =
   ## The left button in the header; false below it.
   if not tv.headerRect.contains(p): return false
@@ -1617,6 +1619,7 @@ proc headerUp(tv: TreeView, p: PointF) =
   let k = tv.fHdrDown
   tv.fHdrDown = -1
   tv.fResizeCol = -1
+  tv.showBorderCursor(tv.columnBorderAt(p) >= 0)
   if k < 0: return
   tv.invalidate()
   if tv.columnAt(p) == k and tv.onColumnClick != nil: tv.onColumnClick(tv, tv.fColumns[k])
@@ -1785,7 +1788,7 @@ method doMouseUp*(tv: TreeView, button: MouseButton, shift: ShiftState,
 method captureLost*(tv: TreeView) =
   tv.fDeferredSelect = nil
   tv.headerReset()
-  tv.showBorderCursor(false)
+  if tv.headerHeight > 0: tv.invalidate()
   procCall captureLost(Control(tv))
 
 method dragStartsAt*(tv: TreeView, x, y: float32): bool =
@@ -2012,9 +2015,10 @@ method paint*(tv: TreeView, c: Canvas) =
     if node == tv.fHot: st.incl isHot
     if not enabled: st.incl isDisabled
     let row = rectF(vp.x - tv.scrollPos.x, y, max(vp.w, tv.contentSize.w), ih)
-    let box =
+    var box =
       if tv.fRowSelect: rectF(row.x + 2, y + 1, row.w - 4, ih - 2)
       else: rectF(g.selX, y + 1, max(g.labelX + g.labelW - g.selX, 0), ih - 2)
+    if tv.fColumns.len > 0 and not tv.fRowSelect: box = box.intersect(tv.columnRect(0))
     let isDrop = node == tv.fDropTarget
     if isSelected in st:
       c.fillRoundRect(box, rad, if focused and enabled: t.selection
@@ -2034,7 +2038,7 @@ method paint*(tv: TreeView, c: Canvas) =
     if tv.fColumns.len > 0:
       tv.paintCells(c, node, row, st,
                     if isDisabled in st: t.textDisabled
-                    elif isSelected in st and focused: t.selectionText
+                    elif isSelected in st and focused and tv.fRowSelect: t.selectionText
                     elif tv.hasFontColor: mix(tv.font.color, bg, 0.25'f32)
                     else: legible(t.textMuted, bg))
       c.pushClip(tv.columnRect(0))

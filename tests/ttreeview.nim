@@ -1358,12 +1358,18 @@ suite "treeview columns":
     f.feed(ekMouseMove, o.x - 400, o.y + 10, shift = {ssLeft})
     f.feed(ekMouseUp, o.x - 400, o.y + 10)
     check log == @["Name 140.0", "Name 20.0"]
+    check tv.cursor == crDefault                     # let go outside the header
     f.feed(ekMouseMove, o.x + 60, o.y + 60)
     check tv.cursor == crDefault
     f.click(o.x + 21, o.y + 10, clicks = 2)          # fits
     check tv.columns[0].width > 60
     tv.columns[1].width = 500
     check tv.columns[1].width == 90
+    f.feed(ekMouseMove, o.x + 1 + tv.columns[0].width, o.y + 10)
+    check tv.cursor == crSizeWE
+    tv.columns.move(1, 2)                            # the border went away
+    check tv.cursor == crDefault
+    tv.columns.move(2, 1)
     tv.columns[1].resizable = false
     check tv.columnBorderAt(pointF(1 + tv.columns[0].width + 90, 10)) == -1
 
@@ -1404,7 +1410,7 @@ suite "treeview columns":
     f.settle()
     check cells == @["src1", "src2", "docs1", "docs2"]
     check tv.beginEdit(tv.items.top(1))
-    check tv.editControl.left + tv.editControl.width <= 122
+    check tv.editControl.left + tv.editControl.width <= 121
     tv.endEdit(cancel = true)
     tv.scrollTo(60, 0)
     f.settle()
@@ -1424,3 +1430,6 @@ suite "treeview columns":
     check back.columns.len == 3 and back.gridLines
     check back.columns[1].alignment == taRight and back.columns[1].maxWidth == 90
     check back.nodeLines == tv.nodeLines
+    tv.columns[0].minWidth = 10
+    tv.columns[0].width = 12
+    check TreeView(loadNfm(formToNfm(f)).findComponent("tv")).columns[0].width == 12

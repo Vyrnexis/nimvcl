@@ -49,6 +49,7 @@ suite "names":
     check matchesFilter("anything", "") and matchesFilter("anything", " ; ")
     check matchesFilter("ab.nim.bak", "*.nim*") and not matchesFilter("ab.nimx", "*.nim")
     check matchesFilter("caf\u00e9.txt", "caf?.txt") and matchesFilter("aXbXc", "a*b*c")
+    check not matchesFilter("\u{1F600}ax", "*??a*") and matchesFilter("b\u{1F600}ax", "*??a*")
     check not matchesFilter("", "?") and matchesFilter("", "*")
 
   test "sizes":
@@ -139,6 +140,14 @@ suite "shell views":
                                          button: mbLeft, clicks: 2, shift: {ssDouble}))
     check lv.directory == work / "Archive"
     discard f.paintIfDirty()                       # paints "Nothing to show here."
+    # a handler that goes elsewhere wins
+    lv.directory = work
+    lv.onItemDblClick = proc(s: Control, index, column: int) = lv.directory = work / "src"
+    let before = opened.len
+    for kind in [ekMouseDown, ekMouseUp]:
+      Application.dispatch(PlatformEvent(kind: kind, windowId: f.win.id, x: p.x, y: p.y,
+                                         button: mbLeft, clicks: 2, shift: {ssDouble}))
+    check lv.directory == work / "src" and opened.len == before
     lv.directory = "/"
     when not defined(windows): check not lv.goUp()
 
@@ -219,11 +228,18 @@ suite "shell views":
     tv.showFiles = true
     tv.path = work / "src" / "main.nim"            # a file: its folder is shown
     check lv.directory == work / "src" and changes == 4
+    tv.fileList = nil
+    lv.directory = work
+    tv.fileList = lv                               # the file stays selected
+    check tv.path == work / "src" / "main.nim" and lv.directory == work / "src"
     lv.directory = getTempDir()                    # outside the tree
     check tv.path == ""
     tv.path = work / "src" / "core"
     removeDir(work / "src" / "core")
+    var selected = 0
+    tv.onChange = proc(s: Control, n: TreeNode) = inc selected
     tv.reload()
+    check selected == 1
     check tv.path == work / "src" and lv.directory == work / "src"
     let other = newShellTreeView(f, work)
     other.fileList = lv

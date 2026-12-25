@@ -304,7 +304,8 @@ proc setTaskbarProgress*(w: PlatformWindow, state: TaskbarState, value: float32)
            of tsNormal: PROGRESS_STATE_NORMAL
            of tsPaused: PROGRESS_STATE_PAUSED
            of tsError: PROGRESS_STATE_ERROR
-  setProgressValue(w.window, value) and setProgressState(w.window, st)
+  if state notin {tsNone, tsIndeterminate} and not setProgressValue(w.window, value): return false
+  setProgressState(w.window, st)
 
 proc setBordered*(w: PlatformWindow, v: bool) = discard setWindowBordered(w.window, v)
 proc setResizable*(w: PlatformWindow, v: bool) = discard setWindowResizable(w.window, v)

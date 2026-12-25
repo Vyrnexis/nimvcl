@@ -15,7 +15,7 @@ const propDeps* = [
   ("tabIndex", @["tabs"]),                       # a page must exist before it is selected
   ("left", @["replaceMode"]),                    # a find bar keeps its right edge when it changes
   ("top", @["replaceMode"]),
-  ("width", @["kind", "orientation", "replaceMode"]),   # changing the orientation swaps width and height
+  ("width", @["kind", "orientation", "replaceMode", "minWidth", "maxWidth"]),   # changing the orientation swaps width and height
   ("height", @["kind", "orientation", "replaceMode"]),
   ("itemIndex", @["items", "count"]),                 # ... likewise a list row
   ("text", @["itemIndex", "editMask"]),          # an edit text overrides the selected row's / applies after mask

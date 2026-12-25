@@ -86,7 +86,7 @@ func matchesPattern(name, pattern: string): bool =
       i += (if pattern[j] == '?': max(name.runeLenAt(i), 1) else: 1)
       inc j
     elif star >= 0:
-      inc mark
+      mark += max(name.runeLenAt(mark), 1)
       i = mark
       j = star + 1
     else: return false
@@ -232,10 +232,10 @@ proc selectedPaths*(lv: ShellListView): seq[string] =
   result = @[]
   for i in lv.selectedIndices: result.add lv.pathOf(i)
 
-func indexOfFile*(lv: ShellListView, name: string): int =
+proc indexOfFile*(lv: ShellListView, name: string): int =
   ## The row of a file or folder, -1 for none.
   for i in 0 ..< lv.fEntries.len:
-    if lv.fEntries[i].name == name: return i
+    if samePath(lv.fEntries[i].name, name): return i
   -1
 
 func typeText(e: FileEntry): string =
@@ -301,7 +301,7 @@ proc `directory=`*(lv: ShellListView, v: string) =
   ## The folder to list; "" lists nothing. When it cannot be read the list is
   ## empty and shows why (`lastError`).
   let dir = absolute(v)
-  if dir == lv.fDirectory: return
+  if samePath(dir, lv.fDirectory): return
   lv.itemIndex = -1
   lv.fDirectory = dir
   lv.readEntries()
@@ -383,8 +383,9 @@ method doColumnClick*(lv: ShellListView, column: ListColumn) =
 
 method doDblClick*(lv: ShellListView) =
   let i = lv.hitTestAt(lv.lastMousePos).index
+  let path = lv.pathOf(i)
   procCall doDblClick(ListView(lv))
-  lv.open(i)
+  if lv.pathOf(i) == path: lv.open(i)         # unless a handler showed something else
 
 method doKeyDown*(lv: ShellListView, key: var Key, shift: ShiftState) =
   if lv.isEnabled and not lv.isEditing:
@@ -548,17 +549,15 @@ proc rebuild(tv: ShellTreeView, open: seq[string], selected: string) =
     while p.len > 0 and tv.findPath(p) == nil: p = parentFolder(p)
     tv.path = p
   finally:
-    tv.endUpdate()
     tv.fTelling = wasSyncing
+    tv.endUpdate()
   tv.scrollTo(tv.scrollPosX, y)
 
 proc reload*(tv: ShellTreeView) =
   ## Reads the folders again (F5); the open ones stay open.
   var open: seq[string] = @[]
   for (node, path) in tv.fTops: tv.collectOpen(node, open)
-  let before = tv.path
-  tv.rebuild(open, before)
-  if tv.fFileList != nil and not tv.fTelling and tv.path != before: tv.doChange()
+  tv.rebuild(open, tv.path)
 
 proc `root=`*(tv: ShellTreeView, v: string) =
   ## The folder at the top; "" (the default) shows the home folder and all drives.
@@ -589,7 +588,10 @@ proc `fileList=`*(tv: ShellTreeView, lv: ShellListView) =
   if lv == nil: return
   if lv.fTree != nil: lv.fTree.fFileList = nil
   lv.fTree = tv
-  if tv.selected != nil: lv.directory = tv.folderOf(tv.selected)
+  if tv.selected != nil:
+    tv.fTelling = true
+    try: lv.directory = tv.folderOf(tv.selected)
+    finally: tv.fTelling = false
   elif lv.fDirectory.len > 0: tv.path = lv.fDirectory
 
 method doExpanding*(tv: ShellTreeView, n: TreeNode, allow: var bool) =
