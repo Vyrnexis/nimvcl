@@ -1,7 +1,7 @@
 ## Pictures, HTML and files on the clipboard. Text alone is in `sdlutil`.
 ##
 ## SDL hands over any kind of data on X11, Wayland and macOS, by its MIME type. On
-## Windows it only takes the text; the rest goes through the Win32 API.
+## Windows it only takes text; content in other forms goes through the Win32 API.
 ## Everything runs on the UI thread, also the callback that delivers the data
 ## when another program pastes.
 
@@ -32,6 +32,7 @@ const
   HtmlType = "text/html"
   FilesType = "text/uri-list"
   GnomeFilesType = "x-special/gnome-copied-files"
+  MaxData = 1 shl 30                       # larger data from other programs is not read
 
 # --------------------------------------------------------------- pure parts
 
@@ -46,13 +47,17 @@ func fileUrl*(path: string): string =
     else: result.add encodeUrl($ch, usePlus = false)
 
 func pathOfFileUrl*(url: string): string =
-  ## The local path of a `file:` URL, or "" for anything else.
+  ## The absolute path of a `file:` URL, or "" for anything else, also a file on
+  ## another machine. Windows turns those into `\\host\share` paths.
   if not url.toLowerAscii.startsWith("file:"): return ""
   var rest = url[5 .. ^1]
-  if rest.startsWith("//"):                # //host/path: the host is this machine
+  if rest.startsWith("//"):                # //host/path
     let slash = rest.find('/', 2)
     if slash < 0: return ""
-    rest = rest[slash .. ^1]
+    if rest[2 ..< slash].toLowerAscii notin ["", "localhost"]:
+      when not defined(windows): return ""
+    else: rest = rest[slash .. ^1]
+  if not rest.startsWith("/"): return ""
   result = decodeUrl(rest, decodePlus = false)
   if '\0' in result: return ""
   when defined(windows):
@@ -110,11 +115,10 @@ func fromWindowsHtml*(s: string): string =
     let at = s.find(name & ":")
     if at < 0: return
     var i = at + name.len + 1
-    var n = 0
-    while i < s.len and s[i] in Digits and n < 100_000_000:
-      n = n * 10 + ord(s[i]) - ord('0')
+    while i < s.len and s[i] in Digits:
+      if result > MaxData div 10: return -1
+      result = max(result, 0) * 10 + ord(s[i]) - ord('0')
       inc i
-    result = n
   let a = field("StartFragment")
   let b = field("EndFragment")
   if a < 0 or b < a or b > s.len: "" else: s[a ..< b]
@@ -126,6 +130,7 @@ when defined(windows):
 
   const
     CF_DIB = 8'u32
+    CF_UNICODETEXT = 13'u32
     CF_HDROP = 15'u32
     BmpFileHeader = 14
     GMEM_MOVEABLE = 2'u32
@@ -135,6 +140,9 @@ when defined(windows):
     x, y: int32
     fNC, fWide: int32
 
+  proc createWindow(exStyle: uint32, class, title: WideCString, style: uint32, x, y, w, h: int32,
+                    parent, menu, instance, param: pointer): pointer
+    {.stdcall, dynlib: "user32", importc: "CreateWindowExW".}
   proc openClipboard(owner: pointer): int32 {.stdcall, dynlib: "user32", importc: "OpenClipboard".}
   proc closeClipboard(): int32 {.stdcall, dynlib: "user32", importc: "CloseClipboard", discardable.}
   proc emptyClipboard(): int32 {.stdcall, dynlib: "user32", importc: "EmptyClipboard", discardable.}
@@ -161,21 +169,34 @@ when defined(windows):
   proc htmlFormat(): uint32 = registerFormat(newWideCString("HTML Format"))
   proc pngFormat(): uint32 = registerFormat(newWideCString("PNG"))
 
-  proc opened(): bool =
+  var ownerWindow: pointer = nil
+
+  proc owner(): pointer =
+    ## An invisible window. Without one, nothing can be put on an emptied clipboard.
+    const MessageOnly = -3
+    if ownerWindow == nil:
+      ownerWindow = createWindow(0, newWideCString("STATIC"), nil, 0, 0, 0, 0, 0,
+                                 cast[pointer](MessageOnly), nil, nil, nil)
+    result = ownerWindow
+
+  proc opened(window: pointer = nil): bool =
     ## Another program may hold the clipboard for a moment.
     for i in 1 .. 10:
-      if openClipboard(nil) != 0: return true
+      if openClipboard(window) != 0: return true
       sleep(5)
     result = false
 
-  proc addFormat(format: uint32, data: string) =
+  proc addFormat(format: uint32, data: string): bool =
     ## Needs an open clipboard, which owns the memory afterwards.
+    if format == 0: return false
     let h = globalAlloc(GMEM_MOVEABLE, uint(max(data.len, 1)))
-    if h == nil: return
+    if h == nil: return false
     let p = globalLock(h)
-    if p != nil and data.len > 0: copyMem(p, unsafeAddr data[0], data.len)
-    if p != nil: globalUnlock(h)
-    if p == nil or setClipboardHandle(format, h) == nil: globalFree(h)
+    if p != nil:
+      if data.len > 0: copyMem(p, unsafeAddr data[0], data.len)
+      globalUnlock(h)
+    result = p != nil and setClipboardHandle(format, h) != nil
+    if not result: globalFree(h)
 
   proc readFormat(format: uint32): string =
     result = ""
@@ -186,19 +207,24 @@ when defined(windows):
     let p = globalLock(h)
     if p == nil: return
     defer: globalUnlock(h)
-    result = newString(int(globalSize(h)))
+    let size = globalSize(h)
+    if size > uint(MaxData): return
+    result = newString(int(size))
     if result.len > 0: copyMem(addr result[0], p, result.len)
+
+  proc addWide(s: var string, text: string) =
+    ## UTF-16 with a zero at the end.
+    let w = newWideCString(text)
+    for i in 0 .. w.len:
+      let u = uint16(w[i])
+      s.add char(u and 255)
+      s.add char(u shr 8)
 
   proc dropData(files: seq[string]): string =
     var head = DropFiles(pFiles: uint32(sizeof(DropFiles)), fWide: 1)
     result = newString(sizeof(DropFiles))
     copyMem(addr result[0], addr head, sizeof(DropFiles))
-    for f in files:
-      let w = newWideCString(f.replace('/', '\\'))
-      for i in 0 .. w.len:                 # with the zero at the end
-        let u = uint16(w[i])
-        result.add char(u and 255)
-        result.add char(u shr 8)
+    for f in files: result.addWide f.replace('/', '\\')
     result.add "\0\0"
 
   proc readFiles(): seq[string] =
@@ -213,17 +239,25 @@ when defined(windows):
       if dragQueryFile(h, i, addr buf[0], n + 1) > 0:
         result.add $cast[WideCString](addr buf[0])
 
-  proc addWindowsFormats(c: ClipboardContent, clear: bool): bool =
-    ## What SDL did not take. Adds to the clipboard, unless `clear`.
-    if not opened(): return false
-    defer: closeClipboard()
-    if clear: emptyClipboard()
-    if c.html.len > 0: addFormat(htmlFormat(), toWindowsHtml(c.html) & "\0")
-    if c.files.len > 0: addFormat(CF_HDROP, dropData(c.files))
+  proc setWindowsContent(c: ClipboardContent): bool =
+    ## Every form at once, so that no other program can come in between.
+    var data: seq[(uint32, string)] = @[]     # made first: the clipboard is open only briefly
+    if c.text.len > 0:
+      var wide = ""
+      wide.addWide c.text.replace("\r\n", "\n").replace("\n", "\r\n")
+      data.add (CF_UNICODETEXT, wide)
+    if c.html.len > 0: data.add (htmlFormat(), toWindowsHtml(c.html) & "\0")
+    if c.files.len > 0: data.add (CF_HDROP, dropData(c.files))
     if c.image != nil:
-      addFormat(pngFormat(), c.image.encode(ifPng))      # keeps transparency
-      addFormat(CF_DIB, c.image.flattened.encode(ifBmp)[BmpFileHeader .. ^1])
-    result = true
+      data.add (pngFormat(), c.image.encode(ifPng))      # keeps transparency
+      data.add (CF_DIB, c.image.flattened.encode(ifBmp)[BmpFileHeader .. ^1])
+    let window = owner()
+    if window == nil or not opened(window): return false
+    defer: closeClipboard()
+    result = emptyClipboard() != 0
+    if result:
+      for (format, bytes) in data:
+        if not addFormat(format, bytes): result = false
 
 # --------------------------------------------------------------------- SDL
 
@@ -256,39 +290,36 @@ proc release(userdata: pointer) {.cdecl.} =
   if userdata != nil: GC_unref(cast[Offer](userdata))
 
 proc setClipboardContent*(content: ClipboardContent): bool =
-  ## Replaces the clipboard. False when the system refused.
+  ## Replaces the clipboard. False when the system refused, also in part.
+  # Without video SDL fails before it takes the offer, and would never release it.
+  if getCurrentVideoDriver() == nil: return false
   var c = content
   for f in c.files.mitems: f = absolutePath(f)
   if c.text.len == 0: c.text = c.files.join("\n")
   # Later changes to the picture do not reach the clipboard.
   if c.image != nil: c.image = c.image.copy
+  when defined(windows):
+    if (c.html.len > 0 or c.files.len > 0 or c.image != nil) and useWin32():
+      return setWindowsContent(c)
   var types: seq[cstring] = @[]
   if c.text.len > 0:
     for t in TextTypes: types.add t.cstring
-  when defined(windows):
-    let win = useWin32()
-  else:
-    const win = false
-  if not win:
-    if c.image != nil: types.add ["image/png".cstring, "image/bmp"]
-    if c.html.len > 0: types.add HtmlType.cstring
-    if c.files.len > 0: types.add [FilesType.cstring, GnomeFilesType]
-  if types.len == 0: result = clearClipboardData()
-  else:
-    let o = Offer(content: c)
-    GC_ref(o)
-    result = setClipboardData(provide, release, cast[pointer](o), types)
-  when defined(windows):
-    if win and (c.html.len > 0 or c.files.len > 0 or c.image != nil):
-      result = addWindowsFormats(c, clear = types.len == 0) and result
+  if c.image != nil: types.add ["image/png".cstring, "image/bmp"]
+  if c.html.len > 0: types.add HtmlType.cstring
+  if c.files.len > 0: types.add [FilesType.cstring, GnomeFilesType]
+  if types.len == 0: return clearClipboardData()
+  let o = Offer(content: c)
+  GC_ref(o)
+  result = setClipboardData(provide, release, cast[pointer](o), types)
 
 proc read(mime: string): string =
   var size: csize_t = 0
   let p = getClipboardData(mime.cstring, size)
   if p == nil: return ""
+  defer: sdlFree(p)
+  if size == 0 or size > csize_t(MaxData): return ""
   result = newString(int(size))
-  if size > 0: copyMem(addr result[0], p, int(size))
-  sdlFree(p)
+  copyMem(addr result[0], p, int(size))
 
 proc clipboardHas*(format: ClipboardFormat): bool =
   ## Whether the clipboard has something of this kind.

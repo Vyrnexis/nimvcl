@@ -87,6 +87,13 @@ suite "clipboard formats":
     check parseUriList("# note\r\n" & fileUrl(path) & "\r\nhttps://x.org/a\r\n\0") == @[path]
     check pathOfFileUrl("file://") == "" and pathOfFileUrl("file:///a%00b") == ""
 
+    when defined(windows):
+      check pathOfFileUrl("file://box/share/a.txt") == "\\\\box\\share\\a.txt"
+    else:
+      check pathOfFileUrl("file://box/etc/passwd") == ""
+      check pathOfFileUrl("file://localhost/etc/x") == "/etc/x"
+    check pathOfFileUrl("file:relative") == ""
+
   test "HTML for Windows, and UTF-16":
     for s in ["<b>Hi</b>", "", "ü漢😀"]:
       let data = toWindowsHtml(s)
@@ -96,6 +103,8 @@ suite "clipboard formats":
       check ("EndHTML:" & align($data.len, 10, '0')) in data
     check fromWindowsHtml("StartFragment:5\r\nEndFragment:99999") == ""
     check fromWindowsHtml("StartFragment:99999999999999999999999\r\nEndFragment:3") == ""
+    check fromWindowsHtml("StartFragment:-1\r\nEndFragment:5") == ""
+    check fromWindowsHtml("StartFragment:\r\nEndFragment:5") == ""
     check utf8Of("\xFF\xFEa\0\x3D\xD8\x00\xDE\0\0") == "a😀"
     check utf8Of("\xFE\xFF\0a") == "a"
     check utf8Of("\xFF\xFE\x3D\xD8") == "\uFFFD"
