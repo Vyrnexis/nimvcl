@@ -480,17 +480,20 @@ proc displayUsableBounds*(w: PlatformWindow): tuple[ok: bool, x, y, w, h: float3
   if not getDisplayUsableBounds(getDisplayForWindow(w.window), r): return
   (true, float32(r.x), float32(r.y), float32(r.w), float32(r.h))
 
-proc allDisplayUsableBounds*(): seq[RectF] =
-  ## Usable areas of all current displays in global window points.
+proc allDisplayUsableBounds*(forcedScale, userZoom: float32): seq[RectF] =
+  ## Usable areas of all current displays, in the logical px that place a new
+  ## window (it starts with the scale of the primary display).
   result = @[]
   var count: cint = 0
   let ids = getDisplays(count)
   if ids == nil: return
   defer: sdlFree(ids)
+  let cs = expectedCoordScale(getPrimaryDisplay(), forcedScale, userZoom)
   for i in 0 ..< int(count):
     var r = Rect()
     if getDisplayUsableBounds(ids[i], r) and r.w > 0 and r.h > 0:
-      result.add rectF(float32(r.x), float32(r.y), float32(r.w), float32(r.h))
+      result.add rectF(float32(r.x) / cs, float32(r.y) / cs, float32(r.w) / cs,
+                       float32(r.h) / cs)
 
 func clampWindowRect*(wx, wy, ww, wh, bx, by, bw, bh,
                       top, left, bottom, right: int): tuple[x, y, w, h: int] =

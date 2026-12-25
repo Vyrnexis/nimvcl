@@ -17,7 +17,7 @@ let storage = newFormStorage(form)
 storage.onSave = proc(s: FormStorage) =
   s["lastTab"] = $tabs.tabIndex
 storage.onRestore = proc(s: FormStorage) =
-  tabs.tabIndex = parseInt(s.get("lastTab", "0"))
+  if s.get("lastTab") == "1": tabs.tabIndex = 1
 ```
 
 ## Properties, methods and events
@@ -39,4 +39,7 @@ storage.onRestore = proc(s: FormStorage) =
 - Normal bounds are remembered while maximized or full screen; minimized is never saved.
 - Saved positions off every current display are moved back into view, and sizes are clamped to the display and the form's constraints.
 - On Wayland, window positioning is controlled by the compositor and is best effort.
+- Comments in the INI file are not kept when it is written, so use a file of its own rather than one people edit.
+- Give each form that shares a file a `name` or a `section`.
+- Forms are saved when they are closed; `hide` saves nothing.
 - In design mode (`prepareForDesign`), `FormStorage` does nothing.

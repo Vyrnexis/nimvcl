@@ -164,3 +164,39 @@ suite "TaskDialog":
     whileModal:
       dlg.key(keyEscape)
     check taskDlg("Pick", "Choose one", ["First", "Second"]) == -1
+
+  test "long details scroll, and hiding them again puts everything back":
+    let td = newTaskDialog()
+    td.title = "It failed"
+    td.text = "line\n".repeat(80)
+    td.expandedText = "detail\n".repeat(300)
+    whileModal:
+      let f = TaskDlgForm(dlg)
+      let h0 = f.height
+      dlg.click(f.detailsBtn)
+      check f.detailsBox != nil and f.detailsBox.visible
+      check f.height <= f.maxFormHeight + 1
+      let b = f.commonButtonList[0]
+      check b.top + b.height < f.height
+      check f.detailsBox.top >= f.textBox.top + f.textBox.height
+      dlg.click(f.detailsBtn)
+      check not f.detailsBox.visible
+      check f.height == h0
+      check f.bodyLbl.left == 0             # inside its box
+      dlg.key(keyEscape)
+    discard td.execute()
+
+  test "a body that only scrolls beside the details fits again without them":
+    let td = newTaskDialog()
+    td.text = "line\n".repeat(20)
+    td.expandedText = "detail\n".repeat(300)
+    whileModal:
+      let f = TaskDlgForm(dlg)
+      let h0 = f.height
+      dlg.click(f.detailsBtn)
+      check f.height <= f.maxFormHeight + 1
+      dlg.click(f.detailsBtn)
+      check f.height == h0
+      if f.textBox != nil: check f.textBox.height >= f.bodyLbl.height
+      dlg.key(keyEscape)
+    discard td.execute()

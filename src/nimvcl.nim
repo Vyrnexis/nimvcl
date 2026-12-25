@@ -35,10 +35,12 @@ import nimvcl/dsl/formmacro
 export color, geometry, font, image, emoji, context, canvas, rastersurface, sdlutil, clipboard, events, window, dbus
 export types, component, theme, control, layout, input, form, timer, datamodule,
        application, host
+export dialogs except DlgPad, IconSize, MaxTextWidth, BtnGap, BtnHeight, dlgResult,
+       btnCaption, orderedButtons, defaultCaption, maxFormHeight   # shared with taskdialog
 export common, label, linklabel, button, checkbox, radiobutton, panel, paintbox, bevel,
        imagectl, edit, editbase, frame, scrollbar, scrolling, scrollbox, listbox, menus,
        hint, progressbar, trackbar, rangeslider, validator, datarows, datasource, spinedit, splitter, statusbar, toolbar,
-       pagecontrol, flowpanel, dialogs, taskdialog, formstorage, colordialog, fontdialog, memomodel, memo, combobox,
+       pagecontrol, flowpanel, taskdialog, formstorage, colordialog, fontdialog, memomodel, memo, combobox,
        imagelist, viewsupport, virtualization, treeview, listview, gridmodel, grids, valuelist, actions, shortcutprofiles,
        toggleswitch, segmentedcontrol, richview, trayicon, notifier, checklistbox, pathedit, searchedit,
        shortcutedit, maskmodel, maskedit, calendar, collapsible, feedback, shapes

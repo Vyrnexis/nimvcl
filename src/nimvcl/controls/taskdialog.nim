@@ -9,6 +9,7 @@
 import std/math
 import ../core/[component, form]
 import ../dsl/formmacro
+import ../platform/window
 import ./[common, label, button, checkbox, paintbox, scrollbox, dialogs]
 
 type
@@ -95,7 +96,7 @@ form TaskDlgForm:
   var chosenIndex*: int
   var customButtons*: seq[Button]
   var commonButtonList*: seq[Button]
-  var textBox*: ScrollBox
+  var textBox*, detailsBox*: ScrollBox    # made when the text is too tall for the display
   var initialFocusSet: bool
   PaintBox iconBox:
     width = IconSize; height = IconSize
@@ -121,6 +122,35 @@ form TaskDlgForm:
     visible = false
   CheckBox verifyCheck:
     visible = false
+
+  proc scrollKey(self: TaskDlgForm, key: var Key) =
+    let b = if self.detailsExpanded and self.detailsBox != nil: self.detailsBox
+            else: self.textBox
+    if b == nil: return
+    let page = b.viewport.h - 24
+    let by =
+      if key == keyUp: -24'f32
+      elif key == keyDown: 24'f32
+      elif key == keyPageUp: -page
+      elif key == keyPageDown: page
+      else: return
+    b.scrollBy(0, by)
+    key = Key(0)
+
+  proc placeText(self: TaskDlgForm, box: var ScrollBox, lbl: Label,
+                 x, y, w, h, full: float32) =
+    ## Shows `h` of the `full` height of `lbl`, in a scroll box when that is less.
+    if box == nil and h < full:
+      box = newScrollBox(self)
+      lbl.parent = box
+      self.keyPreview = true
+      self.onKeyDown = proc(s: Control, key: var Key, shift: ShiftState) =
+        TaskDlgForm(s).scrollKey(key)
+    if box == nil: lbl.setBounds(x, y, w, h)
+    else:                             # stays once it is there
+      box.visible = true
+      box.setBounds(x, y, w + DefaultScrollBarSize, h)
+      lbl.setBounds(0, 0, w, full)
 
   proc fit(self: TaskDlgForm) =
     let t = self.theme
@@ -175,28 +205,16 @@ form TaskDlgForm:
     let titleGap = if titleH > 0 and bodyH > 0: 8'f32 else: 0'f32
     let detailsExtra = if self.detailsExpanded and detailsH > 0: DetailsGap + detailsH else: 0'f32
     let verifyExtra = if verifyH > 0: 12'f32 + verifyH else: 0'f32
-    let maxBodyH = max(self.maxFormHeight - 2 * DlgPad - titleH - titleGap -
-                       detailsExtra - verifyExtra - 20'f32 - BtnHeight, 48'f32)
-    let scrolls = bodyH > maxBodyH
     let fullBodyH = bodyH
-    if scrolls:
-      bodyH = maxBodyH
-      if self.textBox == nil:
-        self.textBox = newScrollBox(self)
-        self.bodyLbl.parent = self.textBox
-        self.keyPreview = true
-        self.onKeyDown = proc(s: Control, key: var Key, shift: ShiftState) =
-          let b = TaskDlgForm(s).textBox
-          if b == nil: return
-          let page = b.viewport.h - 24
-          let by =
-            if key == keyUp: -24'f32
-            elif key == keyDown: 24'f32
-            elif key == keyPageUp: -page
-            elif key == keyPageDown: page
-            else: return
-          b.scrollBy(0, by)
-          key = Key(0)
+    let fullDetailsH = detailsH
+    # what the body and the details may take together; the details give way first
+    let room = max(self.maxFormHeight - 2 * DlgPad - titleH - titleGap - verifyExtra -
+                   (if detailsExtra > 0: DetailsGap else: 0'f32) - 20'f32 - BtnHeight, 96'f32)
+    if bodyH + detailsH > room:
+      if detailsH > 0: bodyH = min(bodyH, max(room / 2, room - detailsH))
+      else: bodyH = room
+      detailsH = min(detailsH, room - bodyH)
+    let scrolls = bodyH < fullBodyH or detailsH < fullDetailsH
 
     let boxW = if scrolls: textW + DefaultScrollBarSize else: textW
     let contentW = max(iconW + boxW, footerLeftW + rowW)
@@ -215,11 +233,7 @@ form TaskDlgForm:
       self.titleLbl.visible = false
     if bodyH > 0:
       self.bodyLbl.visible = true
-      if scrolls:
-        self.textBox.setBounds(tx, ty, max(availTextW, textW) + DefaultScrollBarSize, bodyH)
-        self.bodyLbl.setBounds(0, 0, max(availTextW, textW), fullBodyH)
-      else:
-        self.bodyLbl.setBounds(tx, ty, max(availTextW, textW), bodyH)
+      self.placeText(self.textBox, self.bodyLbl, tx, ty, max(availTextW, textW), bodyH, fullBodyH)
       ty += bodyH
     else:
       self.bodyLbl.visible = false
@@ -230,10 +244,12 @@ form TaskDlgForm:
     if self.detailsExpanded and detailsH > 0:
       y += DetailsGap
       self.detailsLbl.visible = true
-      self.detailsLbl.setBounds(tx, y, max(availTextW, textW), detailsH)
+      self.placeText(self.detailsBox, self.detailsLbl, tx, y, max(availTextW, textW),
+                     detailsH, fullDetailsH)
       y += detailsH
     else:
       self.detailsLbl.visible = false
+      if self.detailsBox != nil: self.detailsBox.visible = false
 
     if self.verifyCheck.visible:
       y += 12'f32
@@ -256,6 +272,7 @@ form TaskDlgForm:
       bx += b.width + BtnGap
 
     self.setBounds(self.left, self.top, w, by + BtnHeight + DlgPad - 4)
+    if self.win != nil and self.visible: discard self.win.clampToDisplay()
 
     if not self.initialFocusSet:
       self.initialFocusSet = true

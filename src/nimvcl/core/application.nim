@@ -548,6 +548,7 @@ proc dispatch*(a: TApplication, pe: PlatformEvent) =
       elif pe.kind == ekWindowMouseLeave: discard f.ui.handle(pe)
     of ekWindowResized, ekWindowPixelSize, ekWindowScale:
       f.handleScaleChange()
+    of ekWindowMoved: f.recordNormalBounds()
     of ekWindowFullScreenOn: f.handleFullScreen(true)
     of ekWindowFullScreenOff: f.handleFullScreen(false)
     of ekDropBegin:

@@ -80,7 +80,7 @@ suite "FormStorage":
       check sp.collapsed
       sp.collapsed = false
       check int(leftPanel.width) == 240
-      check int(f2.width) == 720 or f2.width > 0
+      check int(f2.width) == 720 and int(f2.height) == 480
       f2.freeWindow()
 
   test "normal bounds are kept when maximized or full screen; minimized never saved":
@@ -239,3 +239,42 @@ suite "FormStorage":
     fs.onSave = nil
     check fs.save()
     check fileExists(iniPath)
+
+  test "any key and value comes back, also under an odd section name":
+    let dir = makeTempDir("escape")
+    defer: removeDir(dir)
+    let f = newForm(nil, 400, 300)
+    let fs = newFormStorage(f)
+    fs.fileName = dir / "e.ini"
+    fs.section = "a]b\n[c]"
+    let pairs = {"a=b": " x ", "back\\slash": "\\n", "k": "one\n[two]\nwidth=3", " s\t": "\t"}
+    for (k, v) in pairs: fs[k] = v
+    check fs.save()
+    let fs2 = newFormStorage(f)
+    fs2.fileName = fs.fileName
+    fs2.section = fs.section
+    check fs2.restore()
+    for (k, v) in pairs: check fs2.get(k) == v
+
+  test "a file that cannot be read is not written over, a link stays a link":
+    when defined(posix):
+      let dir = makeTempDir("keep")
+      defer: removeDir(dir)
+      let real = dir / "real.ini"
+      writeFile(real, "[Other]\nx=1\n")
+      let link = dir / "link.ini"
+      createSymlink(real, link)
+      let f = newForm(nil, 400, 300)
+      let fs = newFormStorage(f)
+      fs.fileName = link
+      check fs.save()
+      check symlinkExists(link)
+      check "[Other]" in readFile(real) and "[Form]" in readFile(real)
+      setFilePermissions(real, {})
+      var readable = true
+      try: discard readFile(real)
+      except IOError: readable = false
+      if not readable:                      # root reads everything
+        check not fs.save()
+      setFilePermissions(real, {fpUserRead, fpUserWrite})
+      check "[Other]" in readFile(real)

@@ -39,10 +39,14 @@ var gTmpCounter = 0
 
 # ----------------------------------------------------------------- INI helpers
 
-func escapeVal(s: string): string =
+func escapeVal(s: string, key = false): string =
+  ## Blanks at the ends would be trimmed by the reader, and a "=" ends a key.
   result = newStringOfCap(s.len)
-  for ch in s:
+  for i, ch in s:
     case ch
+    of ' ': result.add(if i == 0 or i == s.high: "\\s" else: " ")
+    of '\t': result.add "\\t"
+    of '=': result.add(if key: "\\e" else: "=")
     of '\\': result.add "\\\\"
     of '\n': result.add "\\n"
     of '\r': result.add "\\r"
@@ -57,6 +61,9 @@ func unescapeVal(s: string): string =
       of '\\': result.add '\\'
       of 'n': result.add '\n'
       of 'r': result.add '\r'
+      of 's': result.add ' '
+      of 't': result.add '\t'
+      of 'e': result.add '='
       else: result.add s[i + 1]
       i += 2
     else:
@@ -100,7 +107,7 @@ proc parseIni(content: string): IniDoc =
     let eqIdx = line.find('=')
     if eqIdx <= 0:
       continue
-    let key = line[0 ..< eqIdx].strip()
+    let key = unescapeVal(line[0 ..< eqIdx].strip())
     if key.len == 0:
       continue
     let val = unescapeVal(line[eqIdx + 1 .. ^1].strip())
@@ -119,12 +126,13 @@ func serializeIni(doc: IniDoc): string =
     let sec = doc.sections[secName]
     for key in sec.order:
       if key in sec.values:
-        result.add key
+        result.add escapeVal(key, key = true)
         result.add "="
         result.add escapeVal(sec.values[key])
         result.add "\n"
 
 proc readIniSafe(path: string): tuple[ok: bool, doc: IniDoc] =
+  ## Not ok: there is no such file, or it cannot be read.
   result = (false, IniDoc(order: @[], sections: initTable[string, IniSection]()))
   if path.len == 0:
     return
@@ -140,10 +148,14 @@ proc writeIniAtomic(path: string, doc: IniDoc): bool =
   result = false
   if path.len == 0:
     return false
-  let dir = parentDir(path)
+  var path = path
   inc gTmpCounter
-  let tmpPath = path & ".tmp." & $getCurrentProcessId() & "." & $gTmpCounter
+  let suffix = ".tmp." & $getCurrentProcessId() & "." & $gTmpCounter
+  var tmpPath = ""
   try:
+    if symlinkExists(path): path = expandFilename(path)     # keep the link itself
+    let dir = parentDir(path)
+    tmpPath = path & suffix
     if dir.len > 0 and not dirExists(dir):
       createDir(dir)
     writeFile(tmpPath, serializeIni(doc))
@@ -151,7 +163,7 @@ proc writeIniAtomic(path: string, doc: IniDoc): bool =
     result = true
   except CatchableError:
     try:
-      if fileExists(tmpPath):
+      if tmpPath.len > 0 and fileExists(tmpPath):
         removeFile(tmpPath)
     except CatchableError:
       discard
@@ -293,12 +305,13 @@ proc ownerForm(fs: FormStorage): Form =
     nil
 
 proc effectiveSection*(fs: FormStorage): string =
-  if fs.fSection.len > 0:
-    return fs.fSection
-  let f = fs.ownerForm
-  if f != nil and f.name.len > 0:
-    return f.name
-  "Form"
+  result = "Form"
+  if fs.fSection.len > 0: result = fs.fSection
+  else:
+    let f = fs.ownerForm
+    if f != nil and f.name.len > 0: result = f.name
+  result = result.multiReplace(("]", ")"), ("\n", " "), ("\r", " ")).strip()
+  if result.len == 0: result = "Form"
 
 # ------------------------------------------------------------- save / restore
 
@@ -321,6 +334,8 @@ proc save*(fs: FormStorage): bool =
     let path = fs.effectiveFileName
     let secName = fs.effectiveSection
     let readRes = readIniSafe(path)
+    if not readRes.ok and (fileExists(path) or dirExists(path)):
+      return false                    # it holds what we cannot read: leave it alone
     var doc = readRes.doc
     let st = f.windowState
     if st != wsMinimized:
@@ -389,7 +404,7 @@ proc restore*(fs: FormStorage): bool =
     if "height" in sec.values: hasHeight = parseFloatSafe(sec.values["height"], h)
     if hasWidth or hasHeight or hasLeft or hasTop:
       let k = f.constraints
-      let displays = allDisplayUsableBounds()
+      let displays = allDisplayUsableBounds(forcedScale(), userZoom())
       let clamped = clampRectToDisplays(rectF(l, t, w, h), displays,
                                         k.minWidth, k.minHeight, k.maxWidth, k.maxHeight)
       if hasLeft and hasTop and not isWaylandDriver():
