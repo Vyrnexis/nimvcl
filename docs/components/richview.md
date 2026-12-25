@@ -2,7 +2,8 @@
 
 A read-only rich document viewer with vertical scrolling. It displays a
 `RichDocument` made of headings, paragraphs, bulleted list items and fenced code
-blocks, with inline bold, italic, code chips and clickable links.
+blocks, with bold, italic, underlined, struck out and coloured text, code chips
+and clickable links.
 
 ## Quick example
 
@@ -32,16 +33,18 @@ view.onLinkClick = proc(sender: Control, href: string) =
 | Type | Fields / Values | Description |
 |---|---|---|
 | `RichDocument` | `blocks: seq[RichBlock]` | Top-level document |
-| `RichBlock` | `kind: RichBlockKind`, `level: int`, `runs: seq[RichRun]`, `code: string` | One block; `level` (1..4) scales headings, `code` holds raw text for `rbCodeBlock` |
+| `RichBlock` | `kind: RichBlockKind`, `level: int`, `runs: seq[RichRun]`, `code: string`, `hangIndent: float32` | One block; `level` (1..4) scales headings, `code` holds raw text for `rbCodeBlock`, `hangIndent` is where wrapped lines and the text after a tab start |
 | `RichBlockKind` | `rbParagraph`, `rbHeading`, `rbListItem`, `rbCodeBlock` | Block layout kind |
-| `RichRun` | `text: string`, `styles: set[RichRunStyle]`, `href: string` | Inline styled text span |
-| `RichRunStyle` | `rsBold`, `rsItalic`, `rsCode`, `rsLink` | Inline styles (`rsCode` draws a pill chip; `rsLink` underlines and highlights on hover) |
+| `RichRun` | `text: string`, `styles: set[RichRunStyle]`, `href: string`, `color`, `background: Color` | Inline styled text span; a transparent colour (the default) means the theme's |
+| `RichRunStyle` | `rsBold`, `rsItalic`, `rsCode`, `rsLink`, `rsUnderline`, `rsStrikeOut` | Inline styles (`rsCode` draws a pill chip; `rsLink` underlines and highlights on hover) |
 
 ## Common properties
 
 | Name | Type | Description |
 |---|---|---|
 | `document` | `RichDocument` | Document to render; resets scroll position to the top |
+| `markdown` | `seq[string]` | The document as lines of Markdown, also in the designer; a plain string can be assigned too |
+| `markerText` | string | Label in the marker line, see [below](#a-log-or-chat) |
 | `scrollY` | float32 | Vertical scroll offset in logical pixels |
 | `padding` | `Spacing` / float32 | Inner padding around the document (default `12` px; accepts a single `float32` for uniform padding) |
 | `color` | Color | Own background color; defaults to `theme.surface` |
@@ -52,6 +55,7 @@ view.onLinkClick = proc(sender: Control, href: string) =
 | Event | Signature | Description |
 |---|---|---|
 | `onLinkClick` | `proc(sender: Control, href: string)` | Fired when the user clicks a `rsLink` run or activates the focused link with `Enter` or `Space` |
+| `onLinkHover` | `proc(sender: Control, href: string)` | The mouse moved onto a link, or off it (`href` is then `""`); use it to show the address |
 
 ## Methods
 
@@ -64,6 +68,7 @@ view.onLinkClick = proc(sender: Control, href: string) =
 | `followEnd` | Stay at the end while blocks are added, if the end is in view (default `false`) |
 | `maxBlocks` | Drop the oldest blocks above this number; `0` keeps all (default) |
 | `scrollToEnd()` | Shows the end |
+| `setMarker()`, `clearMarker()`, `hasMarker` | The marker line below what is there now |
 | `linkAt(x, y)` | Returns the `href` at client coordinates `(x, y)`, or `""` |
 
 ## A log or chat
@@ -71,14 +76,23 @@ view.onLinkClick = proc(sender: Control, href: string) =
 ```nim
 view.followEnd = true
 view.maxBlocks = 5000
-view.appendBlock RichBlock(runs: @[
-  RichRun(text: "<ann> ", styles: {rsBold}), RichRun(text: "hello")])
+view.appendBlock RichBlock(hangIndent: 110, runs: @[
+  RichRun(text: "12:01 ", color: view.theme.textMuted),
+  RichRun(text: "ann\t", styles: {rsBold}, color: hex"#2563eb"),
+  RichRun(text: "hello")])
 ```
 
 The view follows new blocks while its end is visible. After scrolling up it
 stays where it is, also when old blocks are dropped. The cost of adding a block
 does not grow with their number. `document` returns a copy of everything, so use
 `blockCount` to count.
+
+The tab and `hangIndent` make a column: the message and its wrapped lines start
+110 px from the left.
+
+`setMarker` draws a line below the last block, for example when the window loses
+the focus, so the user sees what is new. Calling it again moves the line. It
+shows only when another block follows.
 
 ## Rendering Markdown (`parseMarkdown`)
 
@@ -117,7 +131,7 @@ embedded image.
 ## Tips
 
 * Hovering a link switches the cursor to `crHand` and tints the link text.
-* When the document contains links, `Tab` focuses the `RichView`, arrow keys move the focus ring between links (scrolling them into view), and `Enter` or `Space` fires `onLinkClick`.
+* `Tab` focuses a `RichView` that has text. `Up`, `Down`, `PageUp`, `PageDown`, `Home` and `End` scroll; `Up` and `Down` stop at links on the way. `Left` and `Right` go to the previous or next link, and `Enter` or `Space` fires `onLinkClick`.
 * `RichView` subclasses `ScrollingControl` with `hScrollMode = sbmNever` and `vScrollMode = sbmAuto`: long code lines soft-wrap to the viewport width.
 * Explicit `\n` characters inside a `RichRun.text` force a line break within the same block.
 

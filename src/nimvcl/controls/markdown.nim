@@ -9,7 +9,8 @@
 ##   blocks, inline code chips, bold, italic and clickable links).
 
 import std/strutils
-import ./[codemodel, highlight, richview]
+import ./[codemodel, highlight, richdoc]
+export richdoc
 
 type
   MarkdownHighlighter* = ref object of Highlighter

@@ -721,15 +721,21 @@ proc buildRichView*(ctx: Showcase, body: Container) =
   # The chat log: a line four times a second, the last 200 are kept. It follows
   # the end until you scroll up, and again once you scroll back down.
   rv.maxBlocks = 200
+  rv.markerText = "New messages"
   let chat = newTimer(frame, 250)
   chat.enabled = false
   var lines = 0
   chat.onTimer = proc(t: Timer) =
     inc lines
-    rv.appendBlock RichBlock(runs: @[
-      RichRun(text: "<" & ["ann", "bob", "cleo"][lines mod 3] & "> ", styles: {rsBold}),
+    if lines mod 50 == 10: rv.setMarker()
+    rv.appendBlock RichBlock(hangIndent: 110, runs: @[
+      RichRun(text: now().format("HH:mm") & "  ", color: rv.theme.textMuted),
+      RichRun(text: ["ann", "bob", "cleo"][lines mod 3] & "\t", styles: {rsBold},
+              color: [hex"#2563eb", hex"#16a34a", hex"#db2777"][lines mod 3]),
       RichRun(text: "message " & $lines & repeat(" and some more words", lines mod 7))])
   rv.document = docs[0]
+  rv.onLinkHover = proc(s: Control, href: string) =
+    linkStatus.caption = href
   rv.onLinkClick = proc(s: Control, href: string) =
     linkStatus.caption = "Clicked link: " & href
     ctx.say "Link clicked: " & href

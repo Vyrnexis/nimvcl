@@ -890,8 +890,13 @@ registerClass(RichView, parent = ScrollingControl, kids = noKids()):
   category Behaviour:
     followEnd: bool
     maxBlocks: int
+  category Appearance:
+    markerText: string
+  category Data:
+    markdown: seq[string]
   category Events:
     onLinkClick: LinkClickEvent
+    onLinkHover: LinkClickEvent
 
 registerClass(ColorPicker, parent = Container, kids = noKids()):
   category Data:

@@ -23,6 +23,10 @@ between minor versions.
   show an edit menu on a right click when neither they nor their parents have a
   `popupMenu`. `onContextPopup` with `handled = true` turns it off.
 
+- `RichView` takes the focus whenever it has text, not only when it has links, and
+  the paging keys, Home and End scroll it. Up and Down scroll and stop at links on
+  the way; Left and Right go from link to link.
+
 ### Application and forms
 
 - `Application.showError(message, details)` shows an error you have caught, from
@@ -62,6 +66,10 @@ between minor versions.
   new layout of the rest and without moving the view, `followEnd` stays at the
   end, and `maxBlocks` drops the oldest blocks. A new width keeps the first
   visible block in place.
+- `RichView` text: colour and background per run, underline and strikeout, a
+  hanging indent with a column for a time or a name, a marker line for new
+  messages (`setMarker`, `markerText`), and `onLinkHover`. `markdown` sets the
+  text, also in the designer.
 - `Label`: `ellipsisPosition` shortens text at the end or in the middle of a path;
   `showAccelChar = false` shows `&` as it is.
 - `DateEdit.allowEmpty`: the date can be left empty, with `clear` and `isEmpty`.

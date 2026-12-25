@@ -1,7 +1,8 @@
 ## RichView unit tests.
 
-import std/[monotimes, times, unittest]
+import std/[monotimes, os, strutils, times, unittest]
 import nimvcl
+import nimvcl/dsl/[props_std, nfm]
 import nimvcl/controls/richview
 
 proc feed(f: Form, kind: EventKind, x = 0'f32, y = 0'f32, button = mbLeft,
@@ -142,16 +143,16 @@ suite "RichView":
     f.press(keyDown)
     f.press(keySpace)
     check hits == @["one", "two"]
-    f.press(keyUp)
+    f.press(keyLeft)
     check rv.scrollY == 0
-    f.press(keyDown)
+    f.press(keyRight)
     f.press(keyTab)
     check other.focused
     f.press(keyTab, {ssShift})
     check rv.focused
-    check rv.scrollY == 0
+    check rv.scrollY > 0                   # coming back does not move the text
     f.press(keyEnter)
-    check hits == @["one", "two", "one"]
+    check hits == @["one", "two", "two"]
     f.press(keyTab, {ssShift})
     check other.focused
 
@@ -175,7 +176,6 @@ suite "RichView":
     check hits == @["same", "last", "https://example.org/nimvcl"]
     rv.document = RichDocument(blocks: @[RichBlock(runs: @[
       RichRun(text: "Plain"), RichRun(text: "", styles: {rsLink}, href: "empty")])])
-    check not rv.canFocus()
     f.press(keySpace)
     check hits.len == 3
 
@@ -193,7 +193,7 @@ suite "RichView":
     rv.ensureLayout()
     let big = rv.contentSize.h
     check big > small * 1.5
-    var t = f.theme
+    var t = themeLight()                   # a theme is a ref: not the shared one
     t.monoFont.family = "another family"
     t.font.size = 40
     rv.parentFont = true
@@ -208,6 +208,159 @@ func numbered(first, last: int): seq[RichBlock] =
   result = @[]
   for i in first .. last:
     result.add para($i & " has enough words to wrap in a view that is as narrow as this one")
+
+proc shot(f: Form): Image =
+  let path = getTempDir() / "trichview.png"
+  doAssert f.screenshot(path)
+  result = loadImage(path)
+  removeFile path
+
+func count(img: Image, col: Color, ys: Slice[int]): int =
+  result = 0
+  for y in ys:
+    for x in 0 ..< img.width:
+      if img.getPixel(x, y) == col: inc result
+
+suite "RichView runs and keyboard":
+  setup:
+    Application.init()
+    Application.forceScale = 0
+    let f = newShown(300, 200)
+    let rv = newRichView(f, 0, 0, 300, 200)
+    let red = hex"#ff0000"
+    let blue = hex"#0000ff"
+  teardown:
+    for f in openForms(): f.freeWindow()
+
+  test "text and background colour, underline and strikeout":
+    rv.document = RichDocument(blocks: @[RichBlock(runs: @[
+      RichRun(text: "HHHH", color: red, background: blue)])])
+    var img = f.shot()
+    check img.count(blue, 0 .. 40) > 100
+    check img.count(red, 0 .. 40) > 10
+    rv.enabled = false                     # a disabled view greys the text
+    check f.shot().count(red, 0 .. 40) == 0
+    rv.enabled = true
+    proc redOf(styles: set[RichRunStyle]): int =
+      rv.document = RichDocument(blocks: @[RichBlock(runs: @[
+        RichRun(text: "HHHH HHHH", color: red, styles: styles)])])
+      result = f.shot().count(red, 0 .. 40)
+    let plain = redOf({})
+    check redOf({rsUnderline}) > plain + 20
+    check redOf({rsStrikeOut}) > plain + 5
+    check redOf({rsLink}) > plain     # the run's colour wins over the link's
+
+  test "a hanging indent makes a column":
+    proc linkX(row: int): float32 =
+      result = -1
+      for x in 0 ..< 300:
+        if rv.linkAt(float32(x), float32(row)) == "x": return float32(x)
+    let long = "word ".repeat(30)
+    rv.document = RichDocument(blocks: @[RichBlock(hangIndent: 80, runs: @[
+      RichRun(text: "12:01\t"),
+      RichRun(text: long, styles: {rsLink}, href: "x")])])
+    rv.ensureLayout()
+    check linkX(16) == 92                  # padding 12 + 80
+    check linkX(40) == 92
+    # a wide first column pushes the text on, the next lines stay
+    rv.document = RichDocument(blocks: @[RichBlock(hangIndent: 80, runs: @[
+      RichRun(text: "a rather long name\t"),
+      RichRun(text: long, styles: {rsLink}, href: "x")])])
+    rv.ensureLayout()
+    check linkX(16) > 100
+    check linkX(40) == 92
+
+  test "the marker line":
+    rv.appendBlocks numbered(1, 3)
+    rv.ensureLayout()
+    let h = rv.contentH
+    rv.setMarker()
+    check not rv.hasMarker                 # nothing below it yet
+    rv.appendBlock para("new")
+    check rv.hasMarker
+    let marked = rv.contentH
+    let col = f.theme.danger
+    check f.shot().count(col, 0 .. 199) > 200
+    rv.markerText = "New"
+    rv.ensureLayout()
+    check rv.contentH > marked
+    check f.shot().count(col, 0 .. 199) > 100
+    rv.clearMarker()
+    rv.ensureLayout()
+    check rv.contentH < marked
+    check rv.contentH > h
+    check f.shot().count(col, 0 .. 199) == 0
+    # it goes with the blocks above it, and moving it keeps the text in place
+    rv.clear()
+    rv.appendBlocks numbered(1, 50)
+    rv.setMarker()
+    rv.appendBlocks numbered(51, 100)
+    rv.scrollToEnd()
+    let below = rv.contentH - rv.scrollPosY
+    rv.setMarker()
+    rv.ensureLayout()
+    check abs(rv.contentH - rv.scrollPosY - below) < 2
+    rv.maxBlocks = 20
+    rv.appendBlock para("new")
+    check rv.hasMarker
+    rv.appendBlocks numbered(1, 20)
+    check not rv.hasMarker
+    check f.paintIfDirty()
+
+  test "keys scroll without links and stop at near ones":
+    rv.appendBlocks numbered(1, 100)
+    check rv.canFocus()
+    rv.setFocus()
+    f.press(keyPageDown)
+    let page = rv.scrollY
+    check page > 100
+    f.press(keyDown)
+    check rv.scrollY > page
+    f.press(keyPageUp)
+    f.press(keyUp)
+    check rv.scrollY == 0
+    f.press(keyEnd)
+    check rv.scrollPosY == rv.maxScrollY
+    f.press(keyHome)
+    check rv.scrollY == 0
+    # a link far below: Down reads on, Right goes there
+    rv.appendBlock RichBlock(runs: @[RichRun(text: "far", styles: {rsLink}, href: "far")])
+    var hits: seq[string]
+    rv.onLinkClick = proc(s: Control, href: string) = hits.add href
+    f.press(keyEnter)                      # none in view
+    check hits.len == 0
+    f.press(keyDown)
+    check rv.scrollY in 1'f32 .. 60'f32
+    f.press(keyRight)
+    check rv.scrollPosY > rv.maxScrollY - 30
+    f.press(keyEnter)
+    check hits == @["far"]
+    f.press(keyHome)
+    f.press(keyEnter)                      # the marked link is out of view again
+    check hits.len == 1
+
+  test "onLinkHover tells the address":
+    rv.document = sampleDoc()
+    rv.ensureLayout()
+    var log: seq[string]
+    rv.onLinkHover = proc(s: Control, href: string) = log.add href
+    for y in countup(12, 120, 4): f.moveTo(60, float32(y))
+    f.moveTo(250, 190)
+    check log == @["https://example.org/nimvcl", ""]
+
+  test "markdown holds the text and survives a form file":
+    rv.name = "view"
+    rv.markdown = "# Title\n\nSome *text*"
+    check rv.blockCount == 2
+    check rv.markdown == @["# Title", "", "Some *text*"]
+    let g = loadNfm(formToNfm(f))
+    let found = RichView(g.findComponent("view"))
+    check found != nil
+    if found != nil:
+      check found.markdown == rv.markdown
+      check found.blockCount == 2
+    rv.document = sampleDoc()
+    check rv.markdown.len == 0
 
 suite "RichView as a log":
   setup:
