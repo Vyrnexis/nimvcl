@@ -27,7 +27,7 @@ import ../controls/[common, label, linklabel, button, checkbox, radiobutton, pan
                     statusbar, toolbar, pagecontrol, flowpanel, memo, combobox,
                     imagelist, treeview, listview, grids, valuelist, actions, codeedit,
                     codemodel, toggleswitch, segmentedcontrol, richview,
-                    colordialog, fontdialog, dialogs, trayicon, notifier, docking, diffview, findbar,
+                    colordialog, fontdialog, dialogs, taskdialog, trayicon, notifier, docking, diffview, findbar,
                     checklistbox, pathedit, searchedit, shortcutedit, maskedit, calendar, collapsible, feedback, shapes]
 import ./props
 export props
@@ -1206,6 +1206,22 @@ registerClass(SelectFolderDialog, parent = FileDialogBase):
   category Behaviour:
     multiSelect: bool
 
+registerClass(TaskDialog, parent = Component):
+  category Appearance:
+    caption: string
+    title: string
+    text: string
+    mainIcon: TaskDialogIcon
+    expandedText: string
+    verificationText: string
+  category Behaviour:
+    commonButtons: MsgDlgButtons
+    buttons: seq[string]
+    defaultButton: int
+    verificationChecked: bool
+  category Events:
+    onVerificationClick: TaskDialogEvent
+
 registerClass(TrayIcon, parent = Component):
   category Appearance:
     tooltip: string
@@ -1432,6 +1448,7 @@ block:
   setDefaultEvent "Timer", "onTimer"
   setDefaultEvent "Notifier", "onAction"
   setDefaultEvent "Validator", "onValidate"
+  setDefaultEvent "TaskDialog", "onVerificationClick"
   setDefaultEvent "DataSource", "onIndexChange"
   setDefaultEvent "MenuItem", "onClick"
   setDefaultEvent "Action", "onExecute"

@@ -51,15 +51,15 @@ type
   MsgDlgButtons* = set[MsgDlgBtn]
 
 const
-  DlgPad = 20'f32
-  IconSize = 40'f32
-  MaxTextWidth = 360'f32
-  BtnGap = 8'f32
-  BtnHeight = 28'f32
+  DlgPad* = 20'f32
+  IconSize* = 40'f32
+  MaxTextWidth* = 360'f32
+  BtnGap* = 8'f32
+  BtnHeight* = 28'f32
 
 # ------------------------------------------------------------- helpers
 
-func dlgResult(b: MsgDlgBtn): ModalResult =
+func dlgResult*(b: MsgDlgBtn): ModalResult =
   case b
   of mbYes: mrYes
   of mbNo: mrNo
@@ -69,7 +69,7 @@ func dlgResult(b: MsgDlgBtn): ModalResult =
   of mbRetry: mrRetry
   of mbIgnore: mrIgnore
 
-func btnCaption(b: MsgDlgBtn): string =
+func btnCaption*(b: MsgDlgBtn): string =
   case b
   of mbYes: "Yes"
   of mbNo: "No"
@@ -79,7 +79,7 @@ func btnCaption(b: MsgDlgBtn): string =
   of mbRetry: "Retry"
   of mbIgnore: "Ignore"
 
-func orderedButtons(bs: MsgDlgButtons): seq[MsgDlgBtn] =
+func orderedButtons*(bs: MsgDlgButtons): seq[MsgDlgBtn] =
   result = @[]
   for b in [mbYes, mbNo, mbOK, mbAbort, mbRetry, mbIgnore, mbCancel]:
     if b in bs: result.add b
@@ -92,7 +92,7 @@ func escapeButton*(bs: MsgDlgButtons): MsgDlgBtn =
   elif mbAbort in bs: mbAbort
   else: mbCancel
 
-func defaultCaption(t: MsgDlgType): string =
+func defaultCaption*(t: MsgDlgType): string =
   case t
   of mtInformation: "Information"
   of mtWarning: "Warning"
@@ -123,7 +123,7 @@ proc drawDlgIcon*(c: Canvas, r: RectF, t: Theme, kind: MsgDlgType) =
 
 # ------------------------------------------------------------ message form
 
-proc maxFormHeight(f: Form): float32 =
+proc maxFormHeight*(f: Form): float32 =
   ## The height a dialog may take on its display, room for the title bar left.
   if f.win != nil:
     let d = f.win.displayUsableBounds

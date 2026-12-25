@@ -95,7 +95,7 @@ proc categoryOf(ci: ClassInfo): string =
      "StatusPanel", "ActionList", "Action":
     "menus"
   of "Timer", "Validator", "DataSource", "ImageList", "ColorDialog", "FontDialog",
-     "OpenDialog", "SaveDialog", "SelectFolderDialog", "TrayIcon", "Notifier":
+     "OpenDialog", "SaveDialog", "SelectFolderDialog", "TaskDialog", "TrayIcon", "Notifier":
     "nonvisual"
   else:
     if ci.abstract: "base"
@@ -158,6 +158,7 @@ const Descriptions = {
   "TimeEdit": "A time field with buttons that step the part at the caret, in 12 or 24 hours.",
   "DataSource": "Connects controls to rows of data and holds the current row.",
   "Validator": "Checks one control's value and shows any error at the control.",
+  "TaskDialog": "A rich modal dialog with a main instruction, custom buttons, expandable details and a verification checkbox.",
   "ImageList": "A list of equally sized images that other controls refer to by index.",
   "MainMenu": "The menu bar of a form, with drop-down menus, shortcuts and check or radio items.",
   "PopupMenu": "A context menu, attached to a control with `attachPopupMenu`.",
@@ -231,6 +232,7 @@ proc moduleOf(name: string): string =
   of "ColorPicker", "ColorSwatchGrid", "ColorDialog": "nimvcl/controls/colordialog"
   of "FontDialog": "nimvcl/controls/fontdialog"
   of "FileDialogBase", "OpenDialog", "SaveDialog", "SelectFolderDialog": "nimvcl/controls/dialogs"
+  of "TaskDialog": "nimvcl/controls/taskdialog"
   of "DiffView": "nimvcl/controls/diffview"
   of "FindBar": "nimvcl/controls/findbar"
   of "DockSite", "DockPanel": "nimvcl/controls/docking"

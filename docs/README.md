@@ -126,6 +126,7 @@ quick example, then tables for properties, events and methods.
 | [Menus](components/menus.md) | `MainMenu`, `PopupMenu`, `MenuItem` |
 | [ToolBar](components/toolbar.md) | `ToolBar` and `ToolButton` |
 | [Dialogs](components/dialogs.md) | Message boxes, input prompt, colour and font pickers, file dialogs |
+| [TaskDialog](components/taskdialog.md) | Rich modal dialog with custom buttons, details toggle and verification checkbox |
 | [Timer](components/timer.md) | Periodic `onTimer`, tick coalescing |
 | [DataSource and DataList](components/datasource.md) | Controls bound to a list of objects |
 | [Validator](components/validator.md) | Non-visual control validator |

@@ -88,6 +88,9 @@ between minor versions.
   `filterIndex` of the file dialogs tells which file type was selected.
 - `inputQuery` gained a multi-field overload with `InputField` (including
   password masking and a `validate` callback) and `inputPassword`.
+- `TaskDialog` component and `taskDlg` helper for rich modal dialogs with a
+  main instruction, custom buttons (`&` mnemonics), common buttons, expandable
+  details, and a verification checkbox.
 
 ### Menus and actions
 
