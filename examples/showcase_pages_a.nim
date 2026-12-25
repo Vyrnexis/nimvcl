@@ -233,12 +233,19 @@ proc buildText*(ctx: Showcase, body: Container) =
   let echoBox = newPanel(left, "", 16, 336, 368, 160)
   echoBox.borderStyle = pbSingle
   echoBox.anchors = {akLeft, akTop, akRight, akBottom}
-  let greet = newLabel(echoBox, "", 14, 12, 340, 130)
+  let greet = newLabel(echoBox, "", 14, 12, 340, 102)
   greet.autoSize = false
   greet.wordWrap = true
   greet.font = font(size = 15)
+  let pathLbl = newLabel(echoBox, "/home/user/projects/nimvcl/examples/showcase_pages_a.nim", 14, 114, 340, 20)
+  pathLbl.ellipsisPosition = epPathEllipsis
+  pathLbl.muted = true
+  let rawAmp = newLabel(echoBox, "A & B (showAccelChar = false)", 14, 134, 340, 20)
+  rawAmp.showAccelChar = false
+  rawAmp.muted = true
   proc update(s: Control) =
     var t = "Hello, " & (if name.text.len > 0: name.text else: "stranger") & "!"
+    if name.modified: t.add " (modified)"
     if pass.text.len > 0: t.add "\nPassword length: " & $pass.text.runeLen
     if age.text.len > 0: t.add "\nAge: " & age.text
     t.add "\nQuantity: " & $qty.value
@@ -268,8 +275,12 @@ proc buildText*(ctx: Showcase, body: Container) =
   let pos = newLabel(right, "", 262, 486)
   pos.anchors = {akRight, akBottom}
   pos.muted = true
-  proc count(s: Control) = pos.caption = $memo.lines.count & " lines"
+  proc count(s: Control) =
+    pos.caption = $memo.lines.count & " lines · " &
+                  $(memo.caretPos.line + 1) & ":" & $(memo.caretPos.col + 1)
   memo.onChange = count
+  memo.onSelectionChange = count
+  memo.followEnd = true
   count(nil)
 
 # ============================================================ 3. ranges
