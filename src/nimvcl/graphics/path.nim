@@ -192,7 +192,7 @@ proc addArc*(p: var PathData, cx, cy, rx, ry, startAngle, sweepAngle: float32) =
 
 proc addPie*(p: var PathData, cx, cy, rx, ry, startAngle, sweepAngle: float32) =
   ## A slice of the ellipse, closed through its centre.
-  if abs(sweepAngle) >= 360: p.addArc(cx, cy, rx, ry, startAngle, 360)
+  if abs(sweepAngle) >= 360: p.addArc(cx, cy, rx, ry, startAngle, sweepAngle)
   else:
     p.moveTo(cx, cy)
     p.arcTo(cx, cy, rx, ry, startAngle, sweepAngle)
@@ -229,10 +229,14 @@ proc addPolygon*(p: var PathData, points: openArray[PointF], closed = true) =
 
 proc addPath*(p: var PathData, other: PathData, m = identity()) =
   ## Adds the figures of `other`, mapped by `m`.
-  p.verbs.add other.verbs
-  for q in other.points: p.points.add m.apply(q)
-  p.start = m.apply(other.start)
-  p.last = m.apply(other.last)
+  if other.verbs.len == 0: return               # the current point stays
+  # `other` may be `p` itself: read everything that grows or changes first
+  let (nv, np) = (other.verbs.len, other.points.len)
+  let (start, last) = (m.apply(other.start), m.apply(other.last))
+  for i in 0 ..< nv: p.verbs.add other.verbs[i]
+  for i in 0 ..< np: p.points.add m.apply(other.points[i])
+  p.start = start
+  p.last = last
 
 proc transform*(p: var PathData, m: Matrix2D) =
   for q in p.points.mitems: q = m.apply(q)
@@ -396,7 +400,7 @@ proc addJoin(dest: var seq[Contour], at, d0, d1: PointF, hw: float32, join: Line
   case join
   of ljRound:
     var sweep = arctan2(cross(n0, n1), dot(n0, n1))
-    if along < 0 and abs(turn) < 1e-6: sweep = PI
+    if along < 0 and abs(turn) < 1e-6: sweep = -side * PI     # straight back: round the front
     dest.addFan(at, hw, arctan2(n0.y, n0.x), sweep, tolerance)
   of ljMiter, ljBevel:
     # 1 / sin(half the angle between the lines) is the length of the corner
@@ -519,8 +523,9 @@ const SubRows = 16
 
 type
   Edge = object
-    y0, y1: float32             ## in sub-rows, y0 < y1
-    x, slope: float32           ## x at y = 0
+    # float64: an end may be far away while the middle crosses the picture
+    y0, y1: float               ## in sub-rows, y0 < y1
+    x, slope: float             ## x at y0
     dir: int8
 
   Rasterizer* = object
@@ -564,18 +569,18 @@ proc setEdges(r: var Rasterizer, contours: openArray[Contour], m: Matrix2D) =
   for c in contours:
     let n = c.points.len
     if n < 2: continue
+    let first = r.edges.len
     var a = m.apply(c.points[^1])
     for i in 0 ..< n:
       let b = m.apply(c.points[i])
-      let (ay, by) = (a.y * SubRows - 0.5'f32, b.y * SubRows - 0.5'f32)
-      # NaN fails the comparison, and an edge between two sub-rows has no part
-      if abs(a.x) < Limit * 16 and abs(b.x) < Limit * 16 and abs(ay) < Limit * 256 and
-         abs(by) < Limit * 256 and ceil(ay) != ceil(by):
-        let slope = (b.x - a.x) / (by - ay)
-        r.edges.add Edge(y0: min(ay, by), y1: max(ay, by), x: a.x, slope: slope,
+      if not (abs(b.x) < Inf and abs(b.y) < Inf):          # false for NaN as well
+        r.edges.setLen first           # without one edge the others fill the wrong side
+        break
+      let (ay, by) = (float(a.y) * SubRows - 0.5, float(b.y) * SubRows - 0.5)
+      if ceil(ay) != ceil(by):         # else it lies between two sub-rows
+        r.edges.add Edge(y0: min(ay, by), y1: max(ay, by), x: (if by < ay: b.x else: a.x),
+                         slope: (float(b.x) - float(a.x)) / (by - ay),
                          dir: (if by > ay: 1'i8 else: -1'i8))
-        # x at y0: exact there, instead of far away at y = 0
-        if by < ay: r.edges[^1].x = b.x
       a = b
   r.edges.sort(proc(a, b: Edge): int = cmp(a.y0, b.y0))
 
@@ -595,7 +600,7 @@ proc addSpan(r: var Rasterizer, x0, x1: float32) =
 proc sampleRow(r: var Rasterizer, row: int, next: var int, rule: FillRule) =
   ## Coverage of one row of pixels, in sub-rows, into `cover` and `runs`.
   for s in 0 ..< SubRows:
-    let sy = float32((r.y + row) * SubRows + s)
+    let sy = float((r.y + row) * SubRows + s)
     while next < r.edges.len and r.edges[next].y0 <= sy:
       r.active.add int32(next)
       inc next
@@ -606,7 +611,7 @@ proc sampleRow(r: var Rasterizer, row: int, next: var int, rule: FillRule) =
       if e.y1 <= sy: continue
       r.active[keep] = i
       inc keep
-      let c = (x: e.x + (sy - e.y0) * e.slope - float32(r.x), dir: e.dir)
+      let c = (x: float32(e.x + (sy - e.y0) * e.slope - float(r.x)), dir: e.dir)
       var at = r.crossings.len
       r.crossings.add c
       while at > 0 and r.crossings[at - 1].x > c.x:      # few and nearly sorted
@@ -663,13 +668,16 @@ proc rasterize*(r: var Rasterizer, contours: openArray[Contour], toDevice: Matri
   r.h = 0
   r.setEdges(contours, toDevice)
   if r.edges.len == 0: return false
-  var (x0, x1, y1) = (float32.high, float32.low, float32.low)
+  var (x0, x1, y1) = (Inf, -Inf, -Inf)
   for e in r.edges:
     let xe = e.x + (e.y1 - e.y0) * e.slope
     x0 = min(x0, min(e.x, xe))
     x1 = max(x1, max(e.x, xe))
     y1 = max(y1, e.y1)
   let y0 = r.edges[0].y0
+  # before the conversions: an int does not hold every far away place
+  if not (x0 < clip.right and x1 > clip.x and y0 / SubRows < clip.bottom and
+          (y1 + 1) / SubRows > clip.y): return false
   r.x = int(floor(max(x0, clip.x)))
   r.y = int(floor(max(y0 / SubRows, clip.y)))
   let right = int(ceil(min(x1, clip.right)))

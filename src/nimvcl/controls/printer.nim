@@ -115,6 +115,11 @@ proc dropPage(p: Printer) =
     p.fPage.close()
     p.fPage = nil
 
+proc abort*(p: Printer) =
+  ## Throws the document away; nothing is printed.
+  p.dropPage()
+  p.fDone = @[]
+
 proc beginDoc*(p: Printer) =
   ## Starts a document with a blank page. Finish it with `endDoc` or `abort`.
   p.idle()
@@ -131,15 +136,15 @@ proc beginDoc*(p: Printer) =
   p.fPrinting = true
 
 proc newPage*(p: Printer) =
-  ## Finishes the page and starts a blank one.
+  ## Finishes the page and starts a blank one. Raises `PrintError`; the document
+  ## is over then.
   if not p.fPrinting: fail("Call beginDoc first")
-  p.finishPage()
-  p.blankPage()
-
-proc abort*(p: Printer) =
-  ## Throws the document away; nothing is printed.
-  p.dropPage()
-  p.fDone = @[]
+  try:
+    p.finishPage()
+    p.blankPage()
+  except CatchableError as e:
+    p.abort()
+    fail("Cannot finish the page: " & e.msg)
 
 proc endDoc*(p: Printer) =
   ## Finishes the last page and prints the document, or writes `fileName`. Raises

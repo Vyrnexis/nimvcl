@@ -162,7 +162,8 @@ when defined(windows):
     if EndDoc(dc) <= 0: raise newException(IOError, "The printer " & printer & " stopped")
 
 else:
-  import std/[osproc, os, streams, strtabs, tempfiles]
+  import std/[osproc, os, streams, strtabs, tempfiles, monotimes, times]
+  import std/posix except Time
 
   proc runTool(cmd: string, args: openArray[string], ms: int): tuple[output: string, code: int] =
     ## Runs a CUPS program in English; `code` is not 0 when it is missing, fails
@@ -174,12 +175,23 @@ else:
       env["LC_ALL"] = "C"
       let p = startProcess(cmd, args = args, env = env, options = {poUsePath, poStdErrToStdOut})
       defer: p.close()
-      result.code = p.waitForExit(ms)
-      if p.peekExitCode() == -1:
+      p.inputStream.close()                   # nobody answers a question
+      # read while it runs: a full pipe would stop it
+      let deadline = getMonoTime() + initDuration(milliseconds = ms)
+      template left(): int = int((deadline - getMonoTime()).inMilliseconds)
+      var buf = newString(4096)
+      while left() > 0:
+        var fd = TPollfd(fd: p.outputHandle, events: POLLIN)
+        if poll(addr fd, 1, max(left(), 0).cint) <= 0: continue     # a signal, or too late
+        let n = read(p.outputHandle, addr buf[0], buf.len)
+        if n == 0 or (n < 0 and errno != EINTR): break
+        if n > 0: result.output.add buf.substr(0, n - 1)
+      while p.running and left() > 0: sleep 2
+      if p.running:
         p.kill()
         discard p.waitForExit()
         return ("no answer from " & cmd, -1)
-      result.output = p.outputStream.readAll()
+      result.code = p.peekExitCode()
     except OSError, IOError: result = (cmd & " is not installed", -1)
 
   proc systemPrinters*(): seq[string] =
@@ -210,6 +222,6 @@ else:
     if job.printer.len > 0: args.add ["-d", job.printer]
     if job.title.len > 0: args.add ["-t", job.title.multiReplace(("\n", " "), ("\r", " "), ("\0", " "))]
     if job.media.len > 0: args.add ["-o", "media=" & job.media]
-    args.add ["-o", "fit-to-page", path]
+    args.add ["-o", "fit-to-page", absolutePath(path)]
     let (output, code) = runTool("lp", args, 60_000)
     if code != 0: raise newException(IOError, "Printing failed: " & output.strip)

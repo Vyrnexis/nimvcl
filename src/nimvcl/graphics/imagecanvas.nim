@@ -8,9 +8,10 @@ from ../platform/events import ensureTtf
 type
   CanvasGuard = object
     ## Owns the renderer and its context, so that nothing leaks when an error
-    ## skips `close`.
+    ## skips `close`, and gives the image its plain colours back.
     r: Renderer
     ctx: RenderContext
+    premultiplied: Image          ## the image, while its pixels are
 
   ImageCanvas* = ref object
     ## Draws on one image several times, keeping its fonts: `begin`, draw with
@@ -18,14 +19,18 @@ type
     ## picture.
     image*: Image
     canvas*: Canvas               ## nil outside `begin` and `finish`
-    opaque: bool                  ## `begin` had an opaque `fill`
     guard: CanvasGuard
 
 proc `=destroy`(g: CanvasGuard) =
   if g.r != nil:
+    if g.premultiplied != nil:
+      discard flushRenderer(g.r)
+      g.premultiplied.surface.unpremultiply()
+      g.premultiplied.touch()
     if g.ctx != nil: g.ctx.close()
     destroyRenderer(g.r)
   `=destroy`(g.ctx)
+  `=destroy`(g.premultiplied)
 proc `=copy`(a: var CanvasGuard, b: CanvasGuard) {.error.}
 
 proc newImageCanvas*(img: Image, scale: float32 = 1): ImageCanvas =
@@ -43,17 +48,22 @@ proc finish*(c: ImageCanvas) =
   c.canvas.endFrame()
   c.canvas = nil
   discard flushRenderer(c.guard.r)
-  if not c.opaque: c.image.surface.unpremultiply()
+  if c.guard.premultiplied != nil: c.image.surface.unpremultiply()
+  c.guard.premultiplied = nil
   c.image.touch()
 
 proc begin*(c: ImageCanvas, fill = clTransparent) =
   ## Starts drawing. `fill` replaces what the image shows; without it that stays
   ## below.
   c.finish()
-  # blending over transparent pixels is only right for premultiplied ones
-  c.opaque = fill.a == 255
-  if not c.opaque: c.image.surface.premultiply()
-  c.canvas = beginFrame(c.guard.ctx)
+  c.canvas = beginFrame(c.guard.ctx)          # raises when closed
+  var fill = fill
+  if fill.a < 255:
+    # blending over transparent pixels is only right for premultiplied ones
+    c.image.surface.premultiply()
+    c.guard.premultiplied = c.image
+    for v in [addr fill.r, addr fill.g, addr fill.b]:
+      v[] = uint8((v[].int * fill.a.int + 127) div 255)
   if fill.a > 0: c.canvas.clearRect(c.canvas.currentClip, fill)
 
 proc close*(c: ImageCanvas) =

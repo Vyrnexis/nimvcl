@@ -104,6 +104,15 @@ suite "printer":
 
   test "a picture that is not a page":
     expect ImageError: discard pdfDocument([PdfPage(png: "nonsense", width: 10, height: 10)])
+    let good = newImage(20, 20, red).pagePng
+    for n in [8, 33, 40, good.len - 20]:                  # cut off
+      let cut = good.substr(0, n - 1)
+      try: check pdfDocument([PdfPage(png: cut, width: 10, height: 10)]).endsWith("%%EOF\n")
+      except ImageError: discard
+    expect ImageError: discard pdfDocument([PdfPage(png: good.substr(0, 32), width: 10, height: 10)])
+    for bad in [0'f32, -1, NaN, Inf]:
+      expect ImageError: discard pdfDocument([PdfPage(png: good, width: bad, height: 10)])
+      expect ImageError: discard pdfDocument([PdfPage(png: good, width: 10, height: bad)])
 
   test "pictures compressed here":
     # the fixed codes, checked with zlib: a literal, repeats of every size and place
@@ -185,6 +194,14 @@ if [ "$1" = -e ]; then echo Office; echo Home_2; else echo "system default desti
       check systemPrinters().len == 0 and defaultPrinter() == ""
       tool "lpstat", "echo 'no system default destination'\n"
       check defaultPrinter() == ""
+      # more than a pipe holds
+      tool "lpstat", "i=0; while [ $i -lt 9000 ]; do echo Printer_$i; i=$((i+1)); done\n"
+      check systemPrinters().len == 9000
+      # it waits for an answer nobody gives, then goes on
+      tool "lpstat", "read x; echo Office\n"
+      check systemPrinters() == @["Office"]
+      tool "lpstat", "exec sleep 20\n"
+      check systemPrinters().len == 0
 
     test "without CUPS":
       putEnv("PATH", work / "empty")

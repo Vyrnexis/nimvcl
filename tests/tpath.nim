@@ -146,6 +146,37 @@ suite "path":
     var both = PathData()
     both.addPath(p, translation(100, 0))
     check both.bounds == rectF(100, 0, 20, 10)
+    both.addPath(both, translation(0, 50))                    # itself, once more
+    check both.bounds == rectF(100, 0, 20, 60) and near(both.raster.area, 400, 1)
+    both.lineTo(7, 8)
+    both.addPath(PathData())
+    check both.lastPoint == pointF(7, 8)
+
+  test "a whole pie keeps its direction":
+    for sweep in [360'f32, -360, -900]:
+      var p = PathData()
+      p.addRect(rectF(0, 0, 100, 100))                        # clockwise
+      p.addPie(50, 50, 20, 20, 0, sweep)
+      check p.raster.alpha(50, 50) == (if sweep > 0: 255 else: 0)
+
+  test "a line straight back has a round front":
+    for at in [pointF(20, 50), pointF(100, 50), pointF(60, 10), pointF(60, 90)]:
+      var p = PathData()
+      p.moveTo(at.x, at.y); p.lineTo(60, 50); p.lineTo(at.x, at.y)
+      let r = p.strokeRaster(pen(10, join = ljRound))
+      let front = pointF(60 + float32(cmp(60'f32, at.x)) * 3, 50 + float32(cmp(50'f32, at.y)) * 3)
+      check r.alpha(int(front.x), int(front.y)) == 255
+
+  test "corners far away do not turn the filling round":
+    var p = PathData()                    # a large triangle over the whole picture
+    p.addPolygon([pointF(-900, -900), pointF(900, -900), pointF(0, 900)])
+    for zoom in [1'f32, 1e4, 1e6, 1e9]:
+      let r = p.raster(m = scaling(zoom))
+      check r.area == 40000
+    p.clear()                             # its right side at x = 100, far ends
+    p.addPolygon([pointF(0, -1), pointF(0, 1), pointF(-1, 1), pointF(-1, -1)])
+    let r = p.raster(m = translation(100, 100) * scaling(1e8))
+    check near(r.area, 100 * 200, 1) and r.alpha(99, 100) == 255 and r.alpha(100, 100) == 0
 
   test "nonsense is left out, not drawn forever":
     for bad in [NaN.float32, Inf.float32, -Inf.float32, 1e30'f32]:
@@ -200,6 +231,26 @@ suite "canvas":
     expect ValueError:
       img.drawOn(proc(c: Canvas) = raise newException(ValueError, "stop"))
     check abs(int(img.getPixel(3, 3).r) - 200) <= 2
+
+  test "a transparent fill, and a canvas that is dropped or closed":
+    let img = newImage(10, 10, rgba(200, 100, 50, 128))
+    func like(a, b: Color): bool =
+      a.a == b.a and abs(int(a.r) - int(b.r)) <= 2 and abs(int(a.g) - int(b.g)) <= 2 and
+        abs(int(a.b) - int(b.b)) <= 2
+    proc drop() =
+      let c = newImageCanvas(img)
+      c.begin()
+      c.canvas.fillRect(rectF(0, 0, 5, 5), Red)
+    drop()
+    GC_fullCollect()
+    check img.getPixel(8, 8).like(rgba(200, 100, 50, 128)) and img.getPixel(2, 2) == Red
+    let c = newImageCanvas(img)
+    c.begin(rgba(100, 200, 40, 128))
+    c.finish()
+    check img.getPixel(8, 8).like(rgba(100, 200, 40, 128))
+    c.close()
+    expect AssertionDefect: c.begin()
+    check img.getPixel(8, 8).like(rgba(100, 200, 40, 128))
 
   test "every shape goes through a transform":
     let picture = newImage(4, 4, Red)

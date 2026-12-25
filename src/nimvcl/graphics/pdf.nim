@@ -130,20 +130,29 @@ type Picture = object
   data: string
   predictor: bool                 # the rows are filtered as in a PNG file
 
+proc copiedPicture(png: string): Picture =
+  ## The compressed pixels of a complete 8-bit RGB file that is not interlaced,
+  ## as they are; `w` is 0 for any other.
+  result = Picture()
+  if not png.startsWith("\x89PNG\r\n\x1A\n\0\0\0\rIHDR") or png.len < 33 or
+     png.substr(24, 28) != "\8\2\0\0\0": return
+  var pic = Picture(w: png.be32(16), h: png.be32(20), predictor: true)
+  var at = 33
+  while at + 12 <= png.len:
+    let size = png.be32(at)
+    if size < 0 or size > png.len - at - 12: return
+    case png.substr(at + 4, at + 7)
+    of "IDAT": pic.data.add png.substr(at + 8, at + 7 + size)
+    of "IEND":
+      if pic.w > 0 and pic.h > 0 and pic.data.len > 0: result = move(pic)
+      return
+    else: discard
+    at += 12 + size
+
 proc pngPicture(png: string): Picture =
   ## Raises `ImageError` when it is not a picture.
-  result = Picture()
-  if png.len >= 33 and png.substr(1, 3) == "PNG" and png.substr(24, 28) == "\8\2\0\0\0":
-    result.w = png.be32(16)                       # 8-bit RGB, not interlaced
-    result.h = png.be32(20)
-    result.predictor = true
-    var at = 8
-    while at + 12 <= png.len:
-      let size = png.be32(at)
-      if at + 12 + size > png.len: break
-      if png.substr(at + 4, at + 7) == "IDAT": result.data.add png.substr(at + 8, at + 7 + size)
-      at += 12 + size
-    return
+  result = copiedPicture(png)
+  if result.w > 0: return
   let img = imageFromMemory(png)
   result.w = img.width
   result.h = img.height
@@ -167,7 +176,11 @@ func pdfText(s: string): string =
 proc number(v: float32): string = formatFloat(v, ffDecimal, 2)
 
 proc pdfDocument*(pages: openArray[PdfPage], title = ""): string =
-  ## The bytes of the file. Raises `ImageError` when a page is not a picture.
+  ## The bytes of the file. Raises `ImageError` when a page is not a picture
+  ## or its size is not a positive number.
+  for p in pages:
+    if not (p.width > 0 and p.height > 0 and p.width < Inf and p.height < Inf):
+      raise newException(ImageError, "a page of " & $p.width & " x " & $p.height)
   result = "%PDF-1.5\n%\xE2\xE3\xCF\xD3\n"
   var offsets: seq[int] = @[]
   template obj(body: untyped) =

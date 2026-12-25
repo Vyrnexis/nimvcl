@@ -182,6 +182,7 @@ proc addPoint*(c: SimpleChart, label: string, val: float32) =
   c.invalidate()
 
 proc clear*(c: SimpleChart) =
+  ## Removes the points. `pointColors` stay, like the other settings.
   c.fLabels.setLen(0)
   c.fValues.setLen(0)
   c.invalidate()
