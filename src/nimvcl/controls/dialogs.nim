@@ -14,8 +14,10 @@
 ##   answer: Cancel, else No, else the only button, else Abort, else
 ##   `mrCancel`.
 ## * `inputQuery(caption, prompt, value: var string): bool` (true = OK, `value`
-##   updated) and `inputBox(caption, prompt, default): string` (the default
-##   when cancelled).
+##   updated), `inputQuery(caption, fields: var seq[InputField], validate): bool`
+##   for several fields with optional validation, `inputPassword(caption, prompt,
+##   value: var string): bool`, and `inputBox(caption, prompt, default): string`
+##   (the default when cancelled).
 ##
 ## File dialogs use SDL's native ones (platform/dialogs.nim), which are
 ## asynchronous and report from any thread; results are marshalled to the UI
@@ -308,6 +310,180 @@ proc inputBox*(caption, prompt, default: string): string =
   ## Like `inputQuery` but returns the text, or `default` when cancelled.
   var v = default
   if inputQuery(caption, prompt, v): v else: default
+
+type
+  InputField* = object
+    prompt*, value*: string
+    password*: bool
+
+  InputValidateProc* = proc(fields: seq[InputField]): string
+
+const
+  InputDlgWidth = 380'f32
+  InputEditHeight = 28'f32
+  InputPromptGap = 6'f32
+  InputFieldGap = 12'f32
+  InputBtnWidth = 88'f32
+
+form MultiInputDlgForm:
+  borderStyle = bsSingle
+  position = poScreenCenter
+  var fieldSpecs: seq[InputField]
+  var promptLbls*: seq[Label]
+  var edits*: seq[Edit]
+  var errorLbl*: Label
+  var okBtn*: Button
+  var cancelBtn*: Button
+  var validateProc: InputValidateProc
+  var initialFocusSet: bool
+  var fieldsBox: ScrollBox
+  proc fit(self: MultiInputDlgForm) =
+    let w = InputDlgWidth
+    let innerW = w - 2 * DlgPad
+    var fy = if self.fieldsBox != nil: 0'f32 else: DlgPad
+    for i in 0 ..< self.edits.len:
+      let p = self.promptLbls[i]
+      let e = self.edits[i]
+      var ph = 20'f32
+      if self.canMeasure:
+        ph = ceil(p.measure(p.caption, p.font, innerW).h)
+      p.setBounds(if self.fieldsBox != nil: 0'f32 else: DlgPad, fy, innerW, ph)
+      fy += ph + InputPromptGap
+      e.setBounds(if self.fieldsBox != nil: 0'f32 else: DlgPad, fy, innerW, InputEditHeight)
+      fy += InputEditHeight
+      if i < self.edits.high:
+        fy += InputFieldGap
+    let fieldsContentH = fy - (if self.fieldsBox != nil: 0'f32 else: DlgPad)
+    var errH = 0'f32
+    if self.errorLbl != nil and self.errorLbl.visible:
+      self.errorLbl.fontColor = self.theme.danger
+      if self.canMeasure:
+        errH = ceil(self.errorLbl.measure(self.errorLbl.caption, self.errorLbl.font, innerW).h)
+      else:
+        errH = 20'f32
+      errH = max(errH, 18'f32)
+    let errExtra = if errH > 0: 10'f32 + errH else: 0'f32
+    let maxFieldsH = max(self.maxFormHeight - 2 * DlgPad - errExtra - 20'f32 - BtnHeight, 60'f32)
+    let needsScroll = fieldsContentH > maxFieldsH and self.edits.len > 0
+    var bottomY = DlgPad + fieldsContentH
+    if needsScroll:
+      if self.fieldsBox == nil:
+        self.fieldsBox = newScrollBox(self)
+        for i in 0 ..< self.edits.len:
+          self.promptLbls[i].parent = self.fieldsBox
+          self.edits[i].parent = self.fieldsBox
+      let boxW = innerW + DefaultScrollBarSize
+      self.fieldsBox.setBounds(DlgPad, DlgPad, boxW, maxFieldsH)
+      var sy = 0'f32
+      for i in 0 ..< self.edits.len:
+        let p = self.promptLbls[i]
+        let e = self.edits[i]
+        var ph = 20'f32
+        if self.canMeasure:
+          ph = ceil(p.measure(p.caption, p.font, innerW).h)
+        p.setBounds(0, sy, innerW, ph)
+        sy += ph + InputPromptGap
+        e.setBounds(0, sy, innerW, InputEditHeight)
+        sy += InputEditHeight
+        if i < self.edits.high:
+          sy += InputFieldGap
+      bottomY = DlgPad + maxFieldsH
+    elif self.fieldsBox != nil:
+      self.fieldsBox.setBounds(DlgPad, DlgPad, innerW, fieldsContentH)
+      bottomY = DlgPad + fieldsContentH
+    if self.errorLbl != nil and self.errorLbl.visible:
+      self.errorLbl.setBounds(DlgPad, bottomY + 10'f32, innerW, errH)
+      bottomY += 10'f32 + errH
+    let by = bottomY + 20'f32
+    let formW = if needsScroll: w + DefaultScrollBarSize else: w
+    self.cancelBtn.setBounds(formW - DlgPad - InputBtnWidth, by, InputBtnWidth, BtnHeight)
+    self.okBtn.setBounds(formW - DlgPad - InputBtnWidth * 2 - BtnGap, by, InputBtnWidth, BtnHeight)
+    self.setBounds(self.left, self.top, formW, by + BtnHeight + DlgPad - 4)
+    if not self.initialFocusSet:
+      self.initialFocusSet = true
+      if self.edits.len > 0:
+        self.activeControl = self.edits[0]
+        self.edits[0].selectAll()
+      else:
+        self.activeControl = self.okBtn
+  proc setup(self: MultiInputDlgForm, fields: seq[InputField],
+             validate: InputValidateProc) =
+    self.fieldSpecs = fields
+    self.validateProc = validate
+    self.promptLbls = @[]
+    self.edits = @[]
+    for f in fields:
+      let p = newLabel(self, f.prompt)
+      p.autoSize = false
+      p.wordWrap = true
+      self.promptLbls.add p
+      let e = newEdit(self, f.value)
+      e.autoSelect = true
+      e.password = f.password
+      self.edits.add e
+    self.errorLbl = newLabel(self, "")
+    self.errorLbl.autoSize = false
+    self.errorLbl.wordWrap = true
+    self.errorLbl.visible = false
+    # Created after the edits so Tab walks the fields first, then OK, then Cancel.
+    self.okBtn = newButton(self, "OK")
+    self.okBtn.isDefault = true
+    self.okBtn.modalResult = mrNone
+    self.okBtn.onClick = proc(sender: Control) =
+      let d = MultiInputDlgForm(sender.parent)
+      if d == nil: return
+      var candidate = d.fieldSpecs
+      for i in 0 ..< min(candidate.len, d.edits.len):
+        candidate[i].value = d.edits[i].text
+      let vp = d.validateProc
+      var err = ""
+      if vp != nil:
+        err = vp(candidate)
+      if err.len > 0:
+        d.errorLbl.caption = err
+        d.errorLbl.visible = true
+        d.errorLbl.fontColor = d.theme.danger
+        d.fit()
+        d.modalResult = mrNone
+      else:
+        d.errorLbl.caption = ""
+        d.errorLbl.visible = false
+        d.fieldSpecs = candidate
+        d.modalResult = mrOk
+    self.cancelBtn = newButton(self, "Cancel")
+    self.cancelBtn.isCancel = true
+    self.cancelBtn.modalResult = mrCancel
+  onShow: MultiInputDlgForm(sender).fit()
+
+proc newMultiInputDlg*(caption: string, fields: seq[InputField],
+                       validate: InputValidateProc = nil): MultiInputDlgForm =
+  ## The multi-field input dialog form without showing it.
+  result = newMultiInputDlgForm()
+  result.caption = caption
+  result.setup(fields, validate)
+
+proc inputQuery*(caption: string, fields: var seq[InputField],
+                 validate: InputValidateProc = nil): bool =
+  ## Asks for several lines of text (with optional password masking and
+  ## validation). `validate` returns an error message to keep the dialog open,
+  ## or "" to accept. On Cancel `fields` is untouched.
+  result = false
+  let d = newMultiInputDlg(caption, fields, validate)
+  try:
+    if d.showModal() == mrOk:
+      for i in 0 ..< min(fields.len, d.fieldSpecs.len):
+        fields[i].value = d.fieldSpecs[i].value
+      result = true
+  finally:
+    d.freeWindow()
+
+proc inputPassword*(caption, prompt: string, value: var string): bool =
+  ## Asks for a masked password; true (and `value` updated) when OK was pressed.
+  result = false
+  var fields = @[InputField(prompt: prompt, value: value, password: true)]
+  if inputQuery(caption, fields):
+    value = fields[0].value
+    result = true
 
 # -------------------------------------------------------------- file dialogs
 

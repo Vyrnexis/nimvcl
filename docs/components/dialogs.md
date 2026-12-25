@@ -31,6 +31,8 @@ from event handlers, not before `Application.run`.
 | `showMessage(text)` | OK-only message |
 | `messageDlg(text, dlgType, buttons, defaultButton, title)` | Returns the `ModalResult` of the pressed button |
 | `inputQuery(caption, prompt, value: var string): bool` | Text prompt; `value` is updated on OK |
+| `inputQuery(caption, fields: var seq[InputField], validate): bool` | Multi-field prompt with optional password fields and validation callback |
+| `inputPassword(caption, prompt, value: var string): bool` | Masked password prompt; `value` is updated on OK |
 | `inputBox(caption, prompt, default): string` | Returns the text, or `default` when cancelled |
 
 Types:

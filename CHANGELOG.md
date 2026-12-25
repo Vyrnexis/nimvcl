@@ -86,6 +86,8 @@ between minor versions.
   were dropped.
 - `SaveDialog.defaultExt` completes a name typed without an extension.
   `filterIndex` of the file dialogs tells which file type was selected.
+- `inputQuery` gained a multi-field overload with `InputField` (including
+  password masking and a `validate` callback) and `inputPassword`.
 
 ### Menus and actions
 
