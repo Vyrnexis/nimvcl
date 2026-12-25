@@ -9,6 +9,7 @@ outputGotten.txt
 !/examples/*.nim
 !/examples/*.nif
 /tests/*
+!/tests/nim.cfg
 !/tests/*.nim
 !/tests/golden/
 !/tests/macro_fail/
