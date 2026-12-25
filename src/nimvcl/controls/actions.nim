@@ -118,6 +118,7 @@ proc apply(l: ActionLink, changes: set[ActionChange]) =
   let a = l.action
   if l.item != nil:
     let m = l.item
+    if acHint in changes: m.hint = a.fHint
     if acCaption in changes: m.caption = a.fCaption
     if acEnabled in changes: m.enabled = not a.fDisabled
     if acVisible in changes: m.visible = not a.fHidden

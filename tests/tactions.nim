@@ -107,7 +107,7 @@ suite "actions":
     a.hint = "Store it"
     a.imageIndex = 1
     check mi.caption == "&Store" and tb.caption == "Store" and btn.caption == "&Store"
-    check cb.hint == "Store it" and tb.imageIndex == 1
+    check cb.hint == "Store it" and mi.hint == "Store it" and tb.imageIndex == 1
     a.checked = false
     check not mi.checked and not cb.checked and not tb.down
     # the action wins over a hand-set client property on its next change
