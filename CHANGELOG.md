@@ -114,6 +114,9 @@ between minor versions.
 - `Canvas.pushTransform` turns and scales everything drawn, text and images included.
 - `Image.drawOn` draws on an image with a `Canvas`, without a window.
 
+- `Printer` draws pages with a `Canvas` and prints them, or saves them as a PDF
+  file. `PrintDialog` asks for the printer, paper, copies and pages.
+
 ### Controls
 
 - `SimpleChart` draws pies with a legend (`chartKind = ckPie`), and `pointColors`

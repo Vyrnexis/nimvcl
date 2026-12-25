@@ -2,31 +2,74 @@
 ## code, a page for the printer. Needs no window.
 
 import sdl3 except Color
-import ./[image, context, canvas]
+import ./[color, image, context, canvas]
 from ../platform/events import ensureTtf
+
+type
+  CanvasGuard = object
+    ## Owns the renderer and its context, so that nothing leaks when an error
+    ## skips `close`.
+    r: Renderer
+    ctx: RenderContext
+
+  ImageCanvas* = ref object
+    ## Draws on one image several times, keeping its fonts: `begin`, draw with
+    ## `canvas`, `finish`, and `close` at the end. `drawOn` does it all for one
+    ## picture.
+    image*: Image
+    canvas*: Canvas               ## nil outside `begin` and `finish`
+    opaque: bool                  ## `begin` had an opaque `fill`
+    guard: CanvasGuard
+
+proc `=destroy`(g: CanvasGuard) =
+  if g.r != nil:
+    if g.ctx != nil: g.ctx.close()
+    destroyRenderer(g.r)
+  `=destroy`(g.ctx)
+proc `=copy`(a: var CanvasGuard, b: CanvasGuard) {.error.}
+
+proc newImageCanvas*(img: Image, scale: float32 = 1): ImageCanvas =
+  ## At `scale` 2 an image of 200 x 100 pixels is 100 x 50 logical pixels to the
+  ## canvas. UI thread only. Raises `ImageError`, and `IOError` without fonts.
+  ensureTtf()
+  let r = createSoftwareRenderer(img.surface)
+  if r == nil: raise newException(ImageError, "newImageCanvas: " & $getError())
+  result = ImageCanvas(image: img, guard: CanvasGuard(r: r))
+  result.guard.ctx = newRenderContext(r, scale)
+
+proc finish*(c: ImageCanvas) =
+  ## The picture is complete; `begin` may follow.
+  if c.canvas == nil: return
+  c.canvas.endFrame()
+  c.canvas = nil
+  discard flushRenderer(c.guard.r)
+  if not c.opaque: c.image.surface.unpremultiply()
+  c.image.touch()
+
+proc begin*(c: ImageCanvas, fill = clTransparent) =
+  ## Starts drawing. `fill` replaces what the image shows; without it that stays
+  ## below.
+  c.finish()
+  # blending over transparent pixels is only right for premultiplied ones
+  c.opaque = fill.a == 255
+  if not c.opaque: c.image.surface.premultiply()
+  c.canvas = beginFrame(c.guard.ctx)
+  if fill.a > 0: c.canvas.clearRect(c.canvas.currentClip, fill)
+
+proc close*(c: ImageCanvas) =
+  ## Frees the fonts and the renderer; the image stays. Idempotent.
+  c.finish()
+  if c.guard.r == nil: return
+  c.guard.ctx.close()
+  destroyRenderer(c.guard.r)
+  c.guard.r = nil
 
 proc drawOn*(img: Image, draw: proc(c: Canvas), scale: float32 = 1) =
   ## Calls `draw` with a canvas on `img`; what the image shows already stays
-  ## below. At `scale` 2 an image of 200 x 100 pixels is 100 x 50 logical pixels to
-  ## the canvas, and everything is drawn twice as large. UI thread only. Raises
-  ## `ImageError`.
-  ##
-  ## Every call starts without cached fonts, so draw everything in one.
-  ensureTtf()
-  let surf = img.surface
-  let r = createSoftwareRenderer(surf)
-  if r == nil: raise newException(ImageError, "drawOn: " & $getError())
-  # blending over transparent pixels is only right for premultiplied ones
-  surf.premultiply()
-  var ctx: RenderContext = nil
+  ## below. See `newImageCanvas` for `scale` and the errors. Every call starts
+  ## without cached fonts, so draw everything in one.
+  let c = newImageCanvas(img, scale)
   try:
-    ctx = newRenderContext(r, scale)
-    let c = beginFrame(ctx)
-    try: draw(c)
-    finally: c.endFrame()
-  finally:
-    discard flushRenderer(r)
-    if ctx != nil: ctx.close()
-    destroyRenderer(r)
-    surf.unpremultiply()
-    img.touch()
+    c.begin()
+    draw(c.canvas)
+  finally: c.close()

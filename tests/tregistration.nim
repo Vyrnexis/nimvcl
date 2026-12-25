@@ -46,7 +46,7 @@ const
     ("a value only code can make", @[
       "CodeEdit.markerPainter", "CodeEdit.gotoLineDialog", "ToolButton.glyph",
       "RichView.document", "Form.theme", "ColorDialog.runModal",
-      "FontDialog.runModal", "DataSource.data"]),
+      "FontDialog.runModal", "PrintDialog.listPrinters", "DataSource.data"]),
     ("inherited from the menu's own images", @["MenuItem.images"]),
     ("the result of running the dialog", @["FileDialogBase.files"]),
     ("the place in the form, which the form file's nesting gives", @[

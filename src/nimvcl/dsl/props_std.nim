@@ -27,7 +27,7 @@ import ../controls/[common, label, linklabel, button, checkbox, radiobutton, pan
                     statusbar, toolbar, pagecontrol, flowpanel, memo, combobox,
                     imagelist, treeview, listview, grids, valuelist, actions, codeedit,
                     codemodel, toggleswitch, segmentedcontrol, richview,
-                    colordialog, fontdialog, dialogs, taskdialog, formstorage, trayicon, notifier, docking, diffview, findbar,
+                    colordialog, fontdialog, dialogs, taskdialog, printer, formstorage, trayicon, notifier, docking, diffview, findbar,
                     checklistbox, pathedit, searchedit, shortcutedit, maskedit, calendar, collapsible, feedback, shapes]
 import ./props
 export props
@@ -1223,6 +1223,18 @@ registerClass(TaskDialog, parent = Component):
     verificationChecked: bool
   category Events:
     onVerificationClick: TaskDialogEvent
+
+registerClass(PrintDialog, parent = Component):
+  category Appearance:
+    title: string
+  category Behaviour:
+    allowFile: bool
+    copies: int
+    minPage: int
+    maxPage: int
+    fromPage: int
+    toPage: int
+    printRange: PrintRange
 
 registerClass(FormStorage, parent = Component):
   category Behaviour:

@@ -213,6 +213,24 @@ proc saveBitmap(img: Image, io: IOStream): bool =
   defer: destroySurface(plain)
   result = sdl3.saveBMP_IO(plain, io, false)
 
+proc written(io: IOStream): string =
+  ## What was written to a memory stream. Raises `ImageError`.
+  let size = getIOSize(io)
+  if size <= 0 or seekIO(io, 0, IO_SEEK_SET) != 0:
+    raise newException(ImageError, "encode: " & $getError())
+  result = newString(int(size))
+  if readIO(io, addr result[0], csize_t(size)) != csize_t(size):
+    raise newException(ImageError, "encode: " & $getError())
+
+proc encodeSurface*(surf: ptr Surface): string =
+  ## A PNG file in the surface's own pixel format (for the graphics layer).
+  let io = ioFromDynamicMem()
+  if io == nil: raise newException(ImageError, "encode: " & $getError())
+  defer: discard closeIO(io)
+  if not sdl3_image.savePNG_IO(surf, io, false):
+    raise newException(ImageError, "encode: " & $getError())
+  result = io.written
+
 proc encode*(img: Image, format = ifPng, quality = 90): string =
   ## The bytes of an image file in this format, for `imageFromMemory` or to store.
   ## `quality` (1 .. 100) counts for JPEG. JPEG has no transparency: the
@@ -225,12 +243,8 @@ proc encode*(img: Image, format = ifPng, quality = 90): string =
            of ifPng: sdl3_image.savePNG_IO(source.surface, io, false)
            of ifJpeg: sdl3_image.saveJPG_IO(source.surface, io, false, clamp(quality, 1, 100).cint)
            of ifBmp: saveBitmap(source, io)
-  let size = if ok: getIOSize(io) else: -1
-  if size <= 0 or seekIO(io, 0, IO_SEEK_SET) != 0:
-    raise newException(ImageError, "encode: " & $getError())
-  result = newString(int(size))
-  if readIO(io, addr result[0], csize_t(size)) != csize_t(size):
-    raise newException(ImageError, "encode: " & $getError())
+  if not ok: raise newException(ImageError, "encode: " & $getError())
+  result = io.written
 
 proc saveToFile*(img: Image, path: string, quality = 90) =
   ## Writes the image; the extension (png, jpg, jpeg, bmp) chooses the
