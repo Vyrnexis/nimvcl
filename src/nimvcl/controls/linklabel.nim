@@ -158,6 +158,7 @@ proc ensureParsed(l: LinkLabel) =
 
 proc displayText*(l: LinkLabel): string =
   ## The caption as shown: without the link tags.
+  result = ""
   l.ensureParsed()
   for sp in l.fSpans: result.add sp.text
 
