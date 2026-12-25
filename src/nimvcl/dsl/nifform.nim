@@ -455,35 +455,61 @@ proc stripBom(text: string): string =
     text.substr(3)
   else: text
 
+proc checkDirectives(c: var NifCtx): int =
+  ## The reader skips what it does not know in the `(.nif27)` lines at the top, and
+  ## so may take the text after them for something else than `checkNumbers` does.
+  ## Only plain words, numbers and strings pass. Returns where the form starts.
+  let s = c.pm.text
+  result = 0
+  while true:
+    while result < s.len and s[result] in Whitespace: inc result
+    if not s.continuesWith("(.", result): return
+    let start = result
+    let isIndex = s.continuesWith("(.indexat", result)
+    inc result
+    while result < s.len and s[result] != ')':
+      let first = result
+      case s[result]
+      of '"':
+        result = s.find('"', result + 1)
+        if result < 0: c.fail(first, "the string has no end")
+        inc result
+      of Whitespace: inc result
+      of Letters, Digits, '.', '_', '-', '+':
+        while result < s.len and s[result] in Letters + Digits + {'.', '_', '-', '+'}:
+          inc result
+        if isIndex and first > start + 1 and result - first > 15:
+          c.fail(first, "the index position is out of range")
+      else: c.fail(result, "unexpected `" & s[result] & "` in a directive")
+    if result >= s.len: c.fail(start, "the directive has no end")
+    inc result
+
 proc checkNumbers(c: var NifCtx) =
   ## The reader ends the program, or raises a Defect, for a number that is out of
   ## range in a line info suffix (`@col,line,file`) or an `(.indexat` directive.
   ## Neither says anything in a form file, so look before it reads them.
   let s = c.pm.text
-  var i = 0
+  var i = c.checkDirectives()
   while i < s.len:
     case s[i]
-    of '"', '\'', '#':                      # a string, character or comment
+    of '"', '#':                            # a string or comment
       let stop = s.find(s[i], i + 1)
       if stop < 0: return                  # the reader reports it
-      i = stop
-    of '@', '~', ',':
-      var j = i + 1
-      if j < s.len and s[j] == '~': inc j
-      let first = j
-      while j < s.len and s[j] in {'0'..'9', 'A'..'Z', 'a'..'z'}: inc j
-      if j - first > 5: c.fail(i, "the line information is out of range")
-      i = max(j - 1, i)
-    of '(':
-      const Index = "(.indexat"
-      if s.continuesWith(Index, i):
-        var j = i + Index.len
-        while j < s.len and s[j] in Whitespace: inc j
-        let first = j
-        while j < s.len and s[j] notin Whitespace + {')'}: inc j
-        if j - first > 15: c.fail(i, "the index position is out of range")
-    else: discard
-    inc i
+      i = stop + 1
+    of '@', '~':
+      let at = i
+      if s[i] == '@': inc i
+      for part in 0 .. 1:                  # column, line
+        if i < s.len and s[i] == '~': inc i
+        let first = i
+        while i < s.len and s[i] in Letters + Digits: inc i
+        if i - first > 5: c.fail(at, "the line information is out of range")
+        if i >= s.len or s[i] != ',': break
+        inc i
+        if part == 1:                      # the file name
+          while i < s.len and s[i] notin Whitespace + {'(', ')', '"', '#'}: inc i
+      if i == at: inc i
+    else: inc i
 
 proc parseNifForm*(text: string, fileName = ""): NfmNode =
   ## Parses a `.nif` form file into its root object. Raises `NfmError` with the

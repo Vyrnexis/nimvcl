@@ -694,11 +694,18 @@ suite "forms: findings of the review":
                  "(form@1,99999999 :F Form)", "(form~zzzzzz :F Form)",
                  "(.indexat 99999999999999999999999)\n(form :F Form)",
                  "(.indexat 0xFFFF_FFFF_FFFF_FFFF)\n(form :F Form)",
-                 "(.indexat 0@999999999999999)\n(form :F Form)"]:
+                 "(form@1,99999999,form.nif :F Form)"]:
       try:
         discard parseNifForm(text, "bad.nif")
         check false
       except NfmError as e: check "out of range" in e.msg and e.line in 1 .. 2
+    # what the reader skips in a directive must not hide such a number
+    for text in ["(.nif27 ' ) (form@zzzzzzzzzzzz :F Form)", "(.nif27 # ) (form@zzzzzzzzzzzz :F Form#a#)",
+                 "(.nif27 ' ) (form@zzzzzzzzzzzz :F Form (caption \"it's\"))",
+                 "(.indexat#a# 0xFFFFFFFFFFFFFFFF)\n(form :F Form)",
+                 "(.indexat 0@999999999999999)\n(form :F Form)", "(.nif27", "(.nif27 \"x"]:
+      expect NfmError: discard parseNifForm(text)
+    check parseNifForm("(form@1,2,mainform.nif :Main Form (caption@~3 \"Hi\"@1,~2))").name == "Main"
     let n = parseNifForm("(.indexat 12)\n(form :F Form (caption#a@bcdefghijk# \"@999999999 #\"))")
     check n.props[0].value.text == "@999999999 #"
 
