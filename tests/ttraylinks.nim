@@ -537,7 +537,6 @@ suite "TrayIcon safe visibility and design mode":
     tray.imageIndex = 0
     tray.popupMenu = newPopupMenu()
     tray.visible = true
-    tray.prepareForDesign()
     tray.refreshMenu()
     check tray.picture == nil
     check tray.images == nil

@@ -286,6 +286,7 @@ func list*(a: Action): ActionList = a.fList
 func clientCount*(a: Action): int = a.fLinks.len
 
 proc formOf(c: Component): Form =
+  result = nil
   var x = c
   while x != nil:
     if x of Form: return Form(x)
@@ -293,9 +294,10 @@ proc formOf(c: Component): Form =
 
 proc editTarget(a: Action): Control =
   ## The focused control an `editCommand` action would act on now, else nil.
-  if a.fCommand == cmdNone: return nil
+  result = nil
+  if a.fCommand == cmdNone: return
   let f = if Application.activeForm != nil: Application.activeForm else: formOf(a)
-  if f == nil or f.activeControl == nil: return nil
+  if f == nil or f.activeControl == nil: return
   if a.fCommand in f.activeControl.editCommands: result = f.activeControl
 
 proc run(a: Action): bool =

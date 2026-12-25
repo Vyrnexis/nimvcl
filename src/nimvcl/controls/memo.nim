@@ -1035,6 +1035,7 @@ method textInputRect*(e: Memo): RectF = e.caretRect
 method hasEditMenu*(e: Memo): bool = true
 
 method editCommands*(e: Memo): set[EditCommand] =
+  result = {}
   let sel = e.model.hasSelection
   if sel: result.incl cmdCopy
   if e.model.docEnd != (0, 0): result.incl cmdSelectAll

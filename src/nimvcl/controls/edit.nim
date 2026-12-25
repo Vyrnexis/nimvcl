@@ -425,6 +425,7 @@ proc pasteFromClipboard*(e: Edit) =
 method hasEditMenu*(e: Edit): bool = true
 
 method editCommands*(e: Edit): set[EditCommand] =
+  result = {}
   let sel = e.model.hasSelection
   if sel and not e.isPassword: result.incl cmdCopy
   if e.model.text.len > 0: result.incl cmdSelectAll

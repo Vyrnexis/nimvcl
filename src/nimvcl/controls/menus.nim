@@ -909,6 +909,7 @@ proc attachPopupMenu*(c: Control, m: PopupMenu) =
 
 proc menuAttachedTo(f: Form, c: Control): PopupMenu =
   ## The last menu attached to `c` itself.
+  result = nil
   for i in countdown(f.popupMenus.high, 0):
     let pm = PopupMenu(f.popupMenus[i])
     if pm.fTargets.find(c) >= 0: return pm
