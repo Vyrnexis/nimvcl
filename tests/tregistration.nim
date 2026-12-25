@@ -40,6 +40,7 @@ const
     ("every control has it; the classes that show it register it", @[
       "Control.caption", "Control.text", "Control.dataSource",
       "Control.dataField"]),
+      "Control.caption", "Control.text", "ShortcutEdit.text"]),
     ("follows the language until code sets it", @[
       "CodeEdit.highlighter", "CodeEdit.lineComment", "CodeEdit.indentAfter",
       "CodeEdit.foldKinds"]),
@@ -94,7 +95,7 @@ const
     ("a part of a composite control", @[
       "BarButton", "BarEdit", "SpinButtons", "EditBase", "EditBaseField",
       "DockSplit", "DockTabs"]),
-    ("made by the library", @["HintPanel", "NonVisualTile"])]
+    ("made by the library", @["HintPanel", "NonVisualTile", "SuggestList"])]
 
 loadForm Registered, "nfm/registration.nif"
 
