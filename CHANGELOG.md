@@ -111,6 +111,8 @@ between minor versions.
   drag reordering and Ctrl+Shift+PageUp/PageDown.
 - `Splitter`: `collapsible`, `collapsed` and `onCollapsedChange` (double-click,
   Enter when focusable, or drag from collapsed).
+- `ScrollBox`: with `tabStop = true`, takes focus by Tab or click on empty area
+  and scrolls with arrows, PageUp, PageDown, Home and End (Ctrl for horizontal ends).
 
 ### Designer
 

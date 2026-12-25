@@ -16,6 +16,7 @@
 ## The box is not focusable itself. It draws no background (set `color` via a
 ## Panel parent, or use a Panel and give it scrolling children yourself).
 
+import ../core/input
 import ./common, ./scrolling
 export scrolling
 
@@ -79,9 +80,41 @@ method revealControl*(b: ScrollBox, d: Control) =
   let p = b.padding
   b.scrollIntoView(r.offset(o.x - p.left, o.y - p.top))
 
+method canFocus*(b: ScrollBox): bool = b.isVisible and b.isEnabled and b.tabStop
+
+method doMouseDown*(b: ScrollBox, button: MouseButton, shift: ShiftState,
+                    x, y: float32) =
+  if button == mbLeft and b.canFocus:
+    b.setFocus()
+  procCall doMouseDown(Control(b), button, shift, x, y)
+
+method doKeyDown*(b: ScrollBox, key: var Key, shift: ShiftState) =
+  procCall doKeyDown(Control(b), key, shift)
+  if key == Key(0) or not b.isEnabled or not b.tabStop: return
+  if ssAlt in shift or ssSuper in shift: return
+  let ls = b.scrollLineSize()
+  let vp = b.viewport
+  let pageH = max(float64(vp.h) - float64(ls.h), float64(ls.h))
+  var handled = true
+  if key == keyUp: b.scrollBy(0, -float64(ls.h))
+  elif key == keyDown: b.scrollBy(0, float64(ls.h))
+  elif key == keyLeft: b.scrollBy(-float64(ls.w), 0)
+  elif key == keyRight: b.scrollBy(float64(ls.w), 0)
+  elif key == keyPageUp: b.scrollBy(0, -pageH)
+  elif key == keyPageDown: b.scrollBy(0, pageH)
+  elif key == keyHome:
+    if ssCtrl in shift: b.scrollTo(0, b.scrollPosY)
+    else: b.scrollTo(b.scrollPosX, 0)
+  elif key == keyEnd:
+    if ssCtrl in shift: b.scrollTo(b.maxScrollX, b.scrollPosY)
+    else: b.scrollTo(b.scrollPosX, b.maxScrollY)
+  else: handled = false
+  if handled: key = Key(0)
+
 method paint*(b: ScrollBox, c: Canvas) =
   if b.ownColor: c.fillRect(b.clientRect, b.color)   # drawn nothing otherwise: it shows its parent
   procCall paint(ScrollingControl(b), c)
+  if b.focusVisible: drawFocusRing(c, b.clientRect, b.theme)
 
 proc initScrollBox*(b: ScrollBox, owner: Component = nil) =
   b.initScrollingControl(owner, scrollsChildren = true)
