@@ -165,6 +165,9 @@ method releaseResources*(t: TabBase) =
 
 func tabIndex*(t: TabBase): int = t.fIndex
 
+proc cancelTabReorder(t: TabBase)
+proc resetTabReorder(t: TabBase)
+
 func showTabs*(t: TabBase): bool = not t.fHideTabs
 proc `showTabs=`*(t: TabBase, v: bool) =
   ## `false` hides the tab strip: the control is just a bordered page area and
@@ -172,14 +175,13 @@ proc `showTabs=`*(t: TabBase, v: bool) =
   ## code still can (`tabIndex`, `activePage`, `cycle`). Default `true`.
   if v == not t.fHideTabs: return
   t.fHideTabs = not v
+  if not v: t.cancelTabReorder()
   t.fMetricsDirty = true
   t.fFirst = 0
   t.fHotTab = -1
   t.needsLayout = true      # the padding (strip height) changed
   t.requestLayout()
   t.invalidate()
-
-proc cancelTabReorder(t: TabBase)
 
 func allowTabReorder*(t: TabBase): bool = t.fAllowReorder
 proc `allowTabReorder=`*(t: TabBase, v: bool) =
@@ -417,14 +419,17 @@ proc firstVisibleTab*(t: TabBase): int =
 
 method canFocus*(t: TabBase): bool = t.isVisible and t.isEnabled and not t.fHideTabs
 
+proc resetTabReorder(t: TabBase) =
+  t.fDragStart = -1
+  t.fDragIndex = -1
+  t.fDraggingTab = false
+
 proc cancelTabReorder(t: TabBase) =
   if t.fDragStart < 0: return
   let startIdx = t.fDragStart
   let curIdx = t.fDragIndex
-  t.fDragStart = -1
-  t.fDragIndex = -1
-  t.fDraggingTab = false
-  if curIdx != startIdx:
+  t.resetTabReorder()
+  if curIdx != startIdx and curIdx < t.tabCount and startIdx < t.tabCount:
     t.moveTab(curIdx, startIdx)
     t.ensureVisible(startIdx)
   t.invalidate()
@@ -434,10 +439,9 @@ proc finishTabReorder(t: TabBase) =
   let fromIdx = t.fDragStart
   let toIdx = t.fDragIndex
   let wasDrag = t.fDraggingTab
-  t.fDragStart = -1
-  t.fDragIndex = -1
-  t.fDraggingTab = false
-  if wasDrag and fromIdx != toIdx and t.onTabMoved != nil:
+  t.resetTabReorder()
+  if wasDrag and fromIdx != toIdx and fromIdx < t.tabCount and toIdx < t.tabCount and
+     t.onTabMoved != nil:
     t.onTabMoved(t, fromIdx, toIdx)
 
 proc reorderTargetAt(t: TabBase, x: float32): int =
@@ -445,7 +449,10 @@ proc reorderTargetAt(t: TabBase, x: float32): int =
   t.normalizeFirst()
   let n = t.stripTabs
   if n == 0: return -1
-  if x < StripLeft: return t.fFirst
+  if x < StripLeft:
+    for i in t.fFirst ..< n:
+      if t.tabWidth(i) > 0: return i
+    return -1
   let right = t.stripRight
   if x >= right:
     for i in countdown(n - 1, t.fFirst):
@@ -460,23 +467,41 @@ proc reorderTargetAt(t: TabBase, x: float32): int =
     if xs[mid + 1] > target: hi = mid else: lo = mid + 1
   if lo < n and t.tabWidth(lo) > 0: lo else: -1
 
+proc canSwapTab(t: TabBase, cur, dst: int, x: float32): bool =
+  ## True when moving `cur` to `dst` puts the dragged tab under (or beyond) the
+  ## pointer, so unequal-width tabs cannot flip-flop across consecutive pixels.
+  if dst == cur or dst < 0 or not t.tabVisible(dst): return false
+  if x < StripLeft: return dst < cur
+  if x >= t.stripRight: return dst > cur
+  let n = t.stripTabs
+  let xs = t.fMetrics.xs
+  let target = x - StripLeft + xs[min(t.fFirst, n)]
+  let wCur = t.tabWidth(cur)
+  if dst > cur:
+    target >= xs[dst + 1] - wCur
+  else:
+    target < xs[dst] + wCur
+
 method doMouseDown*(t: TabBase, button: MouseButton, shift: ShiftState,
                     x, y: float32) =
   if button == mbMiddle and t.fCloseBtn:
     let i = t.tabAt(x, y)
     if i >= 0:
+      t.resetTabReorder()
       procCall doMouseDown(Control(t), button, shift, x, y)
       t.closeTab(i)
       return
   if button == mbLeft:
     let i = t.tabAt(x, y)
     if t.closeAt(i, x, y):
+      t.resetTabReorder()
       procCall doMouseDown(Control(t), button, shift, x, y)
       t.closeTab(i)
       return
     if i >= 0:
       if t.selectable(i): t.tabIndex = i
-      if t.fAllowReorder and t.isEnabled and not t.fHideTabs and t.tabVisible(i):
+      if i < t.tabCount and t.fAllowReorder and t.isEnabled and not t.fHideTabs and
+         t.tabVisible(i):
         t.fDragStart = i
         t.fDragIndex = i
         t.fDragOriginX = x
@@ -508,7 +533,7 @@ method doMouseMove*(t: TabBase, shift: ShiftState, x, y: float32) =
             inc t.fFirst
             t.invalidate()
         let dst = t.reorderTargetAt(x)
-        if dst >= 0 and dst != t.fDragIndex and t.tabVisible(dst):
+        if t.canSwapTab(t.fDragIndex, dst, x):
           t.moveTab(t.fDragIndex, dst)
           t.fDragIndex = dst
           t.ensureVisible(dst)
@@ -770,6 +795,7 @@ proc setTabMarked*(t: TabControl, i: int, v: bool) =
 
 func tabs*(t: TabControl): seq[string] = t.fTabs
 proc `tabs=`*(t: TabControl, v: seq[string]) =
+  t.resetTabReorder()
   t.fTabs = v
   let oldImgs = t.fTabImages.len
   t.fTabImages.setLen(v.len)
@@ -783,6 +809,7 @@ proc `tabs=`*(t: TabControl, v: seq[string]) =
 
 method removeTab*(t: TabControl, i: int) =
   if i < 0 or i >= t.fTabs.len: return
+  t.resetTabReorder()
   t.fTabs.delete i
   if i < t.fTabImages.len: t.fTabImages.delete i
   if i < t.fTabMarked.len: t.fTabMarked.delete i
@@ -970,6 +997,7 @@ proc syncPages(p: PageControl) =
   ## that sheet. When the active sheet itself is gone its neighbour becomes
   ## active and `onChange` fires.
   if p.fSyncing: return
+  p.resetTabReorder()
   p.fSyncing = true
   var lost = false
   try:
@@ -1034,10 +1062,12 @@ proc `tabVisible=`*(s: TabSheet, v: bool) =
     if s.parent of PageControl:
       let p = PageControl(s.parent)
       p.fMetricsDirty = true
-      if not v and p.fActive == s:
-        var n = p.nextSelectable(p.fIndex, 1)
-        if n < 0: n = p.nextSelectable(p.fIndex, -1)
-        if n >= 0: p.tabIndex = n
+      if not v:
+        p.resetTabReorder()
+        if p.fActive == s:
+          var n = p.nextSelectable(p.fIndex, 1)
+          if n < 0: n = p.nextSelectable(p.fIndex, -1)
+          if n >= 0: p.tabIndex = n
 
 proc pageKey(ui: UiRoot, key: var Key, shift: ShiftState) =
   var c = ui.focusedControl

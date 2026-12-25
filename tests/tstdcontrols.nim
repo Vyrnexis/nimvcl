@@ -970,6 +970,64 @@ suite "standard controls":
     check tc.tabs == @["Two", "One", "Three"] and tc.tabIndex == 1
     f.freeWindow()
 
+  test "tabcontrol: unequal-width tab reorder does not oscillate":
+    let f = newShown(500, 200)
+    let tc = newTabControl(f, @["A", "Very Long Tab Title Here"], 0, 0, 400, 100)
+    tc.allowTabReorder = true
+    lay f
+    let r0 = tc.tabRect(0)
+    let r1 = tc.tabRect(1)
+    f.down(tc.fx(r0.x + 10), tc.fy(r0.y + r0.h / 2))
+    var seen: seq[string]
+    for dx in [10'f32, 11, 12, 13]:
+      f.moveTo(tc.fx(r1.x + dx), tc.fy(r1.y + r1.h / 2))
+      seen.add tc.tabs[0]
+    f.up(tc.fx(r1.x + 13), tc.fy(r1.y + r1.h / 2))
+    # Should stay "A" until pointer reaches far enough that moved tab covers it
+    check seen == @["A", "A", "A", "A"]
+    # Dragging past the far side of tab 1 swaps once and stays swapped
+    f.down(tc.fx(r0.x + 10), tc.fy(r0.y + r0.h / 2))
+    f.moveTo(tc.fx(r1.right - 2), tc.fy(r1.y + r1.h / 2))
+    check tc.tabs == @["Very Long Tab Title Here", "A"]
+    f.moveTo(tc.fx(r1.right - 3), tc.fy(r1.y + r1.h / 2))
+    check tc.tabs == @["Very Long Tab Title Here", "A"]
+    f.moveTo(tc.fx(r1.x - 2), tc.fy(r1.y + r1.h / 2))
+    check tc.tabs == @["A", "Very Long Tab Title Here"]
+    f.up(tc.fx(r1.x - 2), tc.fy(r1.y + r1.h / 2))
+    f.freeWindow()
+
+  test "pagecontrol and tabcontrol: reorder handles hidden tab 0 and tab removal during drag":
+    let f = newShown(500, 200)
+    let pc = newPageControl(f, 0, 0, 400, 150)
+    let s0 = newTabSheet(pc, "Hidden")
+    s0.tabVisible = false
+    let s1 = newTabSheet(pc, "First")
+    let s2 = newTabSheet(pc, "Second")
+    pc.allowTabReorder = true
+    lay f
+    let r2 = pc.tabRect(2)
+    f.down(pc.fx(r2.x + 10), pc.fy(r2.y + r2.h / 2))
+    f.moveTo(pc.fx(0), pc.fy(r2.y + r2.h / 2))
+    f.up(pc.fx(0), pc.fy(r2.y + r2.h / 2))
+    check pc.sheets == @[s0, s2, s1]
+    # Middle-click closing a tab during drag cancels reorder without stale onTabMoved
+    let tc = newTabControl(f, @["One", "Two", "Three"], 0, 0, 300, 100)
+    tc.allowTabReorder = true
+    tc.closeButtons = true
+    var moved = 0
+    tc.onTabMoved = proc(s: Control, fi, ti: int) = inc moved
+    lay f
+    let t1 = tc.tabRect(1)
+    let t2 = tc.tabRect(2)
+    f.down(tc.fx(t2.x + 10), tc.fy(t2.y + t2.h / 2))
+    f.moveTo(tc.fx(t1.x + 10), tc.fy(t1.y + t1.h / 2))
+    Application.dispatch(PlatformEvent(kind: ekMouseDown, windowId: f.win.id,
+                                       x: tc.fx(t1.x + 10), y: tc.fy(t1.y + t1.h / 2),
+                                       button: mbMiddle))
+    f.up(tc.fx(t1.x + 10), tc.fy(t1.y + t1.h / 2))
+    check tc.tabCount == 2 and moved == 0
+    f.freeWindow()
+
   # -------------------------------------------------------------- FlowPanel
   test "flowpanel: wraps left to right":
     let f = newShown()
