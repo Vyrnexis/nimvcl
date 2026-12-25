@@ -594,6 +594,35 @@ suite "memo":
     check m.insertText("\na\nb")
     check m.text == "yo memo12 a b"
 
+  test "onSelectionChange fires once per change, never when unchanged":
+    let f = newShown()
+    let m = f.mkMemo("abc\ndef")
+    var sc = 0
+    m.onSelectionChange = proc(s: Control) = inc sc
+    m.caretPos = (0, 0)                      # already at start: no fire
+    check sc == 0
+    m.setFocus()
+    f.key(keyLeft)                           # already at start: no fire
+    check sc == 0
+    f.key(keyRight)                          # moves to (0, 1)
+    check sc == 1
+    m.caretPos = (0, 1)                      # same position: no fire
+    check sc == 1
+    m.select(0, 3)                           # selection changes
+    check sc == 2
+    m.select(0, 3)                           # same selection: no fire
+    check sc == 2
+    f.typeText("x")                          # typing moves caret
+    check sc == 3
+    m.selectAll()
+    check sc == 4
+    m.clearSelection()                       # collapses selection
+    check sc == 5
+    m.caretPos = (0, 0)
+    sc = 0
+    m.text = "new"                           # caret was already (0, 0)
+    check sc == 0
+
 suite "memo large":
   setup:
     Application.init()

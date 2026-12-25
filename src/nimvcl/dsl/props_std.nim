@@ -584,6 +584,7 @@ registerClass(Memo, parent = ScrollingControl):
     prop lines, seq[string], getLines, setLines
   category Events:
     onChange: NotifyEvent
+    onSelectionChange: NotifyEvent
 
 registerClass(SpinEdit, parent = Container, kids = noKids()):
   category Behaviour:

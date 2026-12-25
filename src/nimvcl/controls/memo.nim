@@ -92,7 +92,7 @@ type
     fPlaceholder: string
     fEol: bool                ## caret drawn at the end of the previous visual line
     fDesiredX: float32        ## pixel column kept by Up/Down; < 0: none
-    fPreparing, fChanged, fLastMeasure: bool
+    fPreparing, fChanged, fSelChanged, fLastMeasure: bool
     fPristine: bool           ## empty and untouched: `lines.add` fills line 0
     fLastFont: FontSpec
     fLastRowH: float32
@@ -106,6 +106,7 @@ type
     lastDblAt: MonoTime
     lastDblX, lastDblY: float32
     onChange*: NotifyEvent
+    onSelectionChange*: NotifyEvent
 
   MemoLines* = object
     m: Memo
@@ -645,6 +646,9 @@ proc touched(e: Memo, follow = true) =
   if e.fChanged:
     e.fChanged = false
     if e.onChange != nil: e.onChange(e)
+  if e.fSelChanged:
+    e.fSelChanged = false
+    if e.onSelectionChange != nil: e.onSelectionChange(e)
 
 proc stopDrag(e: Memo) =
   e.dragging = false
@@ -701,6 +705,7 @@ proc initMemo*(e: Memo, owner: Component = nil) =
   e.padding = spacing(1)
   e.setBounds(0, 0, 240, 120)
   e.model.onChanged = proc(first, oldN, newN: int) = e.modelChanged(first, oldN, newN)
+  e.model.onSelection = proc() = e.fSelChanged = true
 
 proc newMemo*(parent: Container = nil, text = "", left = 0'f32, top = 0'f32,
               width = -1'f32, height = -1'f32): Memo {.discardable.} =

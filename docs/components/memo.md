@@ -40,6 +40,7 @@ echo memo.text            # lines joined with "\n"
 | Event | Description |
 |---|---|
 | `onChange` | The text changed |
+| `onSelectionChange` | The caret or selection changed (by user or code) |
 | `onKeyDown`, `onKeyPress` | Key handling |
 
 ## Methods
