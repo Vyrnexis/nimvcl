@@ -613,7 +613,7 @@ proc nimExpr(cls, prop: string, v: NfmValue,
   ## property it is assigned to. A few properties have a text form that is not
   ## their Nim type: `shortcut`, `columns`/`rows` of a `GridPanel`, `lines` of a
   ## `Memo`, the item lists of the views and grids (`items`, `cells`,
-  ## `colWidths`, `rowHeights`).
+  ## `colWidths`, `rowHeights`, `colAlignments`).
   result.prop = prop
   case v.kind
   of nvInt, nvFloat, nvBool: result.expr = v.text
@@ -624,6 +624,9 @@ proc nimExpr(cls, prop: string, v: NfmValue,
     elif cls in ["DrawGrid", "StringGrid"] and (prop == "colWidths" or prop == "rowHeights"):
       # not the Nim `colWidths` (an indexable view): the text accessors
       result.prop = prop & "Text"
+      result.expr = nimStr(v.text)
+    elif cls == "StringGrid" and prop == "colAlignments":
+      result.prop = "colAlignmentsText"
       result.expr = nimStr(v.text)
     else: result.expr = nimStr(v.text)
   of nvIdent:

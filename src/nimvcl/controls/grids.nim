@@ -1261,6 +1261,31 @@ proc `[]=`*(p: AlignProxy, c: int, a: HAlign) =
   p.g.fAligns[c] = a
   p.g.invalidate()
 
+const AlignNames: array[HAlign, string] = ["taLeft", "taCenter", "taRight"]
+
+proc colAlignmentsText*(g: StringGrid): string =
+  ## The column alignments as text, "taLeft, taRight" (what a form file stores
+  ## for `colAlignments`); columns after the last one named are left aligned,
+  ## so "" means that all are.
+  var last = min(g.fAligns.len, g.colCount) - 1
+  while last >= 0 and g.fAligns[last] == taLeft: dec last
+  result = ""
+  for c in 0 .. last:
+    if c > 0: result.add ", "
+    result.add AlignNames[g.fAligns[c]]
+
+proc `colAlignmentsText=`*(g: StringGrid, v: string) =
+  ## Sets the alignment of every column from a comma-separated list; an empty
+  ## or unknown entry means `taLeft`. Set it after `colCount`.
+  g.fAligns.setLen(0)
+  var c = 0
+  for part in v.split(','):
+    let name = part.strip()
+    for a in HAlign:
+      if cmpIgnoreCase(name, AlignNames[a]) == 0: g.colAlignments[c] = a
+    inc c
+  g.invalidate()
+
 func sortColumn*(g: StringGrid): int = g.fSortCol
 func sortAscending*(g: StringGrid): bool = g.fSortAsc
 func sortOnHeaderClick*(g: StringGrid): bool = g.fSortOnHeader

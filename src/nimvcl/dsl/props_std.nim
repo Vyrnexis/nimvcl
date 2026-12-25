@@ -15,7 +15,8 @@
 ##   indexes of the checked items), applied after `items`. They are hidden in
 ##   the object inspector: the items editor sets them with `items`.
 ## * `DrawGrid.colWidths` / `rowHeights` are comma-separated sizes
-##   ("64, 120, 64"), empty while every size is the default.
+##   ("64, 120, 64"), empty while every size is the default;
+##   `StringGrid.colAlignments` is written the same way ("taLeft, taRight").
 
 import std/[strutils, unicode]
 import ../graphics/[color, font, image, canvas]
@@ -63,6 +64,10 @@ proc getColWidths(g: DrawGrid): string = g.colWidthsText
 proc setColWidths(g: DrawGrid, v: string) = g.colWidthsText = v
 proc getRowHeights(g: DrawGrid): string = g.rowHeightsText
 proc setRowHeights(g: DrawGrid, v: string) = g.rowHeightsText = v
+proc getColAlignments(g: StringGrid): string = g.colAlignmentsText
+proc setColAlignments(g: StringGrid, v: string) = g.colAlignmentsText = v
+proc getCount(c: ListBox): int = c.virtualCount
+proc setCount(c: ListBox, v: int) = c.count = v
 proc getPasswordChar(e: Edit): string = e.passwordCharText
 proc setPasswordChar(e: Edit, v: string) = e.passwordChar = v
 proc getLines(m: Memo): seq[string] = m.text.splitLines
@@ -811,6 +816,8 @@ registerClass(ColorPicker, parent = Container, kids = noKids()):
     initialColor: Color
     selectedColor: Color
     showAlpha: bool
+  category Appearance:
+    prop colAlignments, string, getColAlignments, setColAlignments
     showComparison: bool
   category Events:
     onChange: NotifyEvent

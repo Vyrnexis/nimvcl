@@ -24,6 +24,9 @@ const propDeps* = [
   ("cells", @["colCount", "rowCount"]),          # grid cells outside the grid are dropped
   ("colWidths", @["colCount", "defaultColWidth"]),
   ("rowHeights", @["rowCount", "defaultRowHeight"]),
+  ("colAlignments", @["colCount"]),
+  ("items", @["ownerData"]),                     # changing the mode clears the list
+  ("itemsCount", @["ownerData"]),
   ("itemImages", @["items"]),                    # per-item data needs the items
   ("itemSelectedImages", @["items"]),
   ("checkedItems", @["items", "itemImages", "propagateChecks"]),

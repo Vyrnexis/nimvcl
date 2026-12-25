@@ -49,7 +49,7 @@ big.onDrawCell = proc(sender: Control, c: Canvas, col, row: int,
 | `borderStyle` | `BorderStyle` | `bsSingle` (default) or `bsNone`: no border, no focus ring and square corners, so the control can sit flush in a panel |
 | `StringGrid.cells[c, r]` | string | Cell text. Also `rows[r]`, `cols[c]` as `seq[string]` |
 | `StringGrid.cellLines` | `seq[string]` | The cells as text, one row per entry, cells separated by tabs (the `cells` property of a form file). Set it after `colCount` / `rowCount` |
-| `StringGrid.colAlignments[c]` | `HAlign` | Column text alignment |
+| `StringGrid.colAlignments[c]` | `HAlign` | Column text alignment. In a form file and the Object Inspector `colAlignments = 'taLeft, taRight'`; in code the same text is `colAlignmentsText` |
 | `StringGrid.sortOnHeaderClick` | bool | Click a header to sort |
 | `color` | Color | Own background: the cell area; fixed (header) cells are a shade of it. Set it and `parentColor` turns off |
 | `font.color` | Color | Text color (VCL `Font.Color`); alpha 0 (the default) uses the theme's text color. `fontColor` is a shortcut |
