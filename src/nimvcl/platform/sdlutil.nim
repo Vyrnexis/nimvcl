@@ -46,6 +46,11 @@ proc getClipboard*(): string =
   result = $p
   sdlFree(p)
 
+proc sdlOpenUrl(url: string): bool = sdl3.openURL(url.cstring)
+
+var openUrlImpl*: proc(url: string): bool = sdlOpenUrl
+  ## Opens a URL in its default application. Replace to fake it (tests).
+
 proc setClipboard*(text: string): bool =
   ## Sets the clipboard text.
   sdl3.setClipboardText(text.cstring)

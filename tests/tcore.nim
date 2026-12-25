@@ -5,7 +5,8 @@ import std/[sequtils, unittest, strutils, importutils]
 import sdl3 except Color, Cursor
 import nimvcl
 import nimvcl/core/popup
-import nimvcl/platform/[dialogs, timers]
+import nimvcl/platform/[dialogs, timers, sdlutil]
+from nimvcl/platform/window import keyboardFocusId
 import nimvcl/controls/[spinedit, flowpanel, rowview]
 privateAccess(SpinEdit)
 privateAccess(ScrollBar)
@@ -937,6 +938,25 @@ suite "misc (findings 13, 14, 15, 19, 20)":
   teardown:
     startTimerImpl = startPlatformTimer
     for f in openForms(): f.freeWindow()
+
+  test "openUrl and openFile":
+    let real = openUrlImpl
+    var got: seq[string]
+    openUrlImpl = proc(url: string): bool =
+      got.add url
+      true
+    defer: openUrlImpl = real
+    check Application.openUrl("https://nim-lang.org/?a=1&b=2")
+    check not Application.openUrl("")
+    let dir = getTempDir() / "nimvcl open"
+    createDir dir
+    let name = dir / "a#b ü.txt"
+    writeFile(name, "")
+    defer: removeDir dir
+    check Application.openFile(name)
+    check not Application.openFile(dir / "missing")
+    check got[0] == "https://nim-lang.org/?a=1&b=2" and got.len == 2
+    check got[1].startsWith("file:///") and got[1].endsWith("/nimvcl%20open/a%23b%20%C3%BC.txt")
 
   test "a raising dialog callback does not escape":
     let done: FileDialogDone = proc(token: int, ok: bool, files: seq[string]) {.nimcall, gcsafe.} =

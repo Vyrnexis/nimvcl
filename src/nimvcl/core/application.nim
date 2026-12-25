@@ -40,7 +40,8 @@
 ## ```
 
 import std/syncio
-import std/[locks, isolation, deques, monotimes, times]
+import std/[locks, isolation, deques, monotimes, times, os]
+from std/uri import encodeUrl
 from sdl3 import setHint, HINT_APP_ID
 
 when not (defined(gcOrc) or defined(gcArc) or defined(gcAtomicArc)):
@@ -172,6 +173,28 @@ proc `clipboard=`*(a: TApplication, text: string) =
   ## Sets the clipboard text; `onClipboardChange` fires right away if it is new
   ## (even where SDL does not echo the app's own copies).
   if setClipboard(text): a.checkClipboard()
+
+proc openUrl*(a: TApplication, url: string): bool {.discardable.} =
+  ## Opens a web address, `mailto:` link or other URL in the user's default
+  ## application. False when that is known to have failed. The system decides
+  ## what the URL starts, so check addresses that come from somebody else.
+  url.len > 0 and openUrlImpl(url)
+
+func fileUrl(path: string): string =
+  ## `file:` URL of an absolute path, with `/` or `\` separators.
+  result = "file://"
+  if path.len > 0 and path[0] notin {'/', '\\'}: result.add '/'       # C:\...
+  for ch in path:
+    case ch
+    of '\\': result.add (when defined(windows): "/" else: "%5C")
+    of '/', ':': result.add ch
+    else: result.add encodeUrl($ch, usePlus = false)
+
+proc openFile*(a: TApplication, path: string): bool {.discardable.} =
+  ## Opens a file or folder in its default application, like a double click in
+  ## the file manager. False when it does not exist or could not be opened.
+  if path.len == 0 or not (fileExists(path) or dirExists(path)): return false
+  openUrlImpl(fileUrl(absolutePath(path)))
 
 proc appId*(a: TApplication): string = a.fAppId
 proc `appId=`*(a: TApplication, v: string) =
