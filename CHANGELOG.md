@@ -70,6 +70,8 @@ between minor versions.
   hanging indent with a column for a time or a name, a marker line for new
   messages (`setMarker`, `markerText`), and `onLinkHover`. `markdown` sets the
   text, also in the designer.
+- `RichView` and `DiffView`: text can be selected with the mouse and the keyboard,
+  and copied. `selText`, `select`, `selectAll`, `onSelectionChange`.
 - `Label`: `ellipsisPosition` shortens text at the end or in the middle of a path;
   `showAccelChar = false` shows `&` as it is.
 - `DateEdit.allowEmpty`: the date can be left empty, with `clear` and `isEmpty`.

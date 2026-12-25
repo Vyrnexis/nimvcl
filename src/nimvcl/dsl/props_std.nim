@@ -897,6 +897,7 @@ registerClass(RichView, parent = ScrollingControl, kids = noKids()):
   category Events:
     onLinkClick: LinkClickEvent
     onLinkHover: LinkClickEvent
+    onSelectionChange: NotifyEvent
 
 registerClass(ColorPicker, parent = Container, kids = noKids()):
   category Data:
@@ -917,7 +918,9 @@ registerClass(ColorSwatchGrid, parent = Control):
   category Events:
     onPick: ColorPickEvent
 
-registerClass(DiffView, parent = ScrollingControl, kids = noKids())
+registerClass(DiffView, parent = ScrollingControl, kids = noKids()):
+  category Events:
+    onSelectionChange: NotifyEvent
 
 registerClass(FindBar, parent = Container, kids = noKids()):
   category Behaviour:

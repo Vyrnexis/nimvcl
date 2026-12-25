@@ -59,6 +59,57 @@ block navigate:
   v.setTexts("", "")
   doAssert v.scrollPosX == 0 and v.scrollPosY == 0 and v.currentChange == 0
 
+block selection:
+  proc mouse(kind: EventKind, x, y: float32, shift: ShiftState = {}) =
+    Application.dispatch(PlatformEvent(kind: kind, windowId: f.win.id, x: x, y: y,
+                                       button: mbLeft, clicks: 1, shift: shift))
+  proc drag(x1, y1, x2, y2: float32) =
+    mouse(ekMouseDown, x1, y1)
+    mouse(ekMouseMove, x2, y2, {ssLeft})
+    mouse(ekMouseUp, x2, y2)
+  var clip = ""
+  editClipboardSet = proc(s: string) = clip = s
+  v.setTexts("one\ntwo\nfour\nfive", "one\ntwo\nthree\n\tfour\nfive")
+  discard f.paintIfDirty()
+  # the row of "three" is filler at the left: the copy has no hole in it
+  drag(v.textArea.x + 1, 70, 350, 315)
+  doAssert v.selText == "one\ntwo\nfour\nfive", v.selText
+  key('c'.key, {ssCtrl})
+  doAssert clip == v.selText
+  discard f.paintIfDirty()
+  # the other half has its own text; a tab counts as its cells
+  mouse(ekMouseDown, 700, 70)
+  mouse(ekMouseUp, 700, 70)
+  doAssert not v.hasSelection
+  let a = v.rectOfPos((2, 0))
+  let b = v.rectOfPos((3, 3))
+  doAssert a.x > 360 and b.x > a.x + 40
+  drag(a.x, a.y + 4, b.x, b.y + 4)
+  doAssert v.selText == "three\n\tfo", v.selText
+  key(keyRight, {ssShift})
+  doAssert v.selText == "three\n\tfou"
+  doAssert v.scrollPosX == 0
+  key('a'.key, {ssCtrl})
+  doAssert v.selText == "one\ntwo\nthree\n\tfour\nfive"
+  for line in 0 ..< v.lineTotal:
+    for col in 0 .. v.lineText(line).len:
+      let r = v.rectOfPos((line, col))
+      doAssert v.textPosAt(r.x + 0.5, r.y + 2) == (line, col)
+  # a long line, scrolled
+  v.setTexts("", "é\t".repeat(4000))
+  doAssert not v.hasSelection
+  mouse(ekMouseDown, 700, 70)
+  mouse(ekMouseUp, 700, 70)
+  key(keyEnd, {ssShift})
+  doAssert v.scrollPosX > 1000
+  discard f.paintIfDirty()
+  let last = v.rectOfPos((0, v.lineText(0).len))
+  doAssert last.x <= 720 and last.x > 600, $last
+  v.setTexts("", "")
+  key('a'.key, {ssCtrl})
+  discard f.paintIfDirty()
+  doAssert v.selText == ""
+
 block initialLayout:
   let window = newForm(nil, 800, 480)
   let view = newDiffView(window)

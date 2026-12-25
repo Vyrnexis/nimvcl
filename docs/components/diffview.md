@@ -38,6 +38,21 @@ previous one; the arrow keys, PageUp, PageDown, Home and End scroll.
 | `setComparison(data: LineDiff, leftCaption, rightCaption, lexer)` | Shows a `LineDiff` you computed yourself |
 | `nextChange()`, `previousChange()` | Select and scroll to the following or preceding change |
 
+## Selecting text
+
+Drag, double click for a word, triple click for a line, or Shift+click. With the
+keyboard: `Shift` with the arrows, `Home` and `End` (`Ctrl+Shift` for words and
+the whole text), `Ctrl+A` and `Ctrl+C`. A right click shows the usual menu.
+Text is selected in one half at a time, without the empty rows.
+
+| Name | Description |
+|---|---|
+| `selText` | The selected text, without formatting |
+| `hasSelection`, `selStartPos`, `selEndPos` | What is selected; a position is `(line, col)`, where a line is a source line of the half that was clicked and `col` a byte index |
+| `select(first, last)`, `selectAll()`, `clearSelection()` | Change the selection |
+| `copyToClipboard()` | Copies the selected text |
+| `onSelectionChange` | Event: the selection changed |
+
 ## Comparing without a control
 
 `lineDiff` is pure Nim and needs no SDL, so it also works in tools and tests.

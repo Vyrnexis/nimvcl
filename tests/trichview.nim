@@ -511,3 +511,170 @@ suite "RichView as a log":
     checkpoint "ms per block: " & $per
     echo "  append at 10,000 blocks: ", per, " ms"
     check per < 5                          # about 0.1; a full layout takes 90
+
+suite "RichView selection":
+  setup:
+    Application.init()
+    Application.forceScale = 0
+    let f = newShown(300, 200)
+    let rv = newRichView(f, 0, 0, 300, 200)
+    var clip = "untouched"
+    let oldSet = editClipboardSet
+    editClipboardSet = proc(s: string) = clip = s
+    proc down(x, y: float32, shift: ShiftState = {}, clicks = 1) =
+      f.feed(ekMouseDown, x, y, clicks = clicks, shift = shift)
+    proc drag(x, y: float32) = f.feed(ekMouseMove, x, y, shift = {ssLeft})
+    proc up(x, y: float32) = f.feed(ekMouseUp, x, y)
+    proc at(p: TextPos): PointF =
+      let r = rv.rectOfPos(p)
+      pointF(r.x, r.y + r.h / 2)
+  teardown:
+    editClipboardSet = oldSet
+    for f in openForms(): f.freeWindow()
+
+  test "every position is where the mouse finds it":
+    rv.width = 220
+    layoutIfNeeded(f)
+    rv.document = RichDocument(blocks: sampleDoc().blocks & @[
+      RichBlock(hangIndent: 60, runs: @[RichRun(text: "a\tb c\n\nd  e é漢😀")]),
+      RichBlock(), RichBlock(kind: rbCodeBlock, code: "x\n\n" & "long ".repeat(20))])
+    for line in 0 ..< rv.lineTotal:
+      let s = rv.lineText(line)
+      var col = 0
+      while col < s.len:
+        # spaces dropped at a wrap have no place of their own
+        if s[col] notin {' ', '\n', '\t'}:
+          let r = rv.rectOfPos((line, col))
+          check rv.textPosAt(r.x + 0.5, r.y + r.h / 2) == (line, col)
+        col = nextBoundary(s, col)
+
+  test "drag selects across blocks and copies plain text":
+    rv.document = sampleDoc()
+    var changes = 0
+    rv.onSelectionChange = proc(s: Control) = inc changes
+    let a = at((0, 8))
+    let b = at((1, 12))
+    down(a.x, a.y)
+    check not rv.hasSelection
+    drag(a.x + 2, a.y)                     # not a drag yet
+    check not rv.hasSelection
+    drag(b.x, b.y)
+    up(b.x, b.y)
+    check rv.selText == "Notes\nVisit NimVCL"
+    check changes == 1
+    let plain = f.shot().count(f.theme.selection, 0 .. 199)
+    check plain > 200
+    f.press('c'.key, {ssCtrl})
+    check clip == rv.selText
+    # backwards
+    down(b.x, b.y)
+    drag(a.x, a.y)
+    up(a.x, a.y)
+    check rv.selText == "Notes\nVisit NimVCL"
+    down(a.x, a.y)                         # a click ends it
+    up(a.x, a.y)
+    check not rv.hasSelection
+    check rv.selText == ""
+    check f.shot().count(f.theme.selection, 0 .. 199) == 0
+
+  test "dragging over a link does not open it, a click does":
+    rv.document = sampleDoc()
+    var hits = 0
+    rv.onLinkClick = proc(s: Control, href: string) = inc hits
+    let a = at((1, 7))
+    let b = at((1, 11))
+    down(a.x + 1, a.y)
+    drag(b.x, b.y)
+    up(b.x, b.y)
+    check hits == 0
+    check rv.hasSelection
+    down(a.x + 1, a.y)
+    up(a.x + 1, a.y)
+    check hits == 1
+
+  test "words, lines and Shift+click":
+    rv.document = sampleDoc()
+    var p = at((1, 18))
+    down(p.x, p.y, {ssDouble}, 2)
+    check rv.selText == "bold"
+    p = at((1, 25))
+    drag(p.x, p.y)                         # goes on by whole words
+    up(p.x, p.y)
+    check rv.selText == "bold, italic"
+    p = at((0, 3))
+    down(p.x, p.y, {ssDouble}, 2)
+    up(p.x, p.y)
+    down(p.x, p.y)
+    up(p.x, p.y)
+    check rv.selText == "Release Notes"
+    f.moveTo(150, 190)
+    p = at((0, 0))
+    down(p.x + 20, p.y)
+    up(p.x + 20, p.y)
+    let e = at((0, 13))
+    down(e.x, e.y, {ssShift})
+    up(e.x, e.y)
+    check rv.selEndPos == (0, 13)
+    check rv.selStartPos.col > 0
+
+  test "keyboard":
+    rv.document = sampleDoc()
+    rv.setFocus()
+    f.press(keyRight, {ssShift})
+    f.press(keyRight, {ssShift})
+    check rv.selText == "Re"
+    f.press(keyRight, {ssShift, ssCtrl})
+    check rv.selText == "Release "
+    f.press(keyLeft, {ssShift})
+    check rv.selText == "Release"
+    f.press(keyEnd, {ssShift})
+    check rv.selText == "Release Notes"
+    f.press(keyRight, {ssShift})
+    f.press(keyRight, {ssShift})
+    check rv.selText == "Release Notes\nV"
+    f.press(keyUp, {ssShift})
+    check rv.selEndPos.line == 0
+    f.press(keyDown, {ssShift})
+    check rv.selEndPos.line == 1
+    f.press(keyEnd, {ssShift, ssCtrl})
+    check rv.scrollPosY > rv.maxScrollY - 20   # up to the padding of the code box
+    f.press('a'.key, {ssCtrl})
+    check rv.selText.startsWith("Release Notes\nVisit NimVCL for bold")
+    check rv.selText.endsWith("echo \"hi\"")
+    check rv.editCommands() == {cmdCopy, cmdSelectAll}
+    rv.runEditCommand(cmdCopy)
+    check clip == rv.selText
+    rv.clearSelection()
+    clip = "untouched"
+    f.press('c'.key, {ssCtrl})
+    check clip == "untouched"
+
+  test "dragging past the edge scrolls":
+    rv.appendBlocks numbered(1, 60)
+    let p = at((0, 0))
+    down(p.x, p.y)
+    drag(100, 260)
+    let t0 = getMonoTime()
+    while rv.scrollY < 60 and (getMonoTime() - t0).inMilliseconds < 3000:
+      Application.processMessages(10)
+    check rv.scrollY >= 60
+    check rv.selEndPos.line > 3
+    up(100, 260)
+    let y = rv.scrollY
+    Application.processMessages()
+    check rv.scrollY == y
+
+  test "the selection stays on its text when old blocks go":
+    rv.appendBlocks numbered(1, 10)
+    rv.select((4, 0), (5, 2))
+    let s = rv.selText
+    rv.maxBlocks = 8
+    check rv.selStartPos == (2, 0)
+    check rv.selText == s
+    rv.maxBlocks = 5                       # half of it
+    check rv.selText.startsWith("6 ") or rv.selStartPos == (0, 0)
+    rv.appendBlocks numbered(1, 20)
+    check not rv.hasSelection
+    rv.select((0, 0), (99, 0))
+    rv.document = sampleDoc()
+    check not rv.hasSelection

@@ -14,8 +14,8 @@
 
 import std/[deques, strutils]
 import ../graphics/context
-import ./[common, scrolling, textutil, richdoc, markdown]
-export richdoc
+import ./[common, scrolling, textutil, textview, richdoc, markdown]
+export richdoc, textview
 
 type
   LinkClickEvent* = proc (sender: Control, href: string)
@@ -37,6 +37,7 @@ type
   LaidLine = object
     top, bottom: float32
     spans: Slice[int]
+    first: int               # its place in the block's text; for a line without spans
 
   LaidBlock = object
     ## A block and its layout. Spans and boxes are relative to `top`, so blocks
@@ -57,7 +58,7 @@ type
     font, mono: FontSpec
     scale: float32           # 0: not measurable yet (no window)
 
-  RichView* = ref object of ScrollingControl
+  RichView* = ref object of TextView
     fBlocks: Deque[LaidBlock]
     fLaid: int               # the blocks before this one have a layout
     fRestack: int            # `top` is wrong from this block on
@@ -108,6 +109,7 @@ proc dropOldest(r: RichView, count: int) =
   if n < r.fLaid: r.fTrimmed += r.fBlocks[n].top - r.fBlocks[0].top
   else: r.fTrimmed = r.contentH            # nothing that was on screen is left
   for _ in 1 .. n: r.fBlocks.popFirst()
+  r.dropLines(n)
   r.fLaid = max(r.fLaid - n, 0)
   r.fRestack = max(r.fRestack - n, 0)
   r.fMarker = max(r.fMarker - n, 0)
@@ -120,6 +122,7 @@ proc `document=`*(r: RichView, doc: RichDocument) =
   ## Replaces everything and shows the top, or the end when `followEnd` is set
   ## and the end was in view.
   let first = if r.fMaxBlocks > 0: max(doc.blocks.len - r.fMaxBlocks, 0) else: 0
+  r.forgetSelection()
   r.fBlocks.clear()
   for i in first ..< doc.blocks.len: r.fBlocks.addLast LaidBlock(src: doc.blocks[i])
   r.fLaid = 0
@@ -246,8 +249,8 @@ proc spanFont(r: RichView, base: FontSpec, styles: set[RichRunStyle],
   if rsLink in styles or rsUnderline in styles: result.style.incl fsUnderline
   if rsStrikeOut in styles: result.style.incl fsStrikeOut
 
-proc addLine(lb: var LaidBlock, first: int, y, h: float32) =
-  lb.lines.add LaidLine(top: y, bottom: y + h, spans: first .. lb.spans.high)
+proc addLine(lb: var LaidBlock, spans: Slice[int], first: int, y, h: float32) =
+  lb.lines.add LaidLine(top: y, bottom: y + h, spans: spans, first: first)
 
 proc layoutRuns(r: RichView, lb: var LaidBlock, baseFont: FontSpec,
                 startX, maxW: float32, y: var float32, t: Theme) =
@@ -259,6 +262,7 @@ proc layoutRuns(r: RichView, lb: var LaidBlock, baseFont: FontSpec,
   var lineH = defaultLineH
   var lineStart = 0
   var pos = 0                              # in the block's plain text
+  var lineFirst = 0
 
   template finishLine() =
     # Vertically align spans on the line to bottom-ish / center of lineH
@@ -266,7 +270,8 @@ proc layoutRuns(r: RichView, lb: var LaidBlock, baseFont: FontSpec,
       let sh = lb.spans[idx].rect.h
       if sh < lineH:
         lb.spans[idx].rect.y += floor((lineH - sh) / 2)
-    lb.addLine(lineStart, y, lineH)
+    lb.addLine(lineStart .. lb.spans.high, lineFirst, y, lineH)
+    lineFirst = pos
     y += lineH + LineGap
     lineX = startX + hang
     x = lineX
@@ -349,7 +354,7 @@ proc layoutBlock(r: RichView, lb: var LaidBlock, w: float32, t: Theme) =
     template addSpan(chunk: string, w: float32) =
       lb.spans.add LaidSpan(text: chunk, rect: rectF(CodeBlockPad, y, w, lineH),
                             font: mf, run: -1, first: at)
-      lb.addLine(lb.spans.high, y, lineH)
+      lb.addLine(lb.spans.high .. lb.spans.high, at, y, lineH)
       y += lineH + LineGap
     for ln in lb.src.code.split('\n'):
       let lw = r.textWidth(ln, mf)
@@ -465,7 +470,7 @@ proc ensureLayout*(r: RichView) =
 
 method contentScrolled*(r: RichView) =
   if not r.fPlacing: r.fAtEnd = r.scrollPosY >= r.maxScrollY - 1
-  procCall contentScrolled(ScrollingControl(r))
+  procCall contentScrolled(TextView(r))
 
 # ------------------------------------------------------------------- links
 
@@ -563,6 +568,63 @@ proc linkAt*(r: RichView, x, y: float32): string =
   ## Returns the `href` of the link at client coordinates `(x, y)`, or "".
   r.linkHref(r.linkPosAt(x, y))
 
+# ---------------------------------------------------------------- selection
+
+proc pad(lb: LaidBlock, sp: LaidSpan): float32 =
+  ## From the left edge of a span to its text.
+  if sp.run >= 0 and rsCode in lb.src.runs[sp.run].styles: CodeChipPadX else: 0
+
+proc xOfCol(r: RichView, lb: LaidBlock, ln: LaidLine, col: int): float32 =
+  ## Where byte `col` of the block's text is on a line that holds it.
+  result = 0
+  for i in ln.spans:
+    template sp: untyped = lb.spans[i]
+    if col <= sp.first: return sp.rect.x
+    if col < sp.first + sp.text.len:
+      return sp.rect.x + lb.pad(sp) + r.textWidth(sp.text[0 ..< col - sp.first], sp.font)
+    result = sp.rect.right
+
+func startOf(lb: LaidBlock, ln: LaidLine): int =
+  if ln.spans.len > 0: lb.spans[ln.spans.a].first else: ln.first
+
+func lineOfCol(lb: LaidBlock, col: int): int =
+  result = lb.lines.high
+  while result > 0 and lb.startOf(lb.lines[result]) > col: dec result
+
+method lineTotal*(r: RichView): int = r.fBlocks.len
+method lineText*(r: RichView, line: int): string = r.fBlocks[line].src.plainText
+
+method textPosAt*(r: RichView, x, y: float32): TextPos =
+  r.ensureLayout()
+  let vp = r.viewport
+  let cy = float64(y - vp.y) + r.scrollPosY
+  let b = r.blockAtY(cy)
+  if b < 0: return (0, 0)
+  template lb: untyped = r.fBlocks[b]
+  let py = float32(cy - r.yOf(b))
+  let px = x - vp.x
+  if b == 0 and py < 0: return (0, 0)
+  var k = lb.lines.high
+  while k > 0 and lb.lines[k].top > py: dec k
+  let ln = lb.lines[k]
+  result = (b, lb.startOf(ln))
+  for i in ln.spans:
+    template sp: untyped = lb.spans[i]
+    if px < sp.rect.x: return
+    if px < sp.rect.right:
+      result.col = sp.first + r.indexAtX(sp.text, sp.font, px - sp.rect.x - lb.pad(sp))
+      return
+    result.col = sp.first + sp.text.len
+
+method rectOfPos*(r: RichView, p: TextPos): RectF =
+  r.ensureLayout()
+  if p.line >= r.fLaid: return RectF()
+  template lb: untyped = r.fBlocks[p.line]
+  let ln = lb.lines[lb.lineOfCol(p.col)]
+  let vp = r.viewport
+  rectF(vp.x + r.xOfCol(lb, ln, p.col),
+        vp.y + float32(r.yOf(p.line) - r.scrollPosY) + ln.top, 1, ln.bottom - ln.top)
+
 # -------------------------------------------------------------------- events
 
 method canFocus*(r: RichView): bool =
@@ -570,10 +632,10 @@ method canFocus*(r: RichView): bool =
 
 method doExit*(r: RichView) =
   r.fLink = (0, 0)
-  procCall doExit(ScrollingControl(r))
+  procCall doExit(TextView(r))
 
 method doKeyDown*(r: RichView, key: var Key, shift: ShiftState) =
-  procCall doKeyDown(ScrollingControl(r), key, shift)
+  procCall doKeyDown(TextView(r), key, shift)
   if not r.focused or not r.isEnabled or shift * {ssCtrl, ssAlt, ssShift} != {}: return
   r.ensureLayout()
   let line = float64(r.scrollLineSize.h)
@@ -606,7 +668,7 @@ method scrollLineSize*(r: RichView): SizeF =
   sizeF(lh, lh)
 
 method beforeLayout*(r: RichView) =
-  procCall beforeLayout(ScrollingControl(r))
+  procCall beforeLayout(TextView(r))
   r.ensureLayout()
 
 proc setHover(r: RichView, href: string) =
@@ -619,24 +681,25 @@ proc setHover(r: RichView, href: string) =
 method doMouseMove*(r: RichView, shift: ShiftState, x, y: float32) =
   r.ensureLayout()
   r.setHover(r.linkAt(x, y))
-  procCall doMouseMove(ScrollingControl(r), shift, x, y)
+  procCall doMouseMove(TextView(r), shift, x, y)
 
 method doMouseLeave*(r: RichView) =
   r.setHover("")
-  procCall doMouseLeave(ScrollingControl(r))
+  procCall doMouseLeave(TextView(r))
 
 method doMouseDown*(r: RichView, button: MouseButton, shift: ShiftState,
                     x, y: float32) =
+  r.fPressedHref = ""
   if button == mbLeft and r.isEnabled:
     r.ensureLayout()
     let p = r.linkPosAt(x, y)
     r.fPressedHref = r.linkHref(p)
     if p.blk >= 0: r.fLink = p
-  procCall doMouseDown(ScrollingControl(r), button, shift, x, y)
+  procCall doMouseDown(TextView(r), button, shift, x, y)
 
 method doMouseUp*(r: RichView, button: MouseButton, shift: ShiftState,
                   x, y: float32) =
-  if button == mbLeft and r.isEnabled:
+  if button == mbLeft and r.isEnabled and not r.hasSelection:
     let href = r.linkAt(x, y)
     let pressed = r.fPressedHref
     r.fPressedHref = ""
@@ -645,13 +708,63 @@ method doMouseUp*(r: RichView, button: MouseButton, shift: ShiftState,
       if h != nil: h(r, href)
   else:
     r.fPressedHref = ""
-  procCall doMouseUp(ScrollingControl(r), button, shift, x, y)
+  procCall doMouseUp(TextView(r), button, shift, x, y)
 
 method captureLost*(r: RichView) =
   r.fPressedHref = ""
-  procCall captureLost(ScrollingControl(r))
+  procCall captureLost(TextView(r))
 
 # --------------------------------------------------------------------- paint
+
+proc paintSpan(r: RichView, c: Canvas, lb: LaidBlock, sp: LaidSpan, t: Theme,
+               textCol: Color, flat = false) =
+  ## `flat`: only the text, in `textCol`.
+  var col = textCol
+  let x = sp.rect.x + lb.pad(sp)
+  var y = sp.rect.y
+  if sp.run >= 0:                          # not in a code block
+    template run: untyped = lb.src.runs[sp.run]
+    let chip = rsCode in run.styles
+    if chip: y += CodeChipPadY
+    if not flat:
+      if chip:
+        let back = if run.background.a > 0: run.background else: t.surfaceAlt
+        c.fillRoundRect(sp.rect, CodeChipRadius, back)
+        c.strokeRoundRect(sp.rect, CodeChipRadius, t.border, 1'f32)
+        col = r.ink(t, t.surfaceAlt, r.isEnabled)
+      elif run.background.a > 0:
+        c.fillRect(sp.rect, run.background)
+      if r.isEnabled:
+        if run.color.a > 0: col = run.color
+        elif rsLink in run.styles:
+          col = if run.href.len > 0 and run.href == r.fHoverHref:
+                  mix(t.accent, t.accentText, 0.18)
+                else: t.accent
+      elif rsLink in run.styles: col = t.textDisabled
+  c.drawText(sp.text, sp.font, x, y, col)
+
+proc paintRange(r: RichView, c: Canvas, lb: LaidBlock, cols: Slice[int],
+                visTop, visBot: float32, t: Theme, back, textCol: Color) =
+  ## Paints a part of the block's text again, on `back`.
+  for k, ln in lb.lines:
+    if ln.bottom + LineGap < visTop or ln.top > visBot: continue
+    let first = lb.startOf(ln)
+    var stop = first
+    if ln.spans.len > 0: stop = lb.spans[ln.spans.b].first + lb.spans[ln.spans.b].text.len
+    # The text between two lines, a space or a break, counts as selected too.
+    if cols.a > stop or cols.b < first: continue
+    let x1 = r.xOfCol(lb, ln, max(cols.a, first))
+    var x2 = r.xOfCol(lb, ln, min(cols.b, stop - 1) + 1)
+    if cols.b >= stop: x2 += 5             # shows that the break is included
+    if x2 <= x1: continue
+    let box = rectF(x1, ln.top, x2 - x1, ln.bottom - ln.top +
+                    (if k < lb.lines.high: LineGap else: 0))
+    c.pushClip(box)
+    c.fillRect(box, back)
+    for i in ln.spans:
+      if lb.spans[i].rect.right > x1 and lb.spans[i].rect.x < x2:
+        r.paintSpan(c, lb, lb.spans[i], t, textCol, flat = true)
+    c.popClip()
 
 proc paintBlock(r: RichView, c: Canvas, i: int, w, visTop, visBot: float32,
                 t: Theme, textCol: Color) =
@@ -665,32 +778,15 @@ proc paintBlock(r: RichView, c: Canvas, i: int, w, visTop, visBot: float32,
       c.strokeRoundRect(box, CodeBlockRadius, t.border, t.borderWidth)
     of lbBullet:
       c.fillEllipse(b.rect, t.textMuted)
-
   for sp in lb.spans:
     if sp.rect.bottom < visTop or sp.rect.y > visBot: continue
-    if sp.run < 0:                         # a code block
-      c.drawText(sp.text, sp.font, sp.rect.x, sp.rect.y, textCol)
-      continue
-    template run: untyped = lb.src.runs[sp.run]
-    var col = textCol
-    var x = sp.rect.x
-    var y = sp.rect.y
-    if rsCode in run.styles:
-      let back = if run.background.a > 0: run.background else: t.surfaceAlt
-      c.fillRoundRect(sp.rect, CodeChipRadius, back)
-      c.strokeRoundRect(sp.rect, CodeChipRadius, t.border, 1'f32)
-      col = r.ink(t, t.surfaceAlt, r.isEnabled)
-      x += CodeChipPadX
-      y += CodeChipPadY
-    elif run.background.a > 0:
-      c.fillRect(sp.rect, run.background)
-    if r.isEnabled:
-      if run.color.a > 0: col = run.color
-      elif rsLink in run.styles:
-        col = if run.href.len > 0 and run.href == r.fHoverHref: mix(t.accent, t.accentText, 0.18)
-              else: t.accent
-    elif rsLink in run.styles: col = t.textDisabled
-    c.drawText(sp.text, sp.font, x, y, col)
+    r.paintSpan(c, lb, sp, t, textCol)
+  if r.hasSelection:
+    let cols = r.selectedCols(i)
+    if cols.b >= cols.a:
+      r.paintRange(c, lb, cols, visTop, visBot, t,
+                   (if r.focused: t.selection else: t.selectionInactive),
+                   (if r.focused: t.selectionText else: textCol))
 
 proc paintMarker(r: RichView, c: Canvas, w: float32, t: Theme) =
   ## Above the block at the canvas origin.
@@ -748,8 +844,7 @@ method paint*(r: RichView, c: Canvas) =
 # -------------------------------------------------------------- construction
 
 proc initRichView*(r: RichView, owner: Component = nil) =
-  r.initScrollingControl(owner, scrollsChildren = false)
-  r.tabStop = true
+  r.initTextView(owner)
   r.hScrollMode = sbmNever
   r.vScrollMode = sbmAuto
   Container(r).padding = spacing(12)

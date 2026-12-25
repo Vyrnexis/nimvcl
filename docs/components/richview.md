@@ -71,6 +71,20 @@ view.onLinkClick = proc(sender: Control, href: string) =
 | `setMarker()`, `clearMarker()`, `hasMarker` | The marker line below what is there now |
 | `linkAt(x, y)` | Returns the `href` at client coordinates `(x, y)`, or `""` |
 
+## Selecting text
+
+Drag, double click for a word, triple click for a block, or Shift+click. With the
+keyboard: `Shift` with the arrows, `Home` and `End` (`Ctrl+Shift` for words and
+the whole text), `Ctrl+A` and `Ctrl+C`. A right click shows the usual menu.
+
+| Name | Description |
+|---|---|
+| `selText` | The selected text, without formatting |
+| `hasSelection`, `selStartPos`, `selEndPos` | What is selected; a position is `(line, col)`, where a line is a block and `col` a byte index |
+| `select(first, last)`, `selectAll()`, `clearSelection()` | Change the selection |
+| `copyToClipboard()` | Copies the selected text |
+| `onSelectionChange` | Event: the selection changed |
+
 ## A log or chat
 
 ```nim
