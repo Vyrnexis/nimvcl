@@ -34,7 +34,7 @@
 ## `Application.onException`): it is shown and the dialog carries on, so tests
 ## that drive dialogs should set `Application.reraiseErrors = true`.
 
-import std/tables
+import std/[tables, os, strutils]
 import ../core/[form, application]
 import ../platform/dialogs
 from ../platform/window import displayUsableBounds, coordScale
@@ -319,31 +319,38 @@ type
     filters*: seq[(string, string)]
     multiSelect*: bool
     files*: seq[string]          ## the selection of the last successful run
+    fFilterIndex: int
     running: bool
 
   OpenDialog* = ref object of FileDialogBase
   SaveDialog* = ref object of FileDialogBase
+    defaultExt*: string
+      ## Added to a chosen name without an extension ("txt" or ".txt"). When the
+      ## system tells which file type was selected, that type's own extension is
+      ## added instead. Empty (the default): the name stays as typed.
   SelectFolderDialog* = ref object of FileDialogBase
 
   DoneMsg = object
     token: int
     ok: bool
     files: seq[string]
+    filter: int
 
 var
-  pending: Table[int, FileDialogDoneProc]   # UI thread only
+  pending: Table[int, proc(ok: bool, files: seq[string], filter: int)]   # UI thread only
   pendingOwner: Table[int, FileDialogBase]  # the dialog behind each pending token
   nextToken = 1
 
 proc deliver(msg: DoneMsg) {.nimcall.} =
   ## UI thread: hands a result to its waiting callback.
-  var cb: FileDialogDoneProc
+  var cb: proc(ok: bool, files: seq[string], filter: int)
   pendingOwner.del msg.token
-  if pending.pop(msg.token, cb) and cb != nil: cb(msg.ok, msg.files)
+  if pending.pop(msg.token, cb) and cb != nil: cb(msg.ok, msg.files, msg.filter)
 
-proc platformDone(token: int, ok: bool, files: seq[string]) {.nimcall, gcsafe.} =
+proc platformDone(token: int, ok: bool, files: seq[string],
+                  filter = -1) {.nimcall, gcsafe.} =
   ## Called by the platform layer from ANY thread.
-  runOnUi(DoneMsg(token: token, ok: ok, files: files), deliver)
+  runOnUi(DoneMsg(token: token, ok: ok, files: files, filter: filter), deliver)
 
 proc retirePending() =
   ## Application shutdown: the queued replies are dropped with the UI queue, so
@@ -360,6 +367,10 @@ addShutdownHook(retirePending)
 func fileName*(d: FileDialogBase): string =
   if d.files.len > 0: d.files[0] else: ""
 
+func filterIndex*(d: FileDialogBase): int = d.fFilterIndex - 1
+  ## Which of `filters` the user had selected in the last successful run, from
+  ## 0; -1 when the system does not tell.
+
 func isRunning*(d: FileDialogBase): bool = d.running
 
 proc request(d: FileDialogBase, kind: FileDialogKind): FileDialogRequest =
@@ -368,14 +379,42 @@ proc request(d: FileDialogBase, kind: FileDialogKind): FileDialogRequest =
   let a = activeForm()
   if a != nil and a.hasWindow: result.parent = a.win
 
+method accept(d: FileDialogBase, files: var seq[string]): bool {.base.} = true
+  ## Last changes to a chosen selection; false turns it into a cancel.
+
+func extensionOf(d: SaveDialog): string =
+  ## The extension to add, without the dot.
+  let i = d.filterIndex
+  if i in 0 ..< d.filters.len:
+    for ext in d.filters[i][1].split(';'):
+      if ext.len > 0 and '*' notin ext: return ext
+  d.defaultExt.strip(trailing = false, chars = {'.'})
+
+method accept(d: SaveDialog, files: var seq[string]): bool =
+  if d.defaultExt.len == 0 or files.len == 0: return true
+  let name = extractFilename(files[0])
+  if name.len == 0 or name[0] == '.' or splitFile(name).ext.len > 0: return true
+  files[0] = files[0] & "." & d.extensionOf
+  # the system asked about the name without the extension, not about this one
+  not fileExists(files[0]) or
+    messageDlg(extractFilename(files[0]) & " already exists. Replace it?",
+               mtConfirmation, {mbYes, mbNo}) == mrYes
+
 proc start(d: FileDialogBase, kind: FileDialogKind, onDone: FileDialogDoneProc) =
   if d.running: return
   d.running = true
   let token = nextToken
   inc nextToken
   pendingOwner[token] = d
-  pending[token] = proc(ok: bool, files: seq[string]) =
-    d.running = false
+  pending[token] = proc(ok: bool, files: seq[string], filter: int) =
+    var ok = ok
+    var files = files
+    try:
+      if ok:
+        d.fFilterIndex = if filter in 0 ..< d.filters.len: filter + 1 else: 0
+        ok = d.accept(files)
+        if not ok: files.setLen 0
+    finally: d.running = false
     if ok: d.files = files
     if onDone != nil: onDone(ok, files)
   try:

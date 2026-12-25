@@ -129,6 +129,8 @@ if dlg.executeModal():
 | `filterItems` | `seq[string]` | Editable `"Label|ext;ext"` string list for form files and `ObjectInspector` (`OpenDialog`, `SaveDialog`) |
 | `multiSelect` | bool | Allow several files (`OpenDialog`, `SelectFolderDialog`) |
 | `files`, `fileName` | `seq[string]`, string | Result of the last successful run |
+| `filterIndex` | int | Which of `filters` the user had selected in the last successful run, from 0; -1 when the system does not tell |
+| `defaultExt` | string | `SaveDialog`: added to a name typed without an extension, unless the selected file type has its own. If that file exists the user is asked again |
 | `isRunning` | bool | A dialog is open |
 
 ## Events

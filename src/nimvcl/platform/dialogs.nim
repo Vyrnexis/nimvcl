@@ -30,7 +30,9 @@ type
     multiSelect*: bool
     parent*: PlatformWindow      ## may be nil
 
-  FileDialogDone* = proc(token: int, ok: bool, files: seq[string]) {.nimcall, gcsafe.}
+  FileDialogDone* = proc(token: int, ok: bool, files: seq[string],
+                         filter = -1) {.nimcall, gcsafe.}
+    ## `filter`: index of the file type the user had selected, -1 when unknown.
 
   FileDialogImpl* = proc(req: FileDialogRequest, token: int,
                          done: FileDialogDone)
@@ -52,6 +54,7 @@ type
     next: ptr CallbackBox
     ok: bool
     count: int
+    filter: int
     files: ptr UncheckedArray[cstring]
 
 proc rawCalloc(nmemb, size: csize_t): pointer {.importc: "calloc", header: "<stdlib.h>".}
@@ -82,11 +85,12 @@ proc c_memcpy(dst, src: pointer, n: csize_t): pointer {.importc: "memcpy", heade
 
 var pendingReplies: Atomic[pointer]   ## lock-free LIFO of `ptr CallbackBox`
 
-proc deliver*(done: FileDialogDone, token: int, ok: bool, files: seq[string]) =
+proc deliver*(done: FileDialogDone, token: int, ok: bool, files: seq[string],
+              filter = -1) =
   ## Calls `done`; nothing it raises may escape into SDL's C code.
   if done == nil: return
   try:
-    done(token, ok, files)
+    done(token, ok, files, filter)
   except Exception as e:
     when not defined(release):
       stderr.writeLine "nimvcl: file dialog callback raised " & $e.name & ": " & e.msg
@@ -153,6 +157,7 @@ proc sdlCallback(userdata: pointer, filelist: cstringArray, filter: cint)
   ## Runs on SDL's worker thread (a foreign OS thread on Windows): touch only
   ## C heap memory and synchronized scalar state, then wake the UI thread to convert and deliver.
   let reply = cast[ptr CallbackBox](userdata)
+  reply.filter = int(filter)
   if filelist != nil:
     var count = 0
     while filelist[count] != nil:
@@ -194,9 +199,10 @@ proc drainFileDialogReplies*() =
     let ok = cur.ok and files.len > 0
     let token = cur.token
     let done = cur.done
+    let filter = cur.filter
     freeReply(cur)
     if done != nil:
-      deliver(done, token, ok, files)
+      deliver(done, token, ok, files, filter)
     cur = next
 
 proc discardFileDialogReplies*() =

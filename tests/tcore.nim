@@ -999,7 +999,8 @@ suite "misc (findings 13, 14, 15, 19, 20)":
     check got[1].startsWith("file:///") and got[1].endsWith("/nimvcl%20open/a%23b%20%C3%BC.txt")
 
   test "a raising dialog callback does not escape":
-    let done: FileDialogDone = proc(token: int, ok: bool, files: seq[string]) {.nimcall, gcsafe.} =
+    let done: FileDialogDone = proc(token: int, ok: bool, files: seq[string],
+                                 filter = -1) {.nimcall, gcsafe.} =
       raise newException(ValueError, "done boom")
     deliver(done, 1, true, @["a"])       # must not raise
 

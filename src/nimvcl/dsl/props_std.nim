@@ -976,6 +976,8 @@ registerClass(OpenDialog, parent = FileDialogBase):
   category Data:
     filterItems: seq[string]
 registerClass(SaveDialog, parent = FileDialogBase):
+  category Behaviour:
+    defaultExt: string
   category Data:
     filterItems: seq[string]
 registerClass(SelectFolderDialog, parent = FileDialogBase):
