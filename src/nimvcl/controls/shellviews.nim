@@ -609,6 +609,7 @@ method doChange*(tv: ShellTreeView) =
   procCall doChange(TreeView(tv))
 
 method doKeyDown*(tv: ShellTreeView, key: var Key, shift: ShiftState) =
+  tv.fSkipStar = false                 # the text of an earlier key may never have come
   let reloads = key == keyF5
   # the second is the keypad's; a TreeView would read the whole disk
   let expands = key == '*'.key or key == Key(0x40000055)

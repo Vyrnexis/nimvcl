@@ -315,6 +315,17 @@ suite "shell views":
     star = "*"
     tv.doKeyPress(star)
     check top.expanded
+    # a star key whose text never came does not swallow the next star
+    top.collapse()
+    tv.onKeyDown = proc(s: Control, key: var Key, sh: ShiftState) = s.enabled = false
+    tv.tap('*'.key)
+    check not top.expanded
+    tv.onKeyDown = nil
+    tv.enabled = true
+    tv.tap('8'.key, {ssShift})
+    star = "*"
+    tv.doKeyPress(star)
+    check top.expanded
 
   test "a big folder is quick":
     createDir(work / "many")
