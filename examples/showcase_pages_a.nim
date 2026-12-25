@@ -637,7 +637,13 @@ proc buildLists*(ctx: Showcase, body: Container) =
     ctx.say "Picture copied"
   let pastePic = newButton(dcSheet, "&Paste picture", 572, 354, 130, 32)
   pastePic.onClick = proc(s: Control) =
-    let img = Application.clipboardImage
+    var img = Application.clipboardImage
+    if img == nil:                         # a picture file copied in a file manager
+      for path in Application.clipboardFiles:
+        try:
+          img = loadImage(path)
+          break
+        except ImageError, IOError: discard
     if img != nil: pic.picture = img
     ctx.say(if img == nil: "No picture on the clipboard"
             else: "Pasted " & $img.width & " x " & $img.height)
