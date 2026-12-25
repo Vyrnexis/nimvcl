@@ -1567,17 +1567,31 @@ proc commitMove(d: FormDesigner) =
       for c in d.fMoveSet:
         if c.parent != tgt:
           op.captureAnchorRefs(c)
+      # The index counts the controls outside the set, so the set goes to the end
+      # first. Every step is an item of its own: only then do undo and redo, which
+      # apply them one after the other, put all of them back in order.
+      var steps: seq[OpItem]
+      for c in d.fMoveSet:
+        if c.parent == tgt:
+          steps.add d.item(c)
+          tgt.insertControl(c)
+          d.finish(steps[^1])
+      let firstInsert = steps.len
       for k, c in d.fMoveSet:
         if tgt of GridPanel: GridPanel(tgt).clearCell(c)
+        steps.add d.item(c)
         let idx = min(d.fLayoutInsertIdx + k, tgt.children.len)
         tgt.insertControl(c, idx)
       for opar in oldParents:
         if opar of FlowPanel or opar of GridPanel: opar.syncLayout()
       tgt.syncLayout()
-      for i in 0 ..< items.len:
-        d.finish(items[i])
-        if not samePlacement(items[i].before, items[i].after):
-          op.items.add items[i]
+      var changed = false
+      for it in items.mitems:
+        d.finish(it)
+        if not samePlacement(it.before, it.after): changed = true
+      if changed:
+        for i in firstInsert ..< steps.len: d.finish(steps[i])
+        op.items = steps
       d.endDrag()
       d.record op
       d.updateCursor(d.fLast)
