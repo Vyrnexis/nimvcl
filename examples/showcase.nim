@@ -253,8 +253,13 @@ form ShowcaseForm:
     self.ctx = newShowcase()
     self.ctx.shotMode = gShotMode
     self.ctx.say = proc(text: string) = self.say(text)
-    self.statusBar.addPanel("Ready", 640)
+    self.statusBar.images = self.ctx.icons
+    let p0 = self.statusBar.addPanel("Ready", 640)
+    p0.imageIndex = icInfo
     self.statusBar.addPanel("", 130, taCenter)
+    self.statusBar.onPanelClick = proc(sender: StatusBar, panel: StatusPanel) =
+      if panel == self.statusBar.panels[2]:
+        self.setDark(not self.ctx.dark)
     let theme = self.statusBar.addPanel("Light theme", 120, taRight)
     discard theme
     self.statusBar.sizeGrip = true

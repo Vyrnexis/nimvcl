@@ -25,7 +25,8 @@ simple.simpleText = "Done"
 
 | Name | Type | Description |
 |---|---|---|
-| `panels` | `seq[StatusPanel]` | The panels. Each has `text`, `width`, `alignment` |
+| `panels` | `seq[StatusPanel]` | The panels. Each has `text`, `width`, `alignment`, `imageIndex` |
+| `images` | `ImageList` | Icons for `StatusPanel.imageIndex` (not shown in `simplePanel` mode) |
 | `simplePanel` | bool | Show `simpleText` instead of the panels |
 | `simpleText` | string | The one-line text |
 | `autoHint` | bool | Display the hovered control's `hint` temporarily without overwriting panel text or `simpleText` |
@@ -35,7 +36,10 @@ simple.simpleText = "Done"
 
 ## Events
 
-Only the common ones (`onClick`, mouse events).
+| Event | Description |
+|---|---|
+| `onPanelClick(sender, panel)` | A panel was clicked (ignored when `simplePanel` is on) |
+| `onPanelDblClick(sender, panel)` | A panel was double-clicked (ignored when `simplePanel` is on) |
 
 ## Methods
 

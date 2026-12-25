@@ -12,6 +12,9 @@ between minor versions.
 - `FloatSpinEdit`: `value`, `minValue`, `maxValue` and `increment` are `float64`
   instead of `float32`, so 1234567.89 keeps its cents. Change variables declared
   as `float32`, or convert with `float32(edit.value)`.
+- `StatusBar` gains `onPanelClick`, `onPanelDblClick`, `images: ImageList`,
+  and `StatusPanel.imageIndex` (default `-1`), drawing aligned and clipped
+  panel icons.
 - `ToolButton` gains `tbsDropDown` and `dropDownMenu: PopupMenu` with an arrow
   button part, `Alt+Down`/`F4` keyboard opening, overflow submenu support, and
   automatic reference clearing when the menu is freed.

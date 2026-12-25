@@ -484,6 +484,11 @@ registerClass(StatusBar, parent = Control, kids = toObjs(self.panels)):
     simplePanel: bool
     simpleText: string
     sizeGrip: bool
+  category Data:
+    images: ImageList
+  category Events:
+    onPanelClick: StatusPanelEvent
+    onPanelDblClick: StatusPanelEvent
 
 registerClass(StatusPanel, parent = nil, create = newPanelOf(parent),
               protoParent = newStatusBar(nil)):
@@ -491,6 +496,7 @@ registerClass(StatusPanel, parent = nil, create = newPanelOf(parent),
     text: string
     width: float32
     alignment: HAlign
+    imageIndex: int
 
 registerClass(ToolBar, parent = Container):
   category Appearance:
