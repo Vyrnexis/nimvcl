@@ -25,6 +25,8 @@ method commitText*(c: EditBase) {.base.} =
   ## Parses and applies pending text from `c.edit`.
   discard
 
+method commitValue*(c: EditBase) = c.commitText()
+
 method canStep*(c: EditBase): bool {.base.} =
   ## Whether Up/Down arrow keys step the value.
   false

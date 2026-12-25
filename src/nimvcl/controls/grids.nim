@@ -94,7 +94,7 @@ import std/[algorithm, parseutils, strutils, math]
 import ../graphics/context
 import ../core/form
 import ./common, ./scrolling, ./edit, ./gridmodel, ./rowview, ./hint,
-       ./combobox, ./button, ./viewsupport
+       ./combobox, ./button, ./viewsupport, ./datasource
 export scrolling, gridmodel.AxisSizes
 
 type
@@ -253,6 +253,14 @@ method getPickList*(g: DrawGrid, col, row: int): seq[string] {.base.} =
   result = if col >= 0 and col < g.fPickLists.len: g.fPickLists[col] else: @[]
   let h = g.onGetPickList
   if h != nil: h(g, col, row, result)
+
+method rowLeaving*(g: DrawGrid, newRow: int): bool {.base.} =
+  ## The current cell is about to move to another row. False keeps it.
+  true
+
+method editEnded*(g: DrawGrid) {.base.} =
+  ## The cell editor closed, stored or not. Base: nothing.
+  discard
 
 method editButtonClick*(g: DrawGrid, col, row: int) {.base.} =
   ## Called when the `"..."` button of a `gekButton` cell is clicked or
@@ -622,6 +630,7 @@ proc endEdit*(g: DrawGrid, commit: bool, refocus = true): bool {.discardable.} =
       g.fEditing = false
       g.hideActiveEditor(false)
       g.invalidate()
+      g.editEnded()
       return true
   g.fEditing = false
   try:
@@ -629,6 +638,7 @@ proc endEdit*(g: DrawGrid, commit: bool, refocus = true): bool {.discardable.} =
   finally:                  # the editor goes away even when onSetEditText raised
     g.hideActiveEditor(refocus)
     g.invalidate()
+  g.editEnded()
   true
 
 proc editorLeft(g: DrawGrid) =
@@ -879,6 +889,9 @@ proc moveCurrent*(g: DrawGrid, col, row: int, extend = false): bool {.discardabl
   var ok = true
   if g.onSelectCell != nil: g.onSelectCell(g, nc, nr, ok)
   if not ok: return false
+  if nr != g.fRow:
+    if not g.rowLeaving(nr): return false
+    if nc >= g.fCols.count or nr >= g.fRows.count: return false
   g.fCol = nc
   g.fRow = nr
   if not ext:
@@ -959,6 +972,7 @@ proc `fixedCols=`*(g: DrawGrid, n: int) =
   g.fReqFixedCols = max(n, 0)
   g.fFixedCols = min(g.fReqFixedCols, g.fCols.count)
   g.clampCurrent()
+  g.sizeChanged()
   g.refreshContent()
 
 proc `fixedRows=`*(g: DrawGrid, n: int) =
@@ -966,6 +980,7 @@ proc `fixedRows=`*(g: DrawGrid, n: int) =
   g.fReqFixedRows = max(n, 0)
   g.fFixedRows = min(g.fReqFixedRows, g.fRows.count)
   g.clampCurrent()
+  g.sizeChanged()
   g.refreshContent()
 
 proc `defaultColWidth=`*(g: DrawGrid, w: float32) =
@@ -1740,7 +1755,17 @@ type
     fSortCol: int
     fSortAsc: bool
     fSortOnHeader: bool
+    fClient: GridClient                # nil: not bound to a data source
+    fDataFields: seq[string]
+    fFieldIdx: seq[int]                # field of each scrolling column
+    fBoundTo: DataRows                 # whose fields those are
+    fDataSync: bool                     # the grid follows its source
+    fFollows: bool                     # false: this class has rows of its own
     onHeaderClick*: GridIndexEvent
+
+  GridClient = ref object of DataClient
+    grid: StringGrid
+    source: DataSource
 
   CellsProxy* = object
     g: StringGrid
@@ -1750,13 +1775,40 @@ type
   AlignProxy* = object
     g: StringGrid
 
-func cellOf(g: StringGrid, col, row: int): string =
-  if row >= 0 and row < g.fData.len and col >= 0 and col < g.fData[row].len:
-    g.fData[row][col]
-  else: ""
+func hasData(g: StringGrid): bool =
+  g.fClient != nil and g.fClient.source != nil and g.fClient.source.isActive
+
+func isDataCell(g: StringGrid, col, row: int): bool =
+  g.hasData and row >= g.fFixedRows and col >= g.fFixedCols
+
+proc cellOf(g: StringGrid, col, row: int): string =
+  result = ""
+  if g.isDataCell(col, row):
+    # read when needed: the grid keeps no copy
+    let i = col - g.fFixedCols
+    let r = row - g.fFixedRows
+    let data = g.fClient.source.data
+    if i < g.fFieldIdx.len and r < data.rowCount():
+      result = data.getField(r, g.fFieldIdx[i]).text
+  else:
+    if row >= 0 and row < g.fData.len and col >= 0 and col < g.fData[row].len:
+      result = g.fData[row][col]
+    if result.len == 0 and g.hasData and row == g.fFixedRows - 1 and
+       col - g.fFixedCols in 0 ..< g.fFieldIdx.len:
+      # the field's name above a column without a title
+      let names = g.fClient.source.data.fieldNames()
+      let f = g.fFieldIdx[col - g.fFixedCols]
+      if f < names.len: result = names[f]
 
 proc putCell(g: StringGrid, col, row: int, v: string) =
   if col < 0 or row < 0 or col >= g.colCount or row >= g.rowCount: return
+  if g.isDataCell(col, row):
+    var value = v
+    var message = ""
+    if col - g.fFixedCols < g.fFieldIdx.len:
+      discard g.fClient.source.storeField(row - g.fFixedRows,
+                                          g.fFieldIdx[col - g.fFixedCols], value, message)
+    return
   if row >= g.fData.len:
     if v.len == 0: return
     g.fData.setLen(row + 1)
@@ -1765,6 +1817,8 @@ proc putCell(g: StringGrid, col, row: int, v: string) =
     g.fData[row].setLen(col + 1)
   g.fData[row][col] = v
 
+proc bindSizes(g: StringGrid)
+
 method sizeChanged*(g: StringGrid) =
   if g.fData.len > g.rowCount: g.fData.setLen(g.rowCount)
   for r in 0 ..< g.fData.len:
@@ -1772,6 +1826,7 @@ method sizeChanged*(g: StringGrid) =
   if g.fSortCol >= g.colCount: g.fSortCol = -1
   if g.fAligns.len > g.colCount: g.fAligns.setLen(g.colCount)
   procCall sizeChanged(DrawGrid(g))
+  g.bindSizes()                         # a bound grid has the size of its data
 
 func cells*(g: StringGrid): CellsProxy = CellsProxy(g: g)
 proc `[]`*(p: CellsProxy, col, row: int): string = p.g.cellOf(col, row)
@@ -1849,7 +1904,9 @@ proc clearCells*(g: StringGrid) =
   g.invalidate()
 
 proc insertRow*(g: StringGrid, at: int) =
-  ## Inserts an empty row at `at` (clamped to the scrolling rows).
+  ## Inserts an empty row at `at` (clamped to the scrolling rows). With a
+  ## `dataSource` insert it in the data instead.
+  if g.hasData and not g.fDataSync: return
   let i = min(max(at, g.fixedRows), g.rowCount)
   g.dismissHint()
   g.endEdit(false)
@@ -1869,6 +1926,7 @@ proc insertRow*(g: StringGrid, at: int) =
   g.notifyMoved(was)
 
 proc deleteRow*(g: StringGrid, at: int) =
+  if g.hasData and not g.fDataSync: return
   if at < g.fixedRows or at >= g.rowCount: return
   g.dismissHint()
   g.endEdit(false)
@@ -1920,7 +1978,7 @@ proc sortByColumn*(g: StringGrid, col: int, ascending = true,
   ## Stable sort of the scrolling rows by column `col` (the fixed rows stay;
   ## row heights follow their rows). The default order is `compareCells`,
   ## with each row's key computed once.
-  if col < 0 or col >= g.colCount: return
+  if col < 0 or col >= g.colCount or g.hasData: return   # the data has its order
   g.dismissHint()
   g.endEdit(false)
   let first = g.fixedRows
@@ -1961,7 +2019,7 @@ method setCellText*(g: StringGrid, col, row: int, text: string) =
 
 method clearSelectedCells*(g: StringGrid) =
   ## Only stored cells are visited, so selecting a million rows stays cheap.
-  if g.onGetEditText != nil:
+  if g.onGetEditText != nil or g.hasData:
     procCall clearSelectedCells(DrawGrid(g))
     return
   let s = g.selection
@@ -2012,6 +2070,11 @@ method drawCell*(g: StringGrid, c: Canvas, col, row: int, rect: RectF,
 
 method columnMoved*(g: StringGrid, fromCol, toCol: int) =
   let hi = max(fromCol, toCol)
+  if fromCol - g.fFixedCols in 0 ..< g.fFieldIdx.len and
+     toCol - g.fFixedCols in 0 ..< g.fFieldIdx.len:
+    let f = g.fFieldIdx[fromCol - g.fFixedCols]
+    g.fFieldIdx.delete(fromCol - g.fFixedCols)
+    g.fFieldIdx.insert(f, toCol - g.fFixedCols)
   for r in 0 ..< g.fData.len:
     if g.fData[r].len == 0: continue
     if g.fData[r].len <= hi: g.fData[r].setLen(hi + 1)
@@ -2032,8 +2095,153 @@ method fixedCellClicked*(g: StringGrid, col, row: int) =
     if g.fSortOnHeader:
       g.sortByColumn(col, not (g.fSortCol == col and g.fSortAsc))
 
+# --------------------------------------------------------------- data source
+
+proc bindSizes(g: StringGrid) =
+  if not g.hasData or g.fDataSync: return
+  let cols = g.fFixedCols + g.fFieldIdx.len
+  let rows = g.fFixedRows + g.fClient.source.count
+  if g.colCount == cols and g.rowCount == rows: return
+  g.fDataSync = true
+  try:
+    if g.fData.len > g.fFixedRows: g.fData.setLen(g.fFixedRows)
+    g.colCount = cols
+    g.rowCount = rows
+  finally: g.fDataSync = false
+
+proc followIndex(g: StringGrid) =
+  let i = g.fClient.source.index
+  if i < 0 or g.row == g.fFixedRows + i: return
+  let was = g.fDataSync
+  g.fDataSync = true
+  try: g.row = g.fFixedRows + i
+  finally: g.fDataSync = was
+
+proc bindData(g: StringGrid) =
+  ## Takes over the columns and rows of the source.
+  if not g.hasData: return
+  let s = g.fClient.source
+  g.fBoundTo = s.data
+  g.fFieldIdx.setLen(0)
+  if g.fDataFields.len == 0:
+    for i in 0 ..< s.data.fieldNames().len: g.fFieldIdx.add i
+  else:
+    for name in g.fDataFields:
+      let f = s.fieldIndex(name)
+      if f >= 0: g.fFieldIdx.add f
+  g.endEdit(false)
+  g.bindSizes()
+  g.followIndex()
+  g.invalidate()
+
+method dataChanged(c: GridClient, change: DataChange, row: int) =
+  let g = c.grid
+  if not g.hasData:                     # the source lost its data
+    g.fBoundTo = nil
+    if g.rowCount > g.fFixedRows: g.rowCount = g.fFixedRows
+    return
+  case change
+  of dcRow: g.invalidate()
+  of dcReset:
+    # another list has other fields; the same one keeps the order of the columns
+    if g.fBoundTo != c.source.data: g.bindData()
+    else:
+      g.endEdit(false)
+      g.bindSizes()
+      g.followIndex()
+      g.invalidate()
+  of dcInserted, dcDeleted:
+    let was = g.fDataSync
+    g.fDataSync = true
+    try:
+      if change == dcInserted: g.insertRow(g.fFixedRows + row)
+      else: g.deleteRow(g.fFixedRows + row)
+    finally: g.fDataSync = was
+    g.bindSizes()                       # when a handler changed more meanwhile
+    g.followIndex()
+
+method indexChanged(c: GridClient) =
+  if c.grid.hasData and not c.grid.fDataSync: c.grid.followIndex()
+
+method flush(c: GridClient): bool = c.grid.endEdit(true)
+
+method sourceFreed(c: GridClient) =
+  c.source = nil
+  c.grid.fClient = nil
+  c.grid.rowCount = c.grid.fFixedRows
+
+method rowLeaving*(g: StringGrid, newRow: int): bool =
+  result = procCall rowLeaving(DrawGrid(g), newRow)
+  if not result or not g.hasData or g.fDataSync: return
+  let s = g.fClient.source
+  g.errorText = ""
+  g.fDataSync = true
+  try: result = s.moveTo(newRow - g.fFixedRows)
+  finally: g.fDataSync = false
+  if g.fClient == nil or g.fClient.source != s: return
+  g.bindSizes()
+  # a handler of the source went to yet another row
+  if s.index != newRow - g.fFixedRows:
+    g.followIndex()
+    result = false
+
+method validateCell*(g: StringGrid, col, row: int, value: var string): bool =
+  result = procCall validateCell(DrawGrid(g), col, row, value)
+  if not result or not g.isDataCell(col, row): return
+  if col - g.fFixedCols >= g.fFieldIdx.len: return false
+  # Stored here, where it can still be refused; `setCellText` then finds it done.
+  var message = ""
+  result = g.fClient.source.storeField(row - g.fFixedRows,
+                                       g.fFieldIdx[col - g.fFixedCols], value, message)
+  g.errorText = message
+
+method editEnded*(g: StringGrid) =
+  if g.hasData: g.errorText = ""
+  procCall editEnded(DrawGrid(g))
+
+method getEditorKind*(g: StringGrid, col, row: int): GridEditorKind =
+  ## A `bool` field has check boxes unless `colEditors` or the event says other.
+  result = procCall getEditorKind(DrawGrid(g), col, row)
+  if result == gekText and g.onGetEditorKind == nil and g.isDataCell(col, row) and
+     col - g.fFixedCols < g.fFieldIdx.len and
+     g.fClient.source.data.fieldKind(g.fFieldIdx[col - g.fFixedCols]) == dkBool:
+    result = gekCheckBox
+
+func dataSource*(g: StringGrid): DataSource =
+  if g.fClient == nil: nil else: g.fClient.source
+proc `dataSource=`*(g: StringGrid, s: DataSource) =
+  ## Shows the rows of `s`, read when they are painted. The current row and
+  ## `s.index` follow each other, and edited cells are stored in the data.
+  if s == g.dataSource or not g.fFollows: return
+  g.endEdit(false)
+  if g.fClient != nil: g.fClient.source.removeClient(g.fClient)
+  g.fClient = nil
+  g.fFieldIdx.setLen(0)
+  if s == nil: return
+  g.fClient = GridClient(grid: g, source: s)
+  s.addClient(g.fClient)
+  g.bindData()
+
+func dataFields*(g: StringGrid): seq[string] = g.fDataFields
+proc `dataFields=`*(g: StringGrid, names: seq[string]) =
+  ## The fields to show, one per scrolling column; empty (default): all.
+  if names == g.fDataFields: return
+  g.fDataFields = names
+  g.bindData()
+
+proc ownRows*(g: StringGrid) =
+  ## For a descendant with rows of its own: `dataSource` does nothing.
+  g.fFollows = false
+
+method releaseResources*(g: StringGrid) =
+  if g.fClient != nil:
+    g.fClient.source.removeClient(g.fClient)
+    g.fClient = nil
+  procCall releaseResources(DrawGrid(g))
+
 proc initStringGrid*(g: StringGrid, owner: Component = nil) =
   g.initDrawGrid(owner)
+  g.fFollows = true
   g.fSortCol = -1
   g.fSortAsc = true
   g.fOptions = {goThumbTracking, goColSizing, goRangeSelect, goEditing, goTabs}

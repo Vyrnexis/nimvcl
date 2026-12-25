@@ -21,7 +21,7 @@ const
       "ListBox.topIndex", "ListBox.selectedValue", "ComboBox.selectedValue", "ListView.itemIndex", "TreeView.selected", "TreeView.dropTarget",
       "DrawGrid.col", "DrawGrid.row", "DrawGrid.leftCol", "DrawGrid.topRow",
       "RichView.scrollY", "ColorSwatchGrid.focusedIndex", "Form.modalResult",
-      "Control.errorText"]),
+      "Control.errorText", "Control.inputBlocked", "DataSource.index"]),
     ("set through another registered property", @[
       "Edit.textHint", "Memo.textHint",             # placeholder
       "Label.textColor", "Panel.textColor", "Control.fontColor",   # font
@@ -38,14 +38,15 @@ const
       "Control.popupMenuRef",                       # popupMenu
       "ScrollBox.contentSize"]),                    # autoContentSize
     ("every control has it; the classes that show it register it", @[
-      "Control.caption", "Control.text"]),
+      "Control.caption", "Control.text", "Control.dataSource",
+      "Control.dataField"]),
     ("follows the language until code sets it", @[
       "CodeEdit.highlighter", "CodeEdit.lineComment", "CodeEdit.indentAfter",
       "CodeEdit.foldKinds"]),
     ("a value only code can make", @[
       "CodeEdit.markerPainter", "CodeEdit.gotoLineDialog", "ToolButton.glyph",
       "RichView.document", "Form.theme", "ColorDialog.runModal",
-      "FontDialog.runModal"]),
+      "FontDialog.runModal", "DataSource.data"]),
     ("inherited from the menu's own images", @["MenuItem.images"]),
     ("the result of running the dialog", @["FileDialogBase.files"]),
     ("the place in the form, which the form file's nesting gives", @[

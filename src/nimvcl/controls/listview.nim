@@ -98,7 +98,7 @@ import std/[sets, algorithm, strutils]
 import ../core/dragdrop
 import ../graphics/context
 import ./common, ./scrolling, ./edit, ./imagelist, ./viewsupport, ./indexset,
-       ./rowview, ./hint
+       ./rowview, ./hint, ./datasource
 export scrolling, imagelist, viewsupport.CheckBoxState, viewsupport.ItemState,
        viewsupport.ItemStates
 
@@ -183,6 +183,10 @@ type
     fShowClippedHints: bool
     fCustomDefaultRows: HashSet[int]
     fCustomDefaultCells: HashSet[(int, int)]
+    fClient: ListClient              ## nil: not bound to a data source
+    fDataFields: seq[string]
+    fFieldIdx: seq[int]              ## field of each column
+    fDataSync: bool                   ## the list follows its source
     slowClickDelay*: int
     onChange*: NotifyEvent
     onSelectItem*: ListSelectEvent
@@ -197,6 +201,10 @@ type
     onEdited*: ListEditedEvent
     onCustomDrawItem*: ListDrawItemEvent
     onCustomDrawSubItem*: ListDrawSubItemEvent
+
+  ListClient = ref object of DataClient
+    view: ListView
+    source: DataSource
 
   ListItems* = object
     lv: ListView
@@ -392,12 +400,19 @@ method scrollLineSize*(lv: ListView): SizeF =
 
 # ------------------------------------------------------------ item access
 
+func hasData(lv: ListView): bool =
+  lv.fClient != nil and lv.fClient.source != nil and lv.fClient.source.isActive
+
 proc getItem*(lv: ListView, i: int): ListItem =
   ## Item `i` (nil when out of range). Virtual mode: a scratch item filled by
   ## `onData` (one call per `getItem`).
   if i < 0 or i >= lv.count: return nil
   if lv.fOwnerData:
     result = ListItem(fView: lv, fIndex: i, imageIndex: -1, fScratch: true)
+    if lv.hasData and i < lv.fClient.source.count:
+      for k, f in lv.fFieldIdx:
+        let text = lv.fClient.source.data.getField(i, f).text
+        if k == 0: result.fCaption = text else: result.subItems.add text
     if lv.onData != nil: lv.onData(lv, result)
   else:
     result = lv.fItems[i]
@@ -890,9 +905,22 @@ proc snap(lv: ListView): SelSnap =
     SelSnap(active: true, old: lv.fSel)
   else: SelSnap()
 
+proc `itemIndex=`*(lv: ListView, i: int)
+
+proc moveSource(lv: ListView) =
+  ## The user went to another row: so does the data source, or both stay.
+  if not lv.hasData or lv.fDataSync or lv.fIndex < 0: return
+  let s = lv.fClient.source
+  lv.fDataSync = true
+  try:
+    s.moveTo(lv.fIndex)
+    if lv.hasData and s.index != lv.fIndex: lv.itemIndex = s.index
+  finally: lv.fDataSync = false
+
 proc notify(lv: ListView, ver: int, sn: SelSnap) =
   ## Fires the selection events once when the state changed since `ver`.
   if lv.fVer == ver: return
+  lv.moveSource()
   lv.invalidate()
   if sn.active and (lv.onSelectItem != nil or lv.onSelectionChanged != nil):
     var gone, came: seq[int]
@@ -1438,6 +1466,9 @@ proc `largeImages=`*(lv: ListView, v: ImageList) =
   lv.refresh()
 method releaseResources*(lv: ListView) =
   lv.dismissHint()
+  if lv.fClient != nil:
+    lv.fClient.source.removeClient(lv.fClient)
+    lv.fClient = nil
   lv.fSlow.free()
   lv.fDragScroll.free()
   lv.smallImages = nil
@@ -2288,6 +2319,70 @@ proc `borderStyle=`*(x: ListView, v: BorderStyle) =
   if v == x.fBorder: return
   x.fBorder = v
   x.invalidate()
+
+# --------------------------------------------------------------- data source
+
+proc followIndex(lv: ListView) =
+  if lv.fDataSync or lv.fIndex == lv.fClient.source.index: return
+  lv.fDataSync = true
+  try: lv.itemIndex = lv.fClient.source.index
+  finally: lv.fDataSync = false
+
+proc bindData(lv: ListView) =
+  if not lv.hasData: return
+  let s = lv.fClient.source
+  let names = s.data.fieldNames()
+  lv.fFieldIdx.setLen(0)
+  if lv.fDataFields.len == 0:
+    for i in 0 ..< names.len: lv.fFieldIdx.add i
+  else:
+    for name in lv.fDataFields:
+      let f = s.fieldIndex(name)
+      if f >= 0: lv.fFieldIdx.add f
+  if lv.fColumns.len == 0:
+    for f in lv.fFieldIdx: lv.columns.add names[f]
+  lv.ownerData = true
+  let was = lv.fDataSync
+  lv.fDataSync = true
+  try: lv.itemsCount = s.count
+  finally: lv.fDataSync = was
+  lv.refreshData()
+  lv.followIndex()
+
+method dataChanged(c: ListClient, change: DataChange, row: int) =
+  let lv = c.view
+  if not lv.hasData: lv.itemsCount = 0
+  elif change == dcRow: lv.refreshData()
+  else: lv.bindData()
+
+method indexChanged(c: ListClient) =
+  if c.view.hasData: c.view.followIndex()
+
+method sourceFreed(c: ListClient) =
+  c.view.fClient = nil
+  c.source = nil
+  c.view.itemsCount = 0
+
+func dataSource*(lv: ListView): DataSource =
+  if lv.fClient == nil: nil else: lv.fClient.source
+proc `dataSource=`*(lv: ListView, s: DataSource) =
+  ## Shows the rows of `s` without changing them. The focused row and `s.index`
+  ## follow each other. `onData` still runs, for example for an image.
+  if s == lv.dataSource: return
+  if lv.fClient != nil: lv.fClient.source.removeClient(lv.fClient)
+  lv.fClient = nil
+  if s == nil: return
+  lv.fClient = ListClient(view: lv, source: s)
+  s.addClient(lv.fClient)
+  lv.bindData()
+
+func dataFields*(lv: ListView): seq[string] = lv.fDataFields
+proc `dataFields=`*(lv: ListView, names: seq[string]) =
+  ## The field of each column; empty (default): all fields. A list without
+  ## columns gets one per field.
+  if names == lv.fDataFields: return
+  lv.fDataFields = names
+  lv.bindData()
 
 proc initListView*(lv: ListView, owner: Component = nil) =
   lv.initScrollingControl(owner)

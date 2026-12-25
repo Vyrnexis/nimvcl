@@ -96,10 +96,12 @@ type
     onDragDrop*: DragDropEvent
     onEndDrag*: EndDragEvent
     fValueLinks: seq[ValueLink]
+    fInputBlocked: bool
 
   ValueLink* = ref object of RootObj
     ## Follows the value of a control without using its events, which belong to
     ## the application: the base of data binding and of validators.
+    last*: bool        ## hears about a change after the links without it
 
   Container* = ref object of Control
     ## A control that holds children (TWinControl). Children are positioned by
@@ -254,7 +256,7 @@ func isEnabled*(c: Control): bool =
   ## `enabled` of the control and all its ancestors.
   var x = c
   while x != nil:
-    if not x.fEnabled: return false
+    if not x.fEnabled or x.fInputBlocked: return false
     x = x.fParent
   true
 
@@ -463,6 +465,15 @@ method setValueText*(c: Control, s: string): bool {.base.} =
   ## not a value of this control.
   false
 
+method clearValue*(c: Control) {.base.} =
+  ## Shows no value, or the nearest there is: 0 or unchecked.
+  if not c.setValueText("") and not c.setValueText("0"):
+    discard c.setValueText("false")
+
+method commitValue*(c: Control) {.base.} =
+  ## Takes over what the user is typing, as when the focus leaves. Base: nothing.
+  discard
+
 method valueChanged*(l: ValueLink, c: Control, done: bool) {.base.} =
   ## The value of `c` changed, by the user or by code. `done` is false while
   ## the user is still typing; a call with `done` follows when they leave the
@@ -481,7 +492,12 @@ func valueLinks*(c: Control): lent seq[ValueLink] = c.fValueLinks
   ## The links in the order they were added.
 
 proc addValueLink*(c: Control, l: ValueLink) =
-  if l != nil and l notin c.fValueLinks: c.fValueLinks.add l
+  ## A link with `last` set stays behind the others.
+  if l == nil or l in c.fValueLinks: return
+  var i = c.fValueLinks.len
+  if not l.last:
+    while i > 0 and c.fValueLinks[i - 1].last: dec i
+  c.fValueLinks.insert(l, i)
 
 proc removeValueLink*(c: Control, l: ValueLink) =
   let i = c.fValueLinks.find(l)
@@ -873,7 +889,7 @@ method parentChanged*(c: Control) {.base.} =
   ## `c` was inserted into a container (`insertControl`). Base: nothing.
   discard
 method enabledChanged*(c: Control) {.base.} =
-  ## `enabled` of `c` itself was toggled. Base: nothing.
+  ## `enabled` or `inputBlocked` of `c` itself was toggled. Base: nothing.
   discard
   ## Called after `constraints=` changed the value (a Form pushes the limits
   ## to its window).
@@ -932,6 +948,17 @@ proc `enabled=`*(c: Control, v: bool) =
   c.fEnabled = v
   let h = c.host
   if not v and h != nil: h.controlLost(c)
+  c.enabledChanged()
+  c.invalidate()
+
+func inputBlocked*(c: Control): bool = c.fInputBlocked
+proc `inputBlocked=`*(c: Control, v: bool) =
+  ## Disables the control beside `enabled`, which stays the application's own: a
+  ## data source without a current row does it.
+  if v == c.fInputBlocked: return
+  c.fInputBlocked = v
+  let h = c.host
+  if v and h != nil: h.controlLost(c)
   c.enabledChanged()
   c.invalidate()
 

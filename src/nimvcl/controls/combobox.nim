@@ -472,7 +472,7 @@ method visibilityChanged*(c: ComboBox) =
 
 method enabledChanged*(c: ComboBox) =
   procCall enabledChanged(Container(c))
-  if not c.enabled: c.closeUp()
+  if not c.enabled or c.inputBlocked: c.closeUp()
 
 method releaseResources*(c: ComboBox) =
   c.closeUp()

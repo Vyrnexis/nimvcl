@@ -82,7 +82,7 @@ proc `stretchValue=`*(v: ValueListEditor, on: bool) =
   v.fStretch = on
   v.fitValueColumn()
 
-func findKey*(v: ValueListEditor, key: string): int =
+proc findKey*(v: ValueListEditor, key: string): int =
   ## Row index of the first entry with `key`, or -1 if absent.
   for r in v.firstDataRow ..< v.rowCount:
     if v.cells[0, r] == key: return r
@@ -271,6 +271,7 @@ method doKeyDown*(v: ValueListEditor, key: var Key, shift: ShiftState) =
 
 proc initValueListEditor*(v: ValueListEditor, owner: Component = nil) =
   v.initStringGrid(owner)
+  v.ownRows()
   v.fShowTitles = true
   v.fTitleCaptions = @["Key", "Value"]
   v.fKeyOptions = {}

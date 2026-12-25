@@ -396,18 +396,20 @@ proc setToday(de: DateEdit) =
   let t = now()
   de.setDate(t.year, ord(t.month), t.monthday)
 
-proc clear*(de: DateEdit) =
-  ## Makes the date empty. Does nothing unless `allowEmpty` is set.
-  if not de.fAllowEmpty: return
-  let changed = not de.isEmpty
+method clearValue*(de: DateEdit) =
+  ## Empty even without `allowEmpty`, which is about what the user may do.
+  if de.isEmpty: return
   de.fYear = 0
   de.fMonth = 0
   de.fDay = 0
   de.syncDateText()
-  if changed:
-    de.notifyValue()
-    let h = de.onChange
-    if h != nil: h(de)
+  de.notifyValue()
+  let h = de.onChange
+  if h != nil: h(de)
+
+proc clear*(de: DateEdit) =
+  ## Makes the date empty. Does nothing unless `allowEmpty` is set.
+  if de.fAllowEmpty: de.clearValue()
 
 proc `allowEmpty=`*(de: DateEdit, v: bool) =
   ## Whether the user can delete the date (default false: an emptied field gets
@@ -615,7 +617,7 @@ method visibilityChanged*(de: DateEdit) =
 
 method enabledChanged*(de: DateEdit) =
   procCall enabledChanged(Container(de))
-  if not de.enabled: de.closeUp()
+  if not de.enabled or de.inputBlocked: de.closeUp()
 
 method releaseResources*(de: DateEdit) =
   de.closeUp()
@@ -726,19 +728,21 @@ proc `hour=`*(te: TimeEdit, h: int) = te.setTime(h, te.minute, te.second)
 proc `minute=`*(te: TimeEdit, m: int) = te.setTime(te.hour, m, te.second)
 proc `second=`*(te: TimeEdit, s: int) = te.setTime(te.hour, te.minute, s)
 
-proc clear*(te: TimeEdit) =
-  ## Makes the time empty. Does nothing unless `allowEmpty` is set.
-  if not te.fAllowEmpty: return
-  let changed = not te.fEmpty
+method clearValue*(te: TimeEdit) =
+  ## Empty even without `allowEmpty`, which is about what the user may do.
+  if te.fEmpty: return
   te.fEmpty = true
   te.fHour = 0
   te.fMinute = 0
   te.fSecond = 0
   te.syncTimeText()
-  if changed:
-    te.notifyValue()
-    let cb = te.onChange
-    if cb != nil: cb(te)
+  te.notifyValue()
+  let cb = te.onChange
+  if cb != nil: cb(te)
+
+proc clear*(te: TimeEdit) =
+  ## Makes the time empty. Does nothing unless `allowEmpty` is set.
+  if te.fAllowEmpty: te.clearValue()
 
 proc `allowEmpty=`*(te: TimeEdit, v: bool) =
   if v == te.fAllowEmpty: return

@@ -29,6 +29,12 @@ proc `alignment=`*(l: Label, v: HAlign) =
   l.fAlignment = v
   l.invalidate()
 
+# No `hasValue`: the user cannot change it, but a data source can show a field.
+method valueText*(l: Label): string = l.caption
+method setValueText*(l: Label, s: string): bool =
+  l.caption = s
+  true
+
 func layout*(l: Label): VAlign = l.fLayout
 proc `layout=`*(l: Label, v: VAlign) =
   ## Vertical placement of the text inside the label.

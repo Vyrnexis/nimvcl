@@ -150,6 +150,13 @@ when defined(linux) or defined(macosx):
   proc cNlLanginfoL(item: NlItem, loc: LocaleT): cstring
     {.importc: "nl_langinfo_l", header: LangHeader.}
 
+  when defined(macosx):
+    {.passL: "-framework CoreFoundation".}
+    proc cfCalendarCopyCurrent(): pointer {.importc: "CFCalendarCopyCurrent", cdecl.}
+    proc cfCalendarGetFirstWeekday(cal: pointer): int
+      {.importc: "CFCalendarGetFirstWeekday", cdecl.}
+    proc cfRelease(p: pointer) {.importc: "CFRelease", cdecl.}
+
   proc readLangStr(loc: LocaleT, item: NlItem): string =
     let p = cNlLanginfoL(item, loc)
     if p != nil:
@@ -189,12 +196,11 @@ when defined(linux) or defined(macosx):
           if fw >= 1 and fw <= 7:
             result.firstDayOfWeek = (baseDay + fw - 1) mod 7
       elif defined(macosx):
-        # Fallback based on common region convention when _NL_TIME_FIRST_WEEKDAY is unavailable.
-        let dfLow = df.toLowerAscii
-        if "%d" in dfLow and dfLow.find("%d") < dfLow.find("%m"):
-          result.firstDayOfWeek = 1
-        else:
-          result.firstDayOfWeek = 0
+        let cal = cfCalendarCopyCurrent()
+        if cal != nil:
+          # 1 = Sunday .. 7 = Saturday
+          result.firstDayOfWeek = clamp(cfCalendarGetFirstWeekday(cal) - 1, 0, 6)
+          cfRelease(cal)
     finally:
       cFreeLocale(loc)
 

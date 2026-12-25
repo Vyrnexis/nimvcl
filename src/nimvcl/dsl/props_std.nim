@@ -23,7 +23,7 @@ import ../graphics/[color, font, image, canvas]
 import ../core/[types, component, control, form, timer, datamodule]
 import ../controls/[common, label, linklabel, button, checkbox, radiobutton, panel, paintbox,
                     bevel, imagectl, edit, frame, scrollbar, scrolling, scrollbox,
-                    listbox, menus, progressbar, trackbar, rangeslider, validator, spinedit, splitter,
+                    listbox, menus, progressbar, trackbar, rangeslider, validator, datasource, spinedit, splitter,
                     statusbar, toolbar, pagecontrol, flowpanel, memo, combobox,
                     imagelist, treeview, listview, grids, valuelist, actions, codeedit,
                     codemodel, toggleswitch, segmentedcontrol, richview,
@@ -278,6 +278,9 @@ registerClass(Label, parent = Control):
     textRole: ThemeColor
   category Behaviour:
     focusControl: Control
+  category Data:
+    dataSource: DataSource
+    dataField: string
   skipWhen textRole, self.muted
 
 registerClass(LinkLabel, parent = Control):
@@ -309,6 +312,9 @@ registerClass(CheckBox, parent = Control):
     allowGrayed: bool
     state: CheckBoxState
     checked: bool
+  category Data:
+    dataSource: DataSource
+    dataField: string
   category Events:
     onChange: NotifyEvent
   nostore checked
@@ -318,6 +324,9 @@ registerClass(RadioButton, parent = Control):
     caption: string
   category Behaviour:
     checked: bool
+  category Data:
+    dataSource: DataSource
+    dataField: string
   category Events:
     onChange: NotifyEvent
 
@@ -326,6 +335,9 @@ registerClass(ToggleSwitch, parent = Control):
     caption: string
   category Behaviour:
     checked: bool
+  category Data:
+    dataSource: DataSource
+    dataField: string
   category Events:
     onChange: NotifyEvent
 
@@ -333,6 +345,8 @@ registerClass(SegmentedControl, parent = Control):
   category Data:
     prop items, seq[string], getItems, setItems
     itemIndex: int
+    dataSource: DataSource
+    dataField: string
   category Events:
     onChange: NotifyEvent
   keepWhen itemIndex, (self.itemIndex < 0 and self.items.len > 0)   # items select the first
@@ -356,6 +370,8 @@ registerClass(RadioGroup, parent = GroupBox, kids = noKids()):
   category Data:
     items: seq[string]
     itemIndex: int
+    dataSource: DataSource
+    dataField: string
   category Layout:
     columns: int
   category Events:
@@ -377,6 +393,8 @@ registerClass(FileNameEdit, parent = Container, kids = noKids()):
     dialogTitle: string
     filter: string
     saveMode: bool
+    dataSource: DataSource
+    dataField: string
   category Events:
     onChange: NotifyEvent
     onBrowse: FileNameBrowseEvent
@@ -387,6 +405,8 @@ registerClass(DirectoryEdit, parent = Container, kids = noKids()):
     directory: string
     placeholder: string
     dialogTitle: string
+    dataSource: DataSource
+    dataField: string
   category Events:
     onChange: NotifyEvent
     onBrowse: DirectoryBrowseEvent
@@ -398,6 +418,8 @@ registerClass(FloatSpinEdit, parent = Container, kids = noKids()):
     maxValue: float64
     increment: float64
     decimals: int
+    dataSource: DataSource
+    dataField: string
   category Events:
     onChange: NotifyEvent
 
@@ -411,6 +433,8 @@ registerClass(CalendarView, parent = Control):
     dateIso: string
     minDate: string
     maxDate: string
+    dataSource: DataSource
+    dataField: string
   category Events:
     onChange: NotifyEvent
     onPick: NotifyEvent
@@ -424,6 +448,8 @@ registerClass(DateEdit, parent = Container, kids = noKids()):
     dateFormat: string
     minDate: string
     maxDate: string
+    dataSource: DataSource
+    dataField: string
   category Events:
     onChange: NotifyEvent
     onDropDown: NotifyEvent
@@ -441,6 +467,8 @@ registerClass(TimeEdit, parent = Container, kids = noKids()):
     hour: int
     minute: int
     second: int
+    dataSource: DataSource
+    dataField: string
   category Events:
     onChange: NotifyEvent
 
@@ -627,6 +655,8 @@ registerClass(Edit, parent = Control):
     autoSelect: bool
   category Data:
     text: string
+    dataSource: DataSource
+    dataField: string
   category Events:
     onChange: NotifyEvent
     onPaste: PasteEvent
@@ -649,6 +679,8 @@ registerClass(Memo, parent = ScrollingControl):
     followEnd: bool
   category Data:
     prop lines, seq[string], getLines, setLines
+    dataSource: DataSource
+    dataField: string
   category Events:
     onChange: NotifyEvent
     onSelectionChange: NotifyEvent
@@ -659,6 +691,9 @@ registerClass(SpinEdit, parent = Container, kids = noKids()):
     maxValue: int
     increment: int
     value: int
+  category Data:
+    dataSource: DataSource
+    dataField: string
   category Events:
     onChange: NotifyEvent
 
@@ -680,6 +715,8 @@ registerClass(ComboBox, parent = Container, kids = noKids()):
     itemValues: seq[string]
     itemIndex: int
     text: string
+    dataSource: DataSource
+    dataField: string
   category Events:
     onChange: NotifyEvent
     onSelect: NotifyEvent
@@ -708,6 +745,8 @@ registerClass(ListBox, parent = ScrollingControl, kids = noKids()):
     itemValues: seq[string]
     prop count, int, getCount, setCount
     itemIndex: int
+    dataSource: DataSource
+    dataField: string
   category Events:
     onChange: NotifyEvent
     onSelect: NotifyEvent
@@ -734,6 +773,9 @@ registerClass(TrackBar, parent = Control):
     frequency: int
     lineSize: int
     pageSize: int
+  category Data:
+    dataSource: DataSource
+    dataField: string
   category Events:
     onChange: NotifyEvent
 
@@ -751,6 +793,9 @@ registerClass(RangeSlider, parent = Control):
     frequency: int
     lineSize: int
     pageSize: int
+  category Data:
+    dataSource: DataSource
+    dataField: string
   category Events:
     onChange: NotifyEvent
 
@@ -856,6 +901,8 @@ registerClass(ListView, parent = ScrollingControl,
     itemsCount: int
     smallImages: ImageList
     largeImages: ImageList
+    dataSource: DataSource
+    dataFields: seq[string]
   category Events:
     onChange: NotifyEvent
     onSelectItem: ListSelectEvent
@@ -933,6 +980,8 @@ registerClass(StringGrid, parent = DrawGrid):
     sortOnHeaderClick: bool
   category Data:
     prop cells, seq[string], getCells, setCells
+    dataSource: DataSource
+    dataFields: seq[string]
   category Events:
     onHeaderClick: GridIndexEvent
 
@@ -948,9 +997,9 @@ registerClass(ValueListEditor, parent = StringGrid):
   category Events:
     onStringsChange: NotifyEvent
   hide colCount, rowCount, fixedCols, fixedRows, cells, colAlignments,
-       colEditors, colPickLists, sortOnHeaderClick
+       colEditors, colPickLists, sortOnHeaderClick, dataSource, dataFields
   nostore colCount, rowCount, fixedCols, fixedRows, cells, colAlignments,
-          colEditors, colPickLists, sortOnHeaderClick
+          colEditors, colPickLists, sortOnHeaderClick, dataSource, dataFields
 
 registerClass(CodeEdit, parent = ScrollingControl, kids = noKids()):
   category Appearance:
@@ -1007,6 +1056,8 @@ registerClass(RichView, parent = TextView, kids = noKids()):
 registerClass(ColorPicker, parent = Container, kids = noKids()):
   category Data:
     presetColors: seq[string]
+    dataSource: DataSource
+    dataField: string
   category Appearance:
     initialColor: Color
     selectedColor: Color
@@ -1135,6 +1186,13 @@ registerClass(Validator, parent = Component):
     validateOn: ValidateOn
   category Events:
     onValidate: ValidateEvent
+
+registerClass(DataSource, parent = Component):
+  category Events:
+    onIndexChange: DataSourceEvent
+    onDataChange: DataSourceEvent
+    onValidate: DataValidateEvent
+    onError: DataErrorEvent
 
 registerClass(DataModule, parent = Component):
   category Layout:
@@ -1309,6 +1367,7 @@ block:
   setDefaultEvent "LinkLabel", "onLinkClick"
   setDefaultEvent "Timer", "onTimer"
   setDefaultEvent "Validator", "onValidate"
+  setDefaultEvent "DataSource", "onIndexChange"
   setDefaultEvent "MenuItem", "onClick"
   setDefaultEvent "Action", "onExecute"
   setDefaultEvent "ActionList", "onExecute"
