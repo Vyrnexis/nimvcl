@@ -252,13 +252,12 @@ method controlLost*(ui: UiRoot, c: Control) =
   var failed: ref Exception = nil
   guarded(failed):
     if dragLostHook != nil: dragLostHook(c)
-  guarded(failed):
-    if inside(c, ui.fHovered):
-      ui.hoverStale = true      # callers invalidate the area `c` covered
-      let old = ui.fHovered
-      ui.fHovered = nil
-      old.doMouseLeave()
-      ui.updateCursor()
+  if inside(c, ui.fHovered):
+    ui.hoverStale = true        # callers invalidate the area `c` covered
+    let old = ui.fHovered
+    ui.fHovered = nil
+    guarded(failed): old.doMouseLeave()
+    ui.updateCursor()
   guarded(failed):
     if ui.fDesignCap != nil and inside(c, ui.fDesignCap.scope):
       let d = ui.fDesignCap
@@ -458,6 +457,7 @@ proc cancelInteraction*(ui: UiRoot) =
   guarded(failed):
     if dcap != nil: dcap.designCancel()
   guarded(failed): ui.setHover(nil)
+  ui.updateCursor()             # `setHover` does not get there when a handler raises
   guarded(failed):
     if cap != nil: cap.captureLost()
   if failed != nil: raise failed
@@ -565,6 +565,7 @@ proc mouseUp(ui: UiRoot, p: PointF, button: MouseButton, shift: ShiftState): boo
   if t == nil: return false
   ui.buttons.excl button
   let lp = t.formToClient(p)
+  var raised = true
   try:
     t.doMouseUp(button, shift + ui.buttonShift, lp.x, lp.y)
     if button == mbRight and popupHook != nil and t.root == Control(ui.root):
@@ -577,8 +578,10 @@ proc mouseUp(ui: UiRoot, p: PointF, button: MouseButton, shift: ShiftState): boo
       if clicked and t.root == Control(ui.root) and t.isVisible and
          t.isEnabled and t.clientRect.contains(t.formToClient(p)):
         t.doClick()
+    raised = false
   finally:
     if ui.buttons == {}:            # also when a handler raised: the press is over
+      if raised: ui.hoverStale = true
       ui.fCaptured = nil
       ui.fPressed = nil
   if ui.buttons == {}: ui.rehover(p)

@@ -1398,3 +1398,22 @@ suite "handlers that raise in the input path":
 
   test "names of keys":
     check $keyApplication == "Application"
+
+  test "a raising onMouseLeave or onClick leaves no old cursor or hover":
+    let a = newButton(f, "a", 0, 0, 50, 50)
+    let b = newButton(f, "b", 100, 0, 50, 50)
+    a.cursor = crHand
+    f.show()
+    discard f.paintIfDirty()
+    discard f.ui.handle(PlatformEvent(kind: ekMouseMove, x: 10, y: 10))
+    check f.ui.hovered == a
+    a.onMouseLeave = proc(s: Control) = raise newException(ValueError, "leave")
+    expect ValueError: f.removeControl(a)
+    check f.ui.hovered == nil
+    b.onMouseUp = proc(s: Control, bt: MouseButton, sh: ShiftState, x, y: float32) =
+      raise newException(ValueError, "up")
+    discard f.ui.handle(PlatformEvent(kind: ekMouseDown, x: 110, y: 10, button: mbLeft, clicks: 1))
+    expect ValueError:
+      discard f.ui.handle(PlatformEvent(kind: ekMouseUp, x: 110, y: 10, button: mbLeft))
+    discard f.paintIfDirty()
+    check f.ui.hovered == b
