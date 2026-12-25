@@ -783,3 +783,15 @@ suite "primary selection":
     primary = "1a2b3"
     f.middleClick(sp.left + 8, sp.top + 8)
     check sp.edit.text == "123"
+
+  test "readOnly set in onChange of clear stays":
+    let f = newShown()
+    let e = f.mkEdit("text")
+    e.onChange = proc(s: Control) = e.readOnly = true
+    e.clear()
+    check e.text == "" and e.readOnly
+    e.onChange = nil
+    e.text = "more"
+    e.clear()                               # also when read-only
+    check e.text == "" and e.readOnly
+    f.freeWindow()

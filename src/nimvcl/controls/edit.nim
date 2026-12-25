@@ -573,14 +573,9 @@ proc selectAll*(e: Edit) = e.model.selectAll(); e.touched()
 proc clearSelection*(e: Edit) = e.model.setCaret(e.model.caret); e.touched()
 proc clear*(e: Edit) =
   ## Removes all text (one undo step), also when `readOnly` (as in Delphi).
-  let ro = e.model.readOnly
-  e.model.readOnly = false
-  try:
-    e.composition = ""
-    e.stopDrag()
-    e.model.clear()
-  finally:
-    e.model.readOnly = ro
+  e.composition = ""
+  e.stopDrag()
+  e.model.clear(evenReadOnly = true)
 
 proc canUndo*(e: Edit): bool = e.model.canUndo
 proc canRedo*(e: Edit): bool = e.model.canRedo
@@ -844,8 +839,8 @@ method doMouseMove*(e: Edit, shift: ShiftState, x, y: float32) =
         if not e.dragging: return
         let ta = e.textArea
         let m = e.model
-        if e.dragX < ta.x: m.setCaret(m.prevRune(m.caret), extend = true)
-        elif e.dragX > ta.right: m.setCaret(m.nextRune(m.caret), extend = true)
+        if e.dragX < ta.x: m.setCaret(prevCluster(m.text, m.caret), extend = true)
+        elif e.dragX > ta.right: m.setCaret(nextCluster(m.text, m.caret), extend = true)
         e.touched()
     e.dragTimer.enabled = true
   elif e.dragTimer != nil:

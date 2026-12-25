@@ -279,9 +279,10 @@ proc setText*(m: EditModel, s: string) =
   m.fAnchor = t.len
   if diff: m.changed()
 
-proc clear*(m: EditModel) =
-  ## Removes all text as one undoable step (no-op when read-only or empty).
-  if m.fReadOnly or m.fText.len == 0: return
+proc clear*(m: EditModel, evenReadOnly = false) =
+  ## Removes all text as one undoable step (no-op when empty, or read-only
+  ## without `evenReadOnly`).
+  if (m.fReadOnly and not evenReadOnly) or m.fText.len == 0: return
   m.pushUndo()
   m.fText = ""
   m.fCaret = 0
