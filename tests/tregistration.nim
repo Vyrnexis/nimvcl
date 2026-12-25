@@ -29,6 +29,7 @@ const
       "ListView.itemLines", "TreeView.nodeLines",   # items
       "StringGrid.cellLines", "StringGrid.colAlignmentsText",
       "DrawGrid.colWidthsText", "DrawGrid.rowHeightsText",
+      "DrawGrid.colEditorsText", "DrawGrid.colPickListsLines",
       "ListBox.checks",                             # CheckListBox.checkedIndexLines
       "PageControl.activePageIndex",                # tabIndex
       "SimpleChart.values",                         # valueLines

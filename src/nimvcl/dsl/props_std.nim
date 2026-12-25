@@ -66,6 +66,10 @@ proc getRowHeights(g: DrawGrid): string = g.rowHeightsText
 proc setRowHeights(g: DrawGrid, v: string) = g.rowHeightsText = v
 proc getColAlignments(g: StringGrid): string = g.colAlignmentsText
 proc setColAlignments(g: StringGrid, v: string) = g.colAlignmentsText = v
+proc getColEditors(g: DrawGrid): string = g.colEditorsText
+proc setColEditors(g: DrawGrid, v: string) = g.colEditorsText = v
+proc getColPickLists(g: DrawGrid): seq[string] = g.colPickListsLines
+proc setColPickLists(g: DrawGrid, v: seq[string]) = g.colPickListsLines = v
 proc getCount(c: ListBox): int = c.virtualCount
 proc setCount(c: ListBox, v: int) = c.count = v
 proc getPasswordChar(e: Edit): string = e.passwordCharText
@@ -635,6 +639,7 @@ registerClass(SpinEdit, parent = Container, kids = noKids()):
 registerClass(ComboBox, parent = Container, kids = noKids()):
   category Appearance:
     style: ComboStyle
+    borderStyle: BorderStyle
     dropDownCount: int
     dropDownWidth: float32
     dropStyle: ListBoxStyle
@@ -870,6 +875,8 @@ registerClass(DrawGrid, parent = ScrollingControl, kids = noKids()):
     minRowHeight: float32
     prop colWidths, string, getColWidths, setColWidths
     prop rowHeights, string, getRowHeights, setRowHeights
+    prop colEditors, string, getColEditors, setColEditors
+    prop colPickLists, seq[string], getColPickLists, setColPickLists
   category Behaviour:
     colCount: int
     rowCount: int
@@ -886,6 +893,9 @@ registerClass(DrawGrid, parent = ScrollingControl, kids = noKids()):
     onRowHeightChanged: GridIndexEvent
     onGetEditText: GetEditTextEvent
     onSetEditText: SetEditTextEvent
+    onGetEditorKind: GetEditorKindEvent
+    onGetPickList: GetPickListEvent
+    onEditButtonClick: GridCellEvent
     onColumnMoved: GridMoveEvent
     onMeasureColumn: MeasureColumnEvent
 

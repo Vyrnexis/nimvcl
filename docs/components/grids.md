@@ -51,6 +51,8 @@ big.onDrawCell = proc(sender: Control, c: Canvas, col, row: int,
 | `StringGrid.cells[c, r]` | string | Cell text. Also `rows[r]`, `cols[c]` as `seq[string]` |
 | `StringGrid.cellLines` | `seq[string]` | The cells as text, one row per entry, cells separated by tabs (the `cells` property of a form file). Set it after `colCount` / `rowCount` |
 | `StringGrid.colAlignments[c]` | `HAlign` | Column text alignment. In a form file and the Object Inspector `colAlignments = 'taLeft, taRight'`; in code the same text is `colAlignmentsText` |
+| `colEditors[c]` | `GridEditorKind` | Editor kind per column: `gekText` (default), `gekList` (pick list only), `gekCombo` (pick or type), `gekCheckBox` (`"true"`/`"1"`/`"yes"` checked), `gekButton` (text with a `"..."` button). Form file: `colEditors = 'gekText, gekList'` (`colEditorsText` in code) |
+| `colPickLists[c]` | `seq[string]` | Drop-down items for `gekList` / `gekCombo`. Form file: `colPickLists` string list, one tab-separated line per column (`colPickListsLines` in code) |
 | `StringGrid.sortOnHeaderClick` | bool | Click a header to sort |
 | `color` | Color | Own background: the cell area; fixed (header) cells are a shade of it. Set it and `parentColor` turns off |
 | `font.color` | Color | Text color (VCL `Font.Color`); alpha 0 (the default) uses the theme's text color. `fontColor` is a shortcut |
@@ -63,6 +65,9 @@ big.onDrawCell = proc(sender: Control, c: Canvas, col, row: int,
 | `onSelectionChanged` | The selection moved |
 | `onDrawCell(sender, canvas, col, row, rect, state)` | DrawGrid: paint a cell |
 | `onGetEditText`, `onSetEditText` | Editing hooks for a DrawGrid |
+| `onGetEditorKind(sender, col, row, kind: var GridEditorKind)` | Override the editor kind per cell (defaults to `colEditors[col]`) |
+| `onGetPickList(sender, col, row, items: var seq[string])` | Override the pick list per cell (defaults to `colPickLists[col]`) |
+| `onEditButtonClick(sender, col, row)` | The `"..."` button of a `gekButton` cell was clicked or Ctrl+Enter was pressed |
 | `onFixedCellClick(sender, col, row)` | A header cell was clicked |
 | `onColWidthChanged`, `onRowHeightChanged` | After a resize |
 | `onColumnMoved(sender, fromCol, toCol)` | After a column was moved (`goColMoving` or `moveColumn`) |

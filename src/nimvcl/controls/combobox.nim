@@ -80,6 +80,7 @@ type
     fDropCount: int
     fDropWidth: float32
     fAutoComplete: bool
+    fBorder: BorderStyle
     fPopup: PopupWindow
     fPick: int                   # row picked in the list, -1 none
     fQuiet: int                  # > 0: the edit text is being set by the combo
@@ -103,6 +104,7 @@ func style*(c: ComboBox): ComboStyle = c.fStyle
 func dropDownCount*(c: ComboBox): int = c.fDropCount
 func dropDownWidth*(c: ComboBox): float32 = c.fDropWidth
 func autoComplete*(c: ComboBox): bool = c.fAutoComplete
+func borderStyle*(c: ComboBox): BorderStyle = c.fBorder
 func droppedDown*(c: ComboBox): bool = c.fList != nil
 func popupWindow*(c: ComboBox): PopupWindow = c.fPopup
 func count*(c: ComboBox): int = c.fItems.len
@@ -151,9 +153,18 @@ proc arrowRect(c: ComboBox): RectF =
   rectF(c.width - ArrowW, 0, ArrowW, c.height)
 
 proc layoutEdit(c: ComboBox) =
+  let inset = if c.fBorder == bsNone: 0'f32 else: EditInset
   c.fEdit.visible = c.fStyle == csDropDown
-  c.fEdit.setBounds(EditInset, EditInset,
-                    max(c.width - EditInset - ArrowW, 0), max(c.height - 2 * EditInset, 0))
+  c.fEdit.setBounds(inset, inset,
+                    max(c.width - inset - ArrowW, 0), max(c.height - 2 * inset, 0))
+
+proc `borderStyle=`*(c: ComboBox, v: BorderStyle) =
+  ## `bsSingle` (default): rounded border and focus ring; `bsNone`: flat and
+  ## borderless (for embedding inside a grid cell).
+  if v == c.fBorder: return
+  c.fBorder = v
+  c.layoutEdit()
+  c.invalidate()
 
 # --------------------------------------------------------------- selection
 
@@ -393,7 +404,12 @@ proc handleKey(c: ComboBox, key: var Key, shift: ShiftState) =
       if i >= 0: c.userSelect(i)
 
 method doKeyDown*(e: ComboEdit, key: var Key, shift: ShiftState) =
-  e.combo.handleKey(key, shift)
+  let c = e.combo
+  let h = c.onKeyDown
+  if h != nil:
+    h(c, key, shift)
+    if key == Key(0): return
+  c.handleKey(key, shift)
   if key != Key(0): procCall doKeyDown(Edit(e), key, shift)
 
 method doKeyPress*(e: ComboEdit, text: var string) =
@@ -489,22 +505,31 @@ method paint*(c: ComboBox, cv: Canvas) =
     elif foc or c.droppedDown: t.accent
     elif c.fHot: t.borderStrong
     else: t.border
-  cv.fillRoundRect(r, t.radius, bg)
+  let flat = c.fBorder == bsNone
+  if flat:
+    cv.fillRect(r, bg)
+  else:
+    cv.fillRoundRect(r, t.radius, bg)
   let ar = c.arrowRect
-  let btnRect = rectF(ar.x, ar.y + 1, ar.w - 1, ar.h - 2)
+  let btnRect = if flat: ar else: rectF(ar.x, ar.y + 1, ar.w - 1, ar.h - 2)
   if enabled and (c.fHot or c.droppedDown):
-    let hotArea = if c.fStyle == csDropDownList: rectF(1, 1, c.width - 2, c.height - 2)
+    let hotArea = if c.fStyle == csDropDownList:
+                    (if flat: r else: rectF(1, 1, c.width - 2, c.height - 2))
                   else: btnRect
-    cv.fillRoundRect(hotArea, max(t.radius - 1, 1), if c.droppedDown: (if c.ownColor: shade(bg, 0.18'f32) else: t.pressed)
-                                              else: c.rowHover(t, bg))
+    let hotCol = if c.droppedDown: (if c.ownColor: shade(bg, 0.18'f32) else: t.pressed)
+                 else: c.rowHover(t, bg)
+    if flat: cv.fillRect(hotArea, hotCol)
+    else: cv.fillRoundRect(hotArea, max(t.radius - 1, 1), hotCol)
   if c.fStyle == csDropDownList:
-    let ta = rectF(8, 0, max(c.width - ArrowW - 8, 0), c.height)
+    let pad = if flat: 6'f32 else: 8'f32
+    let ta = rectF(pad, 0, max(c.width - ArrowW - pad, 0), c.height)
     cv.textRect(c.text, c.font, ta, c.ink(t, bg, enabled),
                 taLeft, vaCenter)
   cv.drawArrow(pointF(ar.x + ar.w / 2 - 0.5, ar.y + ar.h / 2), 4, adDown,
                if enabled: legible(t.textMuted, bg) else: t.textDisabled)
-  cv.strokeRoundRect(r, t.radius, bc, t.borderWidth)
-  if foc and enabled: drawFocusRing(cv, r, t)
+  if not flat:
+    cv.strokeRoundRect(r, t.radius, bc, t.borderWidth)
+    if foc and enabled: drawFocusRing(cv, r, t)
   procCall paint(Control(c), cv)
 
 # ------------------------------------------------------------------- items

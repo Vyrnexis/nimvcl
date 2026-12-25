@@ -27,6 +27,8 @@ const propDeps* = [
   ("colWidths", @["colCount", "defaultColWidth"]),
   ("rowHeights", @["rowCount", "defaultRowHeight"]),
   ("colAlignments", @["colCount"]),
+  ("colEditors", @["colCount"]),
+  ("colPickLists", @["colCount"]),
   ("items", @["ownerData"]),                     # changing the mode clears the list
   ("itemsCount", @["ownerData"]),
   ("itemValues", @["items", "sorted"]),          # a sorted list orders its items first
