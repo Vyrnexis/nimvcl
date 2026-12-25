@@ -105,6 +105,15 @@ between minor versions.
 - `MenuItem.hint`, shown by a `StatusBar` with `autoHint` while the item is
   highlighted. A linked action passes its hint on.
 
+### Drawing
+
+- `Canvas.fillPath` and `strokePath` draw any shape (`PathData`): lines, Bezier
+  curves, arcs, holes; lines with round or square ends, corners and dashes.
+- Gradients: `linearGradient` and `radialGradient` for paths and as the fill of
+  `fillRect`, `fillRoundRect` and `fillEllipse`.
+- `Canvas.pushTransform` turns and scales everything drawn, text and images included.
+- `Image.drawOn` draws on an image with a `Canvas`, without a window.
+
 ### Controls
 
 - `ProgressBar.showInTaskbar` shows the progress on the form's taskbar button as

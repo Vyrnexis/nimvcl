@@ -16,12 +16,14 @@ control.
 | `fillRoundRect(rect, radius, color)`, `strokeRoundRect(...)` | Rounded rectangles |
 | `fillEllipse(rect, color)`, `strokeEllipse(rect, color, width = 1)` | Ellipses |
 | `line(x1, y1, x2, y2, color, width = 1)` | Anti-aliased line |
-| `fillPolygon(points, color)` | Polygon of `PointF` |
+| `fillPolygon(points, color)` | Convex polygon of `PointF` |
+| `fillPath(path, color or brush, rule)`, `strokePath(path, color or brush, pen)` | Any shape, see [below](#paths-gradients-and-transforms) |
+| `fillRect`, `fillRoundRect`, `fillEllipse` with a brush | Gradients |
 | `drawImage(img, dst, src, alpha)` | An `Image` |
 | `drawText(text, font, x, y, color)` | Text at a position |
 | `textRect(text, font, rect, color, hAlign, vAlign, wrap, ellipsis)` | Aligned, clipped text |
 | `measureText(text, font, maxWidth)` | Returns a `SizeF` |
-| `pushClip(rect)` / `popClip()`, `pushTranslate(dx, dy)` / `popTranslate()` | State |
+| `pushClip(rect)` / `popClip()`, `pushTranslate(dx, dy)` / `popTranslate()`, `pushTransform(matrix)` / `popTransform()` | State |
 
 Rectangle helpers: `r.inflate(d)` grows or shrinks every side by `d`;
 `r.inflate(dx, dy)` uses `dx` left and right and `dy` top and bottom
@@ -33,6 +35,67 @@ and fonts `font(family, size, style)` with `fsBold`, `fsItalic`. A `FontSpec` al
 has a `color` (alpha 0: none, the theme's text color); the Canvas text calls take
 the color as an argument, so a control passes `font.color` itself when it is
 set (see [theming](theming.md#per-control-colors-and-fonts)).
+
+## Paths, gradients and transforms
+
+A `PathData` holds lines and curves, in one or more figures:
+
+```nim
+var p: PathData
+p.moveTo(20, 60)
+p.curveTo(40, 0, 80, 120, 100, 60)            # a Bezier curve, two control points
+p.lineTo(100, 100)
+p.closePath()
+c.fillPath(p, linearGradient(20, 0, 100, 0, rgb(37, 99, 235), rgb(22, 163, 74)))
+c.strokePath(p, clBlack, pen(2, lcRound, ljRound, dash = [6'f32, 4]))
+```
+
+| Call | Adds |
+|---|---|
+| `moveTo`, `lineTo`, `curveTo`, `quadCurveTo`, `closePath` | One line or curve |
+| `arcTo(cx, cy, rx, ry, startAngle, sweepAngle)` | An arc, joined to the figure |
+| `addRect`, `addRoundRect`, `addEllipse`, `addArc`, `addPie`, `addPolygon`, `addPath` | A figure of its own |
+
+Angles are in degrees, clockwise from three o'clock. `p.contains(point)` tells
+whether the mouse is inside, `p.transform(matrix)` moves the points and
+`p.bounds` is the area around them. With `frEvenOdd` a figure inside
+another is a hole.
+
+A brush is a colour, `linearGradient(x1, y1, x2, y2, first, last)` or
+`radialGradient(cx, cy, radius, first, last)`; both also take a list of
+`gradientStop(offset, color)`. `pen(width, cap, join, dash)` sets the ends
+(`lcButt`, `lcRound`, `lcSquare`), the corners (`ljMiter`, `ljRound`, `ljBevel`) and
+the lengths of lines and gaps.
+
+`pushTransform` turns or scales everything drawn until `popTransform`, text and
+images included:
+
+```nim
+c.pushTransform(rotation(-90, 12, 80))        # around the point (12, 80)
+c.drawText("Turnover", font(size = 12), 12, 80, clBlack)
+c.popTransform()
+```
+
+`translation(dx, dy)`, `scaling(s)` and `rotation(degrees)` make a matrix, and
+`a * b` does `b` first. The clip stays upright: a turned `pushClip` clips to the
+rectangle around it.
+
+Paths and gradients are worked out pixel by pixel on the CPU. That looks the
+same everywhere and is fast enough for icons, charts and drawings (about 1 ms for
+100,000 pixels), but use the plain shapes for large areas that change all the time.
+
+### Drawing on an image
+
+`img.drawOn(proc(c: Canvas) = ...)` draws on an [Image](../components/image.md)
+instead of a control, without a window:
+
+```nim
+let badge = newImage(128, 128)
+badge.drawOn(proc(c: Canvas) =
+  c.fillEllipse(rectF(0, 0, 64, 64), radialGradient(24, 24, 48, clWhite, rgb(37, 99, 235)))
+, scale = 2)                                  # 64 x 64 logical pixels
+badge.saveToFile("badge.png")
+```
 
 ## Fonts
 

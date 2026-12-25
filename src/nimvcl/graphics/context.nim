@@ -15,7 +15,7 @@
 import std/assertions
 import std/[tables, math, algorithm, hashes]
 import sdl3, sdl3_ttf
-import ./font, ./image, ./aa
+import ./font, ./image, ./aa, ./path
 
 const
   ResolvedSlots = 32              ## direct-mapped memo of font resolutions
@@ -83,6 +83,10 @@ type
     maxIdleFrames*: int
     textCacheCap*: int
     geo*: GeoBuf                  # reusable vertex buffers for the Canvas
+    raster*: Rasterizer           # the same for its paths
+    scratch: Texture              # where `drawPixels` puts them
+    scratchW, scratchH: cint
+    scratchUsed: int
 
   RenderContext* = ref RenderContextObj
 
@@ -147,6 +151,12 @@ proc destroyTextures(ctx: RenderContext) =
     if e.tex != nil: destroyTexture(e.tex)
   ctx.textures.clear()
 
+proc dropScratch(ctx: RenderContext) =
+  if ctx.scratch != nil: destroyTexture(ctx.scratch)
+  ctx.scratch = nil
+  ctx.scratchW = 0
+  ctx.scratchH = 0
+
 proc flushFontCaches(ctx: RenderContext) =
   ctx.destroyTexts()      # texts first: they reference the fonts
   ctx.destroyFonts()
@@ -171,6 +181,7 @@ proc close*(ctx: RenderContext) =
     ctx.engine = nil
   ctx.destroyFonts()
   ctx.destroyTextures()
+  ctx.dropScratch()
   dropFontClient(ctx.fontClient)
   ctx.closed = true
   ctx.guard.live = false
@@ -382,6 +393,9 @@ proc sweep*(ctx: RenderContext) =
   for k in deadTex:
     var e: TexEntry
     if ctx.textures.pop(k, e): destroyTexture(e.tex)
+  if ctx.scratchUsed < limit:
+    ctx.dropScratch()
+    reset ctx.raster
 
 proc sweepIdle*(ctx: RenderContext) =
   ## `sweep` once every few frames (walking every cache entry each frame costs
@@ -411,6 +425,42 @@ proc textureFor*(ctx: RenderContext, img: Image): Texture =
   ctx.textures[img.id] = TexEntry(tex: t, generation: img.generation,
                                   lastUsed: ctx.frame)
   t
+
+proc drawPixels*(ctx: RenderContext, pixels: seq[uint8], x, y, w, h: int) =
+  ## Draws `w` x `h` RGBA pixels at a place in the target, one to one. All calls
+  ## share one texture: SDL draws what is waiting before it is written again.
+  ctx.checkOpen()
+  if w <= 0 or h <= 0: return
+  let (cw, ch) = (cint(w), cint(h))
+  if ctx.scratch == nil or ctx.scratchW < cw or ctx.scratchH < ch:
+    let (tw, th) = (max(ctx.scratchW, cw), max(ctx.scratchH, ch))
+    ctx.dropScratch()
+    ctx.scratch = createTexture(ctx.renderer, PIXELFORMAT_RGBA32, TEXTUREACCESS_STREAMING,
+                                tw, th)
+    if ctx.scratch == nil:
+      raise newException(IOError, "createTexture: " & $getError())
+    ctx.scratchW = tw
+    ctx.scratchH = th
+    discard setTextureBlendMode(ctx.scratch, BLENDMODE_BLEND)
+    discard setTextureScaleMode(ctx.scratch, SCALEMODE_NEAREST)
+  ctx.scratchUsed = ctx.frame
+  var area = Rect(x: 0, y: 0, w: cw, h: ch)
+  if not updateTexture(ctx.scratch, addr area, unsafeAddr pixels[0], cw * 4): return
+  var src = FRect(x: 0, y: 0, w: float32(w), h: float32(h))
+  var dst = FRect(x: float32(x), y: float32(y), w: float32(w), h: float32(h))
+  discard renderTexture(ctx.renderer, ctx.scratch, addr src, addr dst)
+
+proc textSurface*(ctx: RenderContext, str: string, spec: FontSpec, color: sdl3.Color,
+                  wrapPx = 0, align: HorizontalAlignment = horizontalAlignLeft): ptr Surface =
+  ## The text as pixels (`PIXELFORMAT_ARGB8888`), for drawing it turned; the
+  ## caller destroys them. Nil when there is nothing to see.
+  ctx.checkOpen()
+  let f = ctx.fontFor(ctx.fontKey(spec, uint8(ord(align))), str)
+  result = renderTextBlendedWrapped(f, str.cstring, str.len.csize_t, color, wrapPx.cint)
+  if result != nil and result.format != PIXELFORMAT_ARGB8888:
+    let conv = convertSurface(result, PIXELFORMAT_ARGB8888)
+    destroySurface(result)
+    result = conv
 
 type FontFileInfo* = object
   ## What a font file says about itself.

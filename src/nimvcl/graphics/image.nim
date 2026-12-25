@@ -132,7 +132,8 @@ proc setPixel*(img: Image, x, y: int, c: Color) =
   p[o + 3] = c.a
   inc img.generation
 
-proc premultiply(surf: ptr Surface) =
+proc premultiply*(surf: ptr Surface) =
+  ## Multiplies the colours of RGBA pixels by their alpha (for the graphics layer).
   let p = surf.pixels
   for y in 0 ..< surf.h.int:
     for x in 0 ..< surf.w.int:
@@ -141,7 +142,8 @@ proc premultiply(surf: ptr Surface) =
       for c in 0 .. 2:
         p[o + c] = uint8((p[o + c].int * a + 127) div 255)
 
-proc unpremultiply(surf: ptr Surface) =
+proc unpremultiply*(surf: ptr Surface) =
+  ## Undoes `premultiply`.
   let p = surf.pixels
   for y in 0 ..< surf.h.int:
     for x in 0 ..< surf.w.int:
