@@ -22,6 +22,8 @@ right.align = alClient
 |---|---|---|
 | `align` | `Align` | Same as the control it resizes: `alLeft`, `alRight`, `alTop` or `alBottom` |
 | `minSize` | float32 | Smallest size of the resized control (default 30). Also leaves this much for the rest |
+| `collapsible` | bool | Double-click (or Enter when focusable and focused) collapses the neighbour to 0 and restores it |
+| `collapsed` | bool | Current collapsed state (read/write) |
 | `width` | float32 | Thickness of a vertical splitter (default 6) |
 
 ## Events
@@ -29,6 +31,7 @@ right.align = alClient
 | Event | Description |
 |---|---|
 | `onMoved` | After a drag step changed the size |
+| `onCollapsedChange` | After `collapsed` changed |
 
 ## Methods
 

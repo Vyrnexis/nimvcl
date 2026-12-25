@@ -18,14 +18,19 @@ import ./common
 type
   Splitter* = ref object of Control
     fMinSize: float32
+    fSavedSize: float32
     fHot, fDrag: bool
+    fCollapsible, fCollapsed: bool
     fStartPos: float32      # pointer position (form coords, main axis) at press
     fStartSize: float32
     onMoved*: NotifyEvent
+    onCollapsedChange*: NotifyEvent
 
 func minSize*(s: Splitter): float32 = s.fMinSize
 proc `minSize=`*(s: Splitter, v: float32) = s.fMinSize = max(v, 0)
 func isDragging*(s: Splitter): bool = s.fDrag
+func collapsible*(s: Splitter): bool = s.fCollapsible
+func collapsed*(s: Splitter): bool = s.fCollapsed
 
 func vertical(s: Splitter): bool = s.align in {alTop, alBottom}  ## a horizontal bar
 
@@ -68,6 +73,30 @@ proc resizeTo*(s: Splitter, size: float32) =
   let h = s.onMoved         # copy: the handler may clear or replace itself
   if sizeOf(n, s) != before and h != nil: h(s)
 
+proc `collapsed=`*(s: Splitter, v: bool) =
+  if v == s.fCollapsed: return
+  let n = s.neighbour
+  if v:
+    if n != nil:
+      let cur = sizeOf(n, s)
+      if cur > 0: s.fSavedSize = cur
+      if s.vertical: n.height = 0 else: n.width = 0
+    s.fCollapsed = true
+  else:
+    s.fCollapsed = false
+    if n != nil:
+      let restore = if s.fSavedSize > 0: s.fSavedSize else: s.fMinSize
+      if s.vertical: n.height = restore else: n.width = restore
+  s.invalidate()
+  let h = s.onCollapsedChange
+  if h != nil: h(s)
+
+proc `collapsible=`*(s: Splitter, v: bool) =
+  if v == s.fCollapsible: return
+  s.fCollapsible = v
+  if not v and s.fCollapsed: s.collapsed = false
+  s.invalidate()
+
 method doMouseEnter*(s: Splitter) =
   s.fHot = true
   s.invalidate()
@@ -101,8 +130,31 @@ method doMouseMove*(s: Splitter, shift: ShiftState, x, y: float32) =
     else:
       let d = s.mainAxis(x, y) - s.fStartPos
       # right/bottom aligned neighbours grow when the pointer moves left/up
-      s.resizeTo(s.fStartSize + (if s.align in {alLeft, alTop}: d else: -d))
+      let delta = if s.align in {alLeft, alTop}: d else: -d
+      if s.fCollapsed:
+        if delta > 2:
+          s.fCollapsed = false
+          s.resizeTo(max(delta, s.fMinSize))
+          let h = s.onCollapsedChange
+          if h != nil: h(s)
+          s.invalidate()
+      else:
+        s.resizeTo(s.fStartSize + delta)
   procCall doMouseMove(Control(s), shift, x, y)
+
+method doDblClick*(s: Splitter) =
+  if s.fCollapsible and s.isEnabled:
+    s.collapsed = not s.fCollapsed
+  procCall doDblClick(Control(s))
+
+method canFocus*(s: Splitter): bool = s.isVisible and s.isEnabled and s.tabStop
+
+method doKeyDown*(s: Splitter, key: var Key, shift: ShiftState) =
+  procCall doKeyDown(Control(s), key, shift)
+  if key == Key(0) or not s.isEnabled: return
+  if s.fCollapsible and key == keyEnter:
+    s.collapsed = not s.fCollapsed
+    key = Key(0)
 
 method doMouseUp*(s: Splitter, button: MouseButton, shift: ShiftState,
                   x, y: float32) =
@@ -125,6 +177,7 @@ method paint*(s: Splitter, c: Canvas) =
   let r = s.clientRect
   if s.fDrag: c.fillRect(r, t.accent.withAlpha(60))
   elif s.fHot: c.fillRect(r, t.hover)
+  if s.focused: drawFocusRing(c, r, t)
   let col = if s.fDrag: t.accent else: t.borderStrong
   # a hairline plus three grip dots
   if s.vertical:

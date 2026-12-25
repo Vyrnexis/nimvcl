@@ -278,6 +278,7 @@ proc buildLayout*(ctx: Showcase, body: Container) =
   left.constraints = constraints(minWidth = 120)
   let split = newSplitter(g3, alLeft)
   split.minSize = 120
+  split.collapsible = true
   split.margins = spacing(0, 4, 0, 10)
   let right = newPanel(g3, "", 0, 0, 570, 190)
   right.align = alClient

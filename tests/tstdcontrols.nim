@@ -376,6 +376,40 @@ suite "standard controls":
     p2.visible = false
     check sp.neighbour == Control(p1)
 
+  test "splitter: collapsible double-click, Enter and drag restore":
+    let f = newShown(600, 300)
+    let left = newPlain(f, 180, 300); left.align = alLeft
+    let s = newSplitter(f, alLeft)
+    s.minSize = 60
+    s.collapsible = true
+    s.tabStop = true
+    let client = newPlain(f, 100, 300); client.align = alClient
+    lay f
+    var changes = 0
+    s.onCollapsedChange = proc(sender: Control) = inc changes
+    # double-click collapses to 0 despite minSize = 60
+    Application.dispatch(PlatformEvent(kind: ekMouseDown, windowId: f.win.id,
+                                       x: s.cx, y: s.cy, button: mbLeft, clicks: 2))
+    Application.dispatch(PlatformEvent(kind: ekMouseUp, windowId: f.win.id,
+                                       x: s.cx, y: s.cy, button: mbLeft, clicks: 2))
+    lay f
+    check s.collapsed and left.width == 0 and changes == 1
+    # Enter restores earlier size
+    s.setFocus()
+    f.tap(keyEnter)
+    lay f
+    check not s.collapsed and left.width == 180 and changes == 2
+    # collapse again and drag open
+    s.collapsed = true
+    lay f
+    check s.collapsed and left.width == 0 and changes == 3
+    f.down(s.cx, s.cy)
+    f.moveTo(s.cx + 90, s.cy)
+    f.up(s.cx + 90, s.cy)
+    lay f
+    check not s.collapsed and left.width > 0 and changes == 4
+    f.freeWindow()
+
   # -------------------------------------------------------------- StatusBar
   test "statusbar: panel geometry":
     let f = newShown(400, 300)

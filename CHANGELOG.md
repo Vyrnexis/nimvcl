@@ -109,6 +109,8 @@ between minor versions.
   and per-tab `tabImage` / `setTabImage` / `isTabMarked` / `setTabMarked`.
 - `PageControl` and `TabControl`: `allowTabReorder` and `onTabMoved` for live
   drag reordering and Ctrl+Shift+PageUp/PageDown.
+- `Splitter`: `collapsible`, `collapsed` and `onCollapsedChange` (double-click,
+  Enter when focusable, or drag from collapsed).
 
 ### Designer
 

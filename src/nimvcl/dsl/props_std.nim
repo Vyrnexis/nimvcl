@@ -486,8 +486,11 @@ registerClass(ScrollBox, parent = ScrollingControl):
 registerClass(Splitter, parent = Control):
   category Behaviour:
     minSize: float32
+    collapsible: bool
+    collapsed: bool
   category Events:
     onMoved: NotifyEvent
+    onCollapsedChange: NotifyEvent
 
 registerClass(FlowPanel, parent = Panel):
   category Layout:
