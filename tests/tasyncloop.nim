@@ -123,7 +123,8 @@ suite "asyncloop":
     while getMonoTime() - start < initDuration(milliseconds = 200):
       Application.processMessages(200)
       inc wakes
-    check wakes <= 3
+    when defined(windows): check wakes <= 20     # it looks every 15 ms there
+    else: check wakes <= 3
 
     # Clean up the silent socket
     if accepted != nil:
