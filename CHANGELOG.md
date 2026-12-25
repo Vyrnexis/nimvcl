@@ -54,6 +54,8 @@ between minor versions.
 ### Fixed
 
 - Form files and the Object Inspector keep all digits of `float64` properties.
+- `BusyIndicator` animates on its own while `active` and showing, and stops
+  its timer when deactivated, hidden, freed or in design mode.
 - A `FindBar` in replace mode, an unselected `ComboBox` with an empty item and a
   collapsed `CollapsiblePanel` load from a form file as they were saved.
 

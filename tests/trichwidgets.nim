@@ -217,6 +217,48 @@ block calendarWeeksAndDefaultButton:
   doAssert fs.value == 2.5'f32 and hits == 2
   f.freeWindow()
 
+block busyAnimation:
+  var lastTag = 0
+  let savedStart = startTimerImpl
+  startTimerImpl = proc(intervalMs: uint32, tag: int): uint32 =
+    lastTag = tag
+    1'u32
+  defer: startTimerImpl = savedStart
+  let f = newForm(width = 300, height = 100)
+  let p = newPanel(f, "", 0, 0, 200, 60)
+  let b = newBusyIndicator(p, "Working", active = true, 0, 0, 140, 28)
+  doAssert not b.isAnimating
+  f.show()
+  doAssert b.isAnimating and lastTag != 0
+  let p0 = b.phase
+  doAssert dispatchTimer(lastTag)
+  doAssert b.phase == (p0 + 1) mod 8
+  # hiding parent stops timer
+  p.visible = false
+  doAssert not b.isAnimating
+  p.visible = true
+  doAssert b.isAnimating
+  # hiding control stops timer
+  b.visible = false
+  doAssert not b.isAnimating
+  b.visible = true
+  doAssert b.isAnimating
+  # deactivating stops timer
+  b.active = false
+  doAssert not b.isAnimating
+  b.active = true
+  doAssert b.isAnimating
+  # design mode keeps it still
+  b.prepareForDesign()
+  doAssert not b.isAnimating
+  # freeing stops timer and releases registry entry
+  let b2 = newBusyIndicator(p, "Two", active = true, 0, 30, 140, 28)
+  doAssert b2.isAnimating
+  let t2 = lastTag
+  f.freeWindow()
+  doAssert not b2.isAnimating
+  doAssert not dispatchTimer(t2)
+
 block toastText:
   let f = newForm(width = 300, height = 100)
   let t = newToast(f, "a message that is much too long for the toast it is shown in", tkInfo,

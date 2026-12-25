@@ -2,27 +2,67 @@
 ## feedback controls.
 
 import std/math
+import ../core/timer
 import ./common
 
 # -------------------------------------------------------------- BusyIndicator
+
+const BusyStepMs = 100
 
 type
   BusyIndicator* = ref object of Control
     fActive: bool
     fPhase: int
+    fTimer: Timer
+    fDesignMode: bool
 
 func active*(b: BusyIndicator): bool = b.fActive
-proc `active=`*(b: BusyIndicator, v: bool) =
-  if v == b.fActive: return
-  b.fActive = v
-  b.invalidate()
-
 func phase*(b: BusyIndicator): int = b.fPhase
 
+func isAnimating*(b: BusyIndicator): bool =
+  ## Whether the animation timer is currently running.
+  b.fTimer != nil and b.fTimer.enabled
+
 proc step*(b: BusyIndicator) =
+  ## Advances the active dot by one position (0..7) and repaints the indicator.
   if not b.fActive: return
   b.fPhase = (b.fPhase + 1) mod 8
   b.invalidate()
+
+proc syncTimer(b: BusyIndicator) =
+  ## Run the step timer only while active, showing and outside design mode.
+  if b.fActive and not b.fDesignMode and b.isShowing:
+    if b.fTimer == nil:
+      b.fTimer = newTimer(nil, BusyStepMs)
+      b.fTimer.onTimer = proc(t: Timer) =
+        if not b.fActive or b.fDesignMode or not b.isShowing:
+          t.enabled = false
+          return
+        b.step()
+    b.fTimer.enabled = true
+  elif b.fTimer != nil:
+    b.fTimer.enabled = false
+
+proc prepareForDesign*(b: BusyIndicator) =
+  ## Keep the indicator still while it is shown in a form designer.
+  b.fDesignMode = true
+  if b.fTimer != nil: b.fTimer.enabled = false
+
+proc `active=`*(b: BusyIndicator, v: bool) =
+  if v == b.fActive: return
+  b.fActive = v
+  b.syncTimer()
+  b.invalidate()
+
+method visibilityChanged*(b: BusyIndicator) =
+  b.syncTimer()
+  procCall visibilityChanged(Control(b))
+
+method releaseResources*(b: BusyIndicator) =
+  if b.fTimer != nil:
+    b.fTimer.free()
+    b.fTimer = nil
+  procCall releaseResources(Control(b))
 
 method paint*(b: BusyIndicator, canvas: Canvas) =
   let th = b.theme

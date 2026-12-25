@@ -9,10 +9,6 @@ In the NimRAD Tool Palette, both live under **Additional**.
 
 ```nim
 let busy = newBusyIndicator(form, "Loading...", active = true, 12, 12, 160, 28)
-let tick = newTimer(form, 100)
-tick.onTimer = proc(s: Timer) =
-  busy.step()
-tick.enabled = true
 
 let toast = newToast(form, "", tkInfo, 12, 52, 280, 36)
 toast.onDismiss = proc(s: Control) =
@@ -24,16 +20,18 @@ toast.show("Saved project", tkSuccess)
 
 Inherits `Control`. Draws an 8-dot spinner ring and optional caption.
 
-`BusyIndicator` does not create its own timer. Setting `active = true` marks
-it active, and you must call `step()` periodically (for example from a `Timer`)
-to advance `phase` (`0..7`) and animate the active dot.
+When `active` is `true` and the control is showing on screen (visible, all
+parents visible, form shown), a built-in timer advances `phase` (`0..7`) and
+repaints the indicator. The timer stops when the control is deactivated,
+hidden, freed, or placed in design mode with `prepareForDesign()`. You can
+still call `step()` directly.
 
 | Persisted property | Type | Description |
 |---|---|---|
 | `caption` | `string` | Optional label next to the spinner |
-| `active` | `bool` | Enables active dot highlighting and `step()` (default `false`) |
+| `active` | `bool` | Runs the spinner timer and highlights the active dot (default `false`) |
 
-Other members: `phase: int`, `step()`.
+Other members: `phase: int`, `isAnimating: bool`, `step()`, `prepareForDesign()`.
 
 ## Toast
 

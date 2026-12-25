@@ -336,18 +336,23 @@ proc buildRanges*(ctx: Showcase, body: Container) =
     bar.position = if bar.position >= bar.max: 0 else: bar.position + 1
   let run = newCheckBox(t, "&Running", false, 16, 154)
   run.hint = "The Timer fires onTimer every 40 ms"
-  run.onChange = proc(s: Control) = tick.enabled = run.checked
   let reset = newButton(t, "Re&set", 140, 148, 90, 32)
   reset.onClick = proc(s: Control) = bar.position = 0
   let step = newButton(t, "&Step", 240, 148, 90, 32)
   step.onClick = proc(s: Control) = bar.stepBy(10)
+  let spinner = newBusyIndicator(t, "Working...", false, 350, 150, 150, 28)
+  spinner.hint = "Animates while active and showing"
+  run.onChange = proc(s: Control) =
+    tick.enabled = run.checked
+    spinner.active = run.checked
   ctx.addHook(2, proc(on: bool) =
     # the animation runs only while this page is visible
     if on and not ctx.shotMode:
       run.checked = true
     elif not on:
       run.checked = false
-    tick.enabled = run.checked)
+    tick.enabled = run.checked
+    spinner.active = run.checked)
   if ctx.shotMode: bar.position = 62
 
   # ---- scrollbar
