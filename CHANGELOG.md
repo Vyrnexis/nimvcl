@@ -7,6 +7,12 @@ between minor versions.
 
 ## [Unreleased]
 
+### Breaking changes
+
+- `FloatSpinEdit`: `value`, `minValue`, `maxValue` and `increment` are `float64`
+  instead of `float32`, so 1234567.89 keeps its cents. Change variables declared
+  as `float32`, or convert with `float32(edit.value)`.
+
 ### Designer
 
 - These work in the Object Inspector and in form files now, not only in code:
@@ -34,6 +40,7 @@ between minor versions.
   collapsed `CollapsiblePanel` load from a form file as they were saved.
 
 ## [0.10.1] - 2026-12-24
+- Form files and the Object Inspector keep all digits of `float64` properties.
 
 - Forms without their own icon, including `messageDlg`, `inputQuery` and the
   other built-in dialogs, use the main form's icon. Open windows follow when the

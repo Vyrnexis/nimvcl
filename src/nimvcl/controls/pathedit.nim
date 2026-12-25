@@ -177,14 +177,14 @@ type
   FloatSpinEdit* = ref object of Container
     edit*: Edit
     upButton*, downButton*: Button
-    fValue, fMin, fMax, fIncrement: float32
+    fValue, fMin, fMax, fIncrement: float64
     fDecimals: int
     fSyncing: bool
     onChange*: NotifyEvent
 
-proc formatFloatVal(v: float32, decs: int): string =
+proc formatFloatVal(v: float64, decs: int): string =
   let d = clamp(decs, 0, 6)
-  result = formatFloat(float64(v), ffDecimal, d)
+  result = formatFloat(v, ffDecimal, d)
   if d == 0: result.removeSuffix('.')        # formatFloat gives "1."
 
 proc syncFloatText(fs: FloatSpinEdit) =
@@ -193,10 +193,10 @@ proc syncFloatText(fs: FloatSpinEdit) =
   fs.edit.text = formatFloatVal(fs.fValue, fs.fDecimals)
   fs.fSyncing = false
 
-proc isFiniteFloat(v: float32): bool =
+proc isFiniteFloat(v: float64): bool =
   v.classify notin {fcNan, fcInf, fcNegInf}
 
-proc clampFloat(fs: FloatSpinEdit, v: float32): float32 =
+proc clampFloat(fs: FloatSpinEdit, v: float64): float64 =
   ## `v` rounded to `decimals`, never outside the range: next to a limit that
   ## has more decimals it is rounded inwards, or stays as it is when the range
   ## holds no rounded value.
@@ -204,38 +204,38 @@ proc clampFloat(fs: FloatSpinEdit, v: float32): float32 =
   let hi = max(fs.fMin, fs.fMax)
   let factor = pow(10.0, float64(clamp(fs.fDecimals, 0, 6)))
   let inside = clamp(v, lo, hi)
-  result = float32(round(float64(inside) * factor) / factor)
-  if result > hi: result = float32(floor(float64(hi) * factor) / factor)
-  elif result < lo: result = float32(ceil(float64(lo) * factor) / factor)
+  result = round(inside * factor) / factor
+  if result > hi: result = floor(hi * factor) / factor
+  elif result < lo: result = ceil(lo * factor) / factor
   if result < lo or result > hi: result = inside
 
-func value*(fs: FloatSpinEdit): float32 = fs.fValue
+func value*(fs: FloatSpinEdit): float64 = fs.fValue
 
-proc `value=`*(fs: FloatSpinEdit, v: float32) =
+proc `value=`*(fs: FloatSpinEdit, v: float64) =
   if not v.isFiniteFloat():
     fs.syncFloatText()
     return
   let next = fs.clampFloat(v)
-  let changed = abs(next - fs.fValue) > 1e-6'f32
+  let changed = next != fs.fValue
   fs.fValue = next
   fs.syncFloatText()
   if changed and fs.onChange != nil: fs.onChange(fs)
 
-func minValue*(fs: FloatSpinEdit): float32 = fs.fMin
-proc `minValue=`*(fs: FloatSpinEdit, v: float32) =
+func minValue*(fs: FloatSpinEdit): float64 = fs.fMin
+proc `minValue=`*(fs: FloatSpinEdit, v: float64) =
   if not v.isFiniteFloat(): return
   fs.fMin = v
   fs.value = fs.fValue
 
-func maxValue*(fs: FloatSpinEdit): float32 = fs.fMax
-proc `maxValue=`*(fs: FloatSpinEdit, v: float32) =
+func maxValue*(fs: FloatSpinEdit): float64 = fs.fMax
+proc `maxValue=`*(fs: FloatSpinEdit, v: float64) =
   if not v.isFiniteFloat(): return
   fs.fMax = v
   fs.value = fs.fValue
 
-func increment*(fs: FloatSpinEdit): float32 = fs.fIncrement
-proc `increment=`*(fs: FloatSpinEdit, v: float32) =
-  fs.fIncrement = if v.isFiniteFloat() and v > 0'f32: v else: 0.1'f32
+func increment*(fs: FloatSpinEdit): float64 = fs.fIncrement
+proc `increment=`*(fs: FloatSpinEdit, v: float64) =
+  fs.fIncrement = if v.isFiniteFloat() and v > 0: v else: 0.1
 
 func decimals*(fs: FloatSpinEdit): int = fs.fDecimals
 proc `decimals=`*(fs: FloatSpinEdit, v: int) =
@@ -246,30 +246,23 @@ proc commitText*(fs: FloatSpinEdit) =
   if fs.edit == nil: return
   try:
     let parsed = parseFloat(fs.edit.text.strip())
-    if parsed.classify in {fcNan, fcInf, fcNegInf}:
-      fs.syncFloatText()
-      return
-    let v = float32(parsed)
-    if not v.isFiniteFloat():
-      fs.syncFloatText()
-      return
-    fs.value = v
+    fs.value = parsed                  # restores the text when it is not finite
   except ValueError:
     fs.syncFloatText()
 
 proc step*(fs: FloatSpinEdit, delta: int) =
   fs.commitText()
-  fs.value = fs.fValue + float32(delta) * fs.fIncrement
+  fs.value = fs.fValue + float64(delta) * fs.fIncrement
 
 method focusTarget*(fs: FloatSpinEdit): Control = fs.edit
 
 proc initFloatSpinEdit*(fs: FloatSpinEdit, owner: Component = nil) =
   fs.initContainer(owner)
-  fs.fMin = 0'f32
-  fs.fMax = 100'f32
-  fs.fIncrement = 0.1'f32
+  fs.fMin = 0
+  fs.fMax = 100
+  fs.fIncrement = 0.1
   fs.fDecimals = 2
-  fs.fValue = 0'f32
+  fs.fValue = 0
   fs.downButton = newButton(fs, "-", width = 22'f32)
   fs.downButton.align = alRight
   fs.downButton.onClick = proc(s: Control) = fs.step(-1)
@@ -293,7 +286,7 @@ proc initFloatSpinEdit*(fs: FloatSpinEdit, owner: Component = nil) =
     else: discard
   fs.syncFloatText()
 
-proc newFloatSpinEdit*(parent: Container = nil, value = 0'f32, left = 0'f32, top = 0'f32,
+proc newFloatSpinEdit*(parent: Container = nil, value = 0.0, left = 0'f32, top = 0'f32,
                        width = 120'f32, height = 28'f32): FloatSpinEdit {.discardable.} =
   new result
   result.initFloatSpinEdit(parent)

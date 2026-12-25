@@ -236,15 +236,15 @@ block pathAndFloatSpinEdits:
   fsPrec.decimals = 4
   fsPrec.value = 500.125'f32
   doAssert fsPrec.value == 500.125'f32
-  fsPrec.value = NaN.float32
+  fsPrec.value = NaN
   doAssert fsPrec.value == 500.125'f32
-  fsPrec.value = Inf.float32
+  fsPrec.value = Inf
   doAssert fsPrec.value == 500.125'f32
-  fsPrec.minValue = NaN.float32
-  fsPrec.maxValue = Inf.float32
-  fsPrec.increment = NaN.float32
+  fsPrec.minValue = NaN
+  fsPrec.maxValue = Inf
+  fsPrec.increment = NaN
   doAssert fsPrec.minValue == 0'f32 and fsPrec.maxValue == 1000'f32 and fsPrec.increment > 0'f32
-  for bad in ["NaN", "inf", "-inf", "1e100"]:
+  for bad in ["NaN", "inf", "-inf"]:
     fsPrec.edit.text = bad
     fsPrec.commitText()
     doAssert fsPrec.value == 500.125'f32
@@ -295,3 +295,25 @@ block floatSpinRounding:
   g.onChange = proc(s: Control) = inc changes
   g.decimals = 0
   doAssert g.value == 1'f32 and g.edit.text == "1" and changes == 1
+
+block floatSpinPrecision:
+  # an amount with cents does not fit a float32
+  let f = newForm(width = 200, height = 100)
+  defer: f.free()
+  f.name = "Amounts"
+  let fs = newFloatSpinEdit(f)
+  fs.name = "Amount"
+  fs.maxValue = 1e12
+  fs.increment = 0.01
+  fs.value = 1234567.89
+  doAssert fs.edit.text == "1234567.89"
+  fs.step(1)
+  doAssert fs.value == 1234567.90
+  fs.edit.text = "98765432109.87"
+  fs.commitText()
+  let text = formToNfm(f)
+  doAssert "(value 98765432109.87)" in text and "(increment 0.01)" in text, text
+  let g = loadNfm(text)
+  defer: g.free()
+  doAssert FloatSpinEdit(g.findComponent("Amount")).value == 98765432109.87
+  doAssert formatNumber(float64(0.1'f32)) == "0.1" and formatNumber(16777217) == "16777217"

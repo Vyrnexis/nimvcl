@@ -69,10 +69,10 @@ exit to commit typed input.
 
 | Persisted property | Type | Description |
 |---|---|---|
-| `value` | `float32` | Current value, clamped to `minValue .. maxValue` and rounded to `decimals` |
-| `minValue` | `float32` | Lower bound (default `0`) |
-| `maxValue` | `float32` | Upper bound (default `100`) |
-| `increment` | `float32` | Step size (default `0.1`; must be `> 0`) |
+| `value` | `float64` | Current value, clamped to `minValue .. maxValue` and rounded to `decimals` |
+| `minValue` | `float64` | Lower bound (default `0`) |
+| `maxValue` | `float64` | Upper bound (default `100`) |
+| `increment` | `float64` | Step size (default `0.1`; must be `> 0`) |
 | `decimals` | `int` | Displayed decimal places (`0..6`, default `2`) |
 | `onChange` | `NotifyEvent` | Fired when `value` changes |
 

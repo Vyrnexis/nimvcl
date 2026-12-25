@@ -367,10 +367,10 @@ registerClass(DirectoryEdit, parent = Container, kids = noKids()):
 
 registerClass(FloatSpinEdit, parent = Container, kids = noKids()):
   category Data:
-    value: float32
-    minValue: float32
-    maxValue: float32
-    increment: float32
+    value: float64
+    minValue: float64
+    maxValue: float64
+    increment: float64
     decimals: int
   category Events:
     onChange: NotifyEvent

@@ -548,8 +548,11 @@ proc add*(n: NfmNode, name: string, v: NfmValue) =
   n.props.add NfmProp(name: name, value: v)
 
 func formatNumber*(f: float): string =
-  ## A number as short text: a whole `float32` value without the fraction.
+  ## A number as short text, a whole one without the fraction. A value that fits
+  ## a `float32` (most properties are one) is written as short as that allows.
   let f32 = float32(f)
+  if float64(f32) != f:
+    return if abs(f) < 1e15 and f == float64(int64(f)): $int64(f) else: $f
   if abs(f32) < 1e9 and f32 == float32(int64(f32)): $int64(f32) else: $f32
 
 func nfmInt*(i: int64): NfmValue = NfmValue(kind: nvInt, text: $i)
