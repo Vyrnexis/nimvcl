@@ -1142,3 +1142,4 @@ suite "designer: undoable property changes":
     check order() == "ABCD"
     check d.redo()
     check order() == "CDAB"
+    check d.selection == @[kids[0], kids[1]]          # each of them once

@@ -844,7 +844,7 @@ proc clearUndo*(d: FormDesigner) =
 proc afterHistory(d: FormDesigner, op: DesignOp, undone: bool) =
   var sel: seq[Control]
   for it in op.items:
-    if (undone and it.hasBefore) or (not undone and it.hasAfter): sel.add it.c
+    if ((undone and it.hasBefore) or (not undone and it.hasAfter)) and it.c notin sel: sel.add it.c
   for pe in op.props:
     if pe.target of Control and Control(pe.target) notin sel: sel.add Control(pe.target)
   d.prune()
