@@ -896,6 +896,9 @@ suite "newer controls":
     let rich = newRichView(f)
     let code = newCodeEdit(f, "a = 1")
     let mask = newMaskEdit(f, "000-00")
+    let secret = newMaskEdit(f, "0000")
+    secret.text = "1234"
+    secret.passwordChar = Rune('*')
     code.readOnly = true
     f.show()
     var s = buildA11ySnapshot(f)
@@ -903,6 +906,7 @@ suite "newer controls":
     check s.nodeOf(rich).role == arTextArea and asReadOnly in s.nodeOf(rich).states
     check s.nodeOf(code).role == arTextArea and asReadOnly in s.nodeOf(code).states
     check s.nodeOf(mask).role == arTextField and s.nodeOf(mask).value == ""
+    check asPassword in s.nodeOf(secret).states and s.nodeOf(secret).value == ""
     mask.text = "123"
     code.readOnly = false
     s = buildA11ySnapshot(f)

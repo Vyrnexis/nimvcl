@@ -314,10 +314,11 @@ proc inferRole(c: Control): A11yRole =
   else: arUnknown
 
 proc inferValue(c: Control): string =
-  if c of MaskEdit: MaskEdit(c).text           # not the blanks of the mask
-  elif c of Edit:
+  if c of Edit:
     let e = Edit(c)
-    if e.passwordChar == Rune(0): e.text else: ""
+    if e.passwordChar != Rune(0): ""
+    elif c of MaskEdit: MaskEdit(c).text       # not the blanks of the mask
+    else: e.text
   elif c of SpinEdit: $SpinEdit(c).value
   elif c of FloatSpinEdit: FloatSpinEdit(c).edit.text
   elif c of DateEdit: DateEdit(c).dateIso
