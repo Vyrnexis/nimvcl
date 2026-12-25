@@ -179,7 +179,7 @@ const reservedNames = [
   "hasEditMenu", "editCommands", "runEditCommand",
   "dragMode", "dragCursor", "onStartDrag", "onDragOver", "onDragDrop", "onEndDrag",
   "dragOver", "dragDrop", "dragStartsAt", "dragScroll", "beginDrag", "dragging",
-  "windowOrigin"]
+  "windowOrigin", "acceptsDrag"]
 
 const hardReservedNames = [
   # The names the `form`/`loadForm` macros have always refused: a child of the

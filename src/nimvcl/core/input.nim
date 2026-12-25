@@ -77,6 +77,7 @@ type
     buttons: set[MouseButton]
     lastPos: PointF
     mouseInside: bool
+    fPressing: bool               # a mouse-down is being delivered
     hoverStale: bool
     layoutPending: bool          ## a container asked for a layout pass
     cursorApplied: bool
@@ -99,6 +100,8 @@ func focusedControl*(ui: UiRoot): Control = ui.fFocused
 
 func mousePos*(ui: UiRoot): PointF = ui.lastPos
   ## The last known mouse position in form coordinates.
+func pressing*(ui: UiRoot): bool = ui.fPressing
+  ## Inside `doMouseDown` of a control.
 func leftButtonDown*(ui: UiRoot): bool = mbLeft in ui.buttons
   ## The left button was pressed in this form and is still down.
 
@@ -127,10 +130,11 @@ proc debugDirtyOn(): bool =
   debugDirty == 1
 
 var dragHook*: proc(ui: UiRoot, pe: PlatformEvent, p: PointF): bool {.nimcall.}
-  ## Set by core/dragdrop.nim: sees each event first (`p`: form coordinates of a
+  ## Set by core/dragdrop.nim during a drag: sees each event first (`p`: form coordinates of a
   ## mouse event); true when a drag used it.
-var dragPressHook*: proc(c: Control, x, y: float32) {.nimcall.}
-  ## Set by core/dragdrop.nim: the left button went down on a `dmAutomatic` control.
+var dragPressHook*: proc(c: Control, x, y: float32, automatic: bool) {.nimcall.}
+  ## Set by core/dragdrop.nim: `c` has handled a press of the left button.
+  ## `automatic`: it is `dmAutomatic`, and a drag may start.
 var dragLostHook*: proc(c: Control) {.nimcall.}
   ## Set by core/dragdrop.nim: `c` and all in it cannot take part in a drag now.
 
@@ -510,11 +514,13 @@ proc mouseDown(ui: UiRoot, p: PointF, button: MouseButton, shift: ShiftState,
     return true
   let lp = target.formToClient(p)
   if popupHook != nil: popupHook(target, phRegister, button, p)
-  target.doMouseDown(button, sh, lp.x, lp.y)
+  ui.fPressing = true
+  try: target.doMouseDown(button, sh, lp.x, lp.y)
+  finally: ui.fPressing = false
   if dbl: target.doDblClick()
-  elif button == mbLeft and target.dragMode == dmAutomatic and ui.fPressed == target and
-      dragPressHook != nil:
-    dragPressHook(target, lp.x, lp.y)
+  if button == mbLeft and dragPressHook != nil:
+    dragPressHook(target, lp.x, lp.y,
+                  not dbl and target.dragMode == dmAutomatic and ui.fPressed == target)
   true
 
 proc rehover(ui: UiRoot, p: PointF) =
@@ -795,6 +801,12 @@ proc refreshHover*(ui: UiRoot) =
   ## ended, a layout moved controls): hover is re-evaluated before the next
   ## frame.
   ui.hoverStale = true
+
+proc placeMouse*(ui: UiRoot, p: PointF, inside: bool) =
+  ## Where the mouse is after a drag, whose moves the form did not see.
+  if inside: ui.lastPos = p
+  ui.mouseInside = inside
+  ui.refreshHover()
 
 proc resetBackbuffer*(ui: UiRoot) =
   ## The renderer lost its render targets (SDL_EVENT_RENDER_TARGETS_RESET /

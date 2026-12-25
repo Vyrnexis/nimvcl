@@ -11,6 +11,11 @@ proc down(f: Form, x, y: float32) = f.feed(ekMouseDown, x, y)
 proc move(f: Form, x, y: float32) = f.feed(ekMouseMove, x, y)
 proc up(f: Form, x, y: float32) = f.feed(ekMouseUp, x, y)
 
+type DropBox = ref object of Control
+  got: string
+method acceptsDrag(c: DropBox): bool = true
+method dragDrop(c: DropBox, source: Control, x, y: float32) = c.got = $x & "," & $y
+
 suite "drag and drop":
   setup:
     Application.init()
@@ -134,6 +139,72 @@ suite "drag and drop":
     expect ValueError: f.up(210, 20)
     check log[^1] == "end 10.0,20.0"
     check dragSource() == nil
+
+  test "handlers that raise do not leave a drag behind":
+    a.dragMode = dmAutomatic
+    b.onDragOver = proc(s, source: Control, x, y: float32, state: DragState,
+                        accept: var bool) = raise newException(ValueError, "no")
+    f.down(10, 10)
+    f.move(20, 10)
+    expect ValueError: f.up(210, 20)
+    check dragSource() == nil and log == @["start", "end nil"]
+    a.onStartDrag = proc(s: Control) = raise newException(ValueError, "no")
+    f.down(10, 10)
+    expect ValueError: f.move(20, 10)
+    check dragSource() == nil and f.ui.captured == nil and not f.ui.leftButtonDown
+
+  test "the mouse is where the drag ended":
+    a.dragMode = dmAutomatic
+    f.down(10, 10)
+    f.move(210, 20)
+    f.up(215, 25)
+    Application.processMessages()
+    check f.ui.mousePos == pointF(215, 25) and f.ui.hovered == b
+
+  test "an immediate drag begins after the press":
+    let m = newMemo(f, "one two", 0, 120, 200, 100)
+    var hide = false
+    m.onMouseDown = proc(s: Control, button: MouseButton, shift: ShiftState, x, y: float32) =
+      m.beginDrag(immediate = true)
+      check not m.dragging
+      if hide: m.visible = false
+    f.down(20, 130)
+    check dragSource() == m and f.ui.captured == nil
+    f.move(100, 130)
+    f.up(100, 130)
+    check m.selLength == 0 and dragSource() == nil
+    hide = true
+    f.down(20, 130)
+    check dragSource() == nil
+    f.up(20, 130)
+
+  test "a control class as target, and forms with other scales":
+    let t = DropBox()
+    t.initControl(f)
+    t.parent = f
+    t.setBounds(0, 120, 100, 100)
+    a.dragMode = dmAutomatic
+    f.down(10, 10)
+    f.move(20, 130)
+    f.up(20, 130)
+    check t.got == "20.0,10.0"
+    let g = newForm(nil, 700, 500)
+    g.show()
+    defer: g.free()
+    g.win.forcedScale = 2
+    let (fx, fy) = f.win.position
+    let (gx, gy) = g.win.position
+    let p = pointF(600, 400)               # and the same place seen from `f`
+    let q = pointF(p.x * 2 + float32(gx - fx), p.y * 2 + float32(gy - fy))
+    check g.win.coordScale == 2 and not f.clientRect.contains(q)
+    var got = pointF(0, 0)
+    g.onDragOver = proc(s, source: Control, x, y: float32, state: DragState,
+                        accept: var bool) = discard
+    g.onDragDrop = proc(s, source: Control, x, y: float32) = got = pointF(x, y)
+    f.down(10, 10)
+    f.move(20, 10)
+    f.up(q.x, q.y)
+    check got == p
 
   test "holding near an edge scrolls":
     let box = newScrollBox(f, 0, 120, 200, 100)

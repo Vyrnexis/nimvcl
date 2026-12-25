@@ -447,10 +447,15 @@ method doExit*(c: Control) {.base.} =
   let h = c.onExit
   if h != nil: h(c)
 
+method acceptsDrag*(c: Control): bool {.base.} =
+  ## Whether the control may be a target. Base: when `onDragOver` is set. A
+  ## control that overrides `dragOver` and `dragDrop` returns true.
+  c.onDragOver != nil
+
 method dragOver*(c, source: Control, x, y: float32, state: DragState,
                  accept: var bool) {.base.} =
-  ## Something is dragged over the control. Only called when `onDragOver` is
-  ## set. A list or tree overrides it to mark the item under the mouse.
+  ## Something is dragged over the control. Only called when
+  ## `acceptsDrag`. A list or tree overrides it to mark the item under the mouse.
   let h = c.onDragOver
   if h != nil: h(c, source, x, y, state, accept)
 

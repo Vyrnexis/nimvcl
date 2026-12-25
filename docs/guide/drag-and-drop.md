@@ -55,5 +55,6 @@ form works as everywhere else.
 
 ## Your own controls
 
-Override `dragOver` and `dragDrop` to mark the item under the mouse,
-`dragStartsAt` to refuse a start in some places, and `dragScroll` to scroll.
+Return true from `acceptsDrag` to be a target without an `onDragOver` handler.
+Override `dragOver` and `dragDrop` to mark the item under the mouse, `dragStartsAt`
+to refuse a start in some places, and `dragScroll` to scroll.
