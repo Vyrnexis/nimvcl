@@ -1359,6 +1359,7 @@ proc nodeHint*(tv: TreeView, n: TreeNode): string =
 method hasKeyboardHint*(tv: TreeView): bool = tv.fShowClippedHints
 
 method clippedHint*(tv: TreeView, local: PointF, keyboard: bool): tuple[text: string, anchor: RectF] =
+  result = ("", rectF(0, 0, 0, 0))
   if not tv.fShowClippedHints or tv.isEditing: return
   let n = if keyboard: tv.fFocus else: tv.nodeAt(local)
   if n == nil or n.fRow < 0: return

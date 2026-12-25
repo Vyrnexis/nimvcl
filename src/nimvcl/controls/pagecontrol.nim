@@ -253,8 +253,8 @@ proc refreshMetrics(t: TabBase, force = false) =
   var texts: seq[string]
   var shown: seq[bool]
   t.collectTabs(texts, shown)
-  var imgs: seq[int]
-  var marks: seq[bool]
+  var imgs: seq[int] = @[]
+  var marks: seq[bool] = @[]
   imgs.setLen(texts.len)
   marks.setLen(texts.len)
   for i in 0 ..< texts.len:
