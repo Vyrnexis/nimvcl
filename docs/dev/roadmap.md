@@ -25,7 +25,6 @@ Each control should be registered in `props_std` (with design-time editors where
 | Priority | Group | Controls | Effort |
 |---|---|---|---|
 | Next | Masked & range inputs | `MaskEdit`, dual-thumb `RangeSlider` (port/adapt reference: `nimui`, MIT) | Small–medium |
-| Next | Charting extensions | Pie series on `SimpleChart` (alongside existing line and bar series) | Small |
 
 ## Existing Control Improvements
 

@@ -32,7 +32,7 @@ const
       "DrawGrid.colEditorsText", "DrawGrid.colPickListsLines",
       "ListBox.checks",                             # CheckListBox.checkedIndexLines
       "PageControl.activePageIndex",                # tabIndex
-      "SimpleChart.values",                         # valueLines
+      "SimpleChart.values", "SimpleChart.pointColors",     # valueLines, pointColorLines
       "ColorDialog.presets", "ColorPicker.presets", "ColorSwatchGrid.presets",
       "FileDialogBase.multiSelect", "FileDialogBase.filters",   # by the descendants
       "Control.popupMenuRef",                       # popupMenu

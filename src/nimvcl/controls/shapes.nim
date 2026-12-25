@@ -1,8 +1,9 @@
-## `Shape` and `SimpleChart`: geometric primitives and lightweight bar/line
-## charts.
+## `Shape` and `SimpleChart`: geometric primitives and lightweight bar, line and
+## pie charts.
 
 import std/[math, strutils]
 import ./common
+import ../graphics/path
 
 # ---------------------------------------------------------------------- Shape
 
@@ -84,7 +85,7 @@ proc newShape*(parent: Container = nil, shape = skRectangle,
 # ---------------------------------------------------------------- SimpleChart
 
 type
-  ChartKind* = enum ckBar, ckLine
+  ChartKind* = enum ckBar, ckLine, ckPie
 
   SimpleChart* = ref object of Control
     fChartKind: ChartKind
@@ -92,6 +93,7 @@ type
     fLabels: seq[string]
     fValues: seq[float32]
     fBarColor: Color
+    fPointColors: seq[Color]
 
 func chartKind*(c: SimpleChart): ChartKind = c.fChartKind
 proc `chartKind=`*(c: SimpleChart, v: ChartKind) =
@@ -142,6 +144,36 @@ proc `barColor=`*(c: SimpleChart, v: Color) =
   c.fBarColor = v
   c.invalidate()
 
+func pointColors*(c: SimpleChart): seq[Color] = c.fPointColors
+proc `pointColors=`*(c: SimpleChart, v: seq[Color]) =
+  ## A colour for each value; one with alpha 0, or missing, is chosen by the chart.
+  c.fPointColors = v
+  c.invalidate()
+
+func pointColorLines*(c: SimpleChart): seq[string] =
+  ## The point colours as text such as "#3b82f6", an empty one for alpha 0 (what a
+  ## form file stores).
+  result = @[]
+  for v in c.fPointColors: result.add (if v.a == 0: "" else: $v)
+
+proc `pointColorLines=`*(c: SimpleChart, v: seq[string]) =
+  ## Raises `ValueError`, without changing the chart, for text that is not a colour.
+  var next: seq[Color] = @[]
+  for raw in v:
+    let s = raw.strip
+    next.add (if s.len == 0: Color() else: parseColor(s))
+  c.pointColors = next
+
+proc colorOf*(c: SimpleChart, i: int): Color =
+  ## The colour value `i` is drawn in. Without `pointColors` the slices of a pie
+  ## differ in hue, beginning with `barColor`.
+  if i >= 0 and i < c.fPointColors.len and c.fPointColors[i].a > 0: return c.fPointColors[i]
+  result = if c.fBarColor.a > 0: c.fBarColor else: c.theme.accent
+  if c.fChartKind == ckPie and i > 0:
+    # the golden angle: neighbours differ much, and no hue comes back soon
+    let base = result.toOklch
+    result = oklch(base.l, max(base.c, 0.12), base.h + float32(i) * 137.5)
+
 proc addPoint*(c: SimpleChart, label: string, val: float32) =
   ## Raises `ValueError` for a NaN or infinity.
   discard finite(val)
@@ -179,14 +211,76 @@ func pointRect(c: SimpleChart, i: int, p: RectF, range: ValueRange): RectF =
   of ckBar:
     let base = p.yOf(range, 0)
     rectF(x + 3, min(y, base), max(4'f32, stepW - 6), abs(y - base))
-  of ckLine: rectF(x + stepW / 2 - 3, y - 3, 6, 6)
+  of ckLine, ckPie: rectF(x + stepW / 2 - 3, y - 3, 6, 6)
 
-func pointRect*(c: SimpleChart, i: int): RectF =
+func pieRect(c: SimpleChart): RectF =
+  let p = rectF(12, c.plotRect.y, max(c.width - 24, 10), max(c.height - c.plotRect.y - 10, 10))
+  let d = min(p.h, p.w)
+  rectF(p.x, p.y + (p.h - d) / 2, d, d)
+
+func pieAngles*(c: SimpleChart, i: int): tuple[start, sweep: float32] =
+  ## The slice of value `i` in degrees, clockwise, 0 at three o'clock; the first
+  ## one begins at the top. Zero and negative values have no slice.
+  var total, before = 0.0
+  for k, v in c.fValues:
+    if v > 0:
+      total += float(v)
+      if k < i: before += float(v)
+  if total <= 0 or i < 0 or i >= c.fValues.len or c.fValues[i] <= 0: return (-90'f32, 0'f32)
+  (float32(before / total * 360 - 90), float32(float(c.fValues[i]) / total * 360))
+
+proc slicePath(c: SimpleChart, i: int): PathData =
+  result = PathData()
+  let (start, sweep) = c.pieAngles(i)
+  let r = c.pieRect
+  if sweep > 0:
+    result.addPie(r.x + r.w / 2, r.y + r.h / 2, r.w / 2, r.h / 2, start, sweep)
+
+proc pointRect*(c: SimpleChart, i: int): RectF =
   ## What is drawn for value `i`, in client coordinates: the bar between the
-  ## base line and the value, or the dot of a `ckLine` chart
-  ## (lines join the dots).
+  ## base line and the value, the dot of a `ckLine` chart
+  ## (lines join the dots), or the area around a slice of a pie.
   if i < 0 or i >= c.fValues.len: rectF(0, 0, 0, 0)
+  elif c.fChartKind == ckPie: c.slicePath(i).bounds
   else: c.pointRect(i, c.plotRect, c.valueRange)
+
+proc paintPie(c: SimpleChart, canvas: Canvas) =
+  let th = c.theme
+  let r = c.pieRect
+  let back = if c.ownColor: c.color else: th.surface
+  var slices = 0
+  for v in c.fValues:
+    if v > 0: inc slices
+  for i in 0 ..< c.fValues.len:
+    let p = c.slicePath(i)
+    if p.isEmpty: continue
+    canvas.fillPath(p, c.colorOf(i))
+    if slices > 1: canvas.strokePath(p, back, pen(1.5, join = ljRound))   # a gap between slices
+  # the legend, right of the pie, as far as there is room
+  let x = r.right + 16
+  let w = c.width - x - 10
+  if w < 40: return
+  const RowH = 20'f32
+  let top = c.plotRect.y
+  let rows = max(int((c.height - top - 6) / RowH), 0)
+  let more = slices > rows
+  var row = 0
+  let f = c.effectiveFont
+  for i, v in c.fValues:
+    if v <= 0: continue
+    let line = rectF(x, top + float32(row) * RowH, w, RowH)
+    if row >= rows: break
+    if more and row == rows - 1:
+      canvas.textRect("+ " & $(slices - row), f, line, th.textMuted, taLeft, vaCenter)
+      break
+    canvas.fillRoundRect(rectF(line.x, line.y + 4, 12, 12), 3, c.colorOf(i))
+    let share = $int(round(c.pieAngles(i).sweep / 3.6)) & "%"
+    let shareW = canvas.measureText(share, f).w
+    canvas.textRect(share, f, line, th.textMuted, taRight, vaCenter)
+    if i < c.fLabels.len:
+      canvas.textRect(c.fLabels[i], f, rectF(line.x + 18, line.y, max(line.w - 24 - shareW, 0), RowH),
+                      th.text, taLeft, vaCenter)
+    inc row
 
 method paint*(c: SimpleChart, canvas: Canvas) =
   let th = c.theme
@@ -197,6 +291,9 @@ method paint*(c: SimpleChart, canvas: Canvas) =
     canvas.drawText(c.fTitle, c.effectiveFont, 10'f32, 6'f32, th.text)
   let n = c.fValues.len
   if n == 0: return
+  if c.fChartKind == ckPie:
+    c.paintPie(canvas)
+    return
   let p = c.plotRect
   let col = if c.fBarColor.a > 0: c.fBarColor else: th.accent
   let stepW = p.w / float32(n)
@@ -208,11 +305,12 @@ method paint*(c: SimpleChart, canvas: Canvas) =
   for i in 0 ..< n:
     let m = c.pointRect(i, p, range)
     case c.fChartKind
-    of ckBar: canvas.fillRect(m, col)
+    of ckPie: discard
+    of ckBar: canvas.fillRect(m, c.colorOf(i))
     of ckLine:
       let at = pointF(m.x + m.w / 2, m.y + m.h / 2)
       if i > 0: canvas.line(last.x, last.y, at.x, at.y, col, 2)
-      canvas.fillEllipse(m, col)
+      canvas.fillEllipse(m, c.colorOf(i))
       last = at
     if i < c.fLabels.len:
       canvas.drawText(c.fLabels[i], c.effectiveFont, p.x + float32(i) * stepW + 3'f32,

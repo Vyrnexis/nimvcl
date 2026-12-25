@@ -386,6 +386,46 @@ block chartLine:
   doAssert ord(bmp[at + 2]) > 200 and ord(bmp[at]) < 200 and ord(bmp[at + 1]) < 200
   f.freeWindow()
 
+block chartPie:
+  let f = newForm(width = 320, height = 200)
+  let ch = newSimpleChart(f, "", ckPie, 0, 0, 320, 200)
+  ch.values = @[3'f32, 0, -2, 1]
+  ch.labels = @["Three", "None", "Below", "One"]
+  doAssert ch.pieAngles(0) == (-90'f32, 270'f32)
+  doAssert ch.pieAngles(1).sweep == 0 and ch.pieAngles(2).sweep == 0
+  doAssert abs(ch.pieAngles(3).start - 180) < 0.01 and abs(ch.pieAngles(3).sweep - 90) < 0.01
+  doAssert ch.pieAngles(9).sweep == 0 and ch.pointRect(1).isEmpty
+  let q = ch.pointRect(3)                          # the quarter at the top left
+  doAssert abs(q.w - 90) < 0.5 and abs(q.h - 90) < 0.5 and abs(q.x - 12) < 0.5
+  doAssert ch.colorOf(0) != ch.colorOf(3)
+  ch.pointColors = @[rgb(200, 0, 0), Color(), Color(), rgb(0, 200, 0)]
+  doAssert ch.pointColorLines == @["#c80000", "", "", "#00c800"]
+  var raised = false
+  try: ch.pointColorLines = @["#fff", "nonsense"]
+  except ValueError: raised = true
+  doAssert raised and ch.pointColors.len == 4
+  f.show()
+  let path = getTempDir() / "nimvcl_chart_pie.png"
+  doAssert f.screenshot(path, full = true)
+  let shot = loadImage(path)
+  removeFile path
+  let s = float32(shot.width) / 320
+  proc at(x, y: float32): Color = shot.getPixel(int(x * s), int(y * s))
+  doAssert at(60, 60) == rgb(0, 200, 0) and at(140, 140) == rgb(200, 0, 0)
+  doAssert at(16, 14) == ch.theme.surface            # outside the circle
+  for values in [@[], @[0'f32], @[-1'f32, -2], @[5'f32], @[3e38'f32, 3e38]]:
+    ch.values = values
+    doAssert f.screenshot(path, full = true)
+  ch.values = newSeq[float32](500)
+  ch.valueLines = block:
+    var v: seq[string] = @[]
+    for i in 1 .. 500: v.add $i
+    v
+  ch.setBounds(0, 0, 30, 12)
+  doAssert f.screenshot(path, full = true)
+  removeFile path
+  f.freeWindow()
+
 block collapsibleKeyboard:
   let f = newForm(width = 300, height = 300)
   let first = newButton(f, "First", 0, 200)

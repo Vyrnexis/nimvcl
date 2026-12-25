@@ -520,6 +520,7 @@ registerClass(SimpleChart, parent = Control):
   category Data:
     labels: seq[string]
     valueLines: seq[string]
+    pointColorLines: seq[string]
 
 registerClass(Bevel, parent = Control):
   category Appearance:

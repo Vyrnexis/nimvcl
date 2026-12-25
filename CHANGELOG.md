@@ -116,6 +116,8 @@ between minor versions.
 
 ### Controls
 
+- `SimpleChart` draws pies with a legend (`chartKind = ckPie`), and `pointColors`
+  gives each bar, dot or slice its own color.
 - `ProgressBar.showInTaskbar` shows the progress on the form's taskbar button as
   well (SDL 3.4; Windows, macOS, and Linux desktops that support it).
   `Form.setTaskbarProgress` does it without a bar, also for paused and failed tasks.

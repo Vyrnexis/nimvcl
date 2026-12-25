@@ -1,6 +1,6 @@
 # Shape and SimpleChart
 
-Geometric primitives and lightweight bar/line charts
+Geometric primitives and lightweight bar, line and pie charts
 (`nimvcl/controls/shapes`).
 
 In the NimRAD Tool Palette, both live under **Additional**.
@@ -39,25 +39,28 @@ using theme colors whenever `fillColor` / `strokeColor` have alpha `0`.
 
 ## SimpleChart
 
-Inherits `Control`. Plots bar (`ckBar`) or line (`ckLine`) series with an
-optional title and X-axis labels.
+Inherits `Control`. Shows values as bars (`ckBar`), a line (`ckLine`) or a pie
+(`ckPie`, with a legend at its right when there is room), with an optional title
+and labels.
 
 | Persisted property | Type | Description |
 |---|---|---|
-| `chartKind` | `ChartKind` | `ckBar` or `ckLine` |
+| `chartKind` | `ChartKind` | `ckBar`, `ckLine` or `ckPie` |
 | `title` | `string` | Header text |
 | `barColor` | `Color` | Series color (alpha `0` uses `theme.accent`) |
 | `labels` | `seq[string]` | Axis labels |
 | `valueLines` | `seq[string]` | Point values persisted as strings |
+| `pointColorLines` | `seq[string]` | A color for each value, such as `#3b82f6`; an empty line leaves it to the chart |
 
-Other members: `values: seq[float32]`, `addPoint(label, val)`, `clear()`.
+Other members: `values: seq[float32]`, `pointColors: seq[Color]`, `colorOf(i)`,
+`pieAngles(i)`, `addPoint(label, val)`, `clear()`.
 
 ## Tips
 
-* `SimpleChart` persists `chartKind`, `title`, `barColor`, `labels`, and
-  `valueLines`. At run time, use `addPoint` / `values` / `clear`;
+* `SimpleChart` persists `chartKind`, `title`, `barColor`, `labels`,
+  `valueLines` and `pointColorLines`. At run time, use `addPoint` / `values` / `clear`;
   a NaN or infinity raises `ValueError`. Negative values are drawn below a base
-  line.
+  line; a pie leaves them out.
 * See [PaintBox](paintbox.md) for custom drawing.
 
 [Back to the index](../README.md)
