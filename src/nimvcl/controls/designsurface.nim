@@ -1570,7 +1570,7 @@ proc commitMove(d: FormDesigner) =
       # The index counts the controls outside the set, so the set goes to the end
       # first. Every step is an item of its own: only then do undo and redo, which
       # apply them one after the other, put all of them back in order.
-      var steps: seq[OpItem]
+      var steps: seq[OpItem] = @[]
       for c in d.fMoveSet:
         if c.parent == tgt:
           steps.add d.item(c)
