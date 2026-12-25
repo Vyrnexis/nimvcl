@@ -695,6 +695,7 @@ proc sniAboutToShow(t: TrayIcon): bool =
   if menuOpening != nil:
     menuOpening()
   if t.fPopupMenu != nil and t.fPopupMenu.onPopup != nil:
+    t.fPopupMenu.popupComponent = t
     t.fPopupMenu.onPopup(t.fPopupMenu)
   if t.fPopupMenu != nil:
     t.syncPopupMenu()

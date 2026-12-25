@@ -704,6 +704,55 @@ suite "main menu":
     check chainLen(x.f) == 1
     closeAllPopups(x.f)
 
+  test "onContextPopup: position, handled, and which control opened a shared menu":
+    let x = build()
+    let pm = newPopupMenu(x.f)
+    pm.addItem("&Copy", mk("pcopy"))
+    var openedFor: Component
+    pm.onPopup = proc(m: PopupMenu) = openedFor = m.popupComponent
+    let a = newPanel(x.f, "a", 20, 80, 100, 100)
+    let b = newPanel(x.f, "b", 140, 80, 100, 100)
+    a.popupMenu = pm
+    b.popupMenu = pm
+    x.f.win.click(60, 120, mbRight)
+    check openedFor == Component(a)
+    closeAllPopups(x.f)
+    x.f.win.click(160, 120, mbRight)
+    check openedFor == Component(b)
+    closeAllPopups(x.f)
+    # the event sees the point in its own coordinates, before the menu opens
+    var at: seq[PointF]
+    var stop = false
+    let inner = newButton(b, "in", 10, 10, 60, 28)
+    inner.onContextPopup = proc(s: Control, pos: PointF, handled: var bool) =
+      check s == Control(inner)
+      at.add pos
+      handled = stop
+    let o = inner.clientToForm(pointF(0, 0))
+    x.f.win.click(o.x + 5, o.y + 6, mbRight)
+    check at == @[pointF(5, 6)] and chainLen(x.f) == 1    # on to the parent's menu
+    check pm.popupComponent == Component(b)
+    closeAllPopups(x.f)
+    stop = true
+    x.f.win.click(o.x + 5, o.y + 6, mbRight)
+    check at.len == 2 and chainLen(x.f) == 0
+    x.f.activeControl = inner
+    x.f.tap(keyApplication)
+    check at[^1] == pointF(-1, -1) and chainLen(x.f) == 0
+
+  test "onContextPopup works by keyboard in a form without any menu":
+    let f = newForm(nil, 200, 200)
+    f.show()
+    let b = newButton(f, "b", 10, 10, 80, 28)
+    var n = 0
+    b.onContextPopup = proc(s: Control, pos: PointF, handled: var bool) =
+      inc n
+      handled = true
+    f.activeControl = b
+    f.tap(keyF10, {ssShift})
+    check n == 1
+    f.freeWindow()
+
   test "PopupMenu.close closes only its own popup (review 11)":
     let x = build()
     let pm = newPopupMenu(x.f)                      # not attached to any control

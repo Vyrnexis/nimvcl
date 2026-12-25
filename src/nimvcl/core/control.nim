@@ -82,6 +82,7 @@ type
     onClick*, onDblClick*, onMouseEnter*, onMouseLeave*: NotifyEvent
     onEnter*, onExit*, onResize*: NotifyEvent
     onMouseDown*, onMouseUp*: MouseEvent
+    onContextPopup*: ContextPopupEvent
     onMouseMove*: MouseMoveEvent
     onMouseWheel*: MouseWheelEvent
     onKeyDown*, onKeyUp*: KeyEvent
@@ -113,6 +114,11 @@ type
   MouseMoveEvent* = proc(sender: Control, shift: ShiftState, x, y: float32)
   MouseWheelEvent* = proc(sender: Control, shift: ShiftState, dx, dy: float32,
                           handled: var bool)
+  ContextPopupEvent* = proc(sender: Control, pos: PointF, handled: var bool)
+    ## A context menu is asked for: right button released, Shift+F10 or the
+    ## Menu key. `pos` is in the sender's client coordinates, or (-1, -1) from
+    ## the keyboard. `handled = true` stops the control's own menu and those of
+    ## its parents.
   KeyEvent* = proc(sender: Control, key: var Key, shift: ShiftState)
   KeyPressEvent* = proc(sender: Control, text: var string)
   PaintEvent* = proc(sender: Control, canvas: Canvas)

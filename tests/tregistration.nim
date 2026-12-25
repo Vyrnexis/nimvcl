@@ -15,7 +15,7 @@ const
     ("what the user is doing now, not a setting", @[
       "Edit.caretPos", "Edit.selStart", "Edit.selLength", "Edit.modified",
       "Memo.caretPos", "Memo.selStart", "Memo.selLength", "Memo.selText",
-      "Memo.modified",
+      "Memo.modified", "PopupMenu.popupComponent",
       "CodeEdit.caretPos", "CodeEdit.selection", "CodeEdit.modified",
       "CodeEdit.overwrite", "CodeEdit.hasBom",
       "ListBox.topIndex", "ListView.itemIndex", "TreeView.selected",

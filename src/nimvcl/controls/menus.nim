@@ -69,6 +69,7 @@ type
   PopupMenu* = ref object of Component
     fRoot: MenuItem
     fTargets: seq[Control]
+    fPopupComponent: Component
     fShown: PopupWindow           # the last popup window this menu opened
     fImgRef: ImageListRef         # the menu's icons subscription
     fFreeHooks: seq[tuple[owner: RootRef, cb: proc()]]
@@ -788,6 +789,12 @@ proc `images=`*(m: PopupMenu, v: ImageList) =
   m.fRoot.fImages = v
   m.fImgRef.attach(v, proc() =
     if m.fShown != nil and m.fShown.isOpen: m.fShown.content.invalidate())
+func popupComponent*(m: PopupMenu): Component = m.fPopupComponent
+  ## What the menu last opened for: the control whose `popupMenu` it is, the
+  ## control given to `popupAt`, or the tray icon. Tells the users of a shared
+  ## menu apart, in `onPopup` and in the items' `onClick`. `popup` at a position
+  ## leaves it alone; set it yourself there.
+proc `popupComponent=`*(m: PopupMenu, v: Component) = m.fPopupComponent = v
 proc add*(m: PopupMenu, item: MenuItem): MenuItem {.discardable.} = m.fRoot.add item
 proc addItem*(m: PopupMenu, caption: string, onClick: MenuItemEvent = nil,
               shortcut = noShortcut): MenuItem {.discardable.} =
@@ -823,6 +830,7 @@ proc unlink(m: PopupMenu) =
   ## subscription and takes it out of the controls and forms it was attached to.
   m.close()
   m.images = nil
+  m.fPopupComponent = nil
   m.fRoot.clear()                   # releases the action links; no shortcut fires
   let hooks = m.fFreeHooks
   m.fFreeHooks.setLen(0)
@@ -876,6 +884,7 @@ proc popupAt*(m: PopupMenu, c: Control, selectFirst = false): PopupWindow {.disc
   let f = c.menuForm
   if f == nil: return nil
   let p = c.clientToForm(pointF(0, c.height))
+  m.fPopupComponent = c
   m.popup(f, p.x, p.y, selectFirst)
 
 proc resolveMenu(m: PopupMenu, c: Control) =
@@ -898,15 +907,38 @@ proc attachPopupMenu*(c: Control, m: PopupMenu) =
   c.popupMenuRef = m
   m.resolveMenu c
 
+proc menuAttachedTo(f: Form, c: Control): PopupMenu =
+  ## The last menu attached to `c` itself.
+  for i in countdown(f.popupMenus.high, 0):
+    let pm = PopupMenu(f.popupMenus[i])
+    if pm.fTargets.find(c) >= 0: return pm
+
 proc popupMenuOfControl(f: Form, c: Control): PopupMenu =
   ## The (last attached) popup menu of `c` or its nearest ancestor with one.
   if f == nil: return nil
   var x = c
   while x != nil:
-    for i in countdown(f.popupMenus.high, 0):
-      let pm = PopupMenu(f.popupMenus[i])
-      if pm.fTargets.find(x) >= 0: return pm
+    result = menuAttachedTo(f, x)
+    if result != nil: return
     x = Control(x.parent)
+
+proc openContextMenu(f: Form, c: Control, at: PointF, keyboard = false): bool =
+  ## Serves a context menu request for `c`, from `c` up to the form: each
+  ## control's `onContextPopup`, then its menu; the first to answer wins. `at`
+  ## is in form coordinates. False when nothing answered.
+  var x = c
+  while x != nil:
+    if x.onContextPopup != nil:
+      var handled = false
+      x.onContextPopup(x, (if keyboard: pointF(-1, -1) else: x.formToClient(at)), handled)
+      if handled or x.root != Control(f): return true    # or the handler removed `x`
+    let pm = menuAttachedTo(f, x)
+    if pm != nil:
+      pm.fPopupComponent = x
+      pm.popup(f, at.x, at.y, selectFirst = keyboard)
+      return true
+    x = Control(x.parent)
+  false
 
 proc popupMenuOf*(c: Control): PopupMenu = popupMenuOfControl(c.menuForm, c)
 
@@ -914,17 +946,15 @@ proc serveContextMenus(c: Control, kind: PopupHookKind, button: MouseButton,
                        p: PointF) {.nimcall.} =
   ## The library's own path for context menus (see `input.popupHook`): the
   ## nearest control up the parent chain with a menu registers it with the
-  ## form (so its shortcuts and Shift+F10 / Menu key work), and a right-button
-  ## release shows it. The control's event fields are not involved.
-  var x = c
-  while x != nil and x.popupMenuRef == nil: x = Control(x.parent)
-  if x == nil: return
+  ## form (so its shortcuts work), and a right-button release asks for one.
   let f = c.menuForm
   if f == nil: return
-  PopupMenu(x.popupMenuRef).resolveMenu x
-  if kind == phMouseUp and button == mbRight:
-    let pm = popupMenuOfControl(f, c)
-    if pm != nil: pm.popup(f, p.x, p.y)
+  var x = c
+  while x != nil and x.popupMenuRef == nil:
+    if x.onContextPopup != nil: registerForm(f)      # for Shift+F10 / the Menu key
+    x = Control(x.parent)
+  if x != nil: PopupMenu(x.popupMenuRef).resolveMenu x
+  if kind == phMouseUp and button == mbRight: discard openContextMenu(f, c, p)
 
 popupHook = serveContextMenus
 
@@ -1280,10 +1310,9 @@ proc handleMenuKey(f: Form, key: var Key, shift: ShiftState) =
         return
   if (k == keyApplication and mods == {}) or (k == keyF10 and mods == {ssShift}):
     let ac = f.activeControl
-    let pm = popupMenuOfControl(f, if ac != nil: ac else: Control(f))
-    if pm != nil:
-      let target = if ac != nil: ac else: Control(f)
-      pm.popupAt(target, true)
+    let target = if ac != nil: ac else: Control(f)
+    let at = target.clientToForm(pointF(0, target.height))
+    if openContextMenu(f, target, at, keyboard = true):
       key = Key(0)
       return
   if ssSuper in shift: return            # Super+key is never a menu shortcut

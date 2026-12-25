@@ -185,6 +185,7 @@ registerClass(Control, parent = Component, abstract = true):
     onResize: NotifyEvent
     onMouseDown: MouseEvent
     onMouseUp: MouseEvent
+    onContextPopup: ContextPopupEvent
     onMouseMove: MouseMoveEvent
     onMouseWheel: MouseWheelEvent
     onKeyDown: KeyEvent
