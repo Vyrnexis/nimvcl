@@ -193,7 +193,7 @@ proc findPrev*(s: Searcher, m: CodeModel, before: CodePos, found: var Match,
 iterator matchesIn*(s: Searcher, line: string): tuple[a, b: int] =
   ## Every match in one line as byte indices, without empty ones.
   s.fAborted = false
-  var lm: LineMatch
+  var lm = LineMatch()
   var c = 0
   while c <= line.len and s.matchInLine(line, c, lm):
     if lm.b > lm.a:
