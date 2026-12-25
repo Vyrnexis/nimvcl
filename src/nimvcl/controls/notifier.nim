@@ -10,8 +10,10 @@
 ## degrades gracefully without raising.
 
 import std/[monotimes, times, os, strutils]
-import ../platform/[dbus, notifybackend, wintoast, macnotify]
+import ../platform/[dbus, notifybackend]
 import ../core/[component, control, timer, application]
+when defined(windows): import ../platform/wintoast
+elif defined(macosx): import ../platform/macnotify
 export notifybackend, dbus.dbusAvailable
 
 const
