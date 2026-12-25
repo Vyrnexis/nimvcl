@@ -139,6 +139,11 @@ proc init*(a: TApplication) =
   a.shuttingDown = false
   a.terminated = false
   a.fActive = false
+  # jobs queued before this could not wake the loop
+  var waiting = false
+  {.cast(gcsafe).}:
+    withLock queueLock: waiting = queued.len > 0
+  if waiting: pushWake()
 
 proc forms*(a: TApplication): seq[Form] = openForms()
 proc mainForm*(a: TApplication): Form = form.mainForm()
@@ -642,6 +647,10 @@ proc runLoopTicks(a: TApplication) =
 proc runIdleHooks(a: TApplication) =
   let hooks = a.idleHooks           # a copy: a hook may change the list
   for h in hooks:
+    var still = false                 # an earlier hook may have removed it
+    for cur in a.idleHooks:
+      if cur.id == h.id: still = true
+    if not still: continue
     var failure: ref Exception = nil
     try: h.hook()
     except Exception as e: failure = e
