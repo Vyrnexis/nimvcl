@@ -922,6 +922,30 @@ suite "file drop":
     f.handleDropComplete()
     check batches == @[@["/tmp/solo.txt"]]
 
+  test "dropped text comes in one piece, with its position":
+    let f = newForm(nil, 200, 100)
+    var texts: seq[string]
+    var at: PointF
+    f.onDropText = proc(s: Form, text: string) =
+      texts.add text
+      at = s.dropPos
+    f.onDropFiles = proc(s: Form, files: seq[string]) = at = s.dropPos
+    f.show()
+    let k = f.win.coordScale
+    proc drop(kind: EventKind, text = "", x = 0'f32, y = 0'f32) =
+      Application.dispatch(PlatformEvent(kind: kind, windowId: f.win.id, text: text,
+                                         x: x * k, y: y * k))
+    drop(ekDropBegin)
+    drop(ekDropText, "one", 30, 40)
+    drop(ekDropText, "two", 30, 40)
+    check texts.len == 0
+    drop(ekDropComplete)
+    check texts == @["one\ntwo"]
+    check abs(at.x - 30) < 0.1 and abs(at.y - 40) < 0.1
+    drop(ekDropFile, "/tmp/a", 5, 6)
+    check texts.len == 1 and abs(at.x - 5) < 0.1
+    f.freeWindow()
+
 suite "display clamping":
   test "oversized HiDPI window shrinks and shifts inside usable bounds with borders":
     # 1360x860 logical at 150% scale = 2040x1290 on a 1920x1040 usable screen

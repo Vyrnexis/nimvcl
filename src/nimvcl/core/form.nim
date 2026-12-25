@@ -33,8 +33,9 @@
 ##
 ## Freeing order (UI thread): RenderContext.close, renderer, window.
 
-import std/[os, math, sets]
+import std/[os, math, sets, strutils]
 import ../graphics/[context, image]
+import ../graphics/geometry
 import ../platform/[window, events]
 import ./component, ./control, ./input, ./timer
 export input
@@ -52,6 +53,7 @@ type
   FormCloseEvent* = proc(sender: Form, action: var CloseAction)
   FormCloseQueryEvent* = proc(sender: Form, canClose: var bool)
   FormDropFilesEvent* = proc(sender: Form, files: seq[string])
+  FormDropTextEvent* = proc(sender: Form, text: string)
 
   Form* = ref object of Container
     fUi: UiRoot
@@ -71,12 +73,14 @@ type
     fStateNative: bool           ## the platform accepted the last state request
     fCreated: bool
     fDropActive: bool
-    fDropBatch: seq[string]
+    fDropBatch, fDropLines: seq[string]
+    fDropPos: PointF
     onCreate*: NotifyEvent       ## once, after construction (see `notifyCreated`)
     onShow*, onHide*, onActivate*, onDeactivate*: NotifyEvent
     onClose*: FormCloseEvent
     onCloseQuery*: FormCloseQueryEvent
     onDropFiles*: FormDropFilesEvent
+    onDropText*: FormDropTextEvent
 
 var
   gForms: seq[Form]            # forms that currently own a window
@@ -711,27 +715,43 @@ proc windowActivated*(f: Form, active: bool) =
     let h = f.onDeactivate
     if h != nil: h(f)
 
+func dropPos*(f: Form): PointF = f.fDropPos
+  ## Where the last files or text were dropped, in the form's coordinates. In
+  ## `onDropFiles` or `onDropText`, `f.controlAtPoint(f.dropPos)` is the control
+  ## under it.
+
 proc handleDropBegin*(f: Form) =
-  ## Begins a file drop batch from the platform event loop.
+  ## Begins a drop from the platform event loop.
   f.fDropActive = true
   f.fDropBatch.setLen(0)
-
-proc handleDropFile*(f: Form, path: string) =
-  ## Records a dropped file path; delivers immediately when no drop batch is open.
-  if path.len == 0: return
-  if f.fDropActive:
-    f.fDropBatch.add path
-  else:
-    let h = f.onDropFiles
-    if h != nil: h(f, @[path])
+  f.fDropLines.setLen(0)
 
 proc handleDropComplete*(f: Form) =
-  ## Finishes a file drop batch and fires `onDropFiles` when files were collected.
+  ## Finishes a drop: fires `onDropFiles` and `onDropText` for what it brought.
   f.fDropActive = false
-  if f.fDropBatch.len == 0: return
   let files = move(f.fDropBatch)
-  let h = f.onDropFiles
-  if h != nil: h(f, files)
+  let lines = move(f.fDropLines)
+  if files.len > 0 and f.onDropFiles != nil: f.onDropFiles(f, files)
+  if lines.len > 0 and f.onDropText != nil: f.onDropText(f, lines.join("\n"))
+
+proc moveDrop(f: Form, pos: PointF) =
+  if f.fUi.win != nil:
+    f.fDropPos = pointF(f.fUi.win.toLogical(pos.x), f.fUi.win.toLogical(pos.y))
+
+proc handleDropFile*(f: Form, path: string, pos = pointF(0, 0)) =
+  ## Records a dropped file path; delivers immediately when no drop is open.
+  ## `pos` is in window points.
+  if path.len == 0: return
+  f.moveDrop(pos)
+  f.fDropBatch.add path
+  if not f.fDropActive: f.handleDropComplete()
+
+proc handleDropText*(f: Form, text: string, pos = pointF(0, 0)) =
+  ## The same for dropped text, which SDL hands over line by line on Linux.
+  if text.len == 0: return
+  f.moveDrop(pos)
+  f.fDropLines.add text
+  if not f.fDropActive: f.handleDropComplete()
 
 proc paintIfDirty*(f: Form): bool =
   ## Layout + paint + present when needed. Returns true if a frame was drawn.

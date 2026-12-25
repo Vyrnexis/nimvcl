@@ -249,6 +249,7 @@ registerClass(Form, parent = Container, create = newForm(owner)):
     onClose: FormCloseEvent
     onCloseQuery: FormCloseQueryEvent
     onDropFiles: FormDropFilesEvent
+    onDropText: FormDropTextEvent
   # a MainMenu object in the form is its menu already (its constructor sets it)
   skipWhen menu, (self.menu != nil and self.menu.parent == Container(self))
 

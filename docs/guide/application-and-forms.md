@@ -87,6 +87,10 @@ f.icon = loadImage("app.png")       # the window icon (task bar and title bar)
 | `icon` | The window icon, an `Image` (set through SDL when the window is created and when changed). A form without one, including `messageDlg` and the other built-in dialogs, shows the main form's icon; its own `icon` stays nil. A form file stores its path: `icon = 'images/app.png'` |
 | `activeControl` | The focused control (settable) |
 | `modalResult` | A value other than `mrNone` closes a modal form |
+| `windowState`, `fullScreen` | `wsNormal`, `wsMinimized`, `wsMaximized`; and covering the whole display without a title bar |
+| `opacity` | 1 (opaque) to 0, for the whole window. Not every desktop can do it |
+| `borderIcons` | Which of `biMinimize` and `biMaximize` the title bar has. Windows only; elsewhere the window manager decides |
+| `onDropFiles(sender, files)`, `onDropText(sender, text)` | Files or text were dropped on the form; `dropPos` is where, and `f.controlAtPoint(f.dropPos)` the control there |
 | `onShow`, `onHide`, `onActivate`, `onDeactivate` | `NotifyEvent`s |
 | `onCloseQuery(sender, canClose: var bool)` | Set `canClose = false` to veto closing |
 | `onClose(sender, action: var CloseAction)` | `caHide`, `caFree` or `caNone` (abort) |
@@ -94,6 +98,9 @@ f.icon = loadImage("app.png")       # the window icon (task bar and title bar)
 Methods: `show`, `hide`, `close`, `showModal`, `bringToFront` (also
 `bringToFront(activationToken)` to show if hidden and pass a temporary
 `XDG_ACTIVATION_TOKEN` around show/raise on Wayland).
+
+`flash()` asks for attention without taking the focus: the taskbar button is
+marked until the user activates the form.
 
 Ask before closing:
 

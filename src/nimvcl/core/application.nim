@@ -46,6 +46,7 @@ from sdl3 import setHint, HINT_APP_ID
 
 when not (defined(gcOrc) or defined(gcArc) or defined(gcAtomicArc)):
   {.error: "nimvcl: runOnUi and the file dialog callbacks hand values to the UI thread by moving them; they are only safe with --mm:orc, --mm:arc or --mm:atomicArc.".}
+import ../graphics/geometry
 import ../platform/[events, cursors, sdlutil]
 from ../platform/window import keyboardFocusId
 import ./theme, ./control, ./form, ./timer, ./input, ./popup
@@ -515,7 +516,9 @@ proc dispatch*(a: TApplication, pe: PlatformEvent) =
     of ekDropBegin:
       if f.acceptsInput: f.handleDropBegin()
     of ekDropFile:
-      if f.acceptsInput: f.handleDropFile(pe.text)
+      if f.acceptsInput: f.handleDropFile(pe.text, pointF(pe.x, pe.y))
+    of ekDropText:
+      if f.acceptsInput: f.handleDropText(pe.text, pointF(pe.x, pe.y))
     of ekDropComplete:
       if f.acceptsInput: f.handleDropComplete()
     else: discard f.ui.handle(pe)

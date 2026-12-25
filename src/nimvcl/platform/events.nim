@@ -24,7 +24,7 @@ type
     ekWindowExposed, ekWindowShown, ekWindowHidden, ekWindowMoved,
     ekWindowMouseLeave, ekWindowFocusGained, ekWindowFocusLost,
     ekWindowFullScreenOn, ekWindowFullScreenOff,
-    ekDropBegin, ekDropFile, ekDropComplete,
+    ekDropBegin, ekDropFile, ekDropText, ekDropComplete,
     ekRenderReset,     ## render targets or the device were lost (no window)
     ekClipboardUpdate  ## the system clipboard changed, here or in another app (windowId 0)
 
@@ -206,9 +206,10 @@ proc translateRaw(ev: Event): PlatformEvent =
   elif t == uint32(EVENT_CLIPBOARD_UPDATE): return PlatformEvent(kind: ekClipboardUpdate)
   elif t == uint32(EVENT_DROP_BEGIN):
     return PlatformEvent(kind: ekDropBegin, windowId: ev.drop.windowID)
-  elif t == uint32(EVENT_DROP_FILE):
+  elif t == uint32(EVENT_DROP_FILE) or t == uint32(EVENT_DROP_TEXT):
     let s = if ev.drop.data == nil: "" else: $ev.drop.data
-    return PlatformEvent(kind: ekDropFile, windowId: ev.drop.windowID,
+    let kind = if t == uint32(EVENT_DROP_FILE): ekDropFile else: ekDropText
+    return PlatformEvent(kind: kind, windowId: ev.drop.windowID,
       x: ev.drop.x, y: ev.drop.y, text: s)
   elif t == uint32(EVENT_DROP_COMPLETE):
     return PlatformEvent(kind: ekDropComplete, windowId: ev.drop.windowID)
