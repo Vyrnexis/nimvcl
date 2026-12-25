@@ -2354,8 +2354,13 @@ proc moveLines(e: CodeEdit, up: bool) =
   e.fMove = (true, f, l, nf, nl, up)       # the markers go with their lines
   if e.onLinesMove != nil: e.onLinesMove(e, f, l, nf, nl, up)
   if e.fFold != nil: e.fFold.swapLines(f, l, nf, nl)
-  let moved = try: moveLines(m, f, l, up, nf, nl)
-              finally: e.fMove.active = false
+  var moved = false
+  try: moved = moveLines(m, f, l, up, nf, nl)
+  finally:
+    e.fMove.active = false
+    if not moved and e.fFold != nil:     # the same lines twice, or a handler forbade it
+      if up: e.fFold.swapLines(nf, nf + l - f, nf + l - f + 1, l)
+      else: e.fFold.swapLines(f + nl - nf + 1, nl, f, f + nl - nf)
   if moved:
     e.touched()
 

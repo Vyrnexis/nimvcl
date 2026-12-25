@@ -267,3 +267,11 @@ suite "folding: the collapsed lines follow the text":
     check m.replace((0, 0), (1, 3), "a\nb")          # line 0 heads nothing any more
     f.expandTo(3)
     check not f.isHidden(3) and f.collapsedLines.len == 0
+
+  test "swapping lines moves the folds and what they hide":
+    let m = newCodeModel("if a:\n  x()\nif b:\n  y()\n  z()\n")
+    let f = newFoldMap(m, nil, {fkIndent})
+    check f.collapse(0) and f.hiddenRanges == @[(1, 1)]
+    f.swapLines(2, 4, 0, 1)
+    check m.replace((0, 0), (4, 5), "if b:\n  y()\n  z()\nif a:\n  x()")
+    check f.collapsedLines == @[3] and f.isHidden(4) and not f.isHidden(1)

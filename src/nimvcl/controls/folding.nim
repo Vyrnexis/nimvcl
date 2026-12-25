@@ -358,6 +358,7 @@ proc swapLines*(f: FoldMap, first, last, nbFirst, nbLast: int) =
     if s >= first and s <= last: s += (if up: -nbSize else: nbSize)
     elif s >= nbFirst and s <= nbLast: s += (if up: size else: -size)
   f.collapsed.sort()
+  f.hiddenDirty = true
 
 proc visibleLineCount*(f: FoldMap): int =
   result = f.model.lineCount
