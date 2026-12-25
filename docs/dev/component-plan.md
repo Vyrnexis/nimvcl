@@ -272,7 +272,7 @@ The work runs on subscription limits, so context size matters as much as the amo
 | 3 (0.13) | Done, desktop check passed on Linux | 13a to 13e, except ListView groups (V3). Tests pass on Linux (debug, release) and Windows; NimRAD's too. The findings of three reviews are fixed |
 | 4 (0.14) | Done, desktop check passed on Linux | 14a to 14f, except ListView groups (V3). Tests pass on Linux (debug, release) and Windows; NimRAD's too. The 13 findings of the last review are fixed |
 | 5 (0.15) | Done | Passed the desktop check, which found that the status bar's size grip was only drawn; it works now |
-| 6 (0.16) | 16a to 16d done | 16e (`Notifier` on Windows and macOS) needs real machines and waits for a decision. Tests pass on Linux (debug, release) and Windows; NimRAD's too. The findings of two reviews are fixed |
+| 6 (0.16) | Done | 16a to 16e; `Notifier` on macOS is untested, as there is no Mac. Tests pass on Linux (debug, release) and Windows; NimRAD's too. The findings of the reviews are fixed |
 
 ### Decisions made in stage 1
 
@@ -343,5 +343,6 @@ The work runs on subscription limits, so context size matters as much as the amo
 - **PDF on Windows:** the SDL_image there writes PNG files with transparency only, which a PDF file cannot take over, so `pdf.nim` compresses those pages itself.
 - **Tree columns (T3):** the names of `ListView`. There is no `stretch` and no moving of columns with the mouse. In `nodeLines` and form files a tab now starts a sub-item.
 - **Folder views (K5):** `ShellTreeView` and `ShellListView` only read the disk. Opening, renaming and dropping files is left to the program. Folders are read on the UI thread and not watched. In the designer they do not publish the items and columns of `TreeView` and `ListView`.
-- **Notifier on Windows and macOS (S15, 16e):** not started; it needs real machines and a decision first.
+- **Notifier on Windows (S15, 16e):** WinRT toasts, called without headers. The handlers run on threads of Windows, so they only fill a mailbox that `poll` empties. Tried on the desktop of the Windows 11 machine: button, click on the toast, time limit, replacing and closing.
+- **Notifier on macOS (S15, 16e):** no Mac was available. It uses `osascript`: no buttons, and `onClosed` goes by time. `UNUserNotificationCenter` needs a signed bundle and stops other programs, so it waits until somebody can try it on a Mac.
 - **Trying it:** the showcase: page Painting, tab Paths, charts and printing; page Lists & trees, tabs TreeView and Files; page Ranges for the taskbar button.

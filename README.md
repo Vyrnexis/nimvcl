@@ -67,7 +67,7 @@ Run the gallery yourself: `nim c -r examples/showcase.nim`.
   (`pickColor`, `pickFont`), native Open, Save and folder dialogs.
 - Desktop integration: `TrayIcon` (native Linux StatusNotifierItem + dbusmenu
   with submenus, per-item icons and left-click, plus SDL3 fallback), `Notifier`
-  (Linux D-Bus `org.freedesktop.Notifications` with dynamic `libdbus-1`),
+  (D-Bus on Linux, toasts on Windows, plain banners on macOS),
   `Application.appId`, `Application.stayAliveWhenHidden`, and
   `Form.bringToFront` with optional XDG activation token.
 - `Timer`, `ImageList` (with premultiplied-alpha `scaledImage` /

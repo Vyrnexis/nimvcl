@@ -184,7 +184,7 @@ const Descriptions = {
   "SaveDialog": "A native modal file-save dialog with filter lists.",
   "SelectFolderDialog": "A native modal folder-selection dialog.",
   "TrayIcon": "A system tray icon with shared ImageList/picture icons and a native menu (Linux StatusNotifierItem + SDL3 fallback).",
-  "Notifier": "A non-visual desktop notification component over D-Bus (`org.freedesktop.Notifications`)."
+  "Notifier": "A non-visual desktop notification component: D-Bus on Linux, toasts on Windows, plain banners on macOS."
 }.toTable
 
 proc moduleOf(name: string): string =

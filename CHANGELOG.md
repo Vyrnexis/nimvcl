@@ -59,6 +59,11 @@ between minor versions.
 - Optional `nimvcl/asyncloop` module (`useAsyncDispatch`, `stopAsyncDispatch`,
   `spawnAsync`) to run `std/asyncdispatch` sockets and timers on the UI thread
   inside the main loop and modal dialogs without spinning while idle.
+- `Notifier` works on Windows and macOS. Windows 10 and 11 show toasts with
+  buttons, an icon and both events (`platform/wintoast`); macOS shows a plain
+  banner through `osascript` (`platform/macnotify`), written without a Mac to try
+  it on. `nrExpired`, `nrDismissed`, `nrClosed` and `nrUndefined` name the reasons
+  of `onClosed`. Closing the notifier inside its own callback is safe.
 - `Notifier` is now a non-visual `Component` for the palette
   (`controls/notifier.nim`), wrapping `DbusNotifier` (`platform/dbus.nim`). It
   connects lazily on the first `notify`, polls automatically only while a

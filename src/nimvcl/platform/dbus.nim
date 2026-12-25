@@ -6,7 +6,8 @@
 ## session without a bus, every operation does nothing, without raising.
 
 import ../private/utf8
-import ./libdbus
+import ./[libdbus, notifybackend]
+export NotifyAction, NotifyActionCallback, NotifyClosedCallback
 
 const
   NotifBusName = "org.freedesktop.Notifications"
@@ -22,13 +23,6 @@ const
     "member='NameOwnerChanged',arg0='org.freedesktop.Notifications'"
 
 type
-  NotifyAction* = object
-    id*: string
-    label*: string
-
-  NotifyActionCallback* = proc(notificationId: uint32, actionKey: string)
-  NotifyClosedCallback* = proc(notificationId: uint32, reason: uint32)
-
   NotifConn = object
     ## Owns the libdbus connection. Its own `=destroy` runs when the
     ## `DbusNotifier` is collected: a custom destructor on `DbusNotifierObj`

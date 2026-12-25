@@ -1,18 +1,18 @@
-## `Notifier`: a non-visual desktop notification component (`org.freedesktop.Notifications`
-## on Linux via `platform/dbus`).
+## `Notifier`: a non-visual desktop notification component: D-Bus on Linux
+## (`platform/dbus`), toasts on Windows (`platform/wintoast`), and plain banners
+## on macOS (`platform/macnotify`).
 ##
 ## Connects lazily on the first `notify` call (never in design mode). While at
 ## least one notification is open, an internal `Timer` polls for `ActionInvoked`
 ## and `NotificationClosed` signals; the timer stops once the last open
 ## notification closes or expires (an upper bound handles daemons that never
-## send `NotificationClosed`). When D-Bus is absent or unavailable, every call
+## send `NotificationClosed`). When notifications are unavailable, every call
 ## degrades gracefully without raising.
 
-import std/[monotimes, times, os]
-import ../platform/dbus
+import std/[monotimes, times, os, strutils]
+import ../platform/[dbus, notifybackend, wintoast, macnotify]
 import ../core/[component, control, timer, application]
-export dbus.NotifyAction, dbus.NotifyActionCallback, dbus.NotifyClosedCallback,
-       dbus.dbusAvailable
+export notifybackend, dbus.dbusAvailable
 
 const
   PollIntervalMs = 200
@@ -20,12 +20,6 @@ const
   ExpiryGraceMs = 5 * 1000           ## extra window after timeoutMs before stopping poll
 
 type
-  NotifierBackend* = ref object of RootObj
-    ## Backend interface used by `Notifier`. Defaults to `DbusBackend`; tests
-    ## may supply a fake via `setBackend`.
-    onAction*: NotifyActionCallback
-    onClosed*: NotifyClosedCallback
-
   DbusBackend = ref object of NotifierBackend
     inner: DbusNotifier
 
@@ -43,22 +37,6 @@ type
     fDesignMode: bool
     onAction*: NotifyActionCallback
     onClosed*: NotifyClosedCallback
-
-# ------------------------------------------------------------- backend base
-
-method notify*(b: NotifierBackend, appName, appIcon, summary, body: string,
-               actions: openArray[NotifyAction], timeoutMs: int32,
-               replacesId: uint32): uint32 {.base.} =
-  0'u32
-
-method poll*(b: NotifierBackend) {.base.} =
-  discard
-
-method close*(b: NotifierBackend) {.base.} =
-  discard
-
-method available*(b: NotifierBackend): bool {.base.} =
-  false
 
 # ------------------------------------------------------------- D-Bus backend
 
@@ -105,6 +83,15 @@ proc effectiveAppName(n: Notifier): string =
     return Application.appId
   let exe = try: splitFile(getAppFilename()).name except OSError: ""
   if exe.len > 0: exe else: "nimvcl"
+
+proc effectiveAppId(): string =
+  ## Windows keeps the user's settings under this name: letters, digits and dots.
+  result = Application.appId
+  if result.len == 0:
+    result = "nimvcl." & (try: splitFile(getAppFilename()).name except OSError: "app")
+  for c in result.mitems:
+    if c notin Letters + Digits + {'.', '-', '_'}: c = '_'
+  if result.len > 128: result.setLen 128
 
 proc stopPolling(n: Notifier) =
   if n.fPoll != nil:
@@ -178,7 +165,10 @@ proc ensureBackend(n: Notifier): bool =
     return true
   if n.fClosed or n.fDesignMode:
     return false
-  let b = newDbusBackend(n.effectiveAppName, n.fAppIcon)
+  let b: NotifierBackend =
+    when defined(windows): newWinToasts(effectiveAppId())
+    elif defined(macosx): newMacNotifications()
+    else: newDbusBackend(n.effectiveAppName, n.fAppIcon)
   n.wireBackend(b)
   n.fBackend = b
   true
@@ -214,7 +204,9 @@ proc available*(n: Notifier): bool =
     return false
   if n.fBackend != nil:
     return n.fBackend.available
-  dbusAvailable()
+  when defined(windows): winToastsAvailable()
+  elif defined(macosx): newMacNotifications().available
+  else: dbusAvailable()
 
 proc setBackend*(n: Notifier, backend: NotifierBackend) =
   ## Replaces the notification backend (primarily for tests). Closing any
@@ -254,8 +246,11 @@ proc poll*(n: Notifier) =
     return
   GC_ref(n)
   defer: GC_unref(n)
-  if n.fBackend != nil:
-    n.fBackend.poll()
+  let b = n.fBackend
+  if b != nil:
+    GC_ref(b)                    # a callback may close `n`, which drops it
+    defer: GC_unref(b)
+    b.poll()
   n.pruneExpired()
 
 proc close*(n: Notifier) =
@@ -293,7 +288,7 @@ method prepareForDesign*(n: Notifier) =
   procCall prepareForDesign(Component(n))
 
 proc initNotifier*(n: Notifier, owner: Component = nil) =
-  ## Initialises a `Notifier` component without opening a D-Bus connection.
+  ## Initialises a `Notifier` component without opening a connection.
   n.initComponent(owner)
   n.fAppName = ""
   n.fAppIcon = ""

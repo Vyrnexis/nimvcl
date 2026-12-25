@@ -2,8 +2,9 @@
 ## Uses a fake `NotifierBackend` and a dead D-Bus address so no real desktop
 ## notification is ever shown.
 
-import std/[unittest, os]
+import std/[unittest, os, strutils, sequtils, tempfiles]
 import nimvcl
+import nimvcl/platform/[wintoast, macnotify]
 
 type
   FakeBackend = ref object of NotifierBackend
@@ -215,3 +216,63 @@ suite "Notifier component":
     check n.openCount == 1
     check n.isPolling
     n.close()
+
+suite "Windows toasts":
+  test "the XML of a toast":
+    check toastXml("A & <B>", "", "", [], -1) ==
+      "<toast launch=\"-1\"><visual><binding template=\"ToastGeneric\">" &
+      "<text>A &amp; &lt;B&gt;</text></binding></visual></toast>"
+    let x = toastXml("t", "a\nb\x01\xFF", "C:\\my dir\\é&.png",
+                     [NotifyAction(id: "default", label: "x"), NotifyAction(id: "open", label: "O\"k"),
+                      NotifyAction(id: "bare")], 0)
+    check "<text>a&#10;b\xEF\xBF\xBD</text>" in x and "scenario=\"reminder\"" in x
+    check "src=\"file:///C:/my%20dir/%C3%A9%26.png\"" in x
+    check "content=\"O&quot;k\" arguments=\"1\"" in x and "content=\"bare\" arguments=\"2\"" in x
+    check "arguments=\"0\"" notin x                       # the click on the toast itself
+    check "duration=\"long\"" in toastXml("t", "", "", [], 0)
+    check "duration=\"long\"" in toastXml("t", "", "", [], 20_000)
+    check toastXml("t", repeat("é", 5000), "", [], -1).len < 2000
+
+when not defined(windows):
+  suite "macOS notifications":
+    let work = createTempDir("nimvcl_notify_", "")
+    let tool = work / "osascript"
+    proc script(body: string) =
+      writeFile(tool, "#!/bin/sh\n" & body)
+      setFilePermissions(tool, {fpUserRead, fpUserWrite, fpUserExec})
+
+    proc wait(b: MacNotifications, done: proc(): bool): bool =
+      for _ in 0 ..< 300:
+        b.poll()
+        if done(): return true
+        sleep 10
+      false
+
+    test "the texts are arguments, not a part of the script":
+      let log = work / "args.txt"
+      script("printf '%s\\n' \"$@\" > " & quoteShell(log & ".new") & "; mv " & quoteShell(log & ".new") &
+             " " & quoteShell(log) & "\n")
+      let b = newMacNotifications(tool)
+      check b.available
+      var closed: seq[(uint32, uint32)] = @[]
+      b.onClosed = proc(id, reason: uint32) = closed.add (id, reason)
+      let id = b.notify("App", "", "-e \"quit\"", "$(boom)", [], 300, 0)
+      check id == 1'u32
+      check b.wait(proc(): bool = closed.len == 1) and closed == @[(1'u32, nrExpired)]
+      let args = readFile(log).splitLines
+      check args[0 .. 5].count("-e") == 3 and args[6 .. 9] == @["nimvcl", "-e \"quit\"", "$(boom)", "App"]
+      check b.notify("App", "", "again", "", [], 300, id) == id      # replaces
+      check b.notify("App", "", "more", "", [], 300, 0) == 2'u32
+      check b.wait(proc(): bool = closed.len == 3)
+      b.close()
+
+    test "a script that fails, and none at all":
+      script("exit 1\n")
+      let b = newMacNotifications(tool)
+      var reasons: seq[uint32] = @[]
+      b.onClosed = proc(id, reason: uint32) = reasons.add reason
+      check b.notify("App", "", "a", "b", [], -1, 0) == 1'u32
+      check b.wait(proc(): bool = reasons.len > 0) and reasons == @[nrUndefined]
+      let none = newMacNotifications(work / "missing")
+      check not none.available and none.notify("App", "", "a", "b", [], -1, 0) == 0'u32
+      removeDir work

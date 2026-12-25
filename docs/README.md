@@ -134,7 +134,7 @@ quick example, then tables for properties, events and methods.
 | [DataSource and DataList](components/datasource.md) | Controls bound to a list of objects |
 | [Validator](components/validator.md) | Non-visual control validator |
 | [TrayIcon](components/trayicon.md) | System tray icon and menu (Linux SNI/dbusmenu + SDL3 fallback) |
-| [Notifier](components/notifier.md) | Desktop notifications over D-Bus (`org.freedesktop.Notifications`) |
+| [Notifier](components/notifier.md) | Desktop notifications on Linux, Windows and (plain ones) macOS |
 
 ## Reference
 
