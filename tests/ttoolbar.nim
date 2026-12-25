@@ -491,3 +491,25 @@ suite "ToolButton tbsDropDown":
     found[0].click()
     check hit == 1
     f.freeWindow()
+
+  test "a control moved out of the bar does not get the focus back":
+    let f = newForm(nil, 400, 200)
+    f.show()
+    let bar = newToolBar(f)
+    for i in 1 .. 2: discard newToolButton(bar, "Button" & $i)
+    let e = newEdit(bar, "x")
+    e.align = alCustom
+    let panel = newPanel(f)
+    panel.setBounds(0, 60, 300, 100)
+    discard newEdit(panel, "other")
+    layoutIfNeeded(f)
+    f.activeControl = e
+    f.width = 120
+    layoutIfNeeded(f)
+    check f.activeControl != e
+    e.align = alNone
+    e.parent = panel
+    f.width = 400
+    layoutIfNeeded(f)
+    check f.activeControl != e
+    f.freeWindow()

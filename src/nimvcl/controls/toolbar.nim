@@ -457,7 +457,7 @@ proc restoreOverflowFocus(t: ToolBar) =
   let h = t.host
   if not (h of UiRoot): return
   let ui = UiRoot(h)
-  if rf.root == t.root and canTakeFocus(rf) and
+  if t.isAncestorOf(rf) and canTakeFocus(rf) and
      (ui.focusedControl == nil or ui.focusedControl == fallback):
     ui.focusControl(rf)
 

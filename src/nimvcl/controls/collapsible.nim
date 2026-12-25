@@ -105,12 +105,13 @@ method paint*(p: CollapsiblePanel, canvas: Canvas) =
                   rectF(8, 0, max(0'f32, r.w - 16), p.fHeaderHeight),
                   if p.isEnabled: th.text else: th.textDisabled, taLeft, vaCenter)
   if p.focusVisible: canvas.drawFocusRing(head, th, th.radius)
+  procCall paint(Control(p), canvas)
 
 method canFocus*(p: CollapsiblePanel): bool = p.isVisible and p.isEnabled
 
 method doKeyDown*(p: CollapsiblePanel, key: var Key, sh: ShiftState) =
   procCall doKeyDown(Container(p), key, sh)
-  if not p.isEnabled or sh * {ssShift, ssCtrl, ssAlt} != {}: return
+  if not p.isEnabled or sh * {ssShift, ssCtrl, ssAlt, ssSuper} != {}: return
   if key == keySpace or key == keyEnter:
     key = Key(0)
     p.toggle()

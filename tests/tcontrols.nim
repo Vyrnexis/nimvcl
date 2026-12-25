@@ -442,3 +442,24 @@ suite "image control":
     check i.drawRect == rectF(0, 15, 100, 50)
     i.picture = nil
     check i.drawRect.isEmpty
+
+suite "onPaint":
+  test "every control that draws itself calls it":
+    let f = newForm(nil, 600, 400)
+    var painted: seq[string]
+    proc watch(c: Control, name: string) =
+      c.setBounds(10, 10, 80, 40)
+      c.onPaint = proc(s: Control, canvas: Canvas) = painted.add name
+    watch newBevel(f), "Bevel"
+    watch newCalendarView(f), "CalendarView"
+    watch newCollapsiblePanel(f, "x"), "CollapsiblePanel"
+    watch newDockSite(f), "DockSite"
+    watch newEdit(f), "Edit"
+    watch newBusyIndicator(f), "BusyIndicator"
+    watch newShape(f), "Shape"
+    watch newSimpleChart(f), "SimpleChart"
+    watch newShortcutEdit(f), "ShortcutEdit"
+    f.show()
+    discard f.paintIfDirty()
+    check painted.len == 9
+    f.freeWindow()

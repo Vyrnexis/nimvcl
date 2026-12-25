@@ -70,10 +70,10 @@ proc resizeTo*(s: Splitter, size: float32) =
   ## Sets the neighbour's size (clamped as described in the module comment).
   ## A size above 0 clears `collapsed` and fires `onCollapsedChange`.
   let n = s.neighbour
-  if n == nil: return
+  if n == nil or (s.fCollapsed and size <= 0): return
   let target = clamp(round(size), s.fMinSize, s.maxAllowed(n))
   let before = sizeOf(n, s)
-  let wasCollapsed = s.fCollapsed and size > 0
+  let wasCollapsed = s.fCollapsed
   if wasCollapsed:
     s.fCollapsed = false
   if s.vertical: n.height = target else: n.width = target

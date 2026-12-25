@@ -82,6 +82,7 @@ method paint*(b: BusyIndicator, canvas: Canvas) =
     let x = min(r.w, r.h) + 6'f32
     canvas.textRect(b.caption, b.effectiveFont, rectF(x, 0, max(r.w - x, 0), r.h), th.text,
                     taLeft, vaCenter)
+  procCall paint(Control(b), canvas)
 
 proc initBusyIndicator*(b: BusyIndicator, owner: Component = nil) =
   b.initControl(owner)
@@ -252,6 +253,7 @@ method paint*(t: Toast, canvas: Canvas) =
   canvas.textRect(t.fMessage, t.effectiveFont, t.messageRect, th.text, taLeft, vaCenter)
   if t.fDismissible:
     canvas.textRect("x", t.effectiveFont, t.closeRect, th.textMuted, taCenter, vaCenter)
+  procCall paint(Control(t), canvas)
 
 method doMouseDown*(t: Toast, b: MouseButton, sh: ShiftState, x, y: float32) =
   procCall doMouseDown(Control(t), b, sh, x, y)

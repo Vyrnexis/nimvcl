@@ -68,6 +68,7 @@ method paint*(s: Shape, canvas: Canvas) =
     let cr = rectF(r.x + (r.w - d) / 2'f32, r.y + (r.h - d) / 2'f32, d, d)
     canvas.fillEllipse(cr, fill)
     if s.fStrokeWidth > 0: canvas.strokeEllipse(cr, stroke, s.fStrokeWidth)
+  procCall paint(Control(s), canvas)
 
 proc initShape*(s: Shape, owner: Component = nil) =
   s.initControl(owner)
@@ -283,7 +284,7 @@ proc paintPie(c: SimpleChart, canvas: Canvas) =
                       th.text, taLeft, vaCenter)
     inc row
 
-method paint*(c: SimpleChart, canvas: Canvas) =
+proc paintChart(c: SimpleChart, canvas: Canvas) =
   let th = c.theme
   let r = c.clientRect
   canvas.fillRect(r, if c.ownColor: c.color else: th.surface)
@@ -316,6 +317,10 @@ method paint*(c: SimpleChart, canvas: Canvas) =
     if i < c.fLabels.len:
       canvas.drawText(c.fLabels[i], c.effectiveFont, p.x + float32(i) * stepW + 3'f32,
                       p.bottom + 4'f32, th.textMuted)
+
+method paint*(c: SimpleChart, canvas: Canvas) =
+  c.paintChart(canvas)
+  procCall paint(Control(c), canvas)
 
 proc initSimpleChart*(c: SimpleChart, owner: Component = nil) =
   c.initControl(owner)

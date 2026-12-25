@@ -102,7 +102,7 @@ proc moveInGroup(r: RadioButton, step: int) =
 
 method doKeyDown*(r: RadioButton, key: var Key, shift: ShiftState) =
   procCall doKeyDown(ClickableControl(r), key, shift)    # Space
-  if shift * {ssCtrl, ssAlt} != {}: return
+  if shift * {ssCtrl, ssAlt, ssSuper} != {}: return
   if key == keyUp or key == keyLeft:
     key = Key(0)
     r.moveInGroup(-1)

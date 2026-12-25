@@ -7,7 +7,7 @@ import nimvcl/core/[types, control, form, application, input, layout]
 import nimvcl/platform/[events, window]
 import nimvcl/controls/[common, button, checkbox, edit, panel, progressbar, trackbar,
                         spinedit, splitter, statusbar, toolbar, pagecontrol,
-                        flowpanel, label, imagelist]
+                        flowpanel, label, imagelist, radiobutton]
 import nimvcl/graphics/[image, color]
 
 func `==`(a, b: RectF): bool =
@@ -1397,4 +1397,31 @@ suite "button images":
     s.repeatTick()
     check s.value == 6
     f.up(s.fx(s.width - 6), s.fy(5))
+    f.freeWindow()
+
+  test "Splitter: a size of 0 leaves a collapsed neighbour collapsed":
+    let f = newShown()
+    let p = newPanel(f)
+    p.align = alLeft
+    p.width = 100
+    let sp = newSplitter(f)
+    f.lay()
+    sp.collapsed = true
+    sp.resizeTo(0)
+    check sp.collapsed and p.width == 0
+    sp.resizeTo(80)
+    check not sp.collapsed and p.width == 80
+    f.freeWindow()
+
+  test "keys with the Super key are left alone":
+    let f = newShown()
+    let a = newRadioButton(f, "a")
+    let b = newRadioButton(f, "b")
+    b.top = 40
+    a.checked = true
+    f.activeControl = a
+    f.tap(keyDown, {ssSuper})
+    check a.checked and not b.checked
+    f.tap(keyDown)
+    check b.checked
     f.freeWindow()

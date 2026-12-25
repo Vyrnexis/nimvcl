@@ -75,7 +75,7 @@
 ##
 ## Keyboard: Ctrl+Tab / Ctrl+Shift+Tab cycle the tabs of the active group,
 ## Ctrl+F4 closes the active panel when it is `closable`. The handler is in
-## the form's key-handler chain (id "dock"), so it works while focus is
+## the form's key-handler chain (ids "dock1", ...), so it works while focus is
 ## inside a panel's content.
 ##
 ## Layout text: `saveLayout()` returns JSON, `loadLayout(s)` restores splits
@@ -174,6 +174,8 @@ type
     fOverlay: DockOverlay
     fActive: DockPanel            # primary only
     fLoading: bool
+    fKeyUi: UiRoot                # where the key handler `fKeyId` is
+    fKeyId: string
     onDock*, onUndock*, onActivate*: DockPanelEvent
     onPanelStateChanged*: DockPanelEvent
     onClose*: DockCloseEvent
@@ -198,6 +200,7 @@ var
   gOpDepth: int      ## > 0 while a multi-step change (a move = undock + dock) runs
   gDrag: DragState
   gObserving: bool
+  gKeyHooks: int
   dockScreenOrigin*: proc(f: Form): PointF = nil
     ## Test seam: where the client area of `f` is on the screen (logical px).
     ## nil: the window position.
@@ -444,12 +447,20 @@ proc normalizeWeights(s: DockSplit) =
 
 proc indexOfNode(s: DockSplit, n: Control): int = s.children.find(n)
 
+proc endGapDrag(s: DockSplit) =
+  ## The panes changed: the gap that is dragged or under the mouse is another.
+  s.fHotGap = -1
+  if s.fDragGap < 0: return
+  s.fDragGap = -1
+  s.cursor = crDefault
+
 proc insertNode(s: DockSplit, n: Control, index: int, weight: float32) =
   s.syncWeights()
   let at = clamp(index, 0, s.children.len)
   s.insertControl(n, at)
   n.align = alNone
   s.fWeights.insert(weight, min(at, s.fWeights.len))
+  s.endGapDrag()
   if s.fWeights.len != s.children.len: s.fWeights = @[]
   s.syncWeights()
 
@@ -459,6 +470,7 @@ proc rawRemove(s: DockSplit, i: int) =
   let n = s.children[i]
   s.removeControl n
   s.fWeights.delete(i)
+  s.endGapDrag()
 
 proc removeNode(s: DockSplit, n: Control) =
   ## Removes `n`; its weight goes to the neighbour that follows it (the one
@@ -914,6 +926,7 @@ proc newFloatSite(primary: DockSite, rect0: RectF, caption: string): DockSite =
     action = caNone
     for q in s.groups:
       for pn in q.panels:
+        if pn.site != s: continue          # a handler docked it elsewhere
         let ps = pn.fSite
         var allow = true
         if ps != nil:
@@ -1247,8 +1260,6 @@ proc layoutProblem(ps: DockSite, j: JsonNode): string =
       for k in ["x", "y", "w", "h"]:
         if h.hasKey(k) and not numberOk(h[k], MaxLayoutExtent): return bad
       names.add h["name"].getStr
-      for k in ["x", "y", "w", "h"]:
-        if h.hasKey(k) and h[k].kind notin {JInt, JFloat}: return bad
   if j.hasKey("active") and j["active"].kind != JString: return bad
   if ps.fPanels.len > 0:
     var known = false
@@ -1441,11 +1452,11 @@ proc tabWidthNatural(g: DockTabs, p: DockPanel): float32 =
   if p.fClosable and p == g.fActive: w += 20   # only the selected tab reserves room
   clamp(w, 56'f32, 220'f32)
 
-proc tabMetrics(g: DockTabs, force = false): tuple[widths: seq[float32], total, avail: float32] =
+proc tabMetrics(g: DockTabs): tuple[widths: seq[float32], total, avail: float32] =
   ## Tab widths: shrunk to fit but never below `MinTabW`; when even that does
   ## not fit the strip scrolls (`fTabScroll`). Cached until a tab, the width or
-  ## the font changes; paint (`force`) always measures again.
-  if not force and g.fMetOk and not g.fMetDirty and g.fMetW == g.width and
+  ## the font changes.
+  if g.fMetOk and not g.fMetDirty and g.fMetW == g.width and
      g.fMetFont == g.font and g.fMetActive == g.fActive:
     return g.fMet
   var sum = 0'f32
@@ -1731,6 +1742,7 @@ method paint*(s: DockSite, c: Canvas) =
   c.fillRect(s.clientRect, th.window)
   if s.fRoot == nil:
     c.textRect("Drop panels here", s.font, s.clientRect, th.textMuted, taCenter, vaCenter)
+  procCall paint(Control(s), c)
 
 method inheritedColor*(s: DockSite): Color = s.theme.window
 
@@ -1745,7 +1757,7 @@ proc keyHook(site: DockSite, ui: UiRoot, key: var Key, shift: ShiftState) =
   # the innermost owner of the tab keys wins: a PageControl with a strip
   # nested inside the panel cycles its own pages
   while c != nil and not (c of DockPanel):
-    if c of PageControl and PageControl(c).showTabs: return
+    if key == keyTab and c of PageControl and PageControl(c).showTabs: return
     c = Control(c.parent)
   if c != nil: p = DockPanel(c)
   elif ui.focusedControl == nil:         # nothing focused: the active panel
@@ -1777,16 +1789,26 @@ proc observeEvent(f: Form, pe: PlatformEvent) =
   let p = DockPanel(c)
   if p.fSite != nil and p.group != nil and p.fSite.fActive != p: p.activate()
 
+proc dropKeyHook(s: DockSite) =
+  ## The handler holds the site.
+  if s.fKeyUi != nil: s.fKeyUi.removeKeyHandler(s.fKeyId)
+  s.fKeyUi = nil
+
 method visibilityChanged*(s: DockSite) =
   if not gObserving:
     gObserving = true
     Application.addEventObserver(observeEvent)
   let h = s.host
-  if h of UiRoot:
-    let ui = UiRoot(h)
-    if not ui.hasKeyHandler("dock"):
-      ui.addKeyHandler("dock", proc(key: var Key, shift: ShiftState) =
-        keyHook(s, ui, key, shift))
+  let ui = if h of UiRoot: UiRoot(h) else: nil
+  if ui == s.fKeyUi: return
+  s.dropKeyHook()
+  if ui == nil: return
+  if s.fKeyId.len == 0:
+    inc gKeyHooks
+    s.fKeyId = "dock" & $gKeyHooks       # a form can have several sites
+  s.fKeyUi = ui
+  ui.addKeyHandler(s.fKeyId, proc(key: var Key, shift: ShiftState) =
+    keyHook(s, ui, key, shift))
 
 method releaseResources*(s: DockSite) =
   if gDrag != nil and (gDrag.site == s or
@@ -1795,6 +1817,7 @@ method releaseResources*(s: DockSite) =
     cancelDrag()
   let floats = s.fFloats
   for f in floats: f.disposeFloat()
+  s.dropKeyHook()
   procCall releaseResources(Container(s))
 
 # ---------------------------------------------------------------- DockSplit
@@ -1863,6 +1886,7 @@ method paint*(s: DockSplit, c: Canvas) =
   for k in 0 ..< s.children.len - 1:
     if k == s.fDragGap: c.fillRect(s.gapRect(k), th.accent.withAlpha(120))
     elif k == s.fHotGap: c.fillRect(s.gapRect(k), th.accent.withAlpha(50))
+  procCall paint(Control(s), c)
 
 method doMouseMove*(s: DockSplit, shift: ShiftState, x, y: float32) =
   if s.fDragGap >= 0:

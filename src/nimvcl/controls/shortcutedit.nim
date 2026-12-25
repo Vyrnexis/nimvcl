@@ -247,6 +247,7 @@ method paint*(c: ShortcutEdit, cv: Canvas) =
   cv.popClip()
   if foc and enabled:
     drawFocusRing(cv, r, t)
+  procCall paint(Control(c), cv)
 
 # -------------------------------------------------------------- construction
 

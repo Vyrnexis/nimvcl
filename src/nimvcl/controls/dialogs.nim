@@ -564,7 +564,7 @@ func extensionOf(d: SaveDialog): string =
   let i = d.filterIndex
   if i in 0 ..< d.filters.len:
     for ext in d.filters[i][1].split(';'):
-      if ext.len > 0 and '*' notin ext: return ext
+      if ext.len > 0 and '*' notin ext: return ext.strip(trailing = false, chars = {'.'})
   d.defaultExt.strip(trailing = false, chars = {'.'})
 
 method accept(d: SaveDialog, files: var seq[string]): bool =

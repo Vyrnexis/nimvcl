@@ -1023,3 +1023,4 @@ method paint*(e: Edit, c: Canvas) =
 
   if foc and enabled and single:
     drawFocusRing(c, r, t)
+  procCall paint(Control(e), c)

@@ -239,6 +239,7 @@ method paint*(c: CalendarView, canvas: Canvas) =
         canvas.strokeRoundRect(cellRect, 3'f32, th.accent, 1'f32)
       let tc = if enabled and allowed: th.text else: th.textMuted
       canvas.textRect($d, f, cellRect, tc, taCenter, vaCenter)
+  procCall paint(Control(c), canvas)
 
 method doMouseMove*(c: CalendarView, sh: ShiftState, x, y: float32) =
   procCall doMouseMove(Control(c), sh, x, y)
