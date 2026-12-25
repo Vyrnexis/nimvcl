@@ -209,7 +209,7 @@ The work runs on subscription limits, so context size matters as much as the amo
 | Planning | Done | Windows baseline is clean |
 | 1 (0.11) | Done, desktop check passed on Linux | All packages, 11a to 11g. Debug, release and Windows: 104 tests each; NimRAD's tests and the warning check are clean; reviewed |
 | 2 (0.12) | Done, desktop check passed on Linux | All packages, 12a to 12f. Tests pass on Linux (debug, release) and Windows; NimRAD's too. The review's 16 findings are fixed |
-| 3 (0.13) | In progress | 13a and 13e built; 13b, 13c and 13d with Helium |
+| 3 (0.13) | In progress | Built and merged except V3; review findings being fixed |
 | 4 to 6 (0.14 to 0.16) | Not started | |
 
 ### Decisions made in stage 1
@@ -242,8 +242,10 @@ The work runs on subscription limits, so context size matters as much as the amo
 - **Clipboard (S4):** on Windows SDL takes only text here, so HTML, files and pictures (PNG and a plain bitmap) go through the Win32 API. Checked against `wl-copy` and `wl-paste` on Wayland and X11, and against .NET on Windows. macOS relies on SDL and is untested.
 - **Image files (A7):** PNG, JPEG and BMP. WebP needs SDL_image 3.4, which not every supported system has.
 
-**Next in stage 3:**
+- **ListView groups (V3):** not built. Group headers would change every place that maps rows to pixels, so it is a package of its own.
+- **Trying it:** the showcase, page Lists & trees; its last tab has dragging between lists and windows, and pictures on the clipboard.
 
-1. Read the four helper results: Helium 13b with 13d, Helium 13c (each in its own worktree, to be reviewed and cherry-picked; `CHANGELOG.md`, `props_std.nim` and the showcase may conflict), Neon's review of 13a, Astra's review of 13e. Fix findings.
-2. Showcase: copy and paste a picture. NimRAD: `tsymbolindex` needs a new index; new events and properties show in the Object Inspector by themselves.
-3. End of stage: Neon review of the merged Helium work, full suites, warnings (932 now), the round-trip check with several seeds, Windows, NimRAD's suite, rebuild `nimrad-dev`, tag `local/components-stage-3`, bundles, desktop checklist (dragging needs a real desktop, also between two forms on Wayland). Then stop.
+**Next in stage 3:** everything is built and merged except V3. The review of 13b to 13d found 21 defects, being fixed by two Helium threads in their own worktrees (trees, tabs and splitter; lists and grids). Then:
+
+1. Review and cherry-pick the fixes, regenerate NimRAD's symbol index.
+2. Repeat the end checks (debug, release, Windows, warnings, round trip, NimRAD), rebuild `nimrad-dev`, tag `local/components-stage-3`, bundles, desktop checklist. Then stop.
