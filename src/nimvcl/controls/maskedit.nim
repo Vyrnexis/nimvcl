@@ -113,8 +113,12 @@ proc `text=`*(e: MaskEdit, v: string) =
 
 method valueText*(e: MaskEdit): string = e.text
 method setValueText*(e: MaskEdit, s: string): bool =
+  if e.hasMask and s.len > 0:
+    var m = e.fMask
+    m.setText(s)
+    if m.storedText.len == 0: return false   # nothing of it fits the mask
   if s != e.text: e.text = s
-  s.len == 0 or e.text.len > 0           # false: nothing of it fits the mask
+  true
 
 method editChanged*(e: MaskEdit, byCode: bool) =
   ## Something wrote into the edit itself, such as `Edit(e).text = ...`.

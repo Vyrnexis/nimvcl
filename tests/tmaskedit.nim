@@ -127,3 +127,11 @@ suite "MaskEdit":
     check me.maskError.len > 0 and me.editText == "12345"
     me.editMask = ""
     check me.editText == "12345" and me.maskError == ""
+
+  test "a value that does not fit is refused and the old one stays":
+    let me = newMaskEdit(nil, "000")
+    me.text = "123"
+    check not me.setValueText("abc")
+    check me.text == "123"
+    check me.setValueText("456") and me.text == "456"
+    check me.setValueText("") and me.text == ""
