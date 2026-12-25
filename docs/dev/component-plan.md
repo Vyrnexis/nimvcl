@@ -1,0 +1,210 @@
+# Component plan
+
+The work behind the [component audit](vcl-audit.md): all 94 gaps found there, plus the items already on the [nimvcl roadmap](roadmap.md). IDs such as R1 are defined in the audit. Agreed on 25 December 2026.
+
+**Goal:** every component on the NimRAD palette does what a Delphi user expects, with its properties and events in the Object Inspector.
+
+## Decisions
+
+| Topic | Decision |
+|---|---|
+| Rich text | Extend `RichView`; no separate `ChatView` |
+| `FloatSpinEdit` | Changes to `float64` |
+| Scope | Everything rated Must or Nice. Items under **Skip** in the audit stay out |
+| Priorities | General usefulness of the library. The IRC client was only a test case |
+| Unhandled errors | As [below](#errors-in-handlers-and-nimony) |
+| Publishing | Everything stays local until all stages are done: no push, no version change. One release at the end |
+
+## Stages
+
+Six stages, each finished and usable before the next starts. They were first drafted as releases and keep those numbers; none is published on its own. Changes that break code come first, so NimRAD adapts once.
+
+| Stage | Theme | Size | Why here |
+|---|---|---|---|
+| 0.11 | Everyday behaviour | Many S, few M | Touches every control; holds the known breaking changes |
+| 0.12 | Rich text and selection | M | One connected piece of work |
+| 0.13 | Lists, trees, drag and drop | M | Drag and drop is shared by lists, trees and tabs |
+| 0.14 | Data entry | M | Cell editors before binding |
+| 0.15 | Editor and settings | L | Word wrap is the largest single change |
+| 0.16 | Graphics, files and platforms | L | Largest pieces, least needed day to day |
+
+0.13 and 0.14 can swap. 0.16 can be split if it grows.
+
+### 0.11: everyday behaviour
+
+| Package | Items | Notes |
+|---|---|---|
+| 11a Designer registration | F4, S5, G3, C4, O2 | Starts with the registration test described under [Done means](#done-means) |
+| 11b Values | N1, N2 | N1 breaks code using `float32` variables |
+| 11c Errors | S3 | Changes the default; see below |
+| 11d Context menus | F3, then F2 | New properties and events only; `onPopup` keeps its signature, which NimRAD uses in many places |
+| 11e Text controls | M1, M2, M4, M5, E1, E2, E4, E5, L1, L2 | |
+| 11f Application and form | S1, S2, S7, S8, S9, S10, S11 | Also the drop position from S5, as a new property so the event keeps its signature. S2 and S9 need a desktop check |
+| 11g Feedback and bars | A1, A2, A3, A4, A5 | A1 is a bug: the indicator never animates |
+
+### 0.12: rich text and selection
+
+| Package | Items | Notes |
+|---|---|---|
+| 12a Layout per block | R1, then R2 | Highest risk of the release; settle it first |
+| 12b Runs and keyboard | R3, R5, R6, R7, R9, R11 | |
+| 12c Selection | F1, R4, D1, F8 | One shared selection helper for `RichView` and `DiffView` |
+| 12d Find and images | R8, R10 | |
+| 12e Emoji | F6, X1 | X1 starts with an experiment and may be dropped |
+| 12f LinkLabel | K1 | |
+
+### 0.13: lists, trees, drag and drop
+
+| Package | Items | Notes |
+|---|---|---|
+| 13a Drag and drop | F5 | Design first; used by 13b, 13c and 13d |
+| 13b Trees | T1, T2 | |
+| 13c Lists | V1, V2, V3, V4, B2, F7 | V3 and V4 last |
+| 13d Tabs and containers | P1, P2, P3, P4 | |
+| 13e Clipboard formats | A7, then S4 | Copying an image needs A7. `Application.clipboard` stays a `string`; other formats get their own procs. FFI code: extra review |
+
+### 0.14: data entry
+
+| Package | Items | Notes |
+|---|---|---|
+| 14a Shared base for edits with a button | roadmap refactoring | Before 14b and 14c |
+| 14b Dates | N3, N4, N5, month paging | |
+| 14c New edits | K2, K3, K6, E3 | |
+| 14d Grid editors | G1, G2, then K4 | K4 reuses the cell editors. G2 adds a new event and G1 a new property, so `SetEditTextEvent` and `editor` keep their types |
+| 14e Validation and ranges | K7, K8 | |
+| 14f Data binding | B1, O1, then G4 | Design first; needs G1 |
+
+### 0.15: editor and settings
+
+| Package | Items | Notes |
+|---|---|---|
+| 15a Slimmer `CodeEdit` | roadmap refactoring | Before word wrap |
+| 15b Word wrap | C1 | Folding already maps lines to rows, but one line is always one row; wrapping changes that everywhere |
+| 15c Editor features | C2, C3, M3 | |
+| 15d Dialogs and settings | S6, S12, S13 | |
+| 15e Services | S14, S16 | S16 is tied to `asyncdispatch`, which Nimony does not have; keep it a small optional module |
+
+### 0.16: graphics, files and platforms
+
+| Package | Items | Notes |
+|---|---|---|
+| 16a Small additions | A6, A9 | |
+| 16b Shared D-Bus module | roadmap refactoring | FFI code: extra review |
+| 16c Drawing | A8 | Paths and gradients first, printing separately |
+| 16d Tree columns and file views | T3, then K5 | K5 needs T1, V1, F5 and S4 |
+| 16e Other platforms | S15 | Needs real Windows and macOS machines |
+
+Other roadmap items (right-to-left text, performance budgets, the remaining refactorings) stay on the roadmap.
+
+## Errors in handlers and Nimony
+
+**Today:** an exception that leaves a handler ends the program. A Defect, such as an index error, is only logged. NimRAD already replaces this with its own message box.
+
+I tested the equivalent with Nimony 0.6.4:
+
+| Case | Result |
+|---|---|
+| Handler without `{.raises.}` calls something that can fail | Does not compile until the error is caught |
+| Event type declared `{.raises.}` | Works, but every handler must then be marked `{.raises.}` too; a plain one is rejected |
+| Index out of range | Ends the program, even inside `try` |
+| Error objects with a message (`{.raises: MyErr.}`) | Work |
+
+So under Nimony an ordinary handler cannot leak an error, and a bug such as an index error cannot be turned into a message box. The Delphi safety net exists only on Nim 2. What carries over is a simple way to show an error the handler has caught.
+
+**Design for S3:**
+
+1. **Add `Application.showError(message, details = "")`.** It takes strings, not an exception, so it works the same on both compilers. This becomes the documented way to report a caught error.
+2. **On Nim 2, unhandled exceptions and Defects call it and the loop continues.** `onException` still overrides this.
+3. **Keep event types plain**, without `{.raises.}`, so handlers stay simple after the port.
+4. **Use SDL's own message box,** which does not depend on nimvcl's state being intact. Close popups and release the mouse first. Show one box at a time; an error raised meanwhile goes to stderr.
+5. **Show a repeating paint error once per window.** A failed paint always asks for a repaint, so without this the box would return forever. A successful paint resets it.
+6. **Only log during shutdown.** `shutdown` reports its first error after SDL has closed, when no box can be shown.
+7. **UI thread only.** A call from another thread is passed on through `runOnUi`.
+8. **One switch to re-raise everything,** replacing `reraiseDefects`. The tests turn it on, and it needs changes in `tcore`, `tform` and the eleven files that use the current switches. Without a real display, errors are logged and no box opens. Tests can also replace the box.
+
+A Defect can leave data half changed, so its box should advise saving and restarting.
+
+**New code in general:** keep errors as return values or strings at the public edge, avoid `strformat`, macros and new global variables where practical, and follow the Nimony-ready rules in `AGENTS.md`.
+
+## Design notes for the risky parts
+
+- **R1:** keep a layout and height for each block. `document=` still replaces everything; `appendBlock` lays out one block, and a width change marks blocks for a new layout. Target: adding one block at 10,000 blocks takes under 1 ms (90 ms today), with the visible text not moving. Trim old blocks in batches, so the cost of moving the rest is spread out.
+- **F1:** a position is block, run offset; the helper handles mouse, keyboard and copy, and each control supplies hit testing and text. It must not depend on `RichView`.
+- **F5:** VCL names: `beginDrag`, `onDragOver` with an accept flag, `onDragDrop`, `onEndDrag`. Payload is the source control. It works between forms, scrolls at the edges, and Escape cancels.
+- **G1:** the grid asks for an editor kind per column or cell (text, list, checkbox, button). Drop-down editing reuses `ComboBox`.
+- **G4:** plain Nim objects and sequences with change notification, not a `TDataSet`. A short design needs your approval before code.
+- **C1:** a row index that allows several rows per line, combined with folding. Must stay fast in the huge-file tests, and cost nothing when wrap is off.
+
+## Done means
+
+An item is finished when:
+
+- it works by mouse and keyboard, disabled and in light and dark themes, where these apply;
+- properties and events are registered and work in the Object Inspector and form files;
+- it has a headless test for behaviour, and the documentation and changelog are updated;
+- it can be tried in the showcase example;
+- it is Nimony-ready (see [above](#errors-in-handlers-and-nimony));
+- a new component also has its own NimRAD icon, palette entry, search words and import entry.
+
+**Icon test (first NimRAD change):** NimRAD shows nothing at all when a component has no icon. A test will require an icon for every class on the palette, and fail when a new one reuses another's shape. All 66 have an icon today, but 12 shapes are shared, such as `DiffView` with `Splitter`; drawing separate ones is optional. New icons are needed for K1 to K7 and S14 (K5 is two components).
+
+**Registration test (11a, first):** a test compares each component's public properties and events with the registry. A missing one must be registered or listed as a deliberate exception with a reason. This stops F4 from coming back.
+
+**Desktop check:** the audit was headless only. Each stage ends with a short checklist for you to try on your desktop, since headless tests cannot judge things like attention flashing, dragging or emoji.
+
+## How the work runs
+
+- One local branch in each repository, one commit per item, packages in the order shown. Packages run in parallel only when they touch different files.
+- Targeted tests while working. After each stage: the full debug and release suites, the warning check, NimRAD's tests, the Windows run, a review, a local tag and a backup (`git bundle`) for another drive.
+- The changelog is written as items are finished. The version stays 0.10.1.
+- At the end: push, open the pull requests, fix what CI finds, set the version once, and release nimvcl before NimRAD.
+
+### Trying it on Linux
+
+The installed `nimrad` stays as it is, so there is always a stable one. `nimble install` is not used for development: both the released and the unfinished nimvcl would be 0.10.1.
+
+A script builds a separate `nimrad-dev` from the two local branches. NimRAD builds projects with the nimvcl it was compiled against, unless the project names its own, so apps made in `nimrad-dev` use the new components. The two branches live in one folder as `nimvcl` and `NimRAD`, which NimRAD's `config.nims` already expects.
+
+### Trying it on Windows
+
+The `win11` virtual machine on this computer can replace the Windows CI job and do more, because it has a real desktop.
+
+1. **Once (done):** SSH access with a key made for this machine. Nim 2.4.4, its C compiler and Git were already installed. Everything else lives in `C:\nimvcl-test`: the SDL files CI uses, the Nim packages and copies of the projects.
+2. **After each stage:** a script sends both branches over the virtual network, runs the test suite headless and brings the logs back. GitHub is not involved.
+3. **On the desktop:** the script also builds the showcase and `nimrad-dev`, to be tried by hand. Screenshots can be taken from Linux.
+
+The tests run on Windows in CI today, but nobody has tried the library on a Windows desktop. Expect the first run to find existing problems; those are listed separately from the plan's own work.
+
+macOS stays untested until the final CI run.
+
+| Work | Who |
+|---|---|
+| Design, 11c, 12a, 13a, 14f, 15b, final decisions | Opus |
+| Well-defined packages | Gemini Helium, medium |
+| Repetitive registration and documentation edits | GPT-6 Luna, medium |
+| Review of Opus's code and of each stage | Gemini Neon, medium; high for risky parts |
+| Second review of FFI code (13e, 16b, 16e) | GPT-6.3 Astra, low |
+
+Opus reviews Helium's work, so nobody reviews their own code.
+
+## Keeping token use low
+
+The work runs on subscription limits, so context size matters as much as the amount of code.
+
+- **A new main thread for each stage,** and sooner if it grows long or has been idle for hours. It starts from this file, `AGENTS.md` and the git log, never from the old conversation.
+- **This file is the handover.** After each package, update [Progress](#progress) with what is done, decisions made and what is next.
+- **Package size decides who works.** A helper starts cold and reads the code again, so small items are done directly or grouped into one brief. One helper does a whole package, not one item.
+- **Complete briefs:** goal, files, limits and the tests to run, so a helper does not have to search.
+- **Short reports:** helpers return the outcome, `git diff --stat` and failures, not code or logs.
+- **Quiet output:** test runs print only a summary and failing lines; full logs stay in files.
+- **Read parts, not whole files.** `codeedit.nim` alone is nearly 4,000 lines. Use symbol search first.
+- **Review diffs once per package,** at the effort in the table above. A second review is only for the risky parts.
+- **Full suites once per stage;** targeted tests in between. Running tests costs few tokens, reading their output does.
+- **Spread the load:** Helium and Luna do most of the building, so the Claude limit is kept for design and decisions. If a provider runs out, stop and say so instead of switching silently.
+
+## Progress
+
+| Stage | State | Notes |
+|---|---|---|
+| Planning | Done | |
+| 1 to 6 (0.11 to 0.16) | Not started | |
