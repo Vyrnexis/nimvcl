@@ -117,6 +117,7 @@ type
     fOpen: HashSet[string]
     fClosedCats: set[PropCategory]
     fSplit: float32
+    fSplitWanted: float32          # as set; `fSplit` is this, limited by the width
     fHot: int
     fHotExtra: bool
     fEditRow: int
@@ -486,9 +487,14 @@ proc `sortedFlat=`*(ins: ObjectInspector, v: bool) =
   ins.fFlat = v
   ins.rebuild()
 
+proc layoutEditor(ins: ObjectInspector)
+
 proc `splitX=`*(ins: ObjectInspector, v: float32) =
+  ## Kept when the inspector is too narrow for it, and used again when it is not.
   ins.dismissHint()
+  ins.fSplitWanted = v
   ins.fSplit = clamp(v, 60, max(ins.width - 80, 60))
+  ins.layoutEditor()
   ins.invalidate()
 
 proc rowName*(ins: ObjectInspector, i: int): string =
@@ -674,6 +680,23 @@ proc isClippedText(ins: ObjectInspector, text: string, fnt: FontSpec, availW: fl
   else:
     ins.textWidth(text, fnt) > availW
 
+proc rowNameStyle(ins: ObjectInspector, i: int): tuple[text: string, x: float32, font: FontSpec] =
+  ## What the name cell of property row `i` shows, and where it starts.
+  let row = ins.fRows[i]
+  (row.info.name[row.info.name.rfind('.') + 1 .. ^1],
+   ins.nameRect(i).x + 8 + float32(row.level) * 16 + IndentW,
+   if ins.isOverridden != nil and ins.rowValue(i).overridden: boldFont(ins.font) else: ins.font)
+
+proc fitNameColumn*(ins: ObjectInspector) =
+  ## Makes the name column as wide as the longest name shown. A double click on
+  ## the divider does this.
+  var w = 0'f32
+  for i in 0 ..< ins.fRows.len:
+    if ins.fRows[i].kind != rkProp or ins.fRows[i].info == nil: continue
+    let (text, x, font) = ins.rowNameStyle(i)
+    w = max(w, x + ceil(ins.textWidth(text, font)) + 6)
+  if w > 0: ins.splitX = w
+
 proc titleText(ins: ObjectInspector): string =
   if ins.fTargets.len == 1:
     let ci = classOf(ins.fTargets[0])
@@ -714,9 +737,7 @@ proc rowHint*(ins: ObjectInspector, i: int, valueSide = false): string =
   if row.info == nil or row.info.hidden: return
   if not valueSide:
     let nr = ins.nameRect(i)
-    let nx = nr.x + 8 + float32(row.level) * 16 + IndentW
-    let leafName = row.info.name[row.info.name.rfind('.') + 1 .. ^1]
-    let nameFont = if ins.isOverridden != nil and ins.rowValue(i).overridden: bold else: fnt
+    let (leafName, nx, nameFont) = ins.rowNameStyle(i)
     if ins.isClippedText(leafName, nameFont, max(nr.right - nx - 4, 0)):
       result = row.info.name
     return
@@ -1692,7 +1713,7 @@ method contentScrolled*(ins: ObjectInspector) =
 method doResize*(ins: ObjectInspector) =
   ins.dismissHint()
   procCall doResize(ScrollingControl(ins))
-  ins.fSplit = clamp(ins.fSplit, 60, max(ins.width - 80, 60))
+  ins.fSplit = clamp(ins.fSplitWanted, 60, max(ins.width - 80, 60))
   ins.layoutEditor()
 
 proc rowAt(ins: ObjectInspector, y: float32): int =
@@ -1702,6 +1723,12 @@ proc rowAt(ins: ObjectInspector, y: float32): int =
   if i in 0 ..< ins.fRows.len: i else: -1
 
 proc handleDouble(ins: ObjectInspector, i: int)
+
+proc onDivider(ins: ObjectInspector, x, y: float32): bool =
+  ## Whether the line between the columns can be grabbed here.
+  if abs(x - ins.fSplit) > 5 or y < ins.viewport.y or y >= ins.viewport.bottom: return false
+  let i = ins.rowAt(y)
+  i < 0 or ins.fRows[i].kind != rkCategory      # a category has no columns
 
 method doMouseDown*(ins: ObjectInspector, button: MouseButton, shift: ShiftState,
                     x, y: float32) =
@@ -1732,8 +1759,9 @@ method doMouseDown*(ins: ObjectInspector, button: MouseButton, shift: ShiftState
           if hl.tabs[tb].contains(pointF(x, y)):
             ins.tab = tb
             break
-    elif abs(x - ins.fSplit) <= 3 and y >= ins.viewport.y:
-      ins.fDragSplit = true
+    elif ins.onDivider(x, y):
+      if ssDouble in shift: ins.fitNameColumn()
+      else: ins.fDragSplit = true
     else:
       let i = ins.rowAt(y)
       if i >= 0:
@@ -1817,7 +1845,6 @@ method doMouseMove*(ins: ObjectInspector, shift: ShiftState, x, y: float32) =
   if ins.fDragSplit and ssLeft in shift:
     ins.dismissHint()
     ins.splitX = x
-    ins.layoutEditor()
   else:
     let h = ins.rowAt(y)
     let overExtra = h >= 0 and ins.extraButtonRect(h).contains(pointF(x, y))
@@ -1825,7 +1852,13 @@ method doMouseMove*(ins: ObjectInspector, shift: ShiftState, x, y: float32) =
       ins.fHot = h
       ins.fHotExtra = overExtra
       ins.invalidate()
+    let want = if ins.onDivider(x, y): crSizeWE else: crDefault
+    if ins.cursor != want: ins.cursor = want
   procCall doMouseMove(Control(ins), shift, x, y)
+
+method captureLost*(ins: ObjectInspector) =
+  ins.fDragSplit = false
+  procCall captureLost(ScrollingControl(ins))
 
 method doMouseLeave*(ins: ObjectInspector) =
   if ins.fHot != -1 or ins.fHotExtra:
@@ -1951,6 +1984,7 @@ proc initObjectInspector*(ins: ObjectInspector, owner: Component = nil) =
   ins.padding = spacing(0, TopH, 0, 0)
   ins.hScrollMode = sbmNever
   ins.fSplit = 130
+  ins.fSplitWanted = 130
   ins.fSel = -1
   ins.fHot = -1
   ins.fEditRow = -1

@@ -49,7 +49,8 @@ from .nif".
   per element. The `font.family` value is an editable drop-down grouped as Bundled,
   Project (`onGetFontFamilies`, by default the registered families) and System
   (marked as possibly missing on other machines); a free name can be typed.
-* The divider between the columns can be dragged.
+* The divider between the columns can be dragged. A double click on it makes the
+  name column fit the longest name shown (`fitNameColumn` in code).
 
 ## Editing
 

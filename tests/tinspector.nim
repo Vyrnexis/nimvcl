@@ -480,6 +480,25 @@ suite "ObjectInspector":
              shift = {ssLeft})
     r.f.feed(ekMouseUp, r.ins.clientToForm(pointF(x0 + 40, y)).x, r.ins.clientToForm(pointF(x0, y)).y)
     check r.ins.splitX == x0 + 40
+    # the mouse shows where the divider is, on both sides of it
+    for (dx, cursor) in [(-5'f32, crSizeWE), (5'f32, crSizeWE), (-12'f32, crDefault)]:
+      let p = r.ins.clientToForm(pointF(r.ins.splitX + dx, y))
+      r.f.feed(ekMouseMove, p.x, p.y)
+      check r.ins.cursor == cursor
+    # a double click fits the longest name
+    r.ins.splitX = 60
+    let p = r.ins.clientToForm(pointF(60, y))
+    r.f.feed(ekMouseDown, p.x, p.y, clicks = 2)
+    r.f.feed(ekMouseUp, p.x, p.y)
+    check r.ins.splitX > 60
+    for i in 0 ..< r.ins.rowCount: check r.ins.rowHint(i) == ""
+    # a narrow inspector does not forget the width
+    let fit = r.ins.splitX
+    let w = r.ins.width
+    r.ins.width = 150
+    check r.ins.splitX < fit
+    r.ins.width = w
+    check r.ins.splitX == fit
 
 suite "ObjectInspector editors":
   test "leaving an unchanged editor does not rewrite the values":

@@ -144,6 +144,9 @@ between minor versions.
 
 - A dialog opened while a native file dialog is pending can be used; it ignored
   all input before.
+- The line between the columns of the Object Inspector is easier to grab, the
+  mouse pointer shows it, and a double click fits the longest name
+  (`fitNameColumn`). A narrow inspector no longer forgets `splitX`.
 - Form files and the Object Inspector keep all digits of `float64` properties.
 - `BusyIndicator` animates on its own while `active` and showing, and stops
   its timer when deactivated, hidden, freed or in design mode.
