@@ -7,7 +7,7 @@
 ## scales points (coordScale = userZoom); on X11 and Windows points are device
 ## pixels, so the display content scale goes into coordScale.
 
-import std/[strutils, math]
+import std/[strutils, math, dynlib]
 import sdl3 except Color, Cursor
 from sdl3_image import nil
 import ../graphics/[geometry, image]
@@ -268,6 +268,43 @@ proc flash*(w: PlatformWindow, on: bool): bool =
   ## Marks the window's taskbar entry until the window gets the focus (or takes
   ## the mark away); false when the platform does not support it.
   flashWindow(w.window, if on: FLASH_UNTIL_FOCUSED else: FLASH_CANCEL)
+
+type
+  TaskbarState* = enum
+    ## What a window's taskbar button says about a task that is running.
+    tsNone, tsIndeterminate, tsNormal, tsPaused, tsError
+
+  SetProgressState = proc(w: Window, state: ProgressState): bool {.cdecl, raises: [], gcsafe.}
+  SetProgressValue = proc(w: Window, value: cfloat): bool {.cdecl, raises: [], gcsafe.}
+
+var
+  progressLoaded: bool
+  setProgressState: SetProgressState
+  setProgressValue: SetProgressValue
+
+proc loadProgress(): bool =
+  ## SDL has these since 3.4 only. Used through the binding, they would stop the
+  ## program from starting with an older SDL.
+  if not progressLoaded:
+    progressLoaded = true
+    let lib = when defined(macosx): loadLib()         # linked, see nim.cfg
+              else: loadLib(LibName)
+    if lib != nil:                                    # stays loaded: SDL is in use
+      setProgressState = cast[SetProgressState](lib.symAddr("SDL_SetWindowProgressState"))
+      setProgressValue = cast[SetProgressValue](lib.symAddr("SDL_SetWindowProgressValue"))
+  setProgressState != nil and setProgressValue != nil
+
+proc setTaskbarProgress*(w: PlatformWindow, state: TaskbarState, value: float32): bool =
+  ## Shows `value` (0 .. 1) on the window's taskbar button; false when SDL or the
+  ## platform cannot.
+  if not loadProgress(): return false
+  let st = case state
+           of tsNone: PROGRESS_STATE_NONE
+           of tsIndeterminate: PROGRESS_STATE_INDETERMINATE
+           of tsNormal: PROGRESS_STATE_NORMAL
+           of tsPaused: PROGRESS_STATE_PAUSED
+           of tsError: PROGRESS_STATE_ERROR
+  setProgressValue(w.window, value) and setProgressState(w.window, st)
 
 proc setBordered*(w: PlatformWindow, v: bool) = discard setWindowBordered(w.window, v)
 proc setResizable*(w: PlatformWindow, v: bool) = discard setWindowResizable(w.window, v)

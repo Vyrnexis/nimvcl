@@ -351,6 +351,9 @@ proc buildRanges*(ctx: Showcase, body: Container) =
     bar.position = if bar.position >= bar.max: 0 else: bar.position + 1
   let run = newCheckBox(t, "&Running", false, 16, 154)
   run.hint = "The Timer fires onTimer every 40 ms"
+  let task = newCheckBox(t, "Also on the &taskbar button", false, 16, 182)
+  task.hint = "SDL 3.4; on Linux the desktop finds the program by its .desktop file"
+  task.onChange = proc(s: Control) = bar.showInTaskbar = task.checked
   let reset = newButton(t, "Re&set", 140, 148, 90, 32)
   reset.onClick = proc(s: Control) = bar.position = 0
   let step = newButton(t, "&Step", 240, 148, 90, 32)

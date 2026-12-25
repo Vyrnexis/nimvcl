@@ -38,7 +38,7 @@ import ../graphics/[context, image]
 import ../graphics/geometry
 import ../platform/[window, events]
 import ./component, ./control, ./input, ./timer
-export input
+export input, TaskbarState
 
 type
   CloseAction* = enum caNone, caHide, caFree
@@ -68,6 +68,8 @@ type
     fBorderIcons: BorderIcons
     fOpacity: float32
     fFullScreen: bool
+    fTaskbarState: TaskbarState  ## kept for a window made later
+    fTaskbarValue: float32
     fIcon: Image                 ## the window icon (nil: the platform's default)
     fWindowState: WindowState    ## requested state (applied when the window is shown)
     fStateNative: bool           ## the platform accepted the last state request
@@ -423,6 +425,8 @@ proc ensureWindow(f: Form) =
   if f.fOpacity < 1: w.setOpacity(f.fOpacity)
   f.applyIcon()
   f.applyConstraints()
+  if f.fTaskbarState != tsNone:
+    discard w.setTaskbarProgress(f.fTaskbarState, f.fTaskbarValue)
   f.fUi.useBackbuffer = true      # partial repaints into a persistent target
   gForms.add f
   f.fUi.dirty = true
@@ -631,6 +635,21 @@ proc flash*(f: Form, on = true): bool {.discardable.} =
   ## nothing while the form is active.
   if not f.fShown or f.fUi.win == nil or (on and gActive == f): return false
   f.fUi.win.flash(on)
+
+func taskbarState*(f: Form): TaskbarState = f.fTaskbarState
+func taskbarValue*(f: Form): float32 = f.fTaskbarValue
+
+proc setTaskbarProgress*(f: Form, state: TaskbarState, value = 0'f32): bool {.discardable.} =
+  ## Shows how far a task has come on the form's taskbar button. `value` is
+  ## 0 .. 1 and does not count for `tsNone` (takes the bar away) and
+  ## `tsIndeterminate`. Works on Windows, on macOS (the Dock icon) and on Linux
+  ## desktops whose taskbar supports it, there only for a program with a
+  ## `.desktop` file named after `Application.appId`. False when SDL is older than
+  ## 3.4 or cannot do it. Without a window it is remembered. `ProgressBar.showInTaskbar` does this for you.
+  f.fTaskbarState = state
+  f.fTaskbarValue = if value > 0: min(value, 1'f32) else: 0'f32      # also NaN
+  if f.fUi.win == nil: return false
+  f.fUi.win.setTaskbarProgress(state, f.fTaskbarValue)
 
 proc close*(f: Form) =
   ## Closes the form (see the module comment). No-op while closing or hidden.

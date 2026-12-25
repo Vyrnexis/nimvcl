@@ -107,6 +107,9 @@ between minor versions.
 
 ### Controls
 
+- `ProgressBar.showInTaskbar` shows the progress on the form's taskbar button as
+  well (SDL 3.4; Windows, macOS, and Linux desktops that support it).
+  `Form.setTaskbarProgress` does it without a bar, also for paused and failed tasks.
 - `ListView` and `ListBox`: drag-and-drop support with `dragStartsAt` (items only, excluding headers, check boxes, and empty space), `dragOver`, `dragDrop`, `dropTarget` (painted distinctly in light and dark themes and cleared on leave, refusal, and after drop), and deferred deselection for `dmAutomatic` multi-select.
 - `DrawGrid` / `StringGrid`: `showClippedHints` (default true) and `clippedHint` show the full text of clipped cells in a tooltip on hover and keyboard focus.
 - `ListBox`: `onMeasureItem(sender, index, height)` supports variable row heights cached in a prefix-sum index (works with virtual `count`/`onData` lists and 100,000 rows without linear scans); `remeasureItems()` discards the cache and asks again.

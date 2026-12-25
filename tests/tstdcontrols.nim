@@ -107,6 +107,35 @@ suite "standard controls":
     p.style = pbsNormal
     check not p.runsMarquee
 
+  test "progressbar: the taskbar button":
+    let f = newShown()
+    let p = newProgressBar(f, 10, 10, 200, 18)
+    p.position = 40
+    check f.taskbarState == tsNone
+    p.showInTaskbar = true
+    check f.taskbarState == tsNormal and abs(f.taskbarValue - 0.4) < 1e-6
+    p.max = 80                         # the share changes, the position does not
+    check abs(f.taskbarValue - 0.5) < 1e-6
+    p.position = 80                    # done
+    check f.taskbarState == tsNone
+    p.position = 20
+    p.visible = false
+    check f.taskbarState == tsNone
+    p.visible = true
+    check f.taskbarState == tsNormal
+    p.style = pbsMarquee
+    check f.taskbarState == tsIndeterminate
+    f.removeControl(p)
+    check f.taskbarState == tsNone
+    f.insertControl(p)
+    check f.taskbarState == tsIndeterminate
+    p.free()
+    check f.taskbarState == tsNone
+    f.setTaskbarProgress(tsError, NaN)
+    check f.taskbarValue == 0
+    f.setTaskbarProgress(tsError, 7)
+    check f.taskbarValue == 1
+
   # --------------------------------------------------------------- TrackBar
   test "trackbar: keys":
     let f = newShown()

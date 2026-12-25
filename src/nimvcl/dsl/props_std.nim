@@ -857,6 +857,7 @@ registerClass(ProgressBar, parent = Control):
     max: int
     step: int
     position: int
+    showInTaskbar: bool
   category Events:
     onChange: NotifyEvent
 

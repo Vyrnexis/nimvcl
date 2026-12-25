@@ -7,7 +7,7 @@
 ## into or removed from a tree, the form shown/hidden), with no polling.
 ## `advanceMarquee` moves it one step (also what the timer calls).
 
-import ../core/timer
+import ../core/[form, timer]
 import ./[common, rangevalue]
 
 type
@@ -21,6 +21,8 @@ type
     fPhase: float32           # marquee block position 0..1 (bouncing)
     fDir: float32
     fTimer: Timer
+    fShowInTaskbar: bool
+    fTaskForm: Form           # the form whose taskbar button shows this bar
     onChange*: NotifyEvent
 
 const MarqueeMs = 30
@@ -33,8 +35,33 @@ func style*(p: ProgressBar): ProgressStyle = p.fStyle
 func orientation*(p: ProgressBar): Orientation = p.fOrient
 func marqueePhase*(p: ProgressBar): float32 = p.fPhase
 
+func fraction*(p: ProgressBar): float32 =
+  ## 0..1 share of the range that is filled.
+  if p.fRng.hi <= p.fRng.lo: 0'f32
+  else: float32(p.fRng.pos - p.fRng.lo) / float32(p.fRng.hi - p.fRng.lo)
+
+proc syncTaskbar(p: ProgressBar) =
+  ## The taskbar shows the bar while it is on screen and the task is under way:
+  ## not at `min`, where it has not begun, nor at `max`, where it is done.
+  let busy = p.fShowInTaskbar and p.isShowing and (p.root of Form) and
+             (p.fStyle == pbsMarquee or p.fRng.pos > p.fRng.lo and p.fRng.pos < p.fRng.hi)
+  let f = if busy: Form(p.root) else: nil
+  if p.fTaskForm != nil and p.fTaskForm != f: p.fTaskForm.setTaskbarProgress(tsNone)
+  p.fTaskForm = f
+  if f != nil:
+    if p.fStyle == pbsMarquee: f.setTaskbarProgress(tsIndeterminate)
+    else: f.setTaskbarProgress(tsNormal, p.fraction)
+
+func showInTaskbar*(p: ProgressBar): bool = p.fShowInTaskbar
+proc `showInTaskbar=`*(p: ProgressBar, v: bool) =
+  ## The form's taskbar button shows the bar too, see `Form.setTaskbarProgress`.
+  if v == p.fShowInTaskbar: return
+  p.fShowInTaskbar = v
+  p.syncTaskbar()
+
 proc moved(p: ProgressBar) =
   p.invalidate()
+  p.syncTaskbar()
   if p.onChange != nil: p.onChange(p)
 
 proc `position=`*(p: ProgressBar, v: int) =
@@ -43,12 +70,12 @@ proc `position=`*(p: ProgressBar, v: int) =
 proc `min=`*(p: ProgressBar, v: int) =
   let m = p.fRng.setMin(v)     # clamps into the new range; onChange when it moved
   p.invalidate()
-  if m: p.moved()
+  if m: p.moved() else: p.syncTaskbar()
 
 proc `max=`*(p: ProgressBar, v: int) =
   let m = p.fRng.setMax(v)
   p.invalidate()
-  if m: p.moved()
+  if m: p.moved() else: p.syncTaskbar()
 
 proc `step=`*(p: ProgressBar, v: int) = p.fStep = v
 
@@ -57,11 +84,6 @@ proc stepIt*(p: ProgressBar) =
   p.position = p.fRng.pos + p.fStep
 
 proc stepBy*(p: ProgressBar, delta: int) = p.position = p.fRng.pos + delta
-
-func fraction*(p: ProgressBar): float32 =
-  ## 0..1 share of the range that is filled.
-  if p.fRng.hi <= p.fRng.lo: 0'f32
-  else: float32(p.fRng.pos - p.fRng.lo) / float32(p.fRng.hi - p.fRng.lo)
 
 proc advanceMarquee*(p: ProgressBar, delta = 0.02'f32) =
   p.fPhase += p.fDir * delta
@@ -85,9 +107,13 @@ proc syncTimer(p: ProgressBar) =
 
 method visibilityChanged*(p: ProgressBar) =
   p.syncTimer()
+  p.syncTaskbar()
   procCall visibilityChanged(Control(p))
 
 method releaseResources*(p: ProgressBar) =
+  if p.fTaskForm != nil:
+    p.fTaskForm.setTaskbarProgress(tsNone)
+    p.fTaskForm = nil
   if p.fTimer != nil:
     p.fTimer.free()
     p.fTimer = nil
@@ -97,6 +123,7 @@ proc `style=`*(p: ProgressBar, v: ProgressStyle) =
   if v == p.fStyle: return
   p.fStyle = v
   p.syncTimer()
+  p.syncTaskbar()
   p.invalidate()
 
 proc `orientation=`*(p: ProgressBar, v: Orientation) =
