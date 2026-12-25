@@ -222,6 +222,23 @@ proc setMaxSize*(w: PlatformWindow, lw, lh: float32) =
 
 proc show*(w: PlatformWindow) = discard showWindow(w.window)
 proc hide*(w: PlatformWindow) = discard hideWindow(w.window)
+type SdlEnvironment = distinct pointer
+{.push cdecl, dynlib: LibName.}
+proc sdlEnvironment(): SdlEnvironment {.importc: "SDL_GetEnvironment".}
+proc setSdlVariable(env: SdlEnvironment, name, value: cstring, overwrite: bool): bool
+  {.importc: "SDL_SetEnvironmentVariable".}
+proc unsetSdlVariable(env: SdlEnvironment, name: cstring): bool
+  {.importc: "SDL_UnsetEnvironmentVariable".}
+{.pop.}
+
+proc setActivationToken*(token: string) =
+  ## The token SDL gives the Wayland compositor with the next window it shows;
+  ## "" for none. SDL reads its own copy of the environment, made when it starts,
+  ## so `putEnv` would not reach it.
+  if token.len > 0:
+    discard setSdlVariable(sdlEnvironment(), "XDG_ACTIVATION_TOKEN", token.cstring, true)
+  else: discard unsetSdlVariable(sdlEnvironment(), "XDG_ACTIVATION_TOKEN")
+
 proc raiseWindow*(w: PlatformWindow) = discard sdl3.raiseWindow(w.window)
 
 proc setOpacity*(w: PlatformWindow, v: float32) = discard setWindowOpacity(w.window, v)

@@ -416,7 +416,7 @@ proc ensureWindow(f: Form) =
   f.fUi.win = w
   try:
     f.fUi.ctx = newRenderContext(w.renderer, w.scale)
-  except IOError:
+  except Exception:
     w.destroy()
     f.fUi.win = nil
     raise
@@ -609,21 +609,16 @@ method `visible=`*(f: Form, v: bool) =
   if v: f.show() else: f.hide()
 
 proc bringToFront*(f: Form, activationToken: string) =
-  ## Shows `f` if hidden and raises its window. When `activationToken` is
-  ## non-empty, sets `XDG_ACTIVATION_TOKEN` temporarily around show/raise and
-  ## restores or clears it afterwards.
-  let hasToken = activationToken.len > 0
-  let hadPrev = if hasToken: existsEnv("XDG_ACTIVATION_TOKEN") else: false
-  let prev = if hadPrev: getEnv("XDG_ACTIVATION_TOKEN") else: ""
-  if hasToken:
-    putEnv("XDG_ACTIVATION_TOKEN", activationToken)
+  ## Shows `f` if hidden and raises its window. A Wayland compositor lets a
+  ## window take the focus when it has an `activationToken` from the program the
+  ## user clicked in; SDL uses it when the window is shown, not when it already
+  ## was.
+  if activationToken.len > 0: setActivationToken(activationToken)
   try:
     if not f.fShown: f.show()
     if f.fUi.win != nil: f.fUi.win.raiseWindow()
   finally:
-    if hasToken:
-      if hadPrev: putEnv("XDG_ACTIVATION_TOKEN", prev)
-      else: delEnv("XDG_ACTIVATION_TOKEN")
+    if activationToken.len > 0: setActivationToken("")
 
 method bringToFront*(f: Form) =
   f.bringToFront("")
