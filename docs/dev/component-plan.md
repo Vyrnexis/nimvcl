@@ -241,3 +241,9 @@ The work runs on subscription limits, so context size matters as much as the amo
 - **Other forms on Wayland:** a program does not know where its windows are, so a drop outside is completed when another form sees the mouse right after the release. There is no `onDragOver` before that.
 - **Clipboard (S4):** on Windows SDL takes only text here, so HTML, files and pictures (PNG and a plain bitmap) go through the Win32 API. Checked against `wl-copy` and `wl-paste` on Wayland and X11, and against .NET on Windows. macOS relies on SDL and is untested.
 - **Image files (A7):** PNG, JPEG and BMP. WebP needs SDL_image 3.4, which not every supported system has.
+
+**Next in stage 3:**
+
+1. Read the four helper results: Helium 13b with 13d, Helium 13c (each in its own worktree, to be reviewed and cherry-picked; `CHANGELOG.md`, `props_std.nim` and the showcase may conflict), Neon's review of 13a, Astra's review of 13e. Fix findings.
+2. Showcase: copy and paste a picture. NimRAD: `tsymbolindex` needs a new index; new events and properties show in the Object Inspector by themselves.
+3. End of stage: Neon review of the merged Helium work, full suites, warnings (932 now), the round-trip check with several seeds, Windows, NimRAD's suite, rebuild `nimrad-dev`, tag `local/components-stage-3`, bundles, desktop checklist (dragging needs a real desktop, also between two forms on Wayland). Then stop.
