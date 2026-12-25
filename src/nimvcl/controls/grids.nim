@@ -485,6 +485,7 @@ proc startEdit*(g: DrawGrid, initial = "", useInitial = false): bool {.discardab
   ## when `useInitial`). False when the cell cannot be edited.
   if g.fEditing: return true
   if not g.canEditCell(g.fCol, g.fRow): return false
+  g.dismissHint()
   g.makeVisible(g.fCol, g.fRow)
   g.ensureEditor()
   g.fEditCol = g.fCol
@@ -582,6 +583,7 @@ proc notifyMoved(g: DrawGrid, was: CurrentCells) =
   g.selectionChanged()
 
 proc `colCount=`*(g: DrawGrid, n: int) =
+  g.dismissHint()
   if g.fEditing: g.endEdit(false)
   let was = g.currentCells
   g.fCols.setCount(n)
@@ -592,6 +594,7 @@ proc `colCount=`*(g: DrawGrid, n: int) =
   g.notifyMoved(was)
 
 proc `rowCount=`*(g: DrawGrid, n: int) =
+  g.dismissHint()
   if g.fEditing: g.endEdit(false)
   let was = g.currentCells
   g.fRows.setCount(n)
@@ -602,26 +605,31 @@ proc `rowCount=`*(g: DrawGrid, n: int) =
   g.notifyMoved(was)
 
 proc `fixedCols=`*(g: DrawGrid, n: int) =
+  g.dismissHint()
   g.fReqFixedCols = max(n, 0)
   g.fFixedCols = min(g.fReqFixedCols, g.fCols.count)
   g.clampCurrent()
   g.refreshContent()
 
 proc `fixedRows=`*(g: DrawGrid, n: int) =
+  g.dismissHint()
   g.fReqFixedRows = max(n, 0)
   g.fFixedRows = min(g.fReqFixedRows, g.fRows.count)
   g.clampCurrent()
   g.refreshContent()
 
 proc `defaultColWidth=`*(g: DrawGrid, w: float32) =
+  g.dismissHint()
   g.fCols.setDefaultSize(w)
   g.refreshContent()
 proc `defaultRowHeight=`*(g: DrawGrid, h: float32) =
+  g.dismissHint()
   g.fRows.setDefaultSize(h)
   g.refreshContent()
 
 proc setColWidth*(g: DrawGrid, c: int, w: float32) =
   if c < 0 or c >= g.fCols.count or g.fCols.size(c) == max(w, 0): return
+  g.dismissHint()
   g.fCols.setSize(c, w)
   g.refreshContent()
   g.positionEditor()
@@ -629,6 +637,7 @@ proc setColWidth*(g: DrawGrid, c: int, w: float32) =
 
 proc setRowHeight*(g: DrawGrid, r: int, h: float32) =
   if r < 0 or r >= g.fRows.count or g.fRows.size(r) == max(h, 0): return
+  g.dismissHint()
   g.fRows.setSize(r, h)
   g.refreshContent()
   g.positionEditor()
@@ -648,6 +657,7 @@ proc moveColumn*(g: DrawGrid, fromCol, toCol: int) =
   ## `goColMoving` and `onColumnMoved`.
   if fromCol < g.fFixedCols or toCol < g.fFixedCols or fromCol == toCol or
      fromCol >= g.fCols.count or toCol >= g.fCols.count: return
+  g.dismissHint()
   if g.fEditing: g.endEdit(false)
   let lo = min(fromCol, toCol)
   let hi = max(fromCol, toCol)
@@ -666,6 +676,7 @@ proc moveColumn*(g: DrawGrid, fromCol, toCol: int) =
 
 proc resetSizes*(g: DrawGrid) =
   ## Back to the default widths and heights.
+  g.dismissHint()
   g.fCols.resetSizes()
   g.fRows.resetSizes()
   g.refreshContent()
@@ -709,18 +720,28 @@ proc `showClippedHints=`*(g: DrawGrid, v: bool) =
   g.fShowClippedHints = v
   if not v: g.dismissHint()
 
-proc isCellTextClipped(g: DrawGrid, text: string, startX, availRight: float32): bool =
+proc isCellTextClipped(g: DrawGrid, text: string, startX, availRight, minX: float32,
+                       f: FontSpec): bool =
   if text.len == 0: return false
   if '\n' in text: return true
-  let vp = g.viewport
-  if startX < vp.x: return true
+  if startX < minX: return true
   let availW = max(availRight - startX, 0'f32)
   if availW <= 0: return true
   if g.canMeasure:
     let ctx = g.renderCtx
-    ctx.measureDevice(text, g.font).w > availW * ctx.scale + 0.5'f32
+    ctx.measureDevice(text, f).w > availW * ctx.scale + 0.5'f32
   else:
-    g.textWidth(text, g.font) > availW
+    g.textWidth(text, f) > availW
+
+proc paneClipRect(g: DrawGrid, col, row: int): RectF =
+  let vp = g.viewport
+  let a = g.scrollArea
+  let fw = min(float32(g.fixedW), vp.w)
+  let fh = min(float32(g.fixedH), vp.h)
+  if col < g.fFixedCols and row < g.fFixedRows: rectF(vp.x, vp.y, fw, fh)
+  elif col < g.fFixedCols: rectF(vp.x, a.y, fw, a.h)
+  elif row < g.fFixedRows: rectF(a.x, vp.y, a.w, fh)
+  else: a
 
 proc cellHint*(g: DrawGrid, col, row: int): string =
   ## Full text for cell `(col, row)` when clipped and eligible for a tooltip
@@ -734,20 +755,11 @@ proc cellHint*(g: DrawGrid, col, row: int): string =
   if cr.w <= 0 or cr.h <= 0: return
   let isFixed = col < g.fFixedCols or row < g.fFixedRows
   let vp = g.viewport
-  let rightBound = if isFixed: cr.right - CellPad else: min(cr.right - CellPad, vp.right)
+  let minX = if col >= g.fFixedCols: g.scrollArea.x else: vp.x
+  let rightBound = min(cr.right - CellPad, vp.right)
   let startX = cr.x + CellPad
-  if isFixed:
-    if '\n' in text: return text
-    let availW = max(cr.w - 2 * CellPad, 0'f32)
-    if availW <= 0: return text
-    let f = g.font.bold
-    let clipped = if g.canMeasure:
-      let ctx = g.renderCtx
-      ctx.measureDevice(text, f).w > availW * ctx.scale + 0.5'f32
-    else:
-      g.textWidth(text, f) > availW
-    if clipped: return text
-  elif g.isCellTextClipped(text, startX, rightBound):
+  let f = if isFixed: g.font.bold else: g.font
+  if g.isCellTextClipped(text, startX, rightBound, minX, f):
     result = text
 
 method hasKeyboardHint*(g: DrawGrid): bool = g.fShowClippedHints
@@ -757,7 +769,7 @@ method clippedHint*(g: DrawGrid, local: PointF, keyboard: bool): tuple[text: str
   if not g.fShowClippedHints or g.fEditing or g.fDrag != dmNone: return
   let coord = if keyboard: (col: g.fCol, row: g.fRow) else: g.cellAt(local)
   if coord.col < 0 or coord.row < 0: return
-  result.anchor = g.cellRect(coord.col, coord.row).intersect(g.viewport)
+  result.anchor = g.cellRect(coord.col, coord.row).intersect(g.paneClipRect(coord.col, coord.row))
   if not result.anchor.isEmpty:
     result.text = g.cellHint(coord.col, coord.row)
 
@@ -868,8 +880,13 @@ method doEnter*(g: DrawGrid) =
 method doExit*(g: DrawGrid) =
   g.fDrag = dmNone
   g.fMoveStarted = false
+  g.dismissHint()
   g.invalidate()
   procCall doExit(Control(g))
+
+method releaseResources*(g: DrawGrid) =
+  g.dismissHint()
+  procCall releaseResources(ScrollingControl(g))
 
 method captureLost*(g: DrawGrid) =
   if g.fDrag != dmNone or g.fMoveStarted:
@@ -1298,6 +1315,7 @@ func cells*(g: StringGrid): CellsProxy = CellsProxy(g: g)
 proc `[]`*(p: CellsProxy, col, row: int): string = p.g.cellOf(col, row)
 proc `[]=`*(p: CellsProxy, col, row: int, v: string) =
   if p.g.cellOf(col, row) == v: return
+  p.g.dismissHint()
   p.g.putCell(col, row, v)
   let r = p.g.cellRect(col, row)
   if not r.isEmpty: p.g.invalidate(r)
@@ -1317,6 +1335,7 @@ proc `[]`*(p: LinesProxy, i: int): seq[string] =
 proc `[]=`*(p: LinesProxy, i: int, v: openArray[string]) =
   ## Assigns the first cells of column / row `i`; extra values are ignored,
   ## missing ones are left unchanged.
+  p.g.dismissHint()
   if p.byCol:
     for r in 0 ..< min(v.len, p.g.rowCount): p.g.putCell(i, r, v[r])
   else:
@@ -1363,12 +1382,14 @@ func sortOnHeaderClick*(g: StringGrid): bool = g.fSortOnHeader
 proc `sortOnHeaderClick=`*(g: StringGrid, v: bool) = g.fSortOnHeader = v
 
 proc clearCells*(g: StringGrid) =
+  g.dismissHint()
   g.fData.setLen(0)
   g.invalidate()
 
 proc insertRow*(g: StringGrid, at: int) =
   ## Inserts an empty row at `at` (clamped to the scrolling rows).
   let i = min(max(at, g.fixedRows), g.rowCount)
+  g.dismissHint()
   g.endEdit(false)
   let was = g.currentCells
   inc g.fMoveQuiet
@@ -1387,6 +1408,7 @@ proc insertRow*(g: StringGrid, at: int) =
 
 proc deleteRow*(g: StringGrid, at: int) =
   if at < g.fixedRows or at >= g.rowCount: return
+  g.dismissHint()
   g.endEdit(false)
   let was = g.currentCells
   inc g.fMoveQuiet
@@ -1437,6 +1459,7 @@ proc sortByColumn*(g: StringGrid, col: int, ascending = true,
   ## row heights follow their rows). The default order is `compareCells`,
   ## with each row's key computed once.
   if col < 0 or col >= g.colCount: return
+  g.dismissHint()
   g.endEdit(false)
   let first = g.fixedRows
   let n = g.rowCount - first
@@ -1571,6 +1594,7 @@ proc cellLines*(g: StringGrid): seq[string] =
 proc `cellLines=`*(g: StringGrid, v: seq[string]) =
   ## Replaces all cells by the rows of `v` (see `cellLines`); text outside the
   ## grid is dropped, so set it after `colCount` and `rowCount`.
+  g.dismissHint()
   g.endEdit(false)
   g.fData.setLen(0)
   for r, line in v:

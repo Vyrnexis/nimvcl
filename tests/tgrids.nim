@@ -1151,3 +1151,23 @@ suite "grids clipped hints":
     g.onDrawCell = proc(s: Control, c: Canvas, col, row: int, r: RectF, st: GridDrawStates) =
       discard
     check g.cellHint(1, 1) == ""
+
+  test "cellHint and clippedHint clip scrolling cells against scrollArea":
+    let f = newShown()
+    let g = mkString(f, cols = 8, rows = 4)
+    g.fixedCols = 1
+    g.fixedRows = 1
+    g.defaultColWidth = 80
+    g.cells[1, 1] = "Hello"
+    g.selectCell(1, 1)
+    f.settle()
+    check g.cellHint(1, 1) == ""
+    # Partially hidden under fixedCols
+    g.scrollTo(40, 0)
+    check g.scrollPosX == 40
+    check g.cellHint(1, 1) == "Hello"
+    # Completely hidden behind fixedCols
+    g.scrollTo(90, 0)
+    check g.scrollPosX == 90
+    let hk = g.clippedHint(pointF(0, 0), keyboard = true)
+    check hk.anchor.isEmpty
