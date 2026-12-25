@@ -19,7 +19,8 @@ note.muted = true                       # follows theme switches
 
 | Name | Type | Description |
 |---|---|---|
-| `caption` (`text`) | string | The text. `&` marks a mnemonic |
+| `caption` (`text`) | string | The text. `&` marks a mnemonic when `showAccelChar` is true |
+| `showAccelChar` | bool | Interpret `&` as a mnemonic (default true). When false, `&` is shown literally |
 | `alignment` | `HAlign` | `taLeft`, `taCenter`, `taRight` |
 | `layout` | `VAlign` | `vaTop`, `vaCenter`, `vaBottom` |
 | `wordWrap` | bool | Wrap at the label width; the height follows the text |

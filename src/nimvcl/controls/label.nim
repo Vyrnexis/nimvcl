@@ -18,7 +18,7 @@ type
   Label* = ref object of Control
     fAlignment: HAlign
     fLayout: VAlign
-    fWordWrap, fTransparent: bool
+    fWordWrap, fTransparent, fShowAccelChar: bool
     fEllipsisPosition: EllipsisPosition
     fText: TextStyle
     fFocusControl: Control
@@ -89,6 +89,15 @@ proc `transparent=`*(l: Label, v: bool) =
   l.fTransparent = v
   l.invalidate()
 
+func showAccelChar*(l: Label): bool = l.fShowAccelChar
+proc `showAccelChar=`*(l: Label, v: bool) =
+  ## When true (default), `&` marks a mnemonic. When false, `&` is shown as is
+  ## with no underline and no Alt+letter activation.
+  if v == l.fShowAccelChar: return
+  l.fShowAccelChar = v
+  l.invalidate()
+  if l.autoSize: l.requestLayout()
+
 func focusControl*(l: Label): Control = l.fFocusControl
 proc `focusControl=`*(l: Label, v: Control) = l.fFocusControl = v
 
@@ -123,7 +132,7 @@ proc `muted=`*(l: Label, v: bool) =
   elif l.muted: l.resetTextColor()
 method preferredSize*(l: Label): SizeF =
   if not l.canMeasure: return sizeF(l.width, l.height)
-  let txt = displayText(l.caption)
+  let txt = if l.fShowAccelChar: displayText(l.caption) else: l.caption
   if l.fWordWrap and l.width > 0:
     sizeF(l.width, ceil(l.measure(txt, l.font, l.width).h))
   else:
@@ -135,8 +144,8 @@ method paint*(l: Label, c: Canvas) =
   if not l.fTransparent: c.fillRect(l.clientRect, l.color)
   let col = l.ink(t, l.color, l.isEnabled, l.fText.resolve(t))
   let useEllipsis = not l.fWordWrap and l.fEllipsisPosition != epNone
+  let raw = if l.fShowAccelChar: displayText(l.caption) else: l.caption
   if not l.fWordWrap and l.fEllipsisPosition == epPathEllipsis and l.width > 0:
-    let raw = displayText(l.caption)
     if c.measureText(raw, l.font).w > l.width:
       let elided = elidePath(raw, l.width, proc(s: string): float32 =
         c.measureText(s, l.font).w)
@@ -144,12 +153,17 @@ method paint*(l: Label, c: Canvas) =
                  wrap = false, ellipsis = false)
       procCall paint(Control(l), c)
       return
-  c.drawMnemonic(l.caption, l.font, l.clientRect, col, l.altHeld, l.fAlignment,
-                 l.fLayout, wrap = l.fWordWrap, ellipsis = useEllipsis)
+  if l.fShowAccelChar:
+    c.drawMnemonic(l.caption, l.font, l.clientRect, col, l.altHeld, l.fAlignment,
+                   l.fLayout, wrap = l.fWordWrap, ellipsis = useEllipsis)
+  else:
+    c.textRect(raw, l.font, l.clientRect, col, l.fAlignment, l.fLayout,
+               wrap = l.fWordWrap, ellipsis = useEllipsis)
   procCall paint(Control(l), c)
 
 method activateMnemonic*(l: Label, ch: Rune): bool =
-  if l.fFocusControl == nil or mnemonicOf(l.caption) != ch: return false
+  if not l.fShowAccelChar or l.fFocusControl == nil or mnemonicOf(l.caption) != ch:
+    return false
   if not (l.fFocusControl.isVisible and l.fFocusControl.isEnabled): return false
   setFocus(l.fFocusControl)
   true
@@ -161,6 +175,7 @@ method doClick*(l: Label) =
 proc initLabel*(l: Label, owner: Component = nil) =
   l.initControl(owner)
   l.fTransparent = true
+  l.fShowAccelChar = true
   l.setBounds(0, 0, 40, 20)
   l.autoSize = true
 

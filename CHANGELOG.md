@@ -33,6 +33,7 @@ between minor versions.
 - `Edit` and `Memo`: `modified` tracks whether the user has edited the text.
 - `Edit` and `Memo`: `hideSelection` controls whether selection stays visible when unfocused (defaults: Edit true, Memo false).
 - `Label`: `ellipsisPosition` supports `epNone`, `epEndEllipsis` and `epPathEllipsis`.
+- `Label`: `showAccelChar = false` displays `&` literally without mnemonic underline or activation.
 
 ### Designer
 

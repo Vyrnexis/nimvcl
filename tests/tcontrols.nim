@@ -1,7 +1,7 @@
 ## Stock controls (phase 3). Headless (offscreen SDL): events are built by hand
 ## and fed through Application.dispatch, like tform.nim.
 
-import std/[unittest, strutils]
+import std/[unittest, strutils, unicode]
 import nimvcl
 
 type
@@ -281,6 +281,21 @@ suite "controls":
     check fit == "/a/b.txt"
     let noSep = elidePath("averylongfilenamewithoutslashes", 12'f32, meas)
     check noSep.endsWith("\u2026") and meas(noSep) <= 12'f32
+
+  test "label: showAccelChar disables mnemonic activation and affects sizing":
+    let f = newShown()
+    let b = newButton(f, "Target", 10, 100, 80, 28)
+    let l = newLabel(f, "&Name", 10, 10)
+    l.focusControl = b
+    check l.showAccelChar
+    layoutIfNeeded(f)
+    let wAccel = l.preferredSize().w
+    check l.activateMnemonic(Rune('n'))
+    check f.activeControl == Control(b)
+    l.showAccelChar = false
+    let wLiteral = l.preferredSize().w
+    check wLiteral > wAccel
+    check not l.activateMnemonic(Rune('n'))
 
   test "label: clicking focuses focusControl":
     let f = newShown()

@@ -257,6 +257,7 @@ registerClass(Label, parent = Control):
     layout: VAlign
     wordWrap: bool
     ellipsisPosition: EllipsisPosition
+    showAccelChar: bool
     transparent: bool
     muted: bool
     textRole: ThemeColor
