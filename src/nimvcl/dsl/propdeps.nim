@@ -18,7 +18,7 @@ const propDeps* = [
   ("width", @["kind", "orientation", "replaceMode"]),   # changing the orientation swaps width and height
   ("height", @["kind", "orientation", "replaceMode"]),
   ("itemIndex", @["items", "count"]),                 # ... likewise a list row
-  ("text", @["itemIndex"]),                      # an edit text overrides the selected row's
+  ("text", @["itemIndex", "editMask"]),          # an edit text overrides the selected row's / applies after mask
   ("value", @["minValue", "maxValue", "decimals"]), # values are clamped and rounded to range/precision
   ("position", @["min", "max", "pageSize"]),
   ("lowValue", @["min", "max", "minGap"]),

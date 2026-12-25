@@ -67,6 +67,7 @@ quick example, then tables for properties, events and methods.
 | [Edit](components/edit.md) | Single-line text box, password mask, suggestions |
 | [SearchEdit](components/searchedit.md) | Search box with icon, clear button and debounce |
 | [ShortcutEdit](components/shortcutedit.md) | Keyboard shortcut recorder |
+| [MaskEdit](components/maskedit.md) | Masked single-line text input |
 | [Memo](components/memo.md) | Multi-line text editor |
 | [CodeEdit](components/codeedit.md) | Source code editor: gutter, highlighting, folding, find bar, regex |
 | [SpinEdit](components/spinedit.md) | Integer edit with up and down buttons |

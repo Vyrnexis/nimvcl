@@ -28,7 +28,7 @@ import ../controls/[common, label, linklabel, button, checkbox, radiobutton, pan
                     imagelist, treeview, listview, grids, valuelist, actions, codeedit,
                     codemodel, toggleswitch, segmentedcontrol, richview,
                     colordialog, fontdialog, dialogs, trayicon, docking, diffview, findbar,
-                    checklistbox, pathedit, searchedit, shortcutedit, calendar, collapsible, feedback, shapes]
+                    checklistbox, pathedit, searchedit, shortcutedit, maskedit, calendar, collapsible, feedback, shapes]
 import ./props
 export props
 
@@ -700,6 +700,11 @@ registerClass(ShortcutEdit, parent = Control):
   category Events:
     onChange: NotifyEvent
     onValidateShortcut: ValidateShortcutEvent
+
+registerClass(MaskEdit, parent = Edit):
+  category Data:
+    editMask: string
+    text: string
 
 registerClass(Memo, parent = ScrollingControl):
   category Appearance:
@@ -1395,7 +1400,7 @@ block:
   for cls in ["Edit", "Memo", "ComboBox", "ListBox", "CheckBox", "RadioButton",
               "ToggleSwitch", "SegmentedControl", "TrackBar", "RangeSlider", "ScrollBar", "SpinEdit",
               "CheckListBox", "RadioGroup", "CheckGroup", "FileNameEdit", "DirectoryEdit",
-              "FloatSpinEdit", "CalendarView", "DateEdit", "TimeEdit", "SearchEdit", "ShortcutEdit"]:
+              "FloatSpinEdit", "CalendarView", "DateEdit", "TimeEdit", "SearchEdit", "ShortcutEdit", "MaskEdit"]:
     setDefaultEvent cls, "onChange"
   setDefaultEvent "PaintBox", "onPaint"
   setDefaultEvent "ColorPicker", "onChange"
