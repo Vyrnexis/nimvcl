@@ -36,10 +36,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-      - uses: jiro4989/setup-nim-action@v2
-        with:
-          nim-version: '2.4.4'
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: ./.github/actions/setup-nim
       - name: Install dependencies
         run: nimble install -d -y
       - name: Check warning budget
@@ -68,6 +65,9 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed git gcc nim nimble sdl3 sdl3_ttf sdl3_image noto-fonts graphviz dbus python-dbus python-gobject glib2
       - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup-nim
+        with:
+          compiler: false
       - name: Install dependencies
         run: nimble install -d -y
       - name: Check generated reference examples
@@ -113,10 +113,7 @@ jobs:
       SDL_RENDER_DRIVER: software
     steps:
       - uses: actions/checkout@v5
-      - uses: jiro4989/setup-nim-action@v2
-        with:
-          nim-version: 2.4.x
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: ./.github/actions/setup-nim
       # The MSYS2 SDL3 build cannot open any file (SDL_IOFromFile fails for every
       # path, so images, fonts and screenshots all fail); the official SDL
       # release DLLs work.
@@ -169,6 +166,9 @@ jobs:
       - uses: actions/checkout@v5
       - name: Install Nim and SDL3
         run: brew install nim sdl3 sdl3_ttf sdl3_image graphviz
+      - uses: ./.github/actions/setup-nim
+        with:
+          compiler: false
       - name: Install dependencies
         run: nimble install -d -y
       - name: Build examples
