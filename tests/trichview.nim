@@ -1,6 +1,6 @@
 ## RichView unit tests.
 
-import std/unittest
+import std/[monotimes, times, unittest]
 import nimvcl
 import nimvcl/controls/richview
 
@@ -201,3 +201,160 @@ suite "RichView":
     rv.ensureLayout()
     check rv.contentSize.h > small
     f.freeWindow()
+
+func para(text: string): RichBlock = RichBlock(runs: @[RichRun(text: text)])
+
+func numbered(first, last: int): seq[RichBlock] =
+  result = @[]
+  for i in first .. last:
+    result.add para($i & " has enough words to wrap in a view that is as narrow as this one")
+
+suite "RichView as a log":
+  setup:
+    Application.init()
+    Application.forceScale = 0
+    let f = newShown(300, 200)
+    let rv = newRichView(f, 0, 0, 300, 200)
+  teardown:
+    for f in openForms(): f.freeWindow()
+
+  test "blocks added one by one give the same layout as a whole document":
+    let doc = sampleDoc()
+    for b in doc.blocks & doc.blocks: rv.appendBlock b
+    check rv.blockCount == 10
+    let h = rv.contentH
+    rv.document = RichDocument(blocks: doc.blocks & doc.blocks)
+    rv.ensureLayout()
+    check rv.contentH == h
+    check rv.document.blocks.len == 10
+    rv.clear()
+    rv.ensureLayout()
+    check rv.blockCount == 0
+    check rv.contentH == 0
+    check f.paintIfDirty()
+
+  test "appending keeps the position, followEnd keeps the end":
+    rv.appendBlocks numbered(1, 50)
+    check rv.scrollY == 0
+    rv.scrollY = 100
+    rv.appendBlock para("more")
+    check rv.scrollY == 100
+    rv.followEnd = true
+    rv.appendBlock para("more")            # not at the end
+    check rv.scrollY == 100
+    rv.scrollToEnd()
+    rv.appendBlocks numbered(51, 60)
+    check rv.scrollPosY == rv.maxScrollY
+    rv.height = 120                        # and when the view shrinks
+    layoutIfNeeded(f)
+    rv.ensureLayout()
+    check rv.scrollPosY == rv.maxScrollY
+    f.feed(ekMouseWheel, 50, 50, dy = 1'f32)
+    let y = rv.scrollY
+    rv.appendBlock para("more")
+    check rv.scrollY == y
+
+  test "followEnd set before the first paint":
+    let g = newForm(nil, 300, 200)
+    let v = newRichView(g, 0, 0, 300, 200)
+    v.followEnd = true
+    v.appendBlocks numbered(1, 50)
+    g.show()
+    check g.paintIfDirty()
+    check v.maxScrollY > 0
+    check v.scrollPosY == v.maxScrollY
+
+  test "maxBlocks drops the oldest and the visible text stays":
+    proc linkRow(): float32 =
+      result = -1
+      for y in 0 ..< 200:
+        if rv.linkAt(16, float32(y)) == "here": return float32(y)
+    rv.appendBlocks numbered(1, 50)
+    rv.appendBlock RichBlock(runs: @[RichRun(text: "here", styles: {rsLink}, href: "here")])
+    rv.appendBlocks numbered(52, 100)
+    rv.maxBlocks = 100
+    rv.ensureLayout()
+    rv.scrollY = float32(rv.contentH / 2) - 100
+    let row = linkRow()
+    check row >= 0
+    for b in numbered(101, 130):
+      rv.appendBlock b
+      check rv.blockCount == 100
+      check abs(linkRow() - row) <= 1
+    let h = rv.contentH
+    rv.document = rv.document
+    rv.ensureLayout()
+    check rv.contentH == h
+    check rv.document.blocks[0].runs[0].text[0 .. 2] == "31 "
+    # a heading that becomes the first block loses the gap above it
+    rv.document = RichDocument(blocks: @[para("a"), sampleDoc().blocks[0], para("b")])
+    rv.maxBlocks = 2
+    rv.ensureLayout()
+    let trimmed = rv.contentH
+    rv.document = rv.document
+    rv.ensureLayout()
+    check rv.contentH == trimmed
+    rv.maxBlocks = -1
+    check rv.maxBlocks == 0
+
+  test "everything dropped at once":
+    rv.appendBlocks numbered(1, 50)
+    rv.scrollToEnd()
+    rv.maxBlocks = 3
+    rv.appendBlocks numbered(51, 80)
+    check rv.blockCount == 3
+    check rv.scrollPosY <= rv.maxScrollY
+    check f.paintIfDirty()
+
+  test "a new width keeps the first visible block in place":
+    var blocks = numbered(1, 100)
+    blocks[60] = RichBlock(runs: @[RichRun(text: "here", styles: {rsLink}, href: "here")])
+    rv.appendBlocks blocks
+    while rv.linkAt(16, 16) != "here": rv.scrollY = rv.scrollY + 5
+    rv.width = 200
+    layoutIfNeeded(f)
+    rv.ensureLayout()
+    check rv.linkAt(16, 16) == "here"
+    let h = rv.contentH                    # the shortcut for unwrapped lines
+    rv.document = rv.document
+    rv.ensureLayout()
+    check rv.contentH == h
+
+  test "the keyboard's link survives a trim":
+    var hits: seq[string]
+    rv.onLinkClick = proc(s: Control, href: string) = hits.add href
+    for i in 1 .. 5:
+      rv.appendBlock RichBlock(runs: @[RichRun(text: "l", styles: {rsLink}, href: $i)])
+    rv.setFocus()
+    f.press(keyDown)
+    f.press(keyDown)
+    rv.maxBlocks = 4
+    f.press(keyEnter)
+    rv.maxBlocks = 1
+    f.press(keyEnter)
+    check hits == @["3", "5"]
+
+  test "an onScroll handler may add blocks":
+    rv.appendBlocks numbered(1, 50)
+    var n = 0
+    rv.onScroll = proc(s: Control) =
+      if n < 3:
+        inc n
+        rv.appendBlock para("from the handler")
+    rv.followEnd = true
+    rv.scrollToEnd()
+    while f.paintIfDirty(): discard
+    check n == 3
+    check rv.blockCount == 53
+    check rv.scrollPosY == rv.maxScrollY
+
+  test "adding to 10,000 blocks costs what one block costs":
+    rv.followEnd = true
+    rv.maxBlocks = 10_000
+    rv.appendBlocks numbered(1, 10_000)
+    let t0 = getMonoTime()
+    for b in numbered(10_001, 10_200): rv.appendBlock b
+    let per = float((getMonoTime() - t0).inMicroseconds) / 200 / 1000
+    checkpoint "ms per block: " & $per
+    echo "  append at 10,000 blocks: ", per, " ms"
+    check per < 5                          # about 0.1; a full layout takes 90

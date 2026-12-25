@@ -57,8 +57,28 @@ view.onLinkClick = proc(sender: Control, href: string) =
 
 | Method | Description |
 |---|---|
-| `ensureLayout()` | Recomputes word-wrapped layout if the document or viewport width changed |
+| `ensureLayout()` | Lays out new blocks, or all when the width or a font changed |
+| `appendBlock(blk)`, `appendBlocks(blocks)` | Add blocks at the end; the others are not laid out again and the visible text stays in place |
+| `clear()` | Removes all blocks |
+| `blockCount` | Number of blocks |
+| `followEnd` | Stay at the end while blocks are added, if the end is in view (default `false`) |
+| `maxBlocks` | Drop the oldest blocks above this number; `0` keeps all (default) |
+| `scrollToEnd()` | Shows the end |
 | `linkAt(x, y)` | Returns the `href` at client coordinates `(x, y)`, or `""` |
+
+## A log or chat
+
+```nim
+view.followEnd = true
+view.maxBlocks = 5000
+view.appendBlock RichBlock(runs: @[
+  RichRun(text: "<ann> ", styles: {rsBold}), RichRun(text: "hello")])
+```
+
+The view follows new blocks while its end is visible. After scrolling up it
+stays where it is, also when old blocks are dropped. The cost of adding a block
+does not grow with their number. `document` returns a copy of everything, so use
+`blockCount` to count.
 
 ## Rendering Markdown (`parseMarkdown`)
 

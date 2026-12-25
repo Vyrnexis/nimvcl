@@ -58,6 +58,10 @@ between minor versions.
 - `Memo`: `insertText`, `replaceRange` and `selText=` change text from code as one
   undo step; `onSelectionChange`; `followEnd` stays at the end while text is
   appended, as in a log.
+- `RichView` as a log or chat: `appendBlock` and `appendBlocks` add text without a
+  new layout of the rest and without moving the view, `followEnd` stays at the
+  end, and `maxBlocks` drops the oldest blocks. A new width keeps the first
+  visible block in place.
 - `Label`: `ellipsisPosition` shortens text at the end or in the middle of a path;
   `showAccelChar = false` shows `&` as it is.
 - `DateEdit.allowEmpty`: the date can be left empty, with `clear` and `isEmpty`.

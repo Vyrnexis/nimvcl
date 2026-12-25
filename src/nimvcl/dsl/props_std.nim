@@ -887,6 +887,9 @@ registerClass(CodeEdit, parent = ScrollingControl, kids = noKids()):
     onHoverEnd: CodeEditEvent
 
 registerClass(RichView, parent = ScrollingControl, kids = noKids()):
+  category Behaviour:
+    followEnd: bool
+    maxBlocks: int
   category Events:
     onLinkClick: LinkClickEvent
 

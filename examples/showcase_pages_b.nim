@@ -704,10 +704,10 @@ proc buildRichView*(ctx: Showcase, body: Container) =
   top.align = alTop
   top.borderStyle = pbNone
   top.margins = spacing(0, 0, 0, 8)
-  let seg = newSegmentedControl(top, @["Overview", "Desktop API"], itemIndex = 0,
-                                0, 4, 240)
-  let padSw = newToggleSwitch(top, "&Wide padding", true, 260, 8)
-  let linkStatus = ctx.mutedLabel(top, "Click a link in the document", 430, 10, 370, 22)
+  let seg = newSegmentedControl(top, @["Overview", "Desktop API", "Chat log"], itemIndex = 0,
+                                0, 4, 300)
+  let padSw = newToggleSwitch(top, "&Wide padding", true, 316, 8)
+  let linkStatus = ctx.mutedLabel(top, "Click a link in the document", 480, 10, 320, 22)
   linkStatus.anchors = {akLeft, akTop, akRight}
 
   let frame = newPanel(body)
@@ -717,14 +717,28 @@ proc buildRichView*(ctx: Showcase, body: Container) =
   let rv = newRichView(frame)
   rv.align = alClient
   rv.padding = 20'f32
-  let docs = [makeOverviewDoc(), makeApiDoc()]
+  let docs = [makeOverviewDoc(), makeApiDoc(), RichDocument()]
+  # The chat log: a line four times a second, the last 200 are kept. It follows
+  # the end until you scroll up, and again once you scroll back down.
+  rv.maxBlocks = 200
+  let chat = newTimer(frame, 250)
+  chat.enabled = false
+  var lines = 0
+  chat.onTimer = proc(t: Timer) =
+    inc lines
+    rv.appendBlock RichBlock(runs: @[
+      RichRun(text: "<" & ["ann", "bob", "cleo"][lines mod 3] & "> ", styles: {rsBold}),
+      RichRun(text: "message " & $lines & repeat(" and some more words", lines mod 7))])
   rv.document = docs[0]
   rv.onLinkClick = proc(s: Control, href: string) =
     linkStatus.caption = "Clicked link: " & href
     ctx.say "Link clicked: " & href
   seg.onChange = proc(s: Control) =
     if seg.itemIndex >= 0:
+      rv.followEnd = false                 # a new document starts at the top
       rv.document = docs[seg.itemIndex]
+      rv.followEnd = seg.itemIndex == 2
+      chat.enabled = seg.itemIndex == 2
       ctx.say "RichView: " & seg.items[seg.itemIndex]
   padSw.onChange = proc(s: Control) =
     rv.padding = if padSw.checked: 20'f32 else: 10'f32
