@@ -278,3 +278,30 @@ suite "FormStorage":
         check not fs.save()
       setFilePermissions(real, {fpUserRead, fpUserWrite})
       check "[Other]" in readFile(real)
+
+  test "a splitter on a page that is not shown yet keeps its size":
+    let dir = makeTempDir("page")
+    defer: removeDir(dir)
+    proc build(): (Form, Panel, Splitter, FormStorage) =
+      let f = newForm(nil, 700, 500)
+      f.name = "Paged"
+      let page = newPanel(f)
+      page.align = alClient
+      page.visible = false
+      let host = newPanel(page)
+      host.align = alClient
+      let left = newPanel(host, "", 0, 0, 220, 100)
+      left.align = alLeft
+      let sp = newSplitter(host, alLeft)
+      sp.minSize = 120
+      let fs = newFormStorage(f)
+      fs.fileName = dir / "p.ini"
+      (f, page, sp, fs)
+    for i in 0 .. 2:
+      let (f, page, sp, fs) = build()
+      f.show()
+      check fs.active
+      if i == 1: page.visible = true
+      check sp.neighbour.width == 220
+      f.close()
+      f.freeWindow()

@@ -431,8 +431,15 @@ proc restore*(fs: FormStorage): bool =
       var sz = 0'f32
       if sizeKey in sec.values:
         hasSize = parseFloatSafe(sec.values[sizeKey], sz)
-      if hasSize and sz > 0'f32:
-        sp.resizeTo(sz)
+      let n = sp.neighbour
+      if hasSize and sz > 0'f32 and n != nil:
+        # not `resizeTo`: before the first layout (or on a page not shown yet)
+        # it would cut the size to a parent that has no real size
+        if sp.collapsed: sp.collapsed = false
+        let upright = sp.align in {alTop, alBottom}
+        let most = (if upright: f.height else: f.width) - sp.minSize
+        let size = max(min(sz, most), sp.minSize)
+        if upright: n.height = size else: n.width = size
       if colKey in sec.values:
         var col = false
         if parseBoolSafe(sec.values[colKey], col):
