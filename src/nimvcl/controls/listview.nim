@@ -42,8 +42,10 @@
 ## selection. `multiSelect`: click selects one, Ctrl+click toggles, Shift+click /
 ## Shift+arrows select the range of indices from the anchor, Ctrl+arrows move
 ## the focus only, Ctrl+Space toggles (plain Space too without
-## `extendedSelect`), Ctrl+A selects all, dragging selects
-## (a rubber band is not implemented). `selected(i)`, `setSelected`,
+## `extendedSelect`), Ctrl+A selects all, dragging on items selects rows,
+## and dragging from empty space (or right of the caption when `rowSelect` is
+## false) draws a translucent rubber band (Ctrl toggles, Shift adds, Escape
+## restores, scrolls at the edges). `selected(i)`, `setSelected`,
 ## `selCount`, `selectedIndices`, `selectAll`, `clearSelection`.
 ## `onSelectItem(sender, item, selected)` fires per item whose selection
 ## changed (only when assigned), `onChange` once per change of the focus /
@@ -168,6 +170,11 @@ type
     fAllowColReorder, fColDragging: bool
     fColDragIdx, fColDropDisp: int
     fColOrder: seq[int]              ## display position -> logical column index (empty = identity)
+    fBandPending, fBandActive: bool
+    fBandStart, fBandCur: PointF     ## rubber-band corners in content coordinates
+    fBandShift: ShiftState
+    fBandOrigSel: IndexSet
+    fBandOrigIndex, fBandOrigAnchor: int
     fEditor: InPlaceEditor
     fSlow: SlowClick
     fDragScroll: DragScroll
@@ -1539,6 +1546,95 @@ method dragDrop*(lv: ListView, source: Control, x, y: float32) =
   finally:
     lv.setDropTarget(-1)
 
+proc stopBand(lv: ListView, restore = false) =
+  if not lv.fBandPending and not lv.fBandActive: return
+  let wasActive = lv.fBandActive
+  lv.fBandPending = false
+  lv.fBandActive = false
+  lv.fDragScroll.stop()
+  if restore and wasActive:
+    let v = lv.fVer
+    let sn = lv.snap()
+    if lv.fSel != lv.fBandOrigSel:
+      lv.fSel = lv.fBandOrigSel
+      lv.touch()
+    lv.setFocusRow(lv.fBandOrigIndex)
+    lv.fAnchor = lv.fBandOrigAnchor
+    lv.notify(v, sn)
+  if wasActive: lv.invalidate()
+
+proc bandRectContent(lv: ListView): RectF =
+  let x0 = min(lv.fBandStart.x, lv.fBandCur.x)
+  let y0 = min(lv.fBandStart.y, lv.fBandCur.y)
+  let x1 = max(lv.fBandStart.x, lv.fBandCur.x)
+  let y1 = max(lv.fBandStart.y, lv.fBandCur.y)
+  rectF(x0, y0, x1 - x0, y1 - y0)
+
+proc updateBandSelection(lv: ListView) =
+  let n = lv.count
+  let b = lv.bandRectContent()
+  var touched = initIndexSet()
+  if n > 0:
+    case lv.fStyle
+    of vsReport:
+      let ih = float64(lv.itemHeight)
+      let rowA = max(int(floor(float64(b.y) / ih)), 0)
+      let rowB = min(int(ceil(float64(b.bottom) / ih)) - 1, n - 1)
+      var hOverlap = true
+      if not lv.fRowSelect and lv.fColumns.len > 0:
+        var col0Left = 0'f32
+        for d in 0 ..< lv.fColumns.len:
+          let k = lv.displayCol(d)
+          if k == 0: break
+          col0Left += lv.fColumns[k].fWidth
+        let col0Right = col0Left + lv.fColumns[0].fWidth
+        hOverlap = b.right >= col0Left and b.x <= col0Right
+      if hOverlap and rowA <= rowB:
+        touched.inclRange(rowA, rowB)
+    of vsIcon, vsSmallIcon:
+      let cw = float64(lv.cellW)
+      let ch = float64(lv.cellH)
+      let per = max(lv.fPer, 1)
+      let rows = (n + per - 1) div per
+      let r0 = max(int(floor(float64(b.y) / ch)), 0)
+      let r1 = min(int(ceil(float64(b.bottom) / ch)), rows)
+      let c0 = max(int(floor(float64(b.x) / cw)), 0)
+      let c1 = min(int(ceil(float64(b.right) / cw)), per)
+      for rr in r0 ..< r1:
+        for cc in c0 ..< c1:
+          let idx = rr * per + cc
+          if idx >= 0 and idx < n: touched.incl idx
+    of vsList:
+      let cw = float64(lv.cellW)
+      let ch = float64(lv.cellH)
+      let rpc = max(lv.fRpc, 1)
+      let cols = (n + rpc - 1) div rpc
+      let c0 = max(int(floor(float64(b.x) / cw)), 0)
+      let c1 = min(int(ceil(float64(b.right) / cw)), cols)
+      let r0 = max(int(floor(float64(b.y) / ch)), 0)
+      let r1 = min(int(ceil(float64(b.bottom) / ch)), rpc)
+      for cc in c0 ..< c1:
+        for rr in r0 ..< r1:
+          let idx = cc * rpc + rr
+          if idx >= 0 and idx < n: touched.incl idx
+  var nextSel: IndexSet
+  if ssCtrl in lv.fBandShift:
+    nextSel = lv.fBandOrigSel
+    for idx in touched:
+      if idx in nextSel: nextSel.excl idx
+      else: nextSel.incl idx
+  elif ssShift in lv.fBandShift:
+    nextSel = lv.fBandOrigSel
+    for idx in touched: nextSel.incl idx
+  else:
+    nextSel = touched
+  let v = lv.fVer
+  let sn = lv.snap()
+  if nextSel != lv.fSel:
+    lv.fSel = nextSel
+    lv.touch()
+  lv.notify(v, sn)
+
 proc applyClick(lv: ListView, i: int, shift: ShiftState) =
   if lv.fSel.clickSelect(lv.fAnchor, i, lv.fMulti, lv.fExtended, shift):
     lv.touch()
@@ -1601,6 +1697,17 @@ method doMouseDown*(lv: ListView, button: MouseButton, shift: ShiftState,
           lv.makeVisible(i)
           lv.notify(v, sn)
           if wasOnly and not lv.fReadOnly: lv.armSlow(i)
+      elif lv.fMulti and lv.viewport.contains(p):
+        let cp = pointF(float32(float64(x - lv.viewport.x) + lv.scrollPosX),
+                        float32(float64(y - lv.viewport.y) + lv.scrollPosY))
+        lv.fBandPending = true
+        lv.fBandActive = false
+        lv.fBandStart = cp
+        lv.fBandCur = cp
+        lv.fBandShift = shift
+        lv.fBandOrigSel = lv.fSel
+        lv.fBandOrigIndex = lv.fIndex
+        lv.fBandOrigAnchor = lv.fAnchor
   procCall doMouseDown(Control(lv), button, shift, x, y)
 
 proc stopDrag(lv: ListView) =
@@ -1696,6 +1803,38 @@ method doMouseMove*(lv: ListView, shift: ShiftState, x, y: float32) =
       lv.fDragScroll.stop()
   elif lv.fDragging and ssLeft notin shift:
     lv.stopDrag()
+  elif (lv.fBandPending or lv.fBandActive) and ssLeft in shift:
+    let vp = lv.viewport
+    let cp = pointF(float32(float64(x - vp.x) + lv.scrollPosX),
+                    float32(float64(y - vp.y) + lv.scrollPosY))
+    if lv.fBandPending and max(abs(cp.x - lv.fBandStart.x), abs(cp.y - lv.fBandStart.y)) >= 4'f32:
+      lv.fBandPending = false
+      lv.fBandActive = true
+    if lv.fBandActive:
+      lv.fBandCur = cp
+      lv.updateBandSelection()
+      if x < vp.x or x >= vp.right or y < vp.y or y >= vp.bottom:
+        lv.fDragScroll.start(DragScrollMs, proc(): bool =
+          if not lv.fBandActive: return false
+          let vp = lv.viewport
+          let stepY = if lv.fStyle == vsReport: lv.itemHeight else: lv.cellH
+          var dx = 0'f32
+          var dy = 0'f32
+          if lv.fMouseX < vp.x: dx = -24
+          elif lv.fMouseX >= vp.right: dx = 24
+          if lv.fMouseY < vp.y: dy = -stepY
+          elif lv.fMouseY >= vp.bottom: dy = stepY
+          if dx != 0 or dy != 0: lv.scrollBy(dx, dy)
+          lv.fBandCur = pointF(float32(float64(lv.fMouseX - vp.x) + lv.scrollPosX),
+                               float32(float64(lv.fMouseY - vp.y) + lv.scrollPosY))
+          lv.updateBandSelection()
+          lv.invalidate()
+          true)
+      else:
+        lv.fDragScroll.stop()
+      lv.invalidate()
+  elif lv.fBandPending or lv.fBandActive:
+    lv.stopBand(restore = false)
   # header hover / cursor
   if lv.headerHeight > 0:
     let hot = if lv.fResizeCol >= 0 or lv.fColDragging: -1 else: lv.columnAt(p)
@@ -1712,6 +1851,7 @@ method doMouseUp*(lv: ListView, button: MouseButton, shift: ShiftState,
                   x, y: float32) =
   if button == mbLeft:
     lv.stopDrag()
+    lv.stopBand(restore = false)
     lv.fResizeCol = -1
     if lv.fDeferSelectIdx >= 0:
       let di = lv.fDeferSelectIdx
@@ -1755,6 +1895,7 @@ method doMouseUp*(lv: ListView, button: MouseButton, shift: ShiftState,
 method captureLost*(lv: ListView) =
   lv.fDeferSelectIdx = -1
   lv.stopDrag()
+  lv.stopBand(restore = false)
   lv.cancelColDrag()
   if lv.fResizeCol >= 0:
     lv.fResizeCol = -1
@@ -1855,6 +1996,10 @@ method doKeyDown*(lv: ListView, key: var Key, shift: ShiftState) =
     key = Key(0)
     lv.cancelColDrag()
     return
+  if key == keyEscape and lv.fBandActive:
+    key = Key(0)
+    lv.stopBand(restore = true)
+    return
   lv.cancelSlow()
   if shift * {ssAlt} != {}: return
   let n = lv.count
@@ -1892,6 +2037,7 @@ method doKeyDown*(lv: ListView, key: var Key, shift: ShiftState) =
 method doExit*(lv: ListView) =
   lv.fDeferSelectIdx = -1
   lv.stopDrag()
+  lv.stopBand(restore = false)
   lv.cancelColDrag()
   lv.dismissHint()
   lv.fResizeCol = -1
@@ -2080,6 +2226,13 @@ method paint*(lv: ListView, c: Canvas) =
     for d in 0 ..< lv.fColumns.len:
       x += lv.fColumns[lv.displayCol(d)].fWidth
       if x >= vp.x and x <= vp.right: c.fillRect(rectF(x - 1, vp.y, 1, vp.h), gc)
+  if lv.fBandActive:
+    let b = lv.bandRectContent()
+    let bx = vp.x + float32(float64(b.x) - lv.scrollPosX)
+    let by = vp.y + float32(float64(b.y) - lv.scrollPosY)
+    let br = rectF(bx, by, b.w, b.h)
+    c.fillRect(br, t.accent.withAlpha(45))
+    c.frameRect(br, t.accent.withAlpha(200), 1)
   c.popClip()
   if lv.fStyle == vsReport and lv.headerHeight > 0: lv.paintHeader(c)
   let ring = focused

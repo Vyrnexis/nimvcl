@@ -128,6 +128,11 @@ ListItem: `caption`, `subItems`, `imageIndex`, `checked`, `selected`, `data`, `t
   and `subItems` keep their logical indices, including in `ownerData` mode;
   `onColumnMoved(sender, fromIndex, toIndex)` reports the display positions;
   Escape or lost capture cancels).
+* **Rubber-band selection**: In `multiSelect` mode, pressing on empty space
+  (or right of the caption when `rowSelect` is false) and dragging draws a
+  translucent band and selects touched items. Ctrl toggles against the initial
+  selection, Shift adds, dragging near edges scrolls, and Escape restores.
+  Pressing on an item keeps row drag-select behavior.
 
 ## At design time
 

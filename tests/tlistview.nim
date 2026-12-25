@@ -1409,3 +1409,51 @@ suite "listview clipped hints":
     f.feed(ekMouseUp, p1.x, p1.y, shift = {})
     check lv.selectedIndices == @[1]
     lv.releaseResources()
+
+  test "rubber-band selection: empty space, Ctrl toggle, Shift add, Escape restore":
+    let f = newShown()
+    let lv = mkList(f, vsReport, 3, 340, 200)
+    lv.multiSelect = true
+    lv.rowSelect = false
+    settle f
+    let r0 = lv.itemRect(0)
+    let r1 = lv.itemRect(1)
+    let r2 = lv.itemRect(2)
+    # Press in empty space right of column 0 and drag across rows 0 and 1
+    let pStart = lv.fpos(pointF(260, r0.y + 4))
+    let pEnd = lv.fpos(pointF(40, r1.y + 12))
+    f.feed(ekMouseDown, pStart.x, pStart.y, shift = {ssLeft})
+    f.feed(ekMouseMove, pEnd.x, pEnd.y, shift = {ssLeft})
+    f.feed(ekMouseUp, pEnd.x, pEnd.y, shift = {})
+    check lv.selectedIndices == @[0, 1]
+    # Shift adds row 2 while keeping 0 and 1
+    let pS0 = lv.fpos(pointF(260, r2.y + 2))
+    let pS1 = lv.fpos(pointF(40, r2.y + 14))
+    f.feed(ekMouseDown, pS0.x, pS0.y, shift = {ssLeft, ssShift})
+    f.feed(ekMouseMove, pS1.x, pS1.y, shift = {ssLeft, ssShift})
+    f.feed(ekMouseUp, pS1.x, pS1.y, shift = {ssShift})
+    check lv.selectedIndices == @[0, 1, 2]
+    # Ctrl toggles row 1 off
+    let pC0 = lv.fpos(pointF(260, r1.y + 4))
+    let pC1 = lv.fpos(pointF(40, r1.y + 12))
+    f.feed(ekMouseDown, pC0.x, pC0.y, shift = {ssLeft, ssCtrl})
+    f.feed(ekMouseMove, pC1.x, pC1.y, shift = {ssLeft, ssCtrl})
+    f.feed(ekMouseUp, pC1.x, pC1.y, shift = {ssCtrl})
+    check lv.selectedIndices == @[0, 2]
+    # Escape restores original selection
+    f.feed(ekMouseDown, pStart.x, pStart.y, shift = {ssLeft})
+    f.feed(ekMouseMove, pEnd.x, pEnd.y, shift = {ssLeft})
+    check lv.selectedIndices == @[0, 1]
+    f.tap(keyEscape)
+    check lv.selectedIndices == @[0, 2]
+    f.feed(ekMouseUp, pEnd.x, pEnd.y, shift = {})
+    check lv.selectedIndices == @[0, 2]
+    # Row drag-select when pressing directly on an item still works
+    lv.rowSelect = true
+    let pi0 = lv.fpos(ctr(lv.captionRect(0)))
+    let pi2 = lv.fpos(ctr(lv.captionRect(2)))
+    f.feed(ekMouseDown, pi0.x, pi0.y, shift = {ssLeft})
+    f.feed(ekMouseMove, pi2.x, pi2.y, shift = {ssLeft})
+    f.feed(ekMouseUp, pi2.x, pi2.y, shift = {})
+    check lv.selectedIndices == @[0, 1, 2]
+    lv.releaseResources()
