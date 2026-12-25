@@ -46,6 +46,7 @@ big.onDrawCell = proc(sender: Control, c: Canvas, col, row: int,
 | `col`, `row` | int | Current cell (never a fixed one) |
 | `selection` | `GridRect` | Selected range (inclusive) |
 | `horzLines`, `vertLines`, `hotTrack` | bool | Look |
+| `showClippedHints` | bool | Expose clipped cell text in a tooltip on hover and keyboard focus (default true; skipped when `onDrawCell` is set) |
 | `borderStyle` | `BorderStyle` | `bsSingle` (default) or `bsNone`: no border, no focus ring and square corners, so the control can sit flush in a panel |
 | `StringGrid.cells[c, r]` | string | Cell text. Also `rows[r]`, `cols[c]` as `seq[string]` |
 | `StringGrid.cellLines` | `seq[string]` | The cells as text, one row per entry, cells separated by tabs (the `cells` property of a form file). Set it after `colCount` / `rowCount` |

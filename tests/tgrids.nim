@@ -1106,3 +1106,44 @@ suite "StringGrid design-time text forms":
     check h.rowHeightsText == "24, 24, 40, 24, 24"
     h.rowHeightsText = "x, 30"                 # an unreadable entry: the default
     check h.rowHeights[0] == 24 and h.rowHeights[1] == 30 and h.rowHeightsText == "24, 30, 24, 24, 24"
+
+suite "grids clipped hints":
+  setup:
+    Application.init()
+    Application.forceScale = 0
+    Application.showHint = true
+    Application.hintPause = 60
+  teardown:
+    Application.theme = themeLight()
+    for f in openForms(): f.freeWindow()
+
+  test "StringGrid cellHint and clippedHint report clipped cells and respect showClippedHints":
+    let f = newShown()
+    let g = mkString(f, cols = 3, rows = 3)
+    g.colWidths[1] = 50
+    let longText = "A very long cell text that definitely overflows the column width"
+    g.cells[1, 1] = longText
+    g.cells[1, 2] = "ok"
+    g.cells[2, 0] = "A very long header caption text"
+    f.settle()
+    check g.showClippedHints == true
+    check g.cellHint(1, 1) == longText
+    check g.cellHint(1, 2) == ""
+    check g.cellHint(2, 0) == "A very long header caption text"
+    # clippedHint on hover
+    let cr = g.cellRect(1, 1)
+    let h = g.clippedHint(pointF(cr.x + 10, cr.y + 10), keyboard = false)
+    check h.text == longText
+    # clippedHint on keyboard focus
+    g.selectCell(1, 1)
+    let hk = g.clippedHint(pointF(0, 0), keyboard = true)
+    check hk.text == longText
+    # Disabled via showClippedHints = false
+    g.showClippedHints = false
+    check g.cellHint(1, 1) == ""
+    check g.clippedHint(pointF(cr.x + 10, cr.y + 10), keyboard = false).text == ""
+    # DrawGrid with onDrawCell suppresses automatic hint
+    g.showClippedHints = true
+    g.onDrawCell = proc(s: Control, c: Canvas, col, row: int, r: RectF, st: GridDrawStates) =
+      discard
+    check g.cellHint(1, 1) == ""

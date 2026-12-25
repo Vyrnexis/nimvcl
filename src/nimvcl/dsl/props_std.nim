@@ -844,6 +844,7 @@ registerClass(DrawGrid, parent = ScrollingControl, kids = noKids()):
     borderStyle: BorderStyle
     horzLines: bool
     vertLines: bool
+    showClippedHints: bool
     defaultColWidth: float32
     defaultRowHeight: float32
     minColWidth: float32

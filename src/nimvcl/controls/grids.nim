@@ -91,7 +91,8 @@
 when defined(nimPreviewSlimSystem):
   import std/formatfloat    # `$` of floats
 import std/[algorithm, parseutils, strutils, math]
-import ./common, ./scrolling, ./edit, ./gridmodel, ./rowview
+import ../graphics/context
+import ./common, ./scrolling, ./edit, ./gridmodel, ./rowview, ./hint
 export scrolling, gridmodel.AxisSizes
 
 type
@@ -128,7 +129,7 @@ type
     fMoveQuiet: int                    # >0: a count change leaves the notices to its caller
     fOptions: GridOptions
     fCol, fRow, fAnchorCol, fAnchorRow: int
-    fHLines, fVLines, fHotTrack: bool
+    fHLines, fVLines, fHotTrack, fShowClippedHints: bool
     fHotRow: int
     fMouse: PointF
     fDrag: DragMode
@@ -701,6 +702,64 @@ proc `hotTrack=`*(g: DrawGrid, v: bool) =
   g.fHotRow = -1
   g.invalidate()
 
+func showClippedHints*(g: DrawGrid): bool = g.fShowClippedHints
+  ## Whether clipped cell texts are exposed in a tooltip on hover and keyboard focus.
+
+proc `showClippedHints=`*(g: DrawGrid, v: bool) =
+  g.fShowClippedHints = v
+  if not v: g.dismissHint()
+
+proc isCellTextClipped(g: DrawGrid, text: string, startX, availRight: float32): bool =
+  if text.len == 0: return false
+  if '\n' in text: return true
+  let vp = g.viewport
+  if startX < vp.x: return true
+  let availW = max(availRight - startX, 0'f32)
+  if availW <= 0: return true
+  if g.canMeasure:
+    let ctx = g.renderCtx
+    ctx.measureDevice(text, g.font).w > availW * ctx.scale + 0.5'f32
+  else:
+    g.textWidth(text, g.font) > availW
+
+proc cellHint*(g: DrawGrid, col, row: int): string =
+  ## Full text for cell `(col, row)` when clipped and eligible for a tooltip
+  ## ("" otherwise). Owner-drawn cells (`onDrawCell != nil`) are skipped.
+  result = ""
+  if not g.fShowClippedHints or g.onDrawCell != nil: return
+  if col < 0 or col >= g.colCount or row < 0 or row >= g.rowCount: return
+  let text = g.cellText(col, row)
+  if text.len == 0: return
+  let cr = g.cellRect(col, row)
+  if cr.w <= 0 or cr.h <= 0: return
+  let isFixed = col < g.fFixedCols or row < g.fFixedRows
+  let vp = g.viewport
+  let rightBound = if isFixed: cr.right - CellPad else: min(cr.right - CellPad, vp.right)
+  let startX = cr.x + CellPad
+  if isFixed:
+    if '\n' in text: return text
+    let availW = max(cr.w - 2 * CellPad, 0'f32)
+    if availW <= 0: return text
+    let f = g.font.bold
+    let clipped = if g.canMeasure:
+      let ctx = g.renderCtx
+      ctx.measureDevice(text, f).w > availW * ctx.scale + 0.5'f32
+    else:
+      g.textWidth(text, f) > availW
+    if clipped: return text
+  elif g.isCellTextClipped(text, startX, rightBound):
+    result = text
+
+method hasKeyboardHint*(g: DrawGrid): bool = g.fShowClippedHints
+
+method clippedHint*(g: DrawGrid, local: PointF, keyboard: bool): tuple[text: string, anchor: RectF] =
+  if not g.fShowClippedHints or g.fEditing or g.fDrag != dmNone: return
+  let coord = if keyboard: (col: g.fCol, row: g.fRow) else: g.cellAt(local)
+  if coord.col < 0 or coord.row < 0: return
+  result.anchor = g.cellRect(coord.col, coord.row).intersect(g.viewport)
+  if not result.anchor.isEmpty:
+    result.text = g.cellHint(coord.col, coord.row)
+
 proc updateHot(g: DrawGrid) =
   var h = -1
   if g.fHotTrack and g.isEnabled:
@@ -711,6 +770,7 @@ proc updateHot(g: DrawGrid) =
     g.invalidate()
 
 method contentScrolled*(g: DrawGrid) =
+  g.dismissHint()
   procCall contentScrolled(ScrollingControl(g))
   g.positionEditor()
   g.updateHot()
@@ -720,6 +780,7 @@ method beforeLayout*(g: DrawGrid) =
   procCall beforeLayout(ScrollingControl(g))
 
 method doResize*(g: DrawGrid) =
+  g.dismissHint()
   procCall doResize(ScrollingControl(g))
   g.positionEditor()
 
@@ -1164,6 +1225,7 @@ proc initDrawGrid*(g: DrawGrid, owner: Component = nil) =
   g.fOptions = {goThumbTracking, goColSizing}
   g.fHLines = true
   g.fVLines = true
+  g.fShowClippedHints = true
   g.fHotRow = -1
   g.minColWidth = 16
   g.minRowHeight = 8
