@@ -64,8 +64,9 @@ Other members: `browse(): bool`, `onBrowse: proc(sender: DirectoryEdit, chosen: 
 ## FloatSpinEdit
 
 Inherits `EditBase`. Contains public `edit: Edit`, `upButton: Button` (`+`),
-and `downButton: Button` (`-`). Supports `Up`/`Down` to step and `Enter`/focus
-exit to commit typed input.
+and `downButton: Button` (`-`). `Up`/`Down` and the mouse wheel
+(while it has the focus) step, `PageUp`/`PageDown` take 10 steps, and `Enter` or
+leaving the field commits typed input.
 
 | Persisted property | Type | Description |
 |---|---|---|

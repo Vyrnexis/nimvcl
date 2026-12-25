@@ -217,7 +217,7 @@ proc repeatTick*(s: SpinEdit) =
 
 method doMouseWheel*(s: SpinEdit, shift: ShiftState, dx, dy: float32,
                      handled: var bool) =
-  if not handled and dy != 0 and s.edit.focused:
+  if not handled and dy != 0 and s.edit.focused and not s.edit.readOnly:
     let n = max(int(abs(dy)), 1)
     s.stepBy(if dy > 0: 1 else: -1, n)
     handled = true

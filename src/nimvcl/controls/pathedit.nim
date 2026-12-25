@@ -270,6 +270,7 @@ method commitText*(fs: FloatSpinEdit) =
     fs.syncFloatText()
 
 method canStep*(fs: FloatSpinEdit): bool = true
+method canStepPages*(fs: FloatSpinEdit): bool = true
 
 proc step*(fs: FloatSpinEdit, delta: int) =
   fs.commitText()
@@ -277,6 +278,14 @@ proc step*(fs: FloatSpinEdit, delta: int) =
 
 method stepValue*(fs: FloatSpinEdit, dir: int, count = 1) =
   fs.step(dir * count)
+
+method doMouseWheel*(fs: FloatSpinEdit, shift: ShiftState, dx, dy: float32,
+                     handled: var bool) =
+  if not handled and dy != 0 and fs.edit.focused and not fs.edit.readOnly:
+    let n = max(int(abs(dy)), 1)
+    fs.stepValue(if dy > 0: 1 else: -1, n)
+    handled = true
+  procCall doMouseWheel(Control(fs), shift, dx, dy, handled)
 
 proc initFloatSpinEdit*(fs: FloatSpinEdit, owner: Component = nil) =
   fs.initEditBase(owner)

@@ -315,6 +315,33 @@ block floatSpinLimits:
   let spin = FloatSpinEdit(g.findComponent("Spin"))
   doAssert spin.minValue == -20 and spin.maxValue == 0 and spin.value == 0
 
+block floatSpinWheelAndPages:
+  let f = newForm(width = 200, height = 100)
+  defer: f.free()
+  let fs = newFloatSpinEdit(f, 5.0)
+  fs.increment = 0.5
+  proc press(k: Key) =
+    var key = k
+    fs.edit.doKeyDown(key, {})
+  var handled = false
+  fs.doMouseWheel({}, 0, 1, handled)
+  doAssert fs.value == 5.0 and not handled          # only with the focus
+  f.activeControl = fs.edit
+  fs.doMouseWheel({}, 0, 1, handled)
+  doAssert fs.value == 5.5 and handled
+  handled = false
+  fs.doMouseWheel({}, 0, -3, handled)
+  doAssert fs.value == 4.0
+  press(keyPageUp)
+  doAssert fs.value == 9.0
+  press(keyPageDown)
+  doAssert fs.value == 4.0
+  fs.edit.readOnly = true
+  handled = false
+  fs.doMouseWheel({}, 0, 1, handled)
+  press(keyPageUp)
+  doAssert fs.value == 4.0 and not handled
+
 block floatSpinPrecision:
   # an amount with cents does not fit a float32
   let f = newForm(width = 200, height = 100)
