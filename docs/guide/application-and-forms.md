@@ -31,6 +31,8 @@ Useful `Application` members:
 | `stayAliveWhenHidden` | Keep `Application.run` alive when all forms are hidden (and on main form `caHide`) until `terminate()` |
 | `clipboard` | Read or write the clipboard text |
 | `onClipboardChange: proc(text: string)` | The clipboard text changed (this app or another); not fired for empty or repeated text. Checked on clipboard updates, window focus and `clipboard=`; the first check after setting the handler reports the current text once |
+| `cursor` | The mouse cursor for the whole application (VCL `Screen.Cursor`); `crDefault` gives it back to the controls |
+| `withWaitCursor: ...` | Show the wait cursor while the indented code runs |
 | `openUrl(url)` | Open a web address or `mailto:` link in the user's browser or mail program |
 | `openFile(path)` | Open a file or folder in its default application |
 | `processMessages()` | Pump events by hand inside a long loop |

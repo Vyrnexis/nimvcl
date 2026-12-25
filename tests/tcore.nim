@@ -939,6 +939,18 @@ suite "misc (findings 13, 14, 15, 19, 20)":
     startTimerImpl = startPlatformTimer
     for f in openForms(): f.freeWindow()
 
+  test "Application.cursor and withWaitCursor":
+    check Application.cursor == crDefault
+    expect ValueError:
+      Application.withWaitCursor:
+        check Application.cursor == crWait
+        raise newException(ValueError, "x")
+    check Application.cursor == crDefault
+    Application.cursor = crCross
+    Application.withWaitCursor: check Application.cursor == crWait
+    check Application.cursor == crCross
+    Application.cursor = crDefault
+
   test "openUrl and openFile":
     let real = openUrlImpl
     var got: seq[string]

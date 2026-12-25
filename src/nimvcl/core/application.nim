@@ -174,6 +174,20 @@ proc `clipboard=`*(a: TApplication, text: string) =
   ## (even where SDL does not echo the app's own copies).
   if setClipboard(text): a.checkClipboard()
 
+proc cursor*(a: TApplication): Cursor = forcedCursor()
+proc `cursor=`*(a: TApplication, v: Cursor) =
+  ## The mouse cursor for the whole application (VCL `Screen.Cursor`), whatever
+  ## control is under the mouse; `crDefault` gives it back to the controls. For
+  ## a wait cursor see `withWaitCursor`.
+  forceCursor(v)
+
+template withWaitCursor*(a: TApplication, body: untyped) =
+  ## Shows the wait cursor everywhere while `body` runs, also when it raises.
+  let before = a.cursor
+  a.cursor = crWait
+  try: body
+  finally: a.cursor = before
+
 proc openUrl*(a: TApplication, url: string): bool {.discardable.} =
   ## Opens a web address, `mailto:` link or other URL in the user's default
   ## application. False when that is known to have failed. The system decides
