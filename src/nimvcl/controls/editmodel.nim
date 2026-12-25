@@ -244,6 +244,26 @@ proc deleteForward*(m: EditModel, word = false): bool =
   let b = if word: m.wordRightOf(m.fCaret) else: nextCluster(m.fText, m.fCaret)
   m.deleteRun(m.fCaret, b, (if word: opNone else: opDelFwd), m.fCaret)
 
+proc replaceAll*(m: EditModel, s: string): bool =
+  ## Replaces all text with `s` as one undo step, keeping the previous caret
+  ## for undo and placing the caret at the end.
+  if m.fReadOnly: return false
+  var t = applyCase(sanitize(s), m.fCharCase)
+  if m.fNumbersOnly:
+    var d = ""
+    for ch in t:
+      if ch in {'0'..'9'}: d.add ch
+    t = d
+  if m.fMaxLength > 0: t = truncateRunes(t, m.fMaxLength)
+  if t == m.fText: return false
+  m.pushUndo()
+  m.fText = t
+  m.fAnchor = t.len
+  m.fCaret = t.len
+  m.lastKind = opNone
+  m.changed()
+  true
+
 proc setText*(m: EditModel, s: string) =
   ## Programmatic assignment: sanitised, case-mapped and truncated to
   ## `maxLength`; the caret goes to the end; the undo history is cleared.

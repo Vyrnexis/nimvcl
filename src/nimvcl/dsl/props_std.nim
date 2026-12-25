@@ -653,13 +653,19 @@ registerClass(Edit, parent = Control):
     charCase: EditCharCase
     numbersOnly: bool
     autoSelect: bool
+    suggestMinChars: int
+    suggestMode: SuggestMode
+    maxSuggestions: int
   category Data:
     text: string
     dataSource: DataSource
     dataField: string
+    suggestions: seq[string]
   category Events:
     onChange: NotifyEvent
     onPaste: PasteEvent
+    onGetSuggestions: GetSuggestionsEvent
+    onSuggestionPicked: SuggestionPickedEvent
   skipWhen password, (self.isPassword and self.passwordChar != DefaultPasswordChar)
   skipWhen passwordChar, (self.passwordChar == DefaultPasswordChar)
 

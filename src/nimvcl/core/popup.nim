@@ -50,6 +50,7 @@ type
     content*: Container
     ui*: UiRoot
     bounds*: RectF              ## in the owner's logical coordinates
+    takesFocus*: bool           ## whether this popup claims keyboard input
     onClosed*: proc(p: PopupWindow)
     tag*: int
     fClosed: bool
@@ -218,7 +219,7 @@ proc showPopup*(owner: Form, content: Container, anchorRectInForm: RectF,
                               (if kind == pkMenu: psMenu else: psTooltip),
                               focusable = takesFocus)
   result = PopupWindow(owner: owner, parent: parent, kind: kind, content: content,
-                       bounds: r)
+                       bounds: r, takesFocus: takesFocus)
   let ui = newUiRoot(content)        # makes `ui` the host of `content`
   ui.rootGetsMouse = true
   ui.autoSizeRoot = false
@@ -296,15 +297,20 @@ proc handlePopupEvent*(pe: PlatformEvent): bool =
     else: discard
     return true
   let f = findForm(pe.windowId)
-  if f == nil or topPopup(f) == nil: return false
+  if f == nil: return false
+  let top = topPopup(f)
+  if top == nil: return false
   case pe.kind
   of ekMouseDown:
     closeAllPopups(f)
-    true
-  of ekMouseWheel: true
+    top.takesFocus
+  of ekMouseWheel: top.takesFocus
   of ekKeyDown, ekKeyUp, ekTextInput, ekTextEditing:
-    routeKey(f, pe)
-    true
+    if top.takesFocus:
+      routeKey(f, pe)
+      true
+    else:
+      false
   of ekWindowFocusLost:
     focusMovedAway(f)
     false

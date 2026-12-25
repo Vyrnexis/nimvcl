@@ -28,9 +28,11 @@
 
 import std/[unicode, monotimes, times, math]
 import ../graphics/[geometry, color, font, canvas, context]
-import ../core/[types, control, theme, input, timer, form, application]
-import ./editmodel, ./common
+import ../platform/window
+import ../core/[types, control, theme, input, timer, form, popup, application]
+import ./editmodel, ./common, ./suggest
 export editmodel.EditCharCase, editmodel.runeCount, canvas.HAlign
+export suggest.SuggestMode, suggest.SuggestMatch, suggest.DefaultMaxSuggestions
 
 type
   EditBorder* = enum ebSingle, ebNone
@@ -38,6 +40,16 @@ type
   PasteEvent* = proc(sender: Edit, text: var string, allow: var bool)
     ## Called before pasting into an `Edit`. `text` is the original clipboard
     ## text before line breaks become spaces; modify it or set `allow = false`.
+
+  GetSuggestionsEvent* = proc(sender: Edit, text: string, items: var seq[string])
+    ## Called after typing in an `Edit` to supply suggestions. When `items`
+    ## is filled, the list is shown as given without filtering `suggestions`.
+
+  SuggestionPickedEvent* = proc(sender: Edit, index: int, text: string)
+    ## Called after the user picks a suggestion from the popup list.
+
+  SuggestPanel = ref object of Container
+    list: SuggestList
 
   Edit* = ref object of Control
     model: EditModel
@@ -49,6 +61,7 @@ type
     fHideSelection: bool
     fModified: bool
     fSettingText: bool                 ## the next model change comes from `text=`
+    fPickingSuggest: bool              ## replacing text with a picked suggestion
     fScroll: float32
     scrollDirty: bool
     caretOn: bool
@@ -62,8 +75,17 @@ type
     compCursor, compSelEnd: int        ## bytes inside `composition`
     lastDblAt: MonoTime
     lastDblX: float32
+    fSuggestions: seq[string]
+    fSuggestMinChars: int
+    fSuggestMode: SuggestMode
+    fMaxSuggestions: int
+    fSuggestPopup: PopupWindow
+    fSuggestList: SuggestList
+    fSuggestAnchor: RectF
     onChange*: NotifyEvent
     onPaste*: PasteEvent
+    onGetSuggestions*: GetSuggestionsEvent
+    onSuggestionPicked*: SuggestionPickedEvent
 
   Shown = object
     ## What is drawn: the masked/composed text plus indexes into it.
@@ -248,15 +270,19 @@ proc initEdit*(e: Edit, owner: Component = nil) =
   e.model = newEditModel()
   e.fBorderStyle = ebSingle
   e.fHideSelection = true
+  e.fSuggestMinChars = 1
+  e.fMaxSuggestions = DefaultMaxSuggestions
   e.tabStop = true
   e.cursor = crIBeam
   e.setBounds(0, 0, 121, currentTheme().controlHeight)
   e.model.onChange = proc() =
     let byCode = e.fSettingText
+    let picking = e.fPickingSuggest
     e.fModified = not byCode            # `onChange` already sees the new state
     e.fSettingText = false
+    e.fPickingSuggest = false
     e.touched()
-    e.notifyValue(done = byCode)
+    e.notifyValue(done = byCode or picking)
     e.editChanged(byCode)
     let h = e.onChange
     if h != nil: h(e)
@@ -275,9 +301,142 @@ proc newEdit*(parent: Container = nil, text = "", left = 0'f32, top = 0'f32,
 # -------------------------------------------------------------- properties
 
 proc text*(e: Edit): string = e.model.text
+proc closeSuggestions*(e: Edit) =
+  ## Closes the suggestions popup if open.
+  let p = e.fSuggestPopup
+  e.fSuggestPopup = nil
+  e.fSuggestList = nil
+  if p != nil and p.isOpen:
+    closePopup(p)
+
+func suggestionsOpen*(e: Edit): bool =
+  e.fSuggestPopup != nil and e.fSuggestPopup.isOpen
+
+func suggestList*(e: Edit): SuggestList = e.fSuggestList
+
+proc suggestionPopup*(e: Edit): PopupWindow = e.fSuggestPopup
+
+func suggestions*(e: Edit): seq[string] = e.fSuggestions
+proc `suggestions=`*(e: Edit, v: seq[string]) =
+  e.fSuggestions = v
+  if v.len == 0 and e.onGetSuggestions == nil:
+    e.closeSuggestions()
+
+func suggestMinChars*(e: Edit): int = e.fSuggestMinChars
+proc `suggestMinChars=`*(e: Edit, v: int) =
+  e.fSuggestMinChars = max(v, 0)
+
+func suggestMode*(e: Edit): SuggestMode = e.fSuggestMode
+proc `suggestMode=`*(e: Edit, v: SuggestMode) =
+  e.fSuggestMode = v
+
+func maxSuggestions*(e: Edit): int = e.fMaxSuggestions
+proc `maxSuggestions=`*(e: Edit, v: int) =
+  e.fMaxSuggestions = max(v, 1)
+  if e.fSuggestList != nil:
+    e.fSuggestList.maxRows = e.fMaxSuggestions
+
+proc pickSuggestion(e: Edit, listIdx: int) =
+  let list = e.fSuggestList
+  if list == nil or listIdx notin 0 ..< list.items.len: return
+  let m = list.items[listIdx]
+  e.closeSuggestions()
+  e.composition = ""
+  e.stopDrag()
+  let prev = e.model.text
+  if prev != m.text:
+    e.fPickingSuggest = true
+    discard e.model.replaceAll(m.text)
+    e.fPickingSuggest = false
+  else:
+    e.model.setCaret(e.model.len)
+    e.notifyValue(done = true)
+    e.touched()
+  let h = e.onSuggestionPicked
+  if h != nil: h(e, m.index, m.text)
+
+proc ownerFormOf(c: Control): Form =
+  let r = c.root
+  if r of Form: Form(r) else: nil
+
+proc updateSuggestions(e: Edit) =
+  ## Refreshes and shows/hides the suggestion popup after user typing or
+  ## deletion. Never opens when unfocused, read-only, password, or composing.
+  if not e.focused or e.model.readOnly or e.isPassword or e.composition.len > 0 or
+     not e.isVisible or not e.isEnabled:
+    e.closeSuggestions()
+    return
+  let txt = e.model.text
+  if runeCount(txt) < e.fSuggestMinChars or
+     (e.fSuggestions.len == 0 and e.onGetSuggestions == nil):
+    e.closeSuggestions()
+    return
+  var matches: seq[SuggestMatch]
+  let cb = e.onGetSuggestions
+  if cb != nil:
+    var custom: seq[string]
+    cb(e, txt, custom)
+    if not e.focused or e.model.readOnly or e.isPassword or e.composition.len > 0 or
+       not e.isVisible or not e.isEnabled:
+      e.closeSuggestions()
+      return
+    if custom.len > 0:
+      matches = wrapCallbackSuggestions(custom, txt, e.fSuggestMode)
+    else:
+      matches = filterSuggestions(e.fSuggestions, txt, e.fSuggestMode)
+  else:
+    matches = filterSuggestions(e.fSuggestions, txt, e.fSuggestMode)
+  if matches.len == 0:
+    e.closeSuggestions()
+    return
+  let f = e.ownerFormOf
+  if f == nil or not f.hasWindow or not f.visible:
+    e.closeSuggestions()
+    return
+  let anchor = e.clientToForm(e.clientRect)
+  let h = e.fSuggestList
+  if e.fSuggestPopup != nil and e.fSuggestPopup.isOpen and h != nil:
+    h.maxRows = e.fMaxSuggestions
+    h.setItems(matches)
+    let wantH = h.desiredHeight
+    let wantW = max(anchor.w, 80'f32)
+    e.fSuggestAnchor = anchor
+    let panel = e.fSuggestPopup.content
+    if panel != nil:
+      panel.setBounds(0, 0, wantW, wantH)
+      h.setBounds(0, 0, wantW, wantH)
+    e.fSuggestPopup.ui.invalidateAll()
+    if e.fSuggestPopup.ui.win != nil:
+      e.fSuggestPopup.ui.win.setLogicalSize(wantW, wantH)
+      discard e.fSuggestPopup.paintIfDirty()
+    return
+  var list = newSuggestList()
+  list.font = e.font
+  list.maxRows = e.fMaxSuggestions
+  list.setItems(matches)
+  list.onPick = proc(idx: int, m: SuggestMatch) =
+    e.pickSuggestion(idx)
+  let panel = SuggestPanel(list: list)
+  panel.initContainer()
+  panel.insertControl(list)
+  list.align = alClient
+  let wantW = max(anchor.w, 80'f32)
+  let wantH = list.desiredHeight
+  panel.setBounds(0, 0, wantW, wantH)
+  list.setBounds(0, 0, wantW, wantH)
+  e.fSuggestAnchor = anchor
+  let p = showPopup(f, panel, anchor, plBelow, pkMenu, takesFocus = false)
+  e.fSuggestPopup = p
+  e.fSuggestList = list
+  p.onClosed = proc(q: PopupWindow) =
+    if e.fSuggestPopup == q:
+      e.fSuggestPopup = nil
+      e.fSuggestList = nil
+
 proc `text=`*(e: Edit, v: string) =
   ## Replaces the text (caret to the end, undo history cleared). Fires
   ## `onChange` when the text differs.
+  e.closeSuggestions()
   e.composition = ""
   e.stopDrag()
   e.fModified = false                   # also when the text stays the same
@@ -522,6 +681,7 @@ method preferredSize*(e: Edit): SizeF =
 
 method doResize*(e: Edit) =
   procCall doResize(Control(e))
+  e.closeSuggestions()
   e.updateScroll()
 
 method doEnter*(e: Edit) =
@@ -547,18 +707,25 @@ method doEnter*(e: Edit) =
 
 method visibilityChanged*(e: Edit) =
   procCall visibilityChanged(Control(e))
+  if not e.isShowing: e.closeSuggestions()
   if e.blink != nil and e.focused:
     e.blink.enabled = e.isShowing
     if e.isShowing: e.resetBlink()
 
+method enabledChanged*(e: Edit) =
+  procCall enabledChanged(Control(e))
+  if not e.isEnabled: e.closeSuggestions()
+
 method releaseResources*(e: Edit) =
   ## `free` stops the edit's timers (none of them stays registered).
+  e.closeSuggestions()
   e.stopDrag()
   for t in [e.blink, e.dragTimer]:
     if t != nil: t.free()
   procCall releaseResources(Control(e))
 
 method doExit*(e: Edit) =
+  e.closeSuggestions()
   e.composition = ""
   e.stopDrag()
   e.keepSelPress = false
@@ -665,19 +832,42 @@ method doKeyDown*(e: Edit, key: var Key, shift: ShiftState) =
   let ctrl = ssCtrl in shift
   let shf = ssShift in shift
   if ssAlt in shift or ssSuper in shift: return
+  if e.suggestionsOpen and e.fSuggestList != nil:
+    if key == keyDown and not ctrl and not shf:
+      e.fSuggestList.moveSelection(1)
+      key = Key(0)
+      return
+    elif key == keyUp and not ctrl and not shf:
+      e.fSuggestList.moveSelection(-1)
+      key = Key(0)
+      return
+    elif key == keyEscape and not ctrl and not shf:
+      e.closeSuggestions()
+      key = Key(0)
+      return
+    elif (key == keyEnter or key == keyTab) and not ctrl and not shf:
+      if e.fSuggestList.selected >= 0:
+        e.pickSuggestion(e.fSuggestList.selected)
+        key = Key(0)
+        return
+      elif key == keyTab:
+        e.closeSuggestions()
   let prevAnchor = m.anchor
   let prevCaret = m.caret
+  let prevText = m.text
   var handled = true
+  var deletedByUser = false
   if key == keyLeft:
     if ctrl: m.moveWordLeft(shf) else: m.moveLeft(shf)
   elif key == keyRight:
     if ctrl: m.moveWordRight(shf) else: m.moveRight(shf)
   elif key == keyHome: m.moveHome(shf)
   elif key == keyEnd: m.moveEnd(shf)
-  elif key == keyBackspace: discard m.deleteBackward(word = ctrl)
+  elif key == keyBackspace:
+    deletedByUser = m.deleteBackward(word = ctrl)
   elif key == keyDelete:
     if shf and not ctrl: e.cutToClipboard()
-    else: discard m.deleteForward(word = ctrl)
+    else: deletedByUser = m.deleteForward(word = ctrl)
   elif key == keyInsert:
     if ctrl and not shf: e.copyToClipboard()
     elif shf and not ctrl: e.pasteFromClipboard()
@@ -695,18 +885,25 @@ method doKeyDown*(e: Edit, key: var Key, shift: ShiftState) =
       e.publishPrimary()
     key = Key(0)
     e.touched()
+    if deletedByUser and m.text != prevText:
+      e.updateSuggestions()
 
 method doKeyPress*(e: Edit, text: var string) =
   procCall doKeyPress(Control(e), text)
   let had = e.composition.len > 0
   e.composition = ""
-  if text.len > 0 and not e.readOnly: discard e.model.insert(text)
+  var inserted = false
+  if text.len > 0 and not e.readOnly:
+    inserted = e.model.insert(text)
   if had: e.touched()
+  if inserted:
+    e.updateSuggestions()
 
 method doTextEditing*(e: Edit, text: string, cursor, selLen: int) =
   if e.readOnly: return
   e.composition = text
   if text.len > 0:
+    e.closeSuggestions()
     let n = runeCount(text)
     let c = if cursor < 0: n else: min(cursor, n)
     let s = min(c + max(selLen, 0), n)
@@ -727,6 +924,8 @@ proc underline(c: Canvas, x0, x1, baseline: float32, thick: float32, col: Color)
   c.fillRect(rectF(x0, baseline, max(x1 - x0, 0), h), col)
 
 method paint*(e: Edit, c: Canvas) =
+  if e.suggestionsOpen and e.clientToForm(e.clientRect) != e.fSuggestAnchor:
+    e.closeSuggestions()
   let t = e.theme
   let enabled = e.isEnabled
   let foc = e.focused
