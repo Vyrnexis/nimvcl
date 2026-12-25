@@ -181,6 +181,20 @@ Left out: filtering, sorting inside the source, master-detail and databases. A q
 - Rows are read when needed, so a large table does not have to be in memory. An empty value and a database `NULL` must stay distinguishable in `DataRows`.
 - Nothing from a database library is imported by nimvcl itself; each one goes in an optional module.
 
+## Design for word wrap (15b)
+
+A **line** is what the text has between line breaks. A **row** is what is drawn at one height. Everything in `CodeEdit` that turns a height into text, or back, goes through two procs, `rowSpan(row)` (line, part of the line, indentation) and `posRow(pos)`, whether wrap is on or not.
+
+- **`controls/wrapmap.nim`**, without SDL: `wrapLine` finds the breaks of one line, and `WrapMap` keeps the number of rows of each line, with a Fenwick tree over the lines that are not folded. A lookup or a changed line costs O(log n); a new line or a fold rebuilds the tree, which is a few milliseconds for a million lines. The breaks are not stored; they are worked out again for the lines in view.
+- **Exact, not estimated.** All lines are counted when the width, the font or the tab width changes. A line that is surely short enough is recognised from its length, so this stays fast: 28 ms for 500,000 lines.
+- **Where a line breaks:** after a blank, next to a CJK character, or anywhere in a word longer than a row. One blank may stick out at the right. Further rows start at the indentation of the line, at most half a row.
+- **Caret:** a position between two rows belongs to the lower one. Up and Down go by rows and keep their x. End goes to the end of the row, before its last blank, and pressed again to the end of the line; Home works the same way. A selection made with the mouse may include the last character of a row.
+- **Scrolling:** no horizontal scrolling. When the breaks change, the row at the top of the view stays there.
+- **Gutter, folding, pinned headers:** number, markers and fold arrow are on the first row of a line, the "..." of a folded header on its last. The current line is marked over all its rows. A pinned header shows its first row.
+- **Search marks, decorations, selections, brackets** are cut at the rows. The **minimap** shows rows.
+- **IME:** the line being composed is wrapped with the composition in it.
+- **Off costs nothing:** without wrap there is no map, and `rowSpan` is the old calculation.
+
 ## Done means
 
 An item is finished when:

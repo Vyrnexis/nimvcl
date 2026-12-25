@@ -17,8 +17,13 @@
 ## `tabWidth` cells); only non-ASCII runs are measured. Only the rows in view
 ## are laid out and painted, so the cost of a paint does not depend on the
 ## size of the file, and positions are float64, so millions of lines scroll to
-## the exact pixel. `wordWrap` is NOT supported yet: long lines scroll
-## horizontally.
+## the exact pixel. Long lines scroll horizontally, or, with `wordWrap`, go on
+## in further rows.
+##
+## Rows and lines: a row is what is drawn at one height. Without `wordWrap` every
+## line that is not folded away is one row. With it a `WrapMap` counts the rows of
+## each line. The code below asks `rowSpan(row)` or `posRow(pos)` and never
+## assumes one row per line.
 ##
 ## Gutter
 ## ------
@@ -110,11 +115,11 @@
 ## IME: the composition is drawn inline at the caret and underlined; the commit
 ## arrives as text input. The clipboard hooks are those of `Edit`.
 
-import std/[unicode, monotimes, times, strutils, algorithm, os, syncio]
+import std/[unicode, monotimes, times, strutils, algorithm, os, syncio, tables]
 import ../graphics/context
 import ../core/[timer, form]
 import ./[common, scrolling, edit, codemodel, highlight, nimlexer, weblexers, markuplexer,
-          markdown, folding, brackets, search, codecommands, findbar, dialogs]
+          markdown, folding, brackets, search, codecommands, findbar, dialogs, wrapmap]
 export scrolling, findbar.FindBar, findbar.FindStepEvent
 export codemodel.CodePos, codemodel.Selection, codemodel.LineEnding, codemodel.LoadReport,
        codemodel.CodeModel
@@ -179,6 +184,17 @@ type
     ## `anchor` the fixed end of its selection (equal to `pos`: no selection).
     pos*, anchor*: CodePos
 
+  RowSpan = object
+    ## One row: the bytes `a ..< b` of `line`, its `k`-th row, drawn from `x`
+    ## (from the text origin). `last`: the row ends the line.
+    line, k, a, b: int
+    x: float32
+    last: bool
+
+  WrapKey = tuple[width, adv: float32, tabWidth: int, font: string, size: float32,
+                  measured: bool]
+    ## What the breaks depend on besides the text.
+
   CodeEdit* = ref object of ScrollingControl
     fBorder: BorderStyle
     fModel: CodeModel
@@ -207,12 +223,21 @@ type
     fAdv, fRowH: float32
     fMetFamily: string
     fMetSize, fMetScale: float32
+    fMetMeasured: bool
     fMaxLine, fMaxCells: int      ## the widest line and its `lineCells`
     fMaxStale: bool
     fMaxWidth: float32            ## width of the widest line in px ...
     fMaxWidthKey: tuple[line, version, tabWidth: int, adv: float32, measured: bool]
       ## ... measured for this
     fContentRows: int
+    fWrap: WrapMap                ## the rows per line; nil: `wordWrap` is off
+    fWrapKey: WrapKey             ## `fWrap` is for this
+    fWrapFold: tuple[map: FoldMap, rev: int]  ## the folded lines `fWrap` knows
+    fWrapTop: tuple[active: bool, line, col: int, dy: float64]
+      ## the row to keep at the top once new breaks are laid out
+    fBreaks: tuple[line: int, starts: seq[int], indent: float32]  ## of the last line asked for
+    fCountStarts: seq[int]        ## scratch
+    fGlyphW: Table[Rune, float32] ## widths of non-ASCII characters, for wrapping
     fDesiredX: float32            ## x the caret keeps over a run of Up/Down; < 0: none
     fChanged: bool
     fLastCaret: CodePos
@@ -318,11 +343,14 @@ proc refreshMetrics(e: CodeEdit) =
   let f = e.font
   var sc = 1'f32
   if e.canMeasure: sc = e.renderCtx.scale
-  if e.fAdv > 0 and e.fMetFamily == f.family and e.fMetSize == f.size and e.fMetScale == sc:
+  if e.fAdv > 0 and e.fMetFamily == f.family and e.fMetSize == f.size and
+     e.fMetScale == sc and e.fMetMeasured == e.canMeasure:
     return
   e.fMetFamily = f.family
   e.fMetSize = f.size
   e.fMetScale = sc
+  e.fMetMeasured = e.canMeasure          # before the form is shown: estimates
+  e.fGlyphW.clear()
   if e.canMeasure:
     let ctx = e.renderCtx
     const probe = "MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM"
@@ -342,6 +370,18 @@ proc measureRun(e: CodeEdit, s: string): float32 =
     let ctx = e.renderCtx
     return ctx.measureWidthDevice(s, e.font) / ctx.scale
   float32(runeCount(s)) * e.fAdv
+
+proc clusterW(e: CodeEdit, text: string, a, b: int): float32 =
+  ## Width of the one non-ASCII character `text[a ..< b]`. The width of a single
+  ## glyph is rounded, which would add up along a line of them: it is taken from
+  ## several.
+  const Copies = 16
+  let r = text.runeAt(a)
+  if a + r.size < b: return e.measureRun(text[a ..< b])      # several code points
+  result = e.fGlyphW.getOrDefault(r, -1)
+  if result < 0:
+    result = e.measureRun(repeat(text[a ..< b], Copies)) / Copies
+    e.fGlyphW[r] = result
 
 proc tabPx(e: CodeEdit): float32 = e.adv * float32(e.fModel.tabWidth)
 
@@ -371,19 +411,27 @@ proc walkTo(e: CodeEdit, text: string, w: var Walk, col: int) =
       w.i = j
 
 proc xOfCol(e: CodeEdit, text: string, col: int): float32 =
-  var w: Walk
+  var w = Walk()
   e.walkTo(text, w, col)
   w.x
 
-proc hitCol(e: CodeEdit, text: string, x: float32, nearest: bool): int =
-  ## The byte index of the character under `x` (from the text origin), or with
-  ## `nearest` the caret slot nearest to `x`; `text.len` past the end.
-  if x <= 0: return 0
+proc xInRow(e: CodeEdit, text: string, sp: RowSpan, col: int): float32 =
+  ## The x of `col` of a line `text` on its row `sp`.
+  var w = Walk(i: sp.a, x: sp.x)
+  e.walkTo(text, w, min(col, sp.b))
+  w.x
+
+proc hitCol(e: CodeEdit, text: string, sp: RowSpan, x: float32, nearest: bool): int =
+  ## The byte index of the character of row `sp` under `x` (from the text
+  ## origin; `text.len` past the end of the row), or with `nearest` the caret
+  ## slot of the row nearest to `x`.
+  if x <= sp.x: return sp.a
   let tabW = e.tabPx
   let a = e.adv
-  var i = 0
-  var cx = 0'f32
-  while i < text.len:
+  var i = sp.a
+  var cx = sp.x
+  let stop = min(sp.b, text.len)
+  while i < stop:
     let ch = text[i]
     var w: float32
     var j: int
@@ -395,41 +443,139 @@ proc hitCol(e: CodeEdit, text: string, x: float32, nearest: bool): int =
       j = i + 1
     else:
       j = nextCluster(text, i)
-      w = e.measureRun(text[i ..< j])
+      w = e.clusterW(text, i, j)
     if x < cx + w:
       return if not nearest or x - cx < w / 2: i else: j
     cx += w
     i = j
-  text.len
+  if nearest: stop else: text.len
 
-proc colAtX(e: CodeEdit, text: string, x: float32): int =
-  ## The caret slot nearest to `x`.
-  e.hitCol(text, x, nearest = true)
+func caretEnd(sp: RowSpan, text: string): int =
+  ## The last caret position shown on the row: `sp.b` belongs to the next one
+  ## when the line goes on.
+  let b = min(sp.b, text.len)
+  if sp.last or b <= sp.a: b else: max(prevCluster(text, b), sp.a)
 
-proc charColAtX(e: CodeEdit, text: string, x: float32): int =
+proc colAtX(e: CodeEdit, text: string, sp: RowSpan, x: float32): int =
+  ## The caret slot of the row nearest to `x`.
+  min(e.hitCol(text, sp, x, nearest = true), caretEnd(sp, text))
+
+proc charColAtX(e: CodeEdit, text: string, sp: RowSpan, x: float32): int =
   ## The character under `x`.
-  e.hitCol(text, x, nearest = false)
+  e.hitCol(text, sp, x, nearest = false)
 
-# ----------------------------------------------------------- folded rows
+# ------------------------------------------------------------- rows and lines
+
+proc gutterW(e: CodeEdit): float32
+func minimapWidth*(e: CodeEdit): float32
+proc displayText(e: CodeEdit, line: int): lent string
 
 proc foldActive(e: CodeEdit): bool = e.fFold != nil
 
+func scrollRow(e: CodeEdit): int =
+  ## The row at the top of the view, for the last measured row height.
+  max(int(floor((e.scrollPosY - float64(PadY)) / float64(max(e.fRowH, 1)))), 0)
+
+proc wrapRule(e: CodeEdit): WrapRule =
+  WrapRule(width: e.fWrapKey.width, advance: e.fWrapKey.adv, tabWidth: e.fWrapKey.tabWidth,
+           measure: proc(text: string, a, b: int): float32 = e.clusterW(text, a, b))
+
+proc countRows(e: CodeEdit, first, last: int) =
+  ## Counts the rows of the lines `first .. last` again.
+  let rule = e.wrapRule
+  var indent = 0'f32
+  for i in first .. last:
+    wrapLine(e.displayText(i), rule, e.fCountStarts, indent)
+    e.fWrap.setRows(i, e.fCountStarts.len + 1)
+  e.fBreaks.line = -1
+
+proc lineSpan(e: CodeEdit, line, k: int): RowSpan =
+  ## Row `k` of `line`.
+  template text: untyped = e.displayText(line)
+  if e.fWrap == nil: return RowSpan(line: line, b: text.len, last: true)
+  if e.fBreaks.line != line:
+    wrapLine(text, e.wrapRule, e.fBreaks.starts, e.fBreaks.indent)
+    e.fBreaks.line = line
+  let n = e.fBreaks.starts.len
+  let k = clamp(k, 0, n)
+  RowSpan(line: line, k: k, last: k == n,
+          a: if k == 0: 0 else: e.fBreaks.starts[k - 1],
+          b: if k == n: text.len else: e.fBreaks.starts[k],
+          x: if k == 0: 0'f32 else: e.fBreaks.indent)
+
+proc wrapKey(e: CodeEdit): WrapKey =
+  let adv = e.adv
+  let vp = e.viewport
+  # one advance stays free for the caret and for a blank that sticks out
+  let width = if vp.w <= 0: 0'f32      # not laid out yet
+              else: max(vp.w - e.gutterW - e.minimapWidth - 2 * PadX - adv, 8 * adv)
+  (width: width, adv: adv, tabWidth: max(e.fModel.tabWidth, 1), font: e.fMetFamily,
+   size: e.fMetSize, measured: e.canMeasure)
+
+proc syncWrap(e: CodeEdit) =
+  ## Brings `fWrap` up to date with the width, the font and the folds.
+  if e.fWrap == nil: return
+  let rev = if e.fFold == nil: 0 else: e.fFold.hiddenRevision
+  if e.fWrapFold.map != e.fFold or e.fWrapFold.rev != rev:
+    e.fWrapFold = (e.fFold, rev)
+    if e.fFold == nil: e.fWrap.setHidden([])
+    else: e.fWrap.setHidden(e.fFold.hiddenRanges)
+  let key = e.wrapKey
+  if key == e.fWrapKey: return
+  if e.fWrapKey.width > 0 and e.scrollPosY > 0 and not e.fWrapTop.active:
+    # other breaks above the view would move the text: keep its top row there
+    let row = e.scrollRow
+    let (line, k) = e.fWrap.rowToLine(row)
+    e.fWrapTop = (true, line, e.lineSpan(line, k).a,
+                  e.scrollPosY - float64(PadY) - float64(row) * float64(e.fRowH))
+  e.fWrapKey = key
+  e.countRows(0, e.fModel.lineCount - 1)
+
 proc rowCount(e: CodeEdit): int =
-  if e.fFold == nil: e.fModel.lineCount else: e.fFold.visibleLineCount
+  if e.fWrap != nil:
+    e.syncWrap()
+    e.fWrap.rowCount
+  elif e.fFold == nil: e.fModel.lineCount
+  else: e.fFold.visibleLineCount
 
 proc lineRow(e: CodeEdit, line: int): int =
-  if e.fFold == nil: line else: e.fFold.lineToRow(line)
+  ## The first row of `line` (hidden: the row of its header).
+  if e.fWrap != nil:
+    e.syncWrap()
+    e.fWrap.lineToRow(line)
+  elif e.fFold == nil: line
+  else: e.fFold.lineToRow(line)
 
-proc rowLine(e: CodeEdit, row: int): int =
-  if e.fFold == nil: clamp(row, 0, e.fModel.lineCount - 1)
-  else: e.fFold.rowToLine(clamp(row, 0, max(e.fFold.visibleLineCount - 1, 0)))
+proc rowSpan(e: CodeEdit, row: int): RowSpan =
+  ## What is on `row` (clamped to the rows there are).
+  if e.fWrap != nil:
+    e.syncWrap()
+    let (line, k) = e.fWrap.rowToLine(row)
+    e.lineSpan(line, k)
+  elif e.fFold == nil: e.lineSpan(clamp(row, 0, e.fModel.lineCount - 1), 0)
+  else: e.lineSpan(e.fFold.rowToLine(clamp(row, 0, max(e.fFold.visibleLineCount - 1, 0))), 0)
 
-proc nextVisible(e: CodeEdit, line: int): int =
-  if e.fFold == nil: (if line + 1 < e.fModel.lineCount: line + 1 else: -1)
-  else: e.fFold.nextVisibleLine(line)
+proc rowLine(e: CodeEdit, row: int): int = e.rowSpan(row).line
+
+proc posSpan(e: CodeEdit, p: CodePos): RowSpan =
+  ## The row of its line that shows `p`.
+  if e.fWrap == nil: return e.lineSpan(p.line, 0)
+  e.syncWrap()
+  result = e.lineSpan(p.line, 0)                    # fills `fBreaks`
+  if not result.last and p.col >= result.b:
+    result = e.lineSpan(p.line, e.fBreaks.starts.upperBound(p.col))
 
 proc isHidden(e: CodeEdit, line: int): bool =
   e.fFold != nil and e.fFold.isHidden(line)
+
+proc posRow(e: CodeEdit, p: CodePos): int =
+  ## The row that shows `p` (hidden: the row of its header).
+  result = e.lineRow(p.line)
+  if e.fWrap != nil and not e.isHidden(p.line): result += e.posSpan(p).k
+
+proc xOfPos(e: CodeEdit, p: CodePos): float32 =
+  ## The x of `p` on its row, from the text origin.
+  e.xInRow(e.displayText(p.line), e.posSpan(p), p.col)
 
 proc isCollapsed(e: CodeEdit, line: int): bool =
   e.fFold != nil and e.fFold.isCollapsed(line) and e.fFold.canFold(line)
@@ -590,8 +736,24 @@ proc rescanMax(e: CodeEdit) =
   for i in 0 ..< e.fModel.lineCount: e.noteWidth(i)
   e.fMaxStale = false
 
+proc syncWrapped(e: CodeEdit) =
+  ## `syncContent` with `wordWrap`: the rows depend on the width, and the width on
+  ## the scroll bar the rows need. A bar only makes more rows, so this settles.
+  for _ in 0 ..< 3:
+    e.fContentRows = e.rowCount
+    e.setContentSize(0, float64(2 * PadY) + float64(e.fContentRows) * float64(e.rowH))
+    if e.wrapKey == e.fWrapKey: break
+  if e.fWrapTop.active:
+    let t = e.fWrapTop
+    e.fWrapTop.active = false
+    let line = min(t.line, e.fModel.lineCount - 1)
+    e.scrollTo(0, float64(PadY) + float64(e.posRow((line, t.col))) * float64(e.rowH) + t.dy)
+
 proc syncContent(e: CodeEdit) =
   ## Content size from the rows and the widest line.
+  if e.fWrap != nil:
+    e.syncWrapped()
+    return
   if e.fMaxStale and e.fModel.lineCount <= 200_000: e.rescanMax()
   let m = e.fModel
   if e.fMaxCells > 0 and e.fMaxLine < m.lineCount:
@@ -677,19 +839,20 @@ proc displayText(e: CodeEdit, line: int): lent string =
 proc caretX(e: CodeEdit): float32 =
   ## Client x of the caret.
   let c = e.fModel.caret
-  e.textX0 + e.xOfCol(e.displayText(c.line), e.caretDisplayCol)
+  e.textX0 + e.xOfPos((c.line, e.caretDisplayCol))
 
 proc caretRect*(e: CodeEdit): RectF =
   ## The caret in client coordinates (a block `advance` wide when overwriting).
   let c = e.fModel.caret
   let w = if e.fOverwrite: e.adv else: 2'f32
-  rectF(e.caretX, e.rowTop(e.lineRow(c.line)), w, e.rowH)
+  rectF(e.caretX, e.rowTop(e.posRow((c.line, e.caretDisplayCol))), w, e.rowH)
 
 proc scrollCaretIntoView*(e: CodeEdit) =
   ## Scrolls the minimum distance that shows the caret.
   let c = e.fModel.caret
-  let row = e.lineRow(c.line)
-  let x = e.xOfCol(e.displayText(c.line), e.caretDisplayCol)
+  let at: CodePos = (c.line, e.caretDisplayCol)
+  let row = e.posRow(at)
+  let x = e.xOfPos(at)
   let m = min(24'f32, max(e.viewport.w / 4, 1))
   let rh = float64(e.rowH)
   let y0 = if row == 0: 0.0 else: float64(PadY) + float64(row) * rh
@@ -699,6 +862,18 @@ proc scrollCaretIntoView*(e: CodeEdit) =
   # the gutter covers the left part of the viewport, the text area starts after it
   e.scrollIntoView(cx - float64(m), y0, float64(2 * m + 1 + e.gutterW + e.minimapWidth), y1 - y0)
   e.stickyClear(row)
+
+proc setComposition(e: CodeEdit, text: string) =
+  ## Shows `text` at the caret (IME), or takes it away with "".
+  if text.len == 0 and e.composition.len == 0: return
+  let old = if e.compActive: e.compLine else: -1
+  e.composition = text
+  if text.len > 0:
+    e.compLine = e.fModel.caret.line
+    e.compCol = e.fModel.caret.col
+  if e.fWrap != nil:
+    if old >= 0 and old < e.fModel.lineCount: e.countRows(old, old)
+    if e.compActive and e.compLine != old: e.countRows(e.compLine, e.compLine)
 
 proc updateIme(e: CodeEdit) =
   if e.focused:
@@ -1230,6 +1405,9 @@ proc modelChanged(e: CodeEdit, first, oldN, newN: int) =
     e.fMaxLine += newN - oldN
   elif e.fMaxLine >= first:
     e.fMaxStale = true
+  if e.fWrap != nil:
+    e.fWrap.splice(first, oldN, newN)
+    e.countRows(first, first + newN - 1)
   let before = e.fMaxCells
   for i in first ..< min(first + newN, m.lineCount): e.noteWidth(i)
   if e.fMaxCells > before: e.fMaxStale = false     # wider than every line there was
@@ -1310,7 +1488,7 @@ proc `text=`*(e: CodeEdit, v: string) =
   ## decorations and scrolls to the top. Works when `readOnly`.
   e.endHover()
   e.stopDrag()
-  e.composition = ""
+  e.setComposition("")
   e.fModel.setText(v)
   e.fExtraCarets.setLen 0
   e.fMarkers.setLen 0
@@ -1383,6 +1561,39 @@ proc `showLineNumbers=`*(e: CodeEdit, v: bool) =
   e.fShowNums = v
   e.syncContent()
   e.invalidate()
+func wordWrap*(e: CodeEdit): bool = e.fWrap != nil
+proc `wordWrap=`*(e: CodeEdit, v: bool) =
+  ## Lines too long for the view go on in further rows, indented like the line,
+  ## instead of scrolling horizontally. They break after a blank where there
+  ## is one. Up, Down, Home and End then go by rows; the text is not changed.
+  if v == e.wordWrap: return
+  e.refreshMetrics()
+  let row = e.scrollRow
+  let top = e.rowSpan(row)
+  let dy = e.scrollPosY - float64(PadY) - float64(row) * float64(e.fRowH)
+  e.fDesiredX = -1
+  e.fWrapKey = default(WrapKey)
+  e.fWrapFold = (nil, 0)
+  e.fBreaks.line = -1
+  if v:
+    e.fWrap = newWrapMap(e.fModel.lineCount)
+    e.fWrapTop = (e.scrollPosY > 0, top.line, 0, dy)
+    e.syncContent()
+  else:
+    e.fWrap = nil
+    e.fWrapTop.active = false
+    e.fMaxStale = true
+    e.syncContent()
+    e.scrollTo(0, float64(PadY) + float64(e.lineRow(top.line)) * float64(e.rowH) + dy)
+  e.updateIme()
+  e.invalidate()
+
+proc rowsOfLine*(e: CodeEdit, line: int): int =
+  ## How many rows `line` takes: 1, or more with `wordWrap`.
+  if e.fWrap == nil: return 1
+  e.syncWrap()
+  e.fWrap.rowsOf(clamp(line, 0, e.fModel.lineCount - 1))
+
 func showMinimap*(e: CodeEdit): bool = e.fShowMinimap
 proc `showMinimap=`*(e: CodeEdit, v: bool) =
   ## A compact overview of the whole text at the right edge (a sliding window
@@ -1492,9 +1703,8 @@ proc approximateHighlight*(e: CodeEdit): bool = e.fApprox
 
 proc textPosAt(e: CodeEdit, x, y: float32): CodePos =
   ## The position of the text at client (x, y), pinned rows not considered.
-  let row = clamp(e.rowAtY(y), 0, max(e.rowCount - 1, 0))
-  let line = e.rowLine(row)
-  (line, e.colAtX(e.fModel.line(line), x - e.textX0))
+  let sp = e.rowSpan(e.rowAtY(y))
+  (sp.line, e.colAtX(e.fModel.line(sp.line), sp, x - e.textX0))
 
 proc posAtPoint*(e: CodeEdit, x, y: float32): CodePos =
   ## The caret position a click at client (x, y) would give (on a pinned
@@ -1502,14 +1712,13 @@ proc posAtPoint*(e: CodeEdit, x, y: float32): CodePos =
   let k = e.stickyRowAt(x, y)
   if k < 0: return e.textPosAt(x, y)
   let line = e.stickyHeaders[k]
-  (line, e.colAtX(e.fModel.line(line), x - e.textX0))
+  (line, e.colAtX(e.fModel.line(line), e.lineSpan(line, 0), x - e.textX0))
 
 proc pointOfPos*(e: CodeEdit, p: CodePos): PointF =
   ## Client coordinates of the top-left of the character at `p` (hidden
   ## lines map to their header's row).
   let pos = e.fModel.snapPos(p)
-  pointF(e.textX0 + e.xOfCol(e.fModel.line(pos.line), pos.col),
-         e.rowTop(e.lineRow(pos.line)))
+  pointF(e.textX0 + e.xOfPos(pos), e.rowTop(e.posRow(pos)))
 
 # ----------------------------------------------------------------- scrolling
 
@@ -1520,7 +1729,8 @@ proc ensureVisible*(e: CodeEdit, line: int, col = 0, center = false) =
   let l = clamp(line, 0, e.fModel.lineCount - 1)
   if e.fFold != nil: e.fFold.expandTo(l)
   e.syncContent()
-  let row = e.lineRow(l)
+  let at: CodePos = (l, min(col, e.fModel.lineLen(l)))
+  let row = e.posRow(at)
   let rh = float64(e.rowH)
   let top = float64(PadY) + float64(row) * rh
   let vp = e.viewport
@@ -1529,7 +1739,7 @@ proc ensureVisible*(e: CodeEdit, line: int, col = 0, center = false) =
     e.scrollTo(e.scrollPosX, top + rh / 2 - float64(vp.h) / 2)
   else:
     e.scrollIntoView(0, (if row == 0: 0.0 else: top), 1, rh + (if row == 0: top else: 0.0))
-  let x = e.xOfCol(e.fModel.line(l), min(col, e.fModel.lineLen(l)))
+  let x = e.xOfPos(at)
   let m = min(24'f32, max(vp.w / 4, 1))
   e.scrollIntoView(float64(PadX + x - m), top, float64(2 * m + 1 + e.gutterW + e.minimapWidth), rh)
   e.stickyClear(row)
@@ -2463,15 +2673,26 @@ proc movedRows(e: CodeEdit, s: Selection, delta: int, extend: bool,
                  desiredX: float32): Selection =
   let m = e.fModel
   let c = s.caret
-  let x = if desiredX >= 0: desiredX else: e.xOfCol(m.line(c.line), c.col)
-  let target = e.lineRow(c.line) + delta
+  let x = if desiredX >= 0: desiredX else: e.xOfPos(c)
+  let target = e.posRow(c) + delta
   var p: CodePos
   if target < 0: p = (0, 0)
   elif target >= e.rowCount: p = m.docEnd
   else:
-    let l = e.rowLine(target)
-    p = (l, e.colAtX(m.line(l), x))
+    let sp = e.rowSpan(target)
+    p = (sp.line, e.colAtX(m.line(sp.line), sp, x))
   if extend: sel(s.anchor, p) else: sel(p)
+
+proc homePos(e: CodeEdit, c: CodePos): CodePos =
+  ## Home: the start of a wrapped row, then the first non-blank, then column 0.
+  let sp = e.posSpan(c)
+  if sp.k > 0 and c.col != sp.a: (c.line, sp.a)
+  else: (c.line, smartHomeCol(e.fModel.line(c.line), c.col))
+
+proc endPos(e: CodeEdit, c: CodePos): CodePos =
+  ## End: the end of a wrapped row, then the end of the line.
+  let col = caretEnd(e.posSpan(c), e.fModel.line(c.line))
+  (c.line, if col != c.col: col else: e.fModel.lineLen(c.line))
 
 proc moveCarets(e: CodeEdit, key: Key, ctrl, shf: bool): bool =
   ## Arrow, Home, End and Page keys: every caret moves and the ones that meet
@@ -2488,19 +2709,17 @@ proc moveCarets(e: CodeEdit, key: Key, ctrl, shf: bool): bool =
       delta *= e.pageRows
       e.scrollBy(0, float64(delta) * float64(e.rowH))
     let c = m.caret
-    if e.fDesiredX < 0: e.fDesiredX = e.xOfCol(m.line(c.line), c.col)
+    if e.fDesiredX < 0: e.fDesiredX = e.xOfPos(c)
     let dx = e.fDesiredX
     e.mapCarets(proc(s: Selection, primary: bool): Selection =
       e.movedRows(s, delta, shf, if primary: dx else: -1'f32))
   elif key == keyHome:
     e.mapCarets(proc(s: Selection, primary: bool): Selection =
-      let c = s.caret
-      let p: CodePos = if ctrl: (0, 0) else: (c.line, smartHomeCol(m.line(c.line), c.col))
+      let p: CodePos = if ctrl: (0, 0) else: e.homePos(s.caret)
       if shf: sel(s.anchor, p) else: sel(p))
   elif key == keyEnd:
     e.mapCarets(proc(s: Selection, primary: bool): Selection =
-      let c = s.caret
-      let p: CodePos = if ctrl: m.docEnd else: (c.line, m.lineLen(c.line))
+      let p: CodePos = if ctrl: m.docEnd else: e.endPos(s.caret)
       if shf: sel(s.anchor, p) else: sel(p))
   else: return false
   true
@@ -2643,7 +2862,7 @@ method doEnter*(e: CodeEdit) =
   e.touched(follow = false)
 
 method doExit*(e: CodeEdit) =
-  if e.composition.len > 0: e.composition = ""
+  e.setComposition("")
   e.stopDrag()
   e.fChord = false
   if e.blink != nil: e.blink.enabled = false
@@ -2660,8 +2879,9 @@ proc gutterAreaAt(e: CodeEdit, x: float32): int =
   else: 2
 
 proc pillRect(e: CodeEdit, line: int): RectF =
-  let y = e.rowTop(e.lineRow(line))
-  let x = e.textX0 + e.xOfCol(e.fModel.line(line), e.fModel.lineLen(line)) + e.adv * 0.8'f32
+  let at: CodePos = (line, e.fModel.lineLen(line))
+  let y = e.rowTop(e.posRow(at))
+  let x = e.textX0 + e.xOfPos(at) + e.adv * 0.8'f32
   rectF(x, y + 3, e.adv * 3.2'f32, e.rowH - 6)
 
 proc selectLineRange(e: CodeEdit, a, b: int, extend: bool) =
@@ -2736,10 +2956,11 @@ proc trackHover(e: CodeEdit, x, y: float32, buttons: bool) =
      e.stickyRowAt(x, y) >= 0:
     e.endHover()
     return
-  let line = e.rowLine(row)
+  let sp = e.rowSpan(row)
+  let line = sp.line
   let area = if e.gutterAreaAt(x) >= 0: haGutter else: haText
   let pos: CodePos = if area == haGutter: (line, 0)
-                     else: (line, e.charColAtX(e.fModel.line(line), x - e.textX0))
+                     else: (line, e.charColAtX(e.fModel.line(line), sp, x - e.textX0))
   if (e.fHover.armed or e.fHover.shown) and e.fHover.pos == pos and e.fHover.area == area:
     return                                    # resting: keep the pending or shown hover
   e.endHover()
@@ -2820,9 +3041,10 @@ proc ctrlTarget(e: CodeEdit, shift: ShiftState, x, y: float32,
     return false
   let row = e.rowAtY(y)
   if row < 0 or row >= e.rowCount: return false
-  let line = e.rowLine(row)
+  let sp = e.rowSpan(row)
+  let line = sp.line
   let text = e.fModel.line(line)
-  let col = e.charColAtX(text, x - e.textX0)
+  let col = e.charColAtX(text, sp, x - e.textX0)
   if col >= text.len or text[col] notin IdentChars: return false
   pos = (line, col)
   true
@@ -2974,7 +3196,11 @@ proc dragTo(e: CodeEdit) =
   let m = e.fModel
   let p = e.textPosAt(e.dragX, e.dragY)
   case e.dragKind
-  of dmChar: m.setCaret(p, extend = true)
+  of dmChar:
+    # unlike a caret, a selection may end where the row does
+    let sp = e.rowSpan(e.rowAtY(e.dragY))
+    m.setCaret((sp.line, e.hitCol(m.line(sp.line), sp, e.dragX - e.textX0, nearest = true)),
+               extend = true)
   of dmMinimap: discard
   of dmGutter:
     let row = clamp(e.rowAtY(e.dragY), 0, max(e.rowCount - 1, 0))
@@ -3177,7 +3403,7 @@ method doKeyPress*(e: CodeEdit, text: var string) =
   e.endHover()
   procCall doKeyPress(Control(e), text)
   let had = e.composition.len > 0
-  if had: e.composition = ""
+  if had: e.setComposition("")
   var t = text
   t = t.replace("\t", "")                     # Tab is a key, handled in doKeyDown
   if t.len > 0 and not e.readOnly:
@@ -3187,10 +3413,8 @@ method doKeyPress*(e: CodeEdit, text: var string) =
 
 method doTextEditing*(e: CodeEdit, text: string, cursor, selLen: int) =
   if e.readOnly: return
-  e.composition = text
+  e.setComposition(text)
   if text.len > 0:
-    e.compLine = e.fModel.caret.line
-    e.compCol = e.fModel.caret.col
     let n = runeCount(text)
     let c = if cursor < 0: n else: min(cursor, n)
     var b = 0
@@ -3271,7 +3495,7 @@ proc loadFromFile*(e: CodeEdit, path: string): LoadReport {.discardable.} =
   let data = readFile(path)         # first: an unreadable file changes nothing
   e.endHover()
   e.stopDrag()
-  e.composition = ""
+  e.setComposition("")
   e.fFileName = path
   if e.fAutoHl:
     let h = guessHighlighter(path)

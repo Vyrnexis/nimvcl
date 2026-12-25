@@ -62,6 +62,7 @@ type
     hiddenCache: seq[tuple[a, b: int]]
     hiddenBefore: seq[int]        ## hidden lines in the ranges before range k
     hiddenDirty: bool
+    fHiddenRev: int               ## bumped whenever `hiddenCache` is rebuilt
     fRevision: int                ## bumped whenever the region list is rebuilt
     markerStarts*, markerEnds*: seq[string]
     onChanged*: proc()            ## regions or collapsed set changed
@@ -300,6 +301,7 @@ proc expandAll*(f: FoldMap) =
 proc ensureHidden(f: FoldMap) =
   if f.dirty: f.rebuild()
   if f.hiddenDirty:
+    inc f.fHiddenRev
     f.hiddenCache.setLen 0
     for s in f.collapsed:
       let e = f.foldEnd(s)
@@ -319,6 +321,11 @@ proc hiddenRanges*(f: FoldMap): lent seq[tuple[a, b: int]] =
   ## Sorted, disjoint line ranges hidden by the collapsed headers.
   f.ensureHidden()
   f.hiddenCache
+
+proc hiddenRevision*(f: FoldMap): int =
+  ## Changes whenever `hiddenRanges` may have changed; a key for caches.
+  f.ensureHidden()
+  f.fHiddenRev
 
 proc isHidden*(f: FoldMap, line: int): bool =
   f.ensureHidden()

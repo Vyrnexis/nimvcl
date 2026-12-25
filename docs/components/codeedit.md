@@ -79,7 +79,11 @@ UTF-8 line (the status bar of an editor shows `line + 1`).
 | `stickyMaxLines` | int | The most pinned rows, outermost kept (default 5) |
 | `hoverDelay` | float | Rest delay in seconds before `onHover` fires (default `0.4`; `0` fires immediately on mouse move) |
 
-`wordWrap` is **not supported yet**: long lines scroll horizontally.
+Long lines scroll horizontally. With `wordWrap = true` they go on in further rows
+instead, broken after a blank where there is one and indented like the line. The
+text itself is not changed, and the line numbers still count lines. Up, Down,
+Home and End then go by rows (press Home or End again for the whole line);
+`rowsOfLine(line)` tells how many rows a line takes.
 
 ## Events
 

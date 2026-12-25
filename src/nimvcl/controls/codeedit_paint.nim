@@ -152,19 +152,21 @@ proc visibleMatches(e: CodeEdit, first, last: int): lent seq[Match] =
   e.fVisMatches
 
 proc drawTokens(e: CodeEdit, c: Canvas, text: string, toks: openArray[Token],
-                x0, ty: float32, enabled: bool, textArea: RectF) =
-  ## Draws one row from its tokens: neighbours of the same style are merged
-  ## and drawn piece by piece (split at tabs).
+                sp: RowSpan, x0, ty: float32, enabled: bool, textArea: RectF) =
+  ## Draws the row `sp` of a line from the tokens of the line: neighbours of the
+  ## same style are merged and drawn piece by piece (split at tabs).
   let t = e.theme
   let bg = e.fieldFill(t, enabled)
-  var w = Walk()
+  var w = Walk(i: sp.a, x: sp.x)
   var i = 0
-  while i < toks.len:
+  if sp.a > 0:                      # the first token that reaches into the row
+    i = toks.lowerBound(sp.a, proc(t: Token, col: int): int = (if t.stop <= col: -1 else: 0))
+  while i < toks.len and toks[i].start < sp.b:
     var j = i + 1
     let st = e.fStyles[toks[i].kind]
     while j < toks.len and sameStyle(e.fStyles[toks[j].kind], st): inc j
-    let a = toks[i].start
-    let b = toks[j - 1].stop
+    let a = max(toks[i].start, sp.a)
+    let b = min(toks[j - 1].stop, sp.b)
     let font = e.fFonts[toks[i].kind]
     i = j
     e.walkTo(text, w, a)
@@ -186,13 +188,15 @@ proc drawTokens(e: CodeEdit, c: Canvas, text: string, toks: openArray[Token],
     if w.x + x0 > textArea.right + 4: break
 
 proc paintMiniRow(e: CodeEdit, c: Canvas, s: string, toks: openArray[Token],
-                  x, y, maxW: float32, ink: Color, tabW: int) =
-  ## One text row in the minimap: a 1px bar of a pixel per column for every
+                  sp: RowSpan, x, y, maxW: float32, ink: Color, tabW: int) =
+  ## One row in the minimap: a 1px bar of a pixel per column for every
   ## run of non-blank characters of one token kind.
   let lim = int(maxW)
-  var col = 0
-  var i = 0
+  var col = int(sp.x / max(e.fAdv, 1))
+  var i = sp.a
   var ti = 0
+  if sp.a > 0:
+    ti = toks.lowerBound(sp.a, proc(t: Token, at: int): int = (if t.stop <= at: -1 else: 0))
   var runStart = -1
   var runKind = tkText
   template flush(endCol: int) =
@@ -203,7 +207,7 @@ proc paintMiniRow(e: CodeEdit, c: Canvas, s: string, toks: openArray[Token],
         c.fillRect(rectF(x + float32(runStart), y, float32(ec - runStart), 1),
                    base.withAlpha(120))
       runStart = -1
-  while i < s.len and col < lim:
+  while i < sp.b and col < lim:
     let ch = s[i]
     if ch == ' ' or ch == '\t':
       flush(col)
@@ -263,7 +267,7 @@ proc paintSticky(e: CodeEdit, c: Canvas, lines: openArray[int], bg, ink, gbg,
     if e.fHl == nil: toks = @[Token(start: 0, len: text.len, kind: tkText)]
     elif line <= exactTo: toks = e.fHl.tokens(line)
     else: discard e.fHl.lexLineGuarded(text, LexState(0), toks)     # huge file, far jump
-    e.drawTokens(c, text, toks, e.textX0, vp.y + float32(k) * rh + baseOff, enabled, textArea)
+    e.drawTokens(c, text, toks, e.lineSpan(line, 0), e.textX0, vp.y + float32(k) * rh + baseOff, enabled, textArea)
   c.popClip()
   c.fillRect(rectF(area.x, area.bottom - 1, area.w, 1), t.borderStrong)
   c.popClip()
@@ -305,17 +309,15 @@ method paint*(e: CodeEdit, c: Canvas) =
   let nRows = e.rowCount
   let firstRow = max(int(floor((e.scrollPosY - float64(PadY)) / float64(rh))), 0)
 
-  # the visible rows
+  # the visible rows, and the lines they show
+  var rows: seq[RowSpan] = @[]
   var rowLines: seq[int] = @[]
-  var rowTops: seq[float32] = @[]
-  if firstRow < nRows:
-    var line = e.rowLine(firstRow)
-    var row = firstRow
-    while line >= 0 and e.rowTop(row) < vp.bottom:
-      rowLines.add line
-      rowTops.add e.rowTop(row)
-      inc row
-      line = e.nextVisible(line)
+  var row = firstRow
+  while row < nRows and e.rowTop(row) < vp.bottom:
+    let sp = e.rowSpan(row)
+    rows.add sp
+    if rowLines.len == 0 or rowLines[^1] != sp.line: rowLines.add sp.line
+    inc row
   e.prepareTokens(rowLines)
   let sel0 = m.selection
   let selA = sel0.startPos
@@ -361,33 +363,36 @@ method paint*(e: CodeEdit, c: Canvas) =
             of dkUnderline: t.accent
             of dkBackground: t.accent.withAlpha(46)
         decos.add (a, b, d.kind, col, d.startPos == d.endPos)
-  template decoSpan(dc: untyped, line: int, text: string, body: untyped) =
-    ## Runs `body` with `xa`, `xb` set to the part of `dc` on `line` (if any).
-    if line >= dc.a.line and line <= dc.b.line:
-      let lo = if line == dc.a.line: min(dc.a.col, text.len) else: 0
-      let hi = if line == dc.b.line: dc.b.col else: text.len
-      let xa {.inject.} = x0 + e.xOfCol(text, lo)
-      var xb {.inject.} = x0 + e.xOfCol(text, min(hi, text.len))
-      if hi > text.len: xb += adv * float32(hi - text.len)   # past the end of the line
-      if dc.empty and xb - xa < adv: xb = xa + adv
-      if xb > xa: body
+  template decoSpan(dc: untyped, sp: RowSpan, text: string, body: untyped) =
+    ## Runs `body` with `xa`, `xb` set to the part of `dc` on row `sp` (if any).
+    if sp.line >= dc.a.line and sp.line <= dc.b.line:
+      let from0 = if sp.line == dc.a.line: min(dc.a.col, text.len) else: 0
+      let to0 = if sp.line == dc.b.line: dc.b.col else: text.len
+      let lo = max(from0, sp.a)
+      let hi = if sp.last: to0 else: min(to0, sp.b)
+      if hi > lo or (from0 == to0 and lo == hi and (sp.last or lo < sp.b)):
+        let xa {.inject.} = x0 + e.xInRow(text, sp, lo)
+        var xb {.inject.} = x0 + e.xInRow(text, sp, hi)
+        if hi > text.len: xb += adv * float32(hi - text.len)   # past the end of the line
+        if dc.empty and xb - xa < adv: xb = xa + adv
+        if xb > xa: body
 
   c.pushClip(textArea)
-  for ri in 0 ..< rowLines.len:
-    let line = rowLines[ri]
-    let y = rowTops[ri]
+  for ri, sp in rows:
+    let line = sp.line
+    let y = e.rowTop(firstRow + ri)
     let rowRect = rectF(textArea.x, y, textArea.w, rh)
     if c.isClippedOut(rowRect): continue
     template text: untyped = e.displayText(line)        # no copies of the line
     template plainText: untyped = m.line(line)
     template drawSel(sa, sb: CodePos) =
       if line >= sa.line and line <= sb.line:
-        let lo = if line == sa.line: sa.col else: 0
-        let hi = if line == sb.line: sb.col else: m.line(line).len
-        let xa = x0 + e.xOfCol(m.line(line), lo)
-        var xb = x0 + e.xOfCol(m.line(line), hi)
-        if line < sb.line: xb += adv * 0.7'f32          # the selected line break
-        if xb > xa: c.fillRect(rectF(xa, y, xb - xa, rh), selCol)
+        let lo = if line == sa.line: max(sa.col, sp.a) else: sp.a
+        let hi = if line == sb.line: min(sb.col, sp.b) else: sp.b
+        let xa = x0 + e.xInRow(m.line(line), sp, lo)
+        var xb = x0 + e.xInRow(m.line(line), sp, hi)
+        if line < sb.line and sp.last: xb += adv * 0.7'f32          # the selected line break
+        if hi >= lo and xb > xa: c.fillRect(rectF(xa, y, xb - xa, rh), selCol)
     # current line
     if e.fHiLine and line == caretLine and enabled and (not showSel or selFoc):
       c.fillRect(rowRect, lineHi)
@@ -396,18 +401,22 @@ method paint*(e: CodeEdit, c: Canvas) =
     # background decorations
     for dc in decos:
       if dc.kind == dkBackground:
-        decoSpan(dc, line, plainText):
+        decoSpan(dc, sp, plainText):
           c.fillRect(rectF(xa, y, xb - xa, rh), dc.col)
     # matches of the find bar: in order and disjoint, so one walk along the line
-    while mi < matches.len and matches[mi].a.line < line: inc mi
-    var walk = Walk()
-    while mi < matches.len and matches[mi].a.line == line:
-      let mt = matches[mi]
-      inc mi
-      e.walkTo(plainText, walk, mt.a.col)
+    while mi < matches.len and (matches[mi].a.line < line or
+          (matches[mi].a.line == line and matches[mi].b.col <= sp.a and
+           matches[mi].a.col < sp.a)): inc mi
+    var walk = Walk(i: sp.a, x: sp.x)
+    var mk = mi                    # a match may go on in the next row
+    while mk < matches.len and matches[mk].a.line == line and
+          (sp.last or matches[mk].a.col < sp.b):
+      let mt = matches[mk]
+      inc mk
+      e.walkTo(plainText, walk, max(mt.a.col, sp.a))
       let xa = x0 + walk.x
       if xa > textArea.right: break           # the rest is out of view
-      e.walkTo(plainText, walk, mt.b.col)
+      e.walkTo(plainText, walk, min(mt.b.col, sp.b))
       let xb = x0 + walk.x
       if xb < textArea.x: continue
       c.fillRect(rectF(xa, y + 1, max(xb - xa, 2), rh - 2), matchCol.withAlpha(70))
@@ -418,9 +427,9 @@ method paint*(e: CodeEdit, c: Canvas) =
     # bracket match
     if bm.found:
       for p in [bm.a, bm.b]:
-        if p.line == line:
-          let xa = x0 + e.xOfCol(plainText, p.col)
-          let xb = x0 + e.xOfCol(plainText, nextBoundary(plainText, p.col))
+        if p.line == line and p.col >= sp.a and p.col < sp.b:
+          let xa = x0 + e.xInRow(plainText, sp, p.col)
+          let xb = x0 + e.xInRow(plainText, sp, nextBoundary(plainText, p.col))
           c.fillRect(rectF(xa, y + 1, xb - xa, rh - 2), t.accent.withAlpha(46))
           c.frameRect(rectF(xa, y + 1, xb - xa, rh - 2), t.accent.withAlpha(150), 1)
     # indent guides
@@ -430,6 +439,7 @@ method paint*(e: CodeEdit, c: Canvas) =
         var k = 0
         while (k + 1) * m.tabWidth <= iw:
           let gx = x0 + float32(k * m.tabWidth) * adv
+          if sp.k > 0 and gx >= x0 + sp.x: break
           c.fillRect(rectF(gx, y, 1, rh), guideCol)
           inc k
     # text
@@ -438,21 +448,21 @@ method paint*(e: CodeEdit, c: Canvas) =
       let useTokens = e.fHl != nil and not (composing and line == e.compLine)
       if not useTokens:
         e.drawTokens(c, text, [Token(start: 0, len: text.len, kind: tkText)],
-                     x0, ty, enabled, textArea)
+                     sp, x0, ty, enabled, textArea)
       else:
         if e.fApprox:
           let k = e.winIndex(line)
           if k >= 0:
-            e.drawTokens(c, text, e.fWinToks[k], x0, ty, enabled, textArea)
+            e.drawTokens(c, text, e.fWinToks[k], sp, x0, ty, enabled, textArea)
           else:
-            e.drawTokens(c, text, emptyTokens, x0, ty, enabled, textArea)
+            e.drawTokens(c, text, emptyTokens, sp, x0, ty, enabled, textArea)
         else:
-          e.drawTokens(c, text, e.fHl.tokens(line), x0, ty, enabled, textArea)
+          e.drawTokens(c, text, e.fHl.tokens(line), sp, x0, ty, enabled, textArea)
     # whitespace marks
     if e.fShowWs and text.len > 0:
-      var w = Walk()
-      var i = 0
-      while i < text.len:
+      var w = Walk(i: sp.a, x: sp.x)
+      var i = sp.a
+      while i < sp.b:
         let ch = text[i]
         if ch == ' ' or ch == '\t':
           e.walkTo(text, w, i)
@@ -470,7 +480,7 @@ method paint*(e: CodeEdit, c: Canvas) =
             c.line(xe - 6, cy + 3, xe - 3, cy, wsCol, 1)
         inc i
     # the folded pill
-    if e.isCollapsed(line):
+    if sp.last and e.isCollapsed(line):
       let pr = e.pillRect(line)
       c.fillRoundRect(pr, 3, mix(bg, ink, 0.10'f32))
       c.strokeRoundRect(pr, 3, mix(bg, ink, 0.22'f32), 1)
@@ -482,7 +492,7 @@ method paint*(e: CodeEdit, c: Canvas) =
       let base = y + baseOff + fm.ascent
       for dc in decos:
         if dc.kind == dkBackground: continue
-        decoSpan(dc, line, plainText):
+        decoSpan(dc, sp, plainText):
           if dc.kind == dkUnderline:
             underline(c, xa, xb, min(base + 1.5'f32, y + rh - 1), 1, dc.col)
           else:
@@ -490,12 +500,13 @@ method paint*(e: CodeEdit, c: Canvas) =
             squiggle(c, xa, xb, top, dc.col, textArea.x - 4, textArea.right + 4)
     # IME underline
     if composing and line == e.compLine:
-      let ca = e.xOfCol(text, e.compCol)
-      let cb = e.xOfCol(text, e.compCol + e.composition.len)
       let base = y + baseOff + fm.ascent + 1.5'f32
-      underline(c, x0 + ca, x0 + cb, base, 1, ink)
-      let sa = e.xOfCol(text, e.compCol + e.compCursor)
-      if sa < cb: underline(c, x0 + sa, x0 + cb, base, 2, t.accent)
+      let ce = e.compCol + e.composition.len
+      if ce > sp.a and e.compCol < sp.b:
+        let cb = e.xInRow(text, sp, ce)
+        underline(c, x0 + e.xInRow(text, sp, max(e.compCol, sp.a)), x0 + cb, base, 1, ink)
+        let sa = e.xInRow(text, sp, max(e.compCol + e.compCursor, sp.a))
+        if sa < cb: underline(c, x0 + sa, x0 + cb, base, 2, t.accent)
 
   # caret
   if e.caretVisible and rowLines.len > 0:
@@ -505,8 +516,7 @@ method paint*(e: CodeEdit, c: Canvas) =
       let l = xc.pos.line
       if l < rowLines[0] or l > rowLines[^1] or e.isHidden(l): continue
       let w = if e.fOverwrite: adv else: 2'f32
-      carets.add rectF(e.textX0 + e.xOfCol(m.line(l), xc.pos.col),
-                       e.rowTop(e.lineRow(l)), w, rh)
+      carets.add rectF(e.textX0 + e.xOfPos(xc.pos), e.rowTop(e.posRow(xc.pos)), w, rh)
     for cr in carets:
       if cr.y + cr.h > vp.y and cr.y < vp.bottom:
         let s = c.scale
@@ -529,9 +539,10 @@ method paint*(e: CodeEdit, c: Canvas) =
     let mw = e.markerW
     let nw = e.numbersW
     let numFont = e.font
-    for ri in 0 ..< rowLines.len:
-      let line = rowLines[ri]
-      let y = rowTops[ri]
+    for ri, sp in rows:
+      if sp.k > 0: continue                  # the gutter tells of lines, not rows
+      let line = sp.line
+      let y = e.rowTop(firstRow + ri)
       if c.isClippedOut(rectF(vp.x, y, gw, rh)): continue
       # markers
       if e.fMarkers.len > 0:
@@ -578,29 +589,28 @@ method paint*(e: CodeEdit, c: Canvas) =
     c.frameRect(thumb, t.accent.withAlpha(110), 1)
     # the text, one 2px strip per row
     if shown > 0:
-      var line = e.rowLine(first)
       for k in 0 ..< shown:
-        if line < 0: break
+        let sp = e.rowSpan(first + k)
+        let line = sp.line
         let y = mr.y + float32(k) * MiniRowH
         let hl = e.fHl != nil and line < e.fHl.cleanCount
-        if hl: e.paintMiniRow(c, m.line(line), e.fHl.tokens(line), mr.x + 4, y,
+        if hl: e.paintMiniRow(c, m.line(line), e.fHl.tokens(line), sp, mr.x + 4, y,
                               mw - 8, ink, m.tabWidth)
-        else: e.paintMiniRow(c, m.line(line), emptyTokens, mr.x + 4, y, mw - 8, ink,
+        else: e.paintMiniRow(c, m.line(line), emptyTokens, sp, mr.x + 4, y, mw - 8, ink,
                              m.tabWidth)
-        line = e.nextVisible(line)
     # hotspots: the matches in view and the markers of the gutter
-    template tick(ln: int, x: float32, col: Color) =
-      let rw = e.lineRow(ln) - first
+    template tick(row: int, x: float32, col: Color) =
+      let rw = row - first
       if rw >= 0 and rw < shown:
         c.fillRect(rectF(x, mr.y + float32(rw) * MiniRowH, 3, MiniRowH), col)
-    for mt in matches: tick(mt.a.line, mr.x + 1, matchCol)
+    for mt in matches: tick(e.posRow(mt.a), mr.x + 1, matchCol)
     for mk in e.fMarkers:
       let col =
         case mk.kind
         of mkError, mkBreakpoint: t.danger
         of mkWarning: matchCol
         else: t.accent
-      tick(mk.line, mr.right - 4, col)
+      tick(e.lineRow(mk.line), mr.right - 4, col)
     c.popClip()
 
   # border over everything inside

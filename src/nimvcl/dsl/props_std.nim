@@ -1058,6 +1058,7 @@ registerClass(CodeEdit, parent = ScrollingControl, kids = noKids()):
     highlightBrackets: bool
     markerColumn: bool
     showMinimap: bool
+    wordWrap: bool
     stickyScroll: bool
     stickyMaxLines: int
   category Behaviour:

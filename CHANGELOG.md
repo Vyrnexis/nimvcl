@@ -159,6 +159,8 @@ between minor versions.
   Enter when focusable, or drag from collapsed).
 - `ScrollBox`: with `tabStop = true`, takes focus by Tab or click on empty area
   and scrolls with arrows, PageUp, PageDown, Home and End (Ctrl for horizontal ends).
+- `CodeEdit.wordWrap`: long lines go on in further rows, indented like the line,
+  instead of scrolling horizontally. Up, Down, Home and End go by rows.
 
 ### Designer
 
@@ -183,6 +185,9 @@ between minor versions.
 
 ### Fixed
 
+- `CodeEdit`: a click in a long run of CJK characters no longer lands a few
+  characters off, and an editor filled before its form is shown uses the measured
+  font afterwards.
 - `DateEdit`, `FloatSpinEdit`, `FileNameEdit` and `DirectoryEdit` keep working when
   the application sets `onExit`, `onKeyDown` or `onChange` of their inner edit.
 - `SpinEdit` and `FloatSpinEdit` no longer step with the keys when their edit is
