@@ -123,6 +123,7 @@ caret first unless it lands inside the selection.
 | `beginUndoGroup()`, `endUndoGroup()` | Make every edit in between one undo step (they nest) |
 | `touched(follow = true)` | After you changed `model` directly: resync, repaint and fire `onChange`, `onCaretMove`, `onModifiedChanged` |
 | `undo()`, `redo()`, `cutToClipboard()`, `copyToClipboard()`, `pasteFromClipboard()`, `selectAll()` | Without a selection copy and cut take the whole line |
+| `deleteSelection()`, `pasteText(text)` | Delete and paste without touching the clipboard; one undo step each, also with several carets. `deleteSelection` returns false when nothing is selected |
 | `indent()`, `outdent()`, `toggleComment()`, `duplicateLine()`, `deleteLine()`, `moveLineUp()`, `moveLineDown()` | Line commands; one undo step each |
 | `foldAll()`, `unfoldAll()`, `foldCaret()`, `unfoldCaret()`, `toggleFold(line)` | Folding; `isFolded(line)`, `canFold(line)`, `isLineVisible(line)` |
 | `setSearch(pattern, opts)`, `find(pattern, opts, forward)`, `findNext()`, `findPrev()` | Search from the caret, wrapping; the match is selected |

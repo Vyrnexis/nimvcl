@@ -1926,3 +1926,40 @@ suite "moving folded blocks":
     e.moveLineUp()
     check e.lineAt(1) == "let x = 2" and e.foldMap.collapsedLines == @[2]
     f.freeWindow()
+
+suite "without the clipboard":
+  test "deleteSelection and pasteText leave the clipboard alone":
+    let f = newShown()
+    let e = f.mk("one two\nthree four")
+    let (oldGet, oldSet) = (editClipboardGet, editClipboardSet)
+    defer: (editClipboardGet, editClipboardSet) = (oldGet, oldSet)
+    var used = 0
+    editClipboardGet = proc(): string = inc used
+    editClipboardSet = proc(s: string) = inc used
+    check not e.deleteSelection()
+    e.select((0, 0), (0, 4))
+    check e.deleteSelection() and e.text == "two\nthree four"
+    e.undo()
+    check e.text == "one two\nthree four"
+    e.select((0, 0), (0, 3))
+    e.pasteText("1\n2")
+    check e.text == "1\n2 two\nthree four" and e.caretPos == (1, 1)
+    e.undo()
+    check e.text == "one two\nthree four"
+    # several carets: one line each, and only what is selected goes
+    e.caretPos = (0, 0)
+    e.addCaret((1, 0))
+    e.pasteText("a\nb")
+    check e.text == "aone two\nbthree four"
+    check not e.deleteSelection()
+    check e.text == "aone two\nbthree four"
+    f.key(keyRight, {ssShift})
+    check e.deleteSelection() and e.text == "ane two\nbhree four"
+    e.undo()
+    check e.text == "aone two\nbthree four"
+    e.selectAll()
+    e.readOnly = true
+    check not e.deleteSelection()
+    e.pasteText("x")
+    check e.text == "aone two\nbthree four" and used == 0
+    f.freeWindow()

@@ -2281,10 +2281,22 @@ proc cutToClipboard*(e: CodeEdit) =
     e.copyToClipboard()
     e.deleteLine()
 
-proc pasteFromClipboard*(e: CodeEdit) =
-  if e.readOnly: return
-  let s = editClipboardGet()
-  if s.len == 0: return
+proc deleteSelection*(e: CodeEdit): bool {.discardable.} =
+  ## Deletes the selected text (that of every caret) as one undo step and leaves
+  ## the clipboard alone. False when nothing is selected or the text is read-only.
+  if e.readOnly: return false
+  if e.fExtraCarets.len > 0:
+    if e.multiTexts.len == 0: return false
+    e.multiEdit(proc(s: Selection, rank: int): CaretEdit =
+      (s.startPos, s.endPos, "", s.startPos))
+  elif not e.fModel.deleteSelection(): return false
+  e.fDesiredX = -1
+  e.touched()
+  true
+
+proc pasteText*(e: CodeEdit, s: string) =
+  ## Inserts `s` the way Paste does, as one undo step, without the clipboard.
+  if e.readOnly or s.len == 0: return
   if e.fExtraCarets.len > 0:
     e.multiPaste(s)
     e.touched()
@@ -2300,6 +2312,10 @@ proc pasteFromClipboard*(e: CodeEdit) =
   else:
     discard m.typeText(s)
   e.touched()
+
+proc pasteFromClipboard*(e: CodeEdit) =
+  if e.readOnly: return
+  e.pasteText(editClipboardGet())
 
 proc indent*(e: CodeEdit) =
   ## Indents the selected lines (the caret line without a selection).
@@ -2877,11 +2893,7 @@ method runEditCommand*(e: CodeEdit, cmd: EditCommand) =
   of cmdCut: e.cutToClipboard()
   of cmdCopy: e.copyToClipboard()
   of cmdPaste: e.pasteFromClipboard()
-  of cmdDelete:
-    if e.hasSelection:
-      e.deleteForward(word = false)     # knows several carets
-      e.fDesiredX = -1
-      e.touched()
+  of cmdDelete: e.deleteSelection()
   of cmdSelectAll: e.selectAll()
 method preferredSize*(e: CodeEdit): SizeF = sizeF(e.width, e.height)
 
