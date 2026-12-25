@@ -294,6 +294,10 @@ suite "grids":
     f.feed(ekMouseUp, x1, y1)
     check g.selection == (1, 1, 3, 3)
     check changes > 3
+    # an automatic drag takes data cells, not the header or its borders
+    check g.dragStartsAt(g.cellRect(1, 1).x + 5, g.cellRect(1, 1).y + 5)
+    check not g.dragStartsAt(g.cellRect(1, 0).x + 20, g.cellRect(1, 0).y + 5)
+    check not g.dragStartsAt(g.cellRect(1, 0).right - 1, g.cellRect(1, 0).y + 5)
     # no goRangeSelect: Shift does nothing
     g.options = g.options - {goRangeSelect}
     f.tap(keyRight, {ssShift})

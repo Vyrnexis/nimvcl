@@ -892,6 +892,14 @@ proc updateCursor(g: DrawGrid, p: PointF) =
     else: crDefault
   if g.cursor != cur: g.cursor = cur
 
+method dragStartsAt*(g: DrawGrid, x, y: float32): bool =
+  ## Only on data cells: the header sorts and moves columns, borders resize.
+  let p = pointF(x, y)
+  if goColSizing in g.fOptions and g.colBorderAt(p) >= 0 or
+     goRowSizing in g.fOptions and g.rowBorderAt(p) >= 0: return false
+  let cell = g.cellAt(p)
+  cell.col >= g.fFixedCols and cell.row >= g.fFixedRows
+
 method doMouseDown*(g: DrawGrid, button: MouseButton, shift: ShiftState,
                     x, y: float32) =
   g.fDownOnBorder = false
