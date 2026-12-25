@@ -391,10 +391,11 @@ func extensionOf(d: SaveDialog): string =
   d.defaultExt.strip(trailing = false, chars = {'.'})
 
 method accept(d: SaveDialog, files: var seq[string]): bool =
-  if d.defaultExt.len == 0 or files.len == 0: return true
+  let ext = d.extensionOf
+  if d.defaultExt.len == 0 or ext.len == 0 or files.len == 0: return true
   let name = extractFilename(files[0])
   if name.len == 0 or name[0] == '.' or splitFile(name).ext.len > 0: return true
-  files[0] = files[0] & "." & d.extensionOf
+  files[0] = files[0] & "." & ext
   # the system asked about the name without the extension, not about this one
   not fileExists(files[0]) or
     messageDlg(extractFilename(files[0]) & " already exists. Replace it?",
@@ -411,9 +412,12 @@ proc start(d: FileDialogBase, kind: FileDialogKind, onDone: FileDialogDoneProc) 
     var files = files
     try:
       if ok:
+        let before = d.fFilterIndex
         d.fFilterIndex = if filter in 0 ..< d.filters.len: filter + 1 else: 0
         ok = d.accept(files)
-        if not ok: files.setLen 0
+        if not ok:
+          files.setLen 0
+          d.fFilterIndex = before
     finally: d.running = false
     if ok: d.files = files
     if onDone != nil: onDone(ok, files)

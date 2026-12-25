@@ -620,13 +620,15 @@ proc pump(a: TApplication, timeoutMs: int) =
   a.runQueued()
   discard a.runPendingQuit()
   let idle = a.onIdle           # a copy: the handler may change `onIdle`
-  if idle != nil:
-    let again = a.idleFailed
-    a.idleFailed = true
+  if idle == nil: a.idleFailed = false
+  else:
     try:
       idle()
       a.idleFailed = false
-    except Exception as e: a.handleError(e, again)
+    except Exception as e:
+      let again = a.idleFailed
+      a.idleFailed = true
+      a.handleError(e, again)
   a.runIdleHooks()
 
 proc processMessages*(a: TApplication, timeoutMs = 0) =
@@ -649,6 +651,7 @@ proc shutdown*(a: TApplication) =
   ## handler (`onExit`, `onClosed`) does not stop it: the first one goes to
   ## `onException`, or to stderr, after everything is released.
   a.shuttingDown = true
+  defer: a.shuttingDown = false      # a form shown later starts SDL without `init`
   var failed: ref Exception = nil
   template guarded(body: untyped) =
     try: body

@@ -619,6 +619,7 @@ proc showOverflowMenu*(t: ToolBar, selectFirst = false): PopupWindow {.discardab
       let b = ToolButton(c)
       if b.fKind == tbsDropDown and b.fDropDownMenu != nil and b.isEnabled and
          b.fDropDownMenu.onPopup != nil:
+        b.fDropDownMenu.popupComponent = b
         b.fDropDownMenu.onPopup(b.fDropDownMenu)     # may fill the menu
       if b.fKind == tbsDropDown and b.fDropDownMenu != nil and b.fDropDownMenu.items.count > 0:
         let it = m.addItem(buttonText(c, i))

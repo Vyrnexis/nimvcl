@@ -256,10 +256,13 @@ suite "file dialogs":
     check run("a.md") == "a.md" and run(".profile") == ".profile"
     check run("a", 1) == "a.png" and d.filterIndex == 1
     check run("a", 2) == "a.log"                         # "*" names no extension
+    d.defaultExt = "."
+    check run("a", 2) == "a"
+    d.defaultExt = "log"
     # `a.txt` exists, and the system only asked about `a`
     writeFile(dir / "a.txt", "keep")
     answer = mbNo
-    check run("a", 0) == "cancelled"
+    check run("a", 0) == "cancelled" and d.filterIndex == 2   # of the last successful run
     answer = mbYes
     check run("a", 0) == "a.txt"
 

@@ -29,6 +29,7 @@ proc setCursorShape*(c: Cursor) =
   ## Makes `c` the current cursor (no-op when it already is), or remembers it
   ## while `forceCursor` is on.
   wanted = if c == crDefault: crArrow else: c
+  if sdl.wasInit(sdl.INIT_VIDEO) == 0: return      # a failed cursor would be cached
   let c = if forced != crDefault: forced else: wanted
   if haveCurrent and current == c: return
   if not made[c]:

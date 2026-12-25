@@ -472,6 +472,7 @@ suite "ToolButton tbsDropDown":
     let icons = newImageList(16, 16)
     pm.images = icons
     pm.onPopup = proc(m: PopupMenu) =
+      check m.popupComponent == Component(dd)
       if m.items.count == 0:
         let it = m.addItem("PDF", (proc(s: MenuItem) = inc hit), shortcut("Ctrl+P"))
         it.imageIndex = 0

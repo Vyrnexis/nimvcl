@@ -245,7 +245,7 @@ when defined(windows):
     {.stdcall, dynlib: "user32", importc: "SetWindowPos".}
 
 proc setTitleButtons*(w: PlatformWindow, minimize, maximize: bool) =
-  ## Takes the minimise / maximise button off the title bar (Windows; elsewhere
+  ## Which of the minimise / maximise buttons the title bar has (Windows; elsewhere
   ## the window manager decides and this does nothing). SDL sets the style again
   ## with the border, the resizing and full screen: call it after those.
   when defined(windows):
@@ -258,9 +258,8 @@ proc setTitleButtons*(w: PlatformWindow, minimize, maximize: bool) =
                                PROP_WINDOW_WIN32_HWND_POINTER.cstring, nil)
     if h == nil: return
     let old = getStyle(h, GwlStyle)
-    var v = old
-    if not minimize: v = v and not MinBox
-    if not maximize: v = v and not MaxBox
+    var v = if minimize: old or MinBox else: old and not MinBox
+    v = if maximize: v or MaxBox else: v and not MaxBox
     if v == old: return
     discard setStyle(h, GwlStyle, v)
     discard setWindowPos(h, nil, 0, 0, 0, 0, FrameChanged)

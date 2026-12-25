@@ -205,7 +205,7 @@ func position*(f: Form): FormPosition = f.fPosition
 proc `position=`*(f: Form, v: FormPosition) = f.fPosition = v
 
 proc applyBorderIcons(f: Form) =
-  if f.fUi.win != nil and f.fBorderStyle != bsNone:
+  if f.fUi.win != nil and f.fBorderStyle != bsNone and not f.fFullScreen:
     f.fUi.win.setTitleButtons(biMinimize in f.fBorderIcons,
                               biMaximize in f.fBorderIcons and f.fBorderStyle == bsSizeable)
 
@@ -216,10 +216,6 @@ proc `borderIcons=`*(f: Form, v: BorderIcons) =
   ## `borderStyle = bsSingle` takes the maximise button away on most of them.
   if v == f.fBorderIcons: return
   f.fBorderIcons = v
-  let w = f.fUi.win
-  if w == nil: return
-  w.setBordered(f.fBorderStyle != bsNone)     # brings the usual buttons back
-  w.setResizable(f.fBorderStyle == bsSizeable)
   f.applyBorderIcons()
 
 func opacity*(f: Form): float32 = f.fOpacity
@@ -545,7 +541,7 @@ proc show*(f: Form) =
   f.fUi.hidden = false
   f.fUi.dirty = true
   if f.fWindowState != wsNormal: f.applyWindowState()
-  if f.fFullScreen: f.applyFullScreen()
+  f.applyFullScreen()            # may have been changed while hidden
   Control(f).notifyVisibility()
   let h = f.onShow
   try:

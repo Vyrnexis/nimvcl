@@ -413,8 +413,9 @@ suite "errors shown to the user":
     check shown == @["hiding"]
     f.show()
     Application.shutdown()
-    Application.showError("over")
-    check shown == @["hiding"]
+    check shown == @["hiding"]                  # not the one from closing `f`
+    Application.showError("again")               # a new form may be shown now
+    check shown == @["hiding", "again"]
 
   test "from another thread the box comes later on the UI thread":
     var t: Thread[void]
@@ -938,6 +939,26 @@ suite "misc (findings 13, 14, 15, 19, 20)":
   teardown:
     startTimerImpl = startPlatformTimer
     for f in openForms(): f.freeWindow()
+
+  test "an onIdle that fails in a nested loop is reported":
+    let was = Application.reraiseErrors
+    let handler = Application.onException       # another test's
+    Application.reraiseErrors = false
+    Application.onException = nil
+    var shown: seq[string]
+    Application.onShowError = proc(message, details: string) = shown.add message
+    var depth = 0
+    Application.onIdle = proc() =
+      inc depth
+      if depth == 1: Application.processMessages()
+      elif depth == 2: raise newException(ValueError, "nested idle")
+    defer:
+      Application.onIdle = nil
+      Application.onShowError = nil
+      Application.onException = handler
+      Application.reraiseErrors = was
+    Application.processMessages()
+    check shown.len == 1
 
   test "Application.cursor and withWaitCursor":
     check Application.cursor == crDefault
