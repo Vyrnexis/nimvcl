@@ -332,3 +332,16 @@ The work runs on subscription limits, so context size matters as much as the amo
 - **`Notifier` (S14):** connects at the first notification; Linux only.
 - **`asyncloop` (S16):** a module of its own that `import nimvcl` leaves out. On Linux and macOS a thread watches the dispatcher; Windows looks every 15 ms while something is pending.
 - **Trying it:** the showcase, page Editor & dialogs; the window itself uses `FormStorage`.
+
+### Decisions made in stage 6
+
+- **Taskbar progress (A6):** the SDL functions are looked up at run time, because SDL before 3.4 lacks them. Whether the button shows it is up to the desktop.
+- **D-Bus:** `platform/libdbus.nim` is the only binding; notifications, tray and accessibility use it, each with a connection of its own.
+- **Paths (A8):** filled on the CPU, so they look the same with every renderer; plain shapes keep the faster way they had. Text that is turned goes the same way.
+- **Pie (A9):** built after the paths, which draw it.
+- **Printing:** a page is a picture, in the PDF file too, so its text cannot be selected. `lp` prints on Linux and macOS, GDI on Windows. Tests use a stand-in for `lp`, and "Microsoft Print to PDF" into a file; nothing was printed on paper.
+- **PDF on Windows:** the SDL_image there writes PNG files with transparency only, which a PDF file cannot take over, so `pdf.nim` compresses those pages itself.
+- **Tree columns (T3):** the names of `ListView`. There is no `stretch` and no moving of columns with the mouse. In `nodeLines` and form files a tab now starts a sub-item.
+- **Folder views (K5):** `ShellTreeView` and `ShellListView` only read the disk. Opening, renaming and dropping files is left to the program. Folders are read on the UI thread and not watched. In the designer they do not publish the items and columns of `TreeView` and `ListView`.
+- **Notifier on Windows and macOS (S15, 16e):** not started; it needs real machines and a decision first.
+- **Trying it:** the showcase: page Painting, tab Paths, charts and printing; page Lists & trees, tabs TreeView and Files; page Ranges for the taskbar button.
