@@ -69,8 +69,9 @@ mini.onChange = icons
 maxi.onChange = icons
 
 newLabel(f, "Amount", 16, 196)
-let amount = newFloatSpinEdit(f, 1234567.89, 90, 190, 150, 28)
+let amount = newFloatSpinEdit(f, 0, 90, 190, 150, 28)
 amount.maxValue = 1e9
+amount.value = 1234567.89
 amount.onChange = proc(s: Control) = say "Amount: " & $amount.value
 newLabel(f, "Date", 310, 196)
 let date = newDateEdit(f)

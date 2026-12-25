@@ -231,6 +231,7 @@ nim c -r examples/designer_demo.nim   # design mode on a form
 nim c -r examples/dock_demo.nim       # docking: split, tab and float panels
 nim c -r examples/pickers_demo.nim    # colour picker, swatch grid, colour and font dialogs
 nim c -r examples/diff_demo.nim       # side-by-side DiffView with change navigation
+nim c -r examples/window_demo.nim     # errors, links, wait cursor, full screen, opacity, dropped files and text
 nim c -r examples/tray_demo.nim       # tray icon (ImageList + PopupMenu), notifications, ToggleSwitch, SegmentedControl, RichView
 nim c -r examples/showcase.nim        # the component gallery
 ```
