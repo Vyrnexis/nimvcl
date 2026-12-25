@@ -1,7 +1,7 @@
 ## The document model of `RichView`: blocks of styled text runs. `parseMarkdown`
 ## (`controls/markdown.nim`) makes one from Markdown.
 
-import ../graphics/color
+import ../graphics/[color, image]
 
 type
   RichRunStyle* = enum
@@ -15,6 +15,11 @@ type
     styles*: set[RichRunStyle]
     href*: string
     color*, background*: Color   ## fully transparent (the default): the theme's
+
+    image*: Image                ## drawn instead of `text`, which is what is copied
+    imageHeight*: float32
+      ## Logical px, 0 for the size in the file. Give a small picture that belongs
+      ## to the text the height of the font. A wide one shrinks to the view.
 
   RichBlockKind* = enum rbParagraph, rbHeading, rbListItem, rbCodeBlock
 

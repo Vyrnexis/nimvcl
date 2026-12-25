@@ -895,7 +895,11 @@ registerClass(CodeEdit, parent = ScrollingControl, kids = noKids()):
     onHover: CodeHoverEvent
     onHoverEnd: CodeEditEvent
 
-registerClass(RichView, parent = ScrollingControl, kids = noKids()):
+registerClass(TextView, parent = ScrollingControl, abstract = true, kids = noKids()):
+  category Events:
+    onSelectionChange: NotifyEvent
+
+registerClass(RichView, parent = TextView, kids = noKids()):
   category Behaviour:
     followEnd: bool
     maxBlocks: int
@@ -906,7 +910,6 @@ registerClass(RichView, parent = ScrollingControl, kids = noKids()):
   category Events:
     onLinkClick: LinkClickEvent
     onLinkHover: LinkClickEvent
-    onSelectionChange: NotifyEvent
 
 registerClass(ColorPicker, parent = Container, kids = noKids()):
   category Data:
@@ -927,14 +930,13 @@ registerClass(ColorSwatchGrid, parent = Control):
   category Events:
     onPick: ColorPickEvent
 
-registerClass(DiffView, parent = ScrollingControl, kids = noKids()):
-  category Events:
-    onSelectionChange: NotifyEvent
+registerClass(DiffView, parent = TextView, kids = noKids())
 
 registerClass(FindBar, parent = Container, kids = noKids()):
   category Behaviour:
     replaceMode: bool
     editor: CodeEdit
+    textView: TextView
   category Events:
     onStep: FindStepEvent
     onFindChange: NotifyEvent

@@ -519,6 +519,7 @@ suite "RichView selection":
     let f = newShown(300, 200)
     let rv = newRichView(f, 0, 0, 300, 200)
     var clip = "untouched"
+    let red = hex"#ff0000"
     let oldSet = editClipboardSet
     editClipboardSet = proc(s: string) = clip = s
     var primary = ""
@@ -684,3 +685,88 @@ suite "RichView selection":
     rv.select((0, 0), (99, 0))
     rv.document = sampleDoc()
     check not rv.hasSelection
+
+  test "find marks and steps through the matches":
+    rv.appendBlocks numbered(1, 40)
+    rv.appendBlock para("a Needle and a needle")
+    check rv.find("needle")
+    check rv.selStartPos == (40, 2)
+    check rv.scrollY > 0
+    check rv.findNext()
+    check rv.selStartPos == (40, 15)
+    check rv.findNext()                    # round to the first
+    check rv.selStartPos == (40, 2)
+    f.press(keyF3)                         # not focused
+    check rv.selStartPos == (40, 2)
+    rv.setFocus()
+    f.press(keyF3, {ssShift})
+    check rv.selStartPos == (40, 15)
+    check rv.find("NEEDLE", SearchOptions()) == false
+    check not rv.hasSelection
+    check rv.find("(", SearchOptions(regex: true)) == false
+    check rv.find("^1\\d has", SearchOptions(regex: true))
+    check rv.selText == "10 has"
+    check rv.findNext(false)
+    check rv.selText == "19 has"
+    # the marks: a match apart from the selected one
+    rv.document = RichDocument(blocks: @[para("aa bb aa")])
+    let plain = f.shot().count(f.theme.surface, 0 .. 40)
+    rv.find("aa")
+    rv.clearSelection()
+    check f.shot().count(f.theme.surface, 0 .. 40) < plain - 300
+    rv.find("")
+    check f.shot().count(f.theme.surface, 0 .. 40) == plain
+
+  test "a FindBar drives the view":
+    let bar = newFindBar(f)
+    bar.textView = rv
+    check bar.textView == rv
+    rv.appendBlocks [para("one two"), para("two"), para("three")]
+    bar.setFindText("two", report = true)
+    check bar.status == "1 of 2"
+    bar.findEdit.setFocus()
+    f.press(keyEnter)
+    check bar.status == "2 of 2"
+    check rv.selStartPos == (1, 0)
+    bar.setFindText("nothing", report = true)
+    check bar.statusBad
+    bar.setFindText("two", report = true)
+    f.press(keyEscape)
+    check not bar.visible
+    check not rv.hasMatches
+    check rv.focused
+    bar.visible = true
+    check bar.status == "2 of 2"           # goes on where the selection is
+    let ed = newCodeEdit(f)                # another target takes the bar over
+    bar.editor = ed
+    check bar.textView == nil
+    check not rv.hasMatches
+    bar.textView = rv
+    check bar.editor == nil
+    rv.free()
+    check bar.textView == nil
+    bar.setFindText("x", report = true)
+
+  test "inline images":
+    let img = newImage(40, 20, red)
+    rv.document = RichDocument(blocks: @[RichBlock(runs: @[
+      RichRun(text: "before "), RichRun(text: ":smile:", image: img, imageHeight: 10),
+      RichRun(text: " after")])])
+    check f.shot().count(red, 0 .. 60) == 20 * 10
+    rv.selectAll()
+    check rv.selText == "before :smile: after"
+    let r = rv.rectOfPos((0, 7))
+    check rv.textPosAt(r.x + 2, r.y + 5) == (0, 7)
+    check rv.textPosAt(r.x + 18, r.y + 5) == (0, 14)
+    # its own size, and shrunk to the view
+    rv.document = RichDocument(blocks: @[RichBlock(runs: @[RichRun(image: img)])])
+    check f.shot().count(red, 0 .. 60) == 800
+    let wide = newImage(1000, 100, red)
+    var hits = 0
+    rv.onLinkClick = proc(s: Control, href: string) = inc hits
+    rv.document = RichDocument(blocks: @[RichBlock(runs: @[
+      RichRun(image: wide, styles: {rsLink}, href: "x")])])
+    rv.ensureLayout()
+    check rv.contentH < 60
+    f.click(250, 20)
+    check hits == 1

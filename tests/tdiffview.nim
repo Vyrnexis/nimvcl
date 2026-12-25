@@ -95,6 +95,9 @@ block selection:
     for col in 0 .. v.lineText(line).len:
       let r = v.rectOfPos((line, col))
       doAssert v.textPosAt(r.x + 0.5, r.y + 2) == (line, col)
+  doAssert v.find("FOUR") and v.selText == "four"
+  discard f.paintIfDirty()
+  v.find("")
   # a long line, scrolled
   v.setTexts("", "é\t".repeat(4000))
   doAssert not v.hasSelection

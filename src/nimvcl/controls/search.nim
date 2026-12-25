@@ -190,6 +190,17 @@ proc findPrev*(s: Searcher, m: CodeModel, before: CodePos, found: var Match,
         return true
   false
 
+iterator matchesIn*(s: Searcher, line: string): tuple[a, b: int] =
+  ## Every match in one line as byte indices, without empty ones.
+  s.fAborted = false
+  var lm: LineMatch
+  var c = 0
+  while c <= line.len and s.matchInLine(line, c, lm):
+    if lm.b > lm.a:
+      yield (lm.a, lm.b)
+      c = lm.b
+    else: c = if lm.a >= line.len: line.len + 1 else: nextBoundary(line, lm.a)
+
 iterator matches*(s: Searcher, m: CodeModel, a: CodePos = (0, 0),
                   b: CodePos = (-1, -1)): Match =
   ## Every match inside [a, b] (default: the whole document), in order.

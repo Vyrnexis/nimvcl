@@ -284,6 +284,17 @@ proc paintSelection(v: DiffView, c: Canvas, box: RectF, line: string, right: boo
              if v.focused: t.selectionText else: t.text)
   c.popClip()
 
+proc paintMatches(v: DiffView, c: Canvas, box: RectF, line: string, right: bool,
+                  idx: int, cached: LongLine) =
+  if right != v.selRight or not v.hasMatches: return
+  c.pushClip(box)
+  for m in v.matchesOf(idx):
+    let x1 = v.xOfCol(line, cached, m.a)
+    let x2 = v.xOfCol(line, cached, m.b + 1)
+    if x2 < 0 or x1 > box.w: continue
+    c.paintMatch(rectF(box.x + x1, box.y + 1, x2 - x1, box.h - 2))
+  c.popClip()
+
 proc drawSource(v: DiffView, c: Canvas, box: RectF, line: string, spans: seq[DiffSpan],
                 right: bool, idx: int, strong: Color, styles: SyntaxStyles) =
   let cached = v.longLines[right].getOrDefault(idx)
@@ -294,6 +305,7 @@ proc drawSource(v: DiffView, c: Canvas, box: RectF, line: string, spans: seq[Dif
     if v.lexer != nil:
       discard v.lexer.lexLineGuarded(line, v.states[right][idx], tokens)
     v.drawLine(c, box, line, spans, nil, tokens, strong, styles)
+  v.paintMatches(c, box, line, right, idx, cached)
   v.paintSelection(c, box, line, right, idx, cached, styles)
 
 method paint*(v: DiffView, c: Canvas) =

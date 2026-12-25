@@ -7,13 +7,17 @@
 ## shows the standard edit menu. On Linux a finished selection is also the primary
 ## selection, which a middle click pastes.
 ##
+## `find` marks all matches and selects the next one; `findBar.textView = view`
+## links a `FindBar`. F3 and Shift+F3 go to the next and previous match.
+##
 ## A position is a line and a byte index in the plain text of that line. A
 ## descendant decides what a line is and overrides `lineTotal`, `lineText`,
 ## `textPosAt` and `rectOfPos`; it paints what `selectedCols` returns.
 
 import std/[monotimes, times]
 import ../core/timer
-import ./[common, scrolling, textutil, edit]
+import ../graphics/[canvas, color, geometry]
+import ./[common, scrolling, textutil, edit, findbar, search]
 
 type
   TextPos* = tuple[line, col: int]
@@ -29,11 +33,16 @@ type
     fPressX, fPressY, fDragX, fDragY: float32
     fDoubleAt: MonoTime            ## to recognise a triple click
     fDragTimer: Timer
+    fSearch: Searcher              ## nil: nothing to find
+    fFindText: string
+    fFindOpts: SearchOptions
+    fBar: FindBar
     onSelectionChange*: NotifyEvent
 
 const
   DragScrollMs = 45
   DragStart = 4'f32                ## px before a press becomes a drag
+  MatchColor = hex"#f59e0b"         ## as in `CodeEdit`
 
 # ------------------------------------------------------ for the descendants
 
@@ -182,6 +191,8 @@ method textInputRect*(v: TextView): RectF =
 
 # -------------------------------------------------------------------- mouse
 
+proc `textView=`*(b: FindBar, v: TextView)
+
 proc stopDrag(v: TextView) =
   v.fPressed = false
   v.fDragging = false
@@ -283,9 +294,141 @@ method doExit*(v: TextView) =
 
 method releaseResources*(v: TextView) =
   v.stopDrag()
+  if v.fBar != nil: v.fBar.textView = nil
   if v.fDragTimer != nil: v.fDragTimer.free()
   v.fDragTimer = nil
   procCall releaseResources(ScrollingControl(v))
+
+# --------------------------------------------------------------------- find
+
+proc revealPos(v: TextView, p: TextPos)
+
+iterator matchesOf*(v: TextView, line: int): Slice[int] =
+  ## The found text in a line, for a descendant to paint.
+  if v.fSearch != nil:
+    for m in v.fSearch.matchesIn(v.lineText(line)): yield m.a .. m.b - 1
+
+proc paintMatch*(c: Canvas, r: RectF) =
+  ## Marks found text, over it.
+  c.fillRect(r, MatchColor.withAlpha(70))
+  c.frameRect(r, MatchColor.withAlpha(150), 1)
+
+func hasMatches*(v: TextView): bool = v.fSearch != nil
+  ## Whether there is a search, so matches may have to be painted.
+
+proc showStatus(v: TextView) =
+  ## Counts the matches for the linked bar.
+  if v.fBar == nil: return
+  if v.fSearch == nil:
+    let bad = v.fFindText.len > 0
+    v.fBar.setStatus(if bad: "Invalid pattern" else: "", bad)
+    return
+  var count, current = 0
+  let a = v.selStartPos
+  let b = v.selEndPos
+  for line in 0 ..< v.lineTotal:
+    for m in v.matchesOf(line):
+      inc count
+      if a == (line, m.a) and b == (line, m.b + 1): current = count
+  if count == 0: v.fBar.setStatus("No results", true)
+  elif current > 0: v.fBar.setStatus($current & " of " & $count)
+  else: v.fBar.setStatus($count & " found")
+
+proc stepMatch(v: TextView, forward: bool, start: TextPos): bool =
+  ## Selects the first match from `start` on, or the last one that ends there;
+  ## goes on at the other end of the text.
+  let n = v.lineTotal
+  if v.fSearch == nil or n == 0: return false
+  for i in 0 .. n:                         # the first line twice, for its other part
+    let line = (start.line + (if forward: i else: n - i mod n)) mod n
+    var hit = 0 .. -1
+    for m in v.matchesOf(line):
+      if forward:
+        if i > 0 or m.a >= start.col:
+          hit = m
+          break
+      elif i > 0 or m.b < start.col: hit = m
+    if hit.b >= hit.a:
+      v.setSelection((line, hit.a), (line, hit.b + 1))
+      v.revealPos((line, hit.b + 1))
+      v.revealPos((line, hit.a))
+      return true
+  result = false
+
+proc findNext*(v: TextView, forward = true): bool {.discardable.} =
+  ## Selects the next or previous match of the last `find`; false without one.
+  result = v.stepMatch(forward, if forward: v.selEndPos else: v.selStartPos)
+  v.showStatus()
+
+proc find*(v: TextView, text: string, opts = SearchOptions(ignoreCase: true)): bool {.discardable.} =
+  ## Marks every place where `text` occurs and selects the first one from the
+  ## selection on; "" ends the search. False when nothing was found or, with
+  ## `opts.regex`, when the pattern is invalid.
+  v.fFindText = text
+  v.fFindOpts = opts
+  v.fSearch = nil
+  if text.len > 0:
+    try: v.fSearch = newSearcher(text, opts)
+    except RegexError: discard             # the bar shows it
+  v.invalidate()
+  result = v.stepMatch(true, v.selStartPos)
+  if not result: v.clearSelection()
+  v.showStatus()
+
+func findText*(v: TextView): string = v.fFindText
+
+type
+  TextViewLink = ref object of FindTargetLink
+    bar: FindBar
+    view: TextView
+
+proc findFromBar(l: TextViewLink) =
+  if l.view == nil: return
+  l.view.find(l.bar.findText, SearchOptions(ignoreCase: not l.bar.matchCase,
+                                            wholeWord: l.bar.wholeWord,
+                                            regex: l.bar.useRegex))
+
+method targetFindChange(l: TextViewLink) = l.findFromBar()
+method targetOptionsChange(l: TextViewLink) = l.findFromBar()
+method targetStep(l: TextViewLink, forward: bool) =
+  if l.view != nil: l.view.findNext(forward)
+method targetClose(l: TextViewLink) =
+  if l.view == nil: return
+  l.bar.visible = false
+  if l.view.canFocus: l.view.setFocus()
+method targetVisibilityChanged(l: TextViewLink) =
+  # A closed bar takes the marks away; opened again it brings them back.
+  if l.view == nil: return
+  if l.bar.visible: l.findFromBar()
+  else: l.view.find("")
+method targetRelease(l: TextViewLink) =
+  let v = l.view
+  l.view = nil
+  if v == nil: return
+  v.fBar = nil
+  v.find("")
+
+proc textView*(b: FindBar): TextView =
+  ## The `RichView` or `DiffView` this bar searches, or nil.
+  if b.targetLink != nil and b.targetLink of TextViewLink: TextViewLink(b.targetLink).view
+  else: nil
+
+proc `textView=`*(b: FindBar, v: TextView) =
+  ## Links a standalone bar to a view (nil unlinks): the find field, the options,
+  ## the steps and the counter work on it. A view has one bar; the replace part
+  ## does nothing. Show the bar and focus `findEdit` to start a search.
+  if b.textView == v and (v != nil or b.targetLink == nil or not (b.targetLink of TextViewLink)): return
+  if b.targetLink != nil:
+    let old = b.targetLink
+    b.targetLink = nil
+    old.targetRelease()
+  b.setStatus("")
+  if v == nil: return
+  if v.fBar != nil: v.fBar.textView = nil
+  let link = TextViewLink(bar: b, view: v)
+  b.targetLink = link
+  v.fBar = b
+  if b.visible: link.findFromBar()
 
 # ----------------------------------------------------------------- keyboard
 
@@ -341,7 +484,10 @@ method doKeyDown*(v: TextView, key: var Key, shift: ShiftState) =
   procCall doKeyDown(ScrollingControl(v), key, shift)
   if key == Key(0) or not v.isEnabled or ssAlt in shift or ssSuper in shift: return
   let ctrl = ssCtrl in shift
-  if ssShift in shift:
+  if key == keyF3 and not ctrl and v.fSearch != nil:
+    v.findNext(ssShift notin shift)
+    key = Key(0)
+  elif ssShift in shift:
     if v.extendBy(key, ctrl): key = Key(0)
   elif ctrl and key == 'a'.key:
     v.selectAll()

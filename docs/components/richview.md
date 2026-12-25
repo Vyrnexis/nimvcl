@@ -35,7 +35,7 @@ view.onLinkClick = proc(sender: Control, href: string) =
 | `RichDocument` | `blocks: seq[RichBlock]` | Top-level document |
 | `RichBlock` | `kind: RichBlockKind`, `level: int`, `runs: seq[RichRun]`, `code: string`, `hangIndent: float32` | One block; `level` (1..4) scales headings, `code` holds raw text for `rbCodeBlock`, `hangIndent` is where wrapped lines and the text after a tab start |
 | `RichBlockKind` | `rbParagraph`, `rbHeading`, `rbListItem`, `rbCodeBlock` | Block layout kind |
-| `RichRun` | `text: string`, `styles: set[RichRunStyle]`, `href: string`, `color`, `background: Color` | Inline styled text span; a transparent colour (the default) means the theme's |
+| `RichRun` | `text: string`, `styles: set[RichRunStyle]`, `href: string`, `color`, `background: Color`, `image: Image`, `imageHeight: float32` | Inline styled text span; a transparent colour (the default) means the theme's. An `image` is drawn instead of the text, at `imageHeight` or its own size; `text` is then what is copied |
 | `RichRunStyle` | `rsBold`, `rsItalic`, `rsCode`, `rsLink`, `rsUnderline`, `rsStrikeOut` | Inline styles (`rsCode` draws a pill chip; `rsLink` underlines and highlights on hover) |
 
 ## Common properties
@@ -84,6 +84,18 @@ the whole text), `Ctrl+A` and `Ctrl+C`. A right click shows the usual menu.
 | `select(first, last)`, `selectAll()`, `clearSelection()` | Change the selection |
 | `copyToClipboard()` | Copies the selected text |
 | `onSelectionChange` | Event: the selection changed |
+
+## Finding text
+
+```nim
+let bar = newFindBar(form)
+bar.textView = view            # or in the designer
+bar.findEdit.setFocus()
+```
+
+The bar marks all matches in the view, counts them and goes from one to the next;
+`F3` and `Shift+F3` do the same in the view. Closing the bar removes the marks.
+From code: `find(text, opts)`, `findNext(forward = true)`, and `find("")` to end.
 
 ## A log or chat
 
@@ -140,7 +152,7 @@ links, and backslash escapes.
 
 `onLinkClick` receives the raw `href` string; `RichView` does not open files
 or web URLs itself. Inline image syntax (`![alt](path)`) is not rendered as an
-embedded image.
+embedded image: add a `RichRun` with an `image` for that.
 
 ## Tips
 

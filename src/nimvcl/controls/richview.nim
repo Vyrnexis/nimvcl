@@ -13,7 +13,7 @@
 ## view while the user is there, and `maxBlocks` drops the oldest blocks.
 
 import std/[deques, strutils]
-import ../graphics/context
+import ../graphics/[context, image]
 import ./[common, scrolling, textutil, textview, richdoc, markdown]
 export richdoc, textview
 
@@ -283,7 +283,30 @@ proc layoutRuns(r: RichView, lb: var LaidBlock, baseFont: FontSpec,
     let isChip = rsCode in run.styles
     let first = lb.spans.len
     let th = r.textHeight(f)
-    for tok in splitWords(run.text):
+
+    template place(shown: string, at: int, itemW, itemH: float32) =
+      lb.spans.add LaidSpan(text: shown, rect: rectF(x, y, itemW, itemH), font: f,
+                            run: i, first: at)
+      x += itemW
+      lb.right = max(lb.right, x)
+      if itemH > lineH: lineH = itemH
+
+    if run.image != nil:
+      var w = float32(run.image.width)
+      var h = float32(run.image.height)
+      if run.imageHeight > 0 and h > 0:
+        w *= run.imageHeight / h
+        h = run.imageHeight
+      if x > lineX and x + w > rightX:
+        lb.wrapped = true
+        finishLine()
+      if w > rightX - x and w > 0:
+        lb.wrapped = true                  # its size depends on the width
+        h *= (rightX - x) / w
+        w = rightX - x
+      place(run.text, pos, w, h)
+      pos += run.text.len
+    for tok in (if run.image == nil: splitWords(run.text) else: @[]):
       let at = pos
       pos += tok.len
       if tok == "\n":
@@ -305,11 +328,7 @@ proc layoutRuns(r: RichView, lb: var LaidBlock, baseFont: FontSpec,
         lb.wrapped = true
         finishLine()
         if isSpace: continue
-      lb.spans.add LaidSpan(text: shown, rect: rectF(x, y, itemW, itemH), font: f,
-                            run: i, first: at)
-      x += itemW
-      lb.right = max(lb.right, x)
-      if itemH > lineH: lineH = itemH
+      place(shown, at, itemW, itemH)
 
     if rsLink in run.styles and run.href.len > 0 and lb.spans.len > first:
       lb.links.add(first .. lb.spans.high)
@@ -574,13 +593,16 @@ proc pad(lb: LaidBlock, sp: LaidSpan): float32 =
   ## From the left edge of a span to its text.
   if sp.run >= 0 and rsCode in lb.src.runs[sp.run].styles: CodeChipPadX else: 0
 
+func isImage(lb: LaidBlock, sp: LaidSpan): bool =
+  sp.run >= 0 and lb.src.runs[sp.run].image != nil
+
 proc xOfCol(r: RichView, lb: LaidBlock, ln: LaidLine, col: int): float32 =
   ## Where byte `col` of the block's text is on a line that holds it.
   result = 0
   for i in ln.spans:
     template sp: untyped = lb.spans[i]
     if col <= sp.first: return sp.rect.x
-    if col < sp.first + sp.text.len:
+    if col < sp.first + sp.text.len and not lb.isImage(sp):
       return sp.rect.x + lb.pad(sp) + r.textWidth(sp.text[0 ..< col - sp.first], sp.font)
     result = sp.rect.right
 
@@ -612,6 +634,9 @@ method textPosAt*(r: RichView, x, y: float32): TextPos =
     template sp: untyped = lb.spans[i]
     if px < sp.rect.x: return
     if px < sp.rect.right:
+      if lb.isImage(sp):                   # selected as a whole
+        result.col = sp.first + (if px < sp.rect.x + sp.rect.w / 2: 0 else: sp.text.len)
+        return
       result.col = sp.first + r.indexAtX(sp.text, sp.font, px - sp.rect.x - lb.pad(sp))
       return
     result.col = sp.first + sp.text.len
@@ -719,6 +744,10 @@ method captureLost*(r: RichView) =
 proc paintSpan(r: RichView, c: Canvas, lb: LaidBlock, sp: LaidSpan, t: Theme,
                textCol: Color, flat = false) =
   ## `flat`: only the text, in `textCol`.
+  if lb.isImage(sp):
+    c.drawImage(lb.src.runs[sp.run].image, sp.rect)
+    if flat: c.fillRect(sp.rect, t.selection.withAlpha(110))
+    return
   var col = textCol
   let x = sp.rect.x + lb.pad(sp)
   var y = sp.rect.y
@@ -766,6 +795,16 @@ proc paintRange(r: RichView, c: Canvas, lb: LaidBlock, cols: Slice[int],
         r.paintSpan(c, lb, lb.spans[i], t, textCol, flat = true)
     c.popClip()
 
+proc markMatch(r: RichView, c: Canvas, lb: LaidBlock, cols: Slice[int]) =
+  for ln in lb.lines:
+    if ln.spans.len == 0: continue
+    let first = lb.startOf(ln)
+    let stop = lb.spans[ln.spans.b].first + lb.spans[ln.spans.b].text.len
+    if cols.a >= stop or cols.b < first: continue
+    let x1 = r.xOfCol(lb, ln, max(cols.a, first))
+    let x2 = r.xOfCol(lb, ln, min(cols.b + 1, stop))
+    if x2 > x1: c.paintMatch(rectF(x1, ln.top, x2 - x1, ln.bottom - ln.top))
+
 proc paintBlock(r: RichView, c: Canvas, i: int, w, visTop, visBot: float32,
                 t: Theme, textCol: Color) =
   ## Paints block `i`; the canvas is translated to its top.
@@ -781,6 +820,8 @@ proc paintBlock(r: RichView, c: Canvas, i: int, w, visTop, visBot: float32,
   for sp in lb.spans:
     if sp.rect.bottom < visTop or sp.rect.y > visBot: continue
     r.paintSpan(c, lb, sp, t, textCol)
+  if r.hasMatches:
+    for m in r.matchesOf(i): r.markMatch(c, lb, m)
   if r.hasSelection:
     let cols = r.selectedCols(i)
     if cols.b >= cols.a:

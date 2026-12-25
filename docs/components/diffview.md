@@ -53,6 +53,18 @@ Text is selected in one half at a time, without the empty rows.
 | `copyToClipboard()` | Copies the selected text |
 | `onSelectionChange` | Event: the selection changed |
 
+## Finding text
+
+```nim
+let bar = newFindBar(form)
+bar.textView = view            # or in the designer
+bar.findEdit.setFocus()
+```
+
+The bar marks all matches in the half with the selection, counts them and goes from one to the next;
+`F3` and `Shift+F3` do the same in the view. Closing the bar removes the marks.
+From code: `find(text, opts)`, `findNext(forward = true)`, and `find("")` to end.
+
 ## Comparing without a control
 
 `lineDiff` is pure Nim and needs no SDL, so it also works in tools and tests.

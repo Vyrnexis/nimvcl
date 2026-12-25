@@ -87,7 +87,7 @@ const
       "ObjectInspector.tab"])]
 
   UnregisteredClasses: seq[tuple[reason: string, names: seq[string]]] = @[
-    ("a base class; its descendants register what it has", @["ClickableControl", "TextView"]),
+    ("a base class without properties of its own", @["ClickableControl"]),
     ("a part of a composite control", @[
       "BarButton", "BarEdit", "SpinButtons", "DockSplit", "DockTabs"]),
     ("made by the library", @["HintPanel", "NonVisualTile"])]
