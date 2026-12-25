@@ -183,6 +183,7 @@ proc bindRadioChange(rg: RadioGroup, rb: RadioButton, idx: int) =
     if rg.fSyncing: return
     if RadioButton(s).checked and rg.fItemIndex != idx:
       rg.fItemIndex = idx
+      rg.notifyValue()
       if rg.onChange != nil: rg.onChange(rg)
 
 proc rebuildRadioButtons(rg: RadioGroup) =
@@ -213,7 +214,16 @@ proc `itemIndex=`*(rg: RadioGroup, idx: int) =
   for i, b in rg.fButtons:
     b.checked = (i == clamped)
   rg.fSyncing = false
+  rg.notifyValue()
   if rg.onChange != nil: rg.onChange(rg)
+
+method hasValue*(rg: RadioGroup): bool = true
+method valueText*(rg: RadioGroup): string =
+  if rg.fItemIndex in 0 ..< rg.fItems.len: rg.fItems[rg.fItemIndex] else: ""
+method setValueText*(rg: RadioGroup, s: string): bool =
+  let i = rg.fItems.find(s)
+  result = i >= 0 or s.len == 0
+  if result: rg.itemIndex = i
 
 func columns*(rg: RadioGroup): int = rg.fColumns
 

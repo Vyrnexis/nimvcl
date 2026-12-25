@@ -95,6 +95,11 @@ type
     onDragOver*: DragOverEvent
     onDragDrop*: DragDropEvent
     onEndDrag*: EndDragEvent
+    fValueLinks: seq[ValueLink]
+
+  ValueLink* = ref object of RootObj
+    ## Follows the value of a control without using its events, which belong to
+    ## the application: the base of data binding and of validators.
 
   Container* = ref object of Control
     ## A control that holds children (TWinControl). Children are positioned by
@@ -442,10 +447,51 @@ method doEnter*(c: Control) {.base.} =
   ## Gained keyboard focus.
   let h = c.onEnter
   if h != nil: h(c)
+# The value of a control as text, for data binding and validators.
+
+method hasValue*(c: Control): bool {.base.} =
+  ## Whether the control holds a value the user can enter or choose.
+  false
+
+method valueText*(c: Control): string {.base.} =
+  ## The value as text: "true" and "false", numbers with a point, dates as
+  ## `YYYY-MM-DD`, for a list the text of the selected item.
+  ""
+
+method setValueText*(c: Control, s: string): bool {.base.} =
+  ## Sets the value from such a text. False, and nothing changes, when `s` is
+  ## not a value of this control.
+  false
+
+method valueChanged*(l: ValueLink, c: Control, done: bool) {.base.} =
+  ## The value of `c` changed, by the user or by code. `done` is false while
+  ## the user is still typing; a call with `done` follows when they leave the
+  ## control, also when nothing changed.
+  discard
+
+method controlFreed*(l: ValueLink, c: Control) {.base.} =
+  ## `c` is being freed; the link is already removed from it.
+  discard
+
+proc addValueLink*(c: Control, l: ValueLink) =
+  if l != nil and l notin c.fValueLinks: c.fValueLinks.add l
+
+proc removeValueLink*(c: Control, l: ValueLink) =
+  let i = c.fValueLinks.find(l)
+  if i >= 0: c.fValueLinks.delete(i)
+
+proc notifyValue*(c: Control, done = true) =
+  ## A control calls it for every change of its value, before `onChange`.
+  if c.fValueLinks.len == 0: return
+  let links = c.fValueLinks            # copy: a link may remove itself
+  for l in links:
+    if l in c.fValueLinks: l.valueChanged(c, done)
+
 method doExit*(c: Control) {.base.} =
   ## Lost keyboard focus.
   let h = c.onExit
   if h != nil: h(c)
+  c.notifyValue()                      # after `onExit`, which may correct the value
 
 method acceptsDrag*(c: Control): bool {.base.} =
   ## Whether the control may be a target. Base: when `onDragOver` is set. A
@@ -1035,6 +1081,9 @@ proc releaseTree(c: Component) =
     for x in owned:
       if not (x of Control): releaseTree(x)
   if c.actionLink != nil: c.actionLink.release()
+  if c of Control:
+    let links = move(Control(c).fValueLinks)
+    for l in links: l.controlFreed(Control(c))
   c.releaseResources()
 
 proc free*(c: Control) =

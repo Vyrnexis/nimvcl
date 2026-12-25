@@ -43,8 +43,17 @@ proc `itemIndex=`*(s: SegmentedControl, v: int) =
   if clamped == s.fItemIndex: return
   s.fItemIndex = clamped
   s.invalidate()
+  s.notifyValue()
   let h = s.onChange
   if h != nil: h(s)
+
+method hasValue*(s: SegmentedControl): bool = true
+method valueText*(s: SegmentedControl): string =
+  if s.fItemIndex in 0 ..< s.fItems.len: s.fItems[s.fItemIndex] else: ""
+method setValueText*(s: SegmentedControl, v: string): bool =
+  let i = s.fItems.find(v)
+  result = i >= 0 or v.len == 0
+  if result: s.itemIndex = i
 
 func segmentRect*(s: SegmentedControl, index: int): RectF =
   ## Bounding rect of segment `index` in client coordinates.

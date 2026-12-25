@@ -248,9 +248,11 @@ proc initEdit*(e: Edit, owner: Component = nil) =
   e.cursor = crIBeam
   e.setBounds(0, 0, 121, currentTheme().controlHeight)
   e.model.onChange = proc() =
-    e.fModified = not e.fSettingText    # `onChange` already sees the new state
+    let byCode = e.fSettingText
+    e.fModified = not byCode            # `onChange` already sees the new state
     e.fSettingText = false
     e.touched()
+    e.notifyValue(done = byCode)
     if e.onChange != nil: e.onChange(e)
 
 proc newEdit*(parent: Container = nil, text = "", left = 0'f32, top = 0'f32,
@@ -277,6 +279,12 @@ proc `text=`*(e: Edit, v: string) =
   e.model.setText(v)
   e.fSettingText = false
   e.touched()
+
+method hasValue*(e: Edit): bool = true
+method valueText*(e: Edit): string = e.model.text
+method setValueText*(e: Edit, s: string): bool =
+  if s != e.model.text: e.text = s
+  true
 
 proc placeholder*(e: Edit): string = e.fPlaceholder
 proc `placeholder=`*(e: Edit, v: string) =

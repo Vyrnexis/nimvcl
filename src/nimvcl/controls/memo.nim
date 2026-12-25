@@ -664,6 +664,7 @@ proc touched(e: Memo, follow = true) =
   e.invalidate()
   if e.fChanged:
     e.fChanged = false
+    e.notifyValue(done = not e.focused)
     if e.onChange != nil: e.onChange(e)
   if e.fSelChanged:
     e.fSelChanged = false
@@ -1107,6 +1108,12 @@ method visibilityChanged*(e: Memo) =
   else:
     e.kickSweep()
   procCall visibilityChanged(ScrollingControl(e))
+
+method hasValue*(e: Memo): bool = true
+method valueText*(e: Memo): string = e.text
+method setValueText*(e: Memo, s: string): bool =
+  if s != e.text: e.text = s
+  true
 
 method doExit*(e: Memo) =
   if e.composition.len > 0:

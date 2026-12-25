@@ -8,6 +8,7 @@
 ## the left (horizontal) or the top (vertical, like Windows).
 ## `onChange` fires whenever `position` changes.
 
+import std/parseutils
 import ./[common, rangevalue]
 
 type
@@ -35,11 +36,19 @@ func isDragging*(t: TrackBar): bool = t.fDragging
 
 proc moved(t: TrackBar) =
   t.invalidate()
+  t.notifyValue()
   let h = t.onChange        # copy: the handler may clear or replace itself
   if h != nil: h(t)
 
 proc `position=`*(t: TrackBar, v: int) =
   if t.fRng.setPos(v): t.moved()
+
+method hasValue*(t: TrackBar): bool = true
+method valueText*(t: TrackBar): string = $t.fRng.pos
+method setValueText*(t: TrackBar, s: string): bool =
+  var n = 0
+  result = s.len > 0 and parseInt(s, n) == s.len
+  if result: t.position = n
 
 proc `min=`*(t: TrackBar, v: int) =
   let m = t.fRng.setMin(v)  # re-clamps; onChange only when the position moved

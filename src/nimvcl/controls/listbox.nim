@@ -356,6 +356,7 @@ proc notify(lb: ListBox, ver: int) =
   ## Fires `onChange` once when the selection state changed since `ver`.
   if lb.fVer != ver:
     lb.invalidate()
+    lb.notifyValue()
     if lb.onChange != nil: lb.onChange(lb)
 
 proc touch(lb: ListBox) = inc lb.fVer
@@ -762,6 +763,16 @@ proc `items=`*(lb: ListBox, v: openArray[string]) =
   lb.scrollTo(sx, sy)                    # clamped to the new content
 
 proc `[]`*(lb: ListBox, i: int): string = lb.itemText(i)
+method hasValue*(lb: ListBox): bool = true
+method valueText*(lb: ListBox): string =
+  if lb.fIndex in 0 ..< lb.count: lb[lb.fIndex] else: ""
+method setValueText*(lb: ListBox, s: string): bool =
+  ## Selects the row with the text `s`; a virtual list is not searched.
+  if lb.isVirtual: return false
+  let i = if s.len == 0: -1 else: lb.items.indexOf(s)
+  result = i >= 0 or s.len == 0
+  if result: lb.itemIndex = i
+
 proc `[]=`*(lb: ListBox, i: int, s: string) = lb.items[i] = s
 
 # ---------------------------------------------------------------- user input

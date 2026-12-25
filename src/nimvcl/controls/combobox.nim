@@ -187,6 +187,7 @@ proc commit(c: ComboBox, idx: int, clearText, user, force: bool) =
   c.fLastText = newText
   c.showHighlight()
   c.invalidate()
+  if changed: c.notifyValue()
   if changed and c.onChange != nil: c.onChange(c)
   if (user or force) and (changed or force) and c.onSelect != nil: c.onSelect(c)
 
@@ -209,6 +210,7 @@ proc `text=`*(c: ComboBox, v: string) =
     c.fLastText = v
     c.fLastIndex = idx
     c.invalidate()
+    if changed: c.notifyValue()
     if changed and c.onChange != nil: c.onChange(c)
   else:
     c.itemIndex = idx
@@ -222,7 +224,14 @@ proc textEdited(c: ComboBox) =
   c.fLastIndex = idx
   c.fLastText = t
   c.invalidate()
+  c.notifyValue(done = false)
   if c.onChange != nil: c.onChange(c)
+
+method hasValue*(c: ComboBox): bool = true
+method valueText*(c: ComboBox): string = c.text
+method setValueText*(c: ComboBox, s: string): bool =
+  result = c.fStyle == csDropDown or s.len == 0 or c.findItem(s) >= 0
+  if result and s != c.text: c.text = s
 
 proc userSelect(c: ComboBox, i: int) =
   let n = c.fItems.len
@@ -395,6 +404,7 @@ method doEnter*(e: ComboEdit) =
 method doExit*(e: ComboEdit) =
   procCall doExit(Edit(e))
   e.combo.invalidate()
+  e.combo.notifyValue()
 
 method focusTarget*(c: ComboBox): Control =
   if c.fStyle == csDropDown: c.fEdit else: c

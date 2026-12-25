@@ -57,7 +57,9 @@ proc `checked=`*(r: RadioButton, v: bool) =
   r.invalidate()
   for o in others:
     o.invalidate()
+    o.notifyValue()
     if o.onChange != nil: o.onChange(o)
+  r.notifyValue()
   if r.onChange != nil: r.onChange(r)
 
 method parentChanged*(r: RadioButton) =
@@ -72,7 +74,14 @@ method parentChanged*(r: RadioButton) =
       others.add o
   for o in others:
     o.invalidate()
+    o.notifyValue()
     if o.onChange != nil: o.onChange(o)
+
+method hasValue*(r: RadioButton): bool = true
+method valueText*(r: RadioButton): string = $r.checked
+method setValueText*(r: RadioButton, s: string): bool =
+  result = s in ["true", "false"]
+  if result: r.checked = s == "true"
 
 method preferredSize*(r: RadioButton): SizeF = indicatorPreferredSize(r)
 
