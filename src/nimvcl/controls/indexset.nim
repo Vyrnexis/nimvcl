@@ -84,6 +84,7 @@ iterator items*(s: IndexSet): int =
 
 func minus*(a, b: IndexSet): IndexSet =
   ## The indices of `a` that are not in `b`.
+  result = IndexSet()
   var j = 0
   for r in a.runs:
     var lo = r.lo
@@ -96,6 +97,34 @@ func minus*(a, b: IndexSet): IndexSet =
       if b.runs[m].lo > lo: result.runs.add (lo, b.runs[m].lo - 1)
       lo = b.runs[m].hi + 1
       inc m
+
+func union*(a, b: IndexSet): IndexSet =
+  ## All indices present in `a` or `b` (O(runs)).
+  result = IndexSet()
+  var i = 0
+  var j = 0
+  template push(aLo, aHi: int) =
+    if result.runs.len > 0 and result.runs[^1].hi + 1 >= aLo:
+      result.runs[^1].hi = max(result.runs[^1].hi, aHi)
+    else:
+      result.runs.add (aLo, aHi)
+  while i < a.runs.len and j < b.runs.len:
+    if a.runs[i].lo <= b.runs[j].lo:
+      push(a.runs[i].lo, a.runs[i].hi)
+      inc i
+    else:
+      push(b.runs[j].lo, b.runs[j].hi)
+      inc j
+  while i < a.runs.len:
+    push(a.runs[i].lo, a.runs[i].hi)
+    inc i
+  while j < b.runs.len:
+    push(b.runs[j].lo, b.runs[j].hi)
+    inc j
+
+func symDiff*(a, b: IndexSet): IndexSet =
+  ## Indices present in exactly one of `a` or `b` (O(runs)).
+  result = a.minus(b).union(b.minus(a))
 
 proc shift*(s: var IndexSet, at, delta: int) =
   ## Every index >= `at` moves by `delta` (insert: `at` = the new row, +1;
