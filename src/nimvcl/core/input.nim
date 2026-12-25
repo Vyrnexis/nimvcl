@@ -671,12 +671,13 @@ proc keyDownIn(ui: UiRoot, key: Key, shift: ShiftState): bool =
       ui.runKeyChain(k, shift)
       return true
   let target = if ui.fFocused != nil: ui.fFocused else: Control(ui.root)
-  if ui.keyPreview and target != Control(ui.root):
+  let wants = target.wantsKey(k, shift)
+  if not wants and ui.keyPreview and target != Control(ui.root):
     ui.root.doKeyDown(k, shift)
     if k == Key(0): return true
   if popupHook != nil: popupHook(target, phRegister, mbLeft, pointF(0, 0))
   target.doKeyDown(k, shift)
-  if k == Key(0): return true
+  if k == Key(0) or wants: return true
   if k == keyTab and shift * {ssCtrl, ssAlt} == {}:
     ui.focusNext(ssShift notin shift)
     return true

@@ -34,7 +34,7 @@ import ../controls/[common, button, checkbox, radiobutton, toggleswitch, label,
                     edit, memo, panel, listbox, listview, treeview, grids,
                     pagecontrol, combobox, trackbar, rangeslider, progressbar, menus, toolbar,
                     statusbar, scrollbar, imagectl, spinedit, segmentedcontrol, checklistbox,
-                    calendar, collapsible, feedback, pathedit, searchedit, shapes]
+                    calendar, collapsible, feedback, pathedit, searchedit, shortcutedit, shapes]
 
 export options, tables
 
@@ -302,7 +302,7 @@ proc inferRole(c: Control): A11yRole =
   elif c of StatusBar: arStatusBar
   elif c of ImageControl or c of Shape: arImage
   elif c of FloatSpinEdit or c of DateEdit or c of TimeEdit or c of SearchEdit or
-       c of FileNameEdit or c of DirectoryEdit: arTextField
+       c of ShortcutEdit or c of FileNameEdit or c of DirectoryEdit: arTextField
   elif c of CalendarView: arCalendar
   elif c of SimpleChart: arChart
   elif c of Toast: arNotification
@@ -321,6 +321,7 @@ proc inferValue(c: Control): string =
   elif c of DateEdit: DateEdit(c).dateIso
   elif c of TimeEdit: TimeEdit(c).timeIso
   elif c of SearchEdit: SearchEdit(c).text
+  elif c of ShortcutEdit: ShortcutEdit(c).text
   elif c of FileNameEdit: FileNameEdit(c).fileName
   elif c of DirectoryEdit: DirectoryEdit(c).directory
   elif c of CalendarView: CalendarView(c).dateIso

@@ -23,7 +23,7 @@ import nimvcl/controls/[common, label, linklabel, button, checkbox, radiobutton,
                         imagelist, viewsupport, virtualization, treeview, listview,
                         gridmodel, grids, valuelist, actions, shortcutprofiles,
                         toggleswitch, segmentedcontrol, richview, trayicon,
-                        checklistbox, pathedit, searchedit, calendar, collapsible, feedback, shapes]
+                        checklistbox, pathedit, searchedit, shortcutedit, calendar, collapsible, feedback, shapes]
 import nimvcl/controls/docking
 import nimvcl/controls/designsurface
 import nimvcl/controls/[codemodel, highlight, nimlexer, weblexers, markuplexer, markdown, folding, brackets, search,
@@ -41,7 +41,7 @@ export common, label, linklabel, button, checkbox, radiobutton, panel, paintbox,
        pagecontrol, flowpanel, dialogs, colordialog, fontdialog, memomodel, memo, combobox,
        imagelist, viewsupport, virtualization, treeview, listview, gridmodel, grids, valuelist, actions, shortcutprofiles,
        toggleswitch, segmentedcontrol, richview, trayicon, checklistbox, pathedit, searchedit,
-       calendar, collapsible, feedback, shapes
+       shortcutedit, calendar, collapsible, feedback, shapes
 export docking
 export designsurface
 export codemodel, highlight, nimlexer, weblexers, markuplexer, markdown, folding, brackets, search, codecommands,

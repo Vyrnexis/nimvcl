@@ -28,7 +28,7 @@ import ../controls/[common, label, linklabel, button, checkbox, radiobutton, pan
                     imagelist, treeview, listview, grids, valuelist, actions, codeedit,
                     codemodel, toggleswitch, segmentedcontrol, richview,
                     colordialog, fontdialog, dialogs, trayicon, docking, diffview, findbar,
-                    checklistbox, pathedit, searchedit, calendar, collapsible, feedback, shapes]
+                    checklistbox, pathedit, searchedit, shortcutedit, calendar, collapsible, feedback, shapes]
 import ./props
 export props
 
@@ -82,6 +82,8 @@ proc setCols(g: GridPanel, v: string) = g.columns = parseGridSizes(v)
 proc getRows(g: GridPanel): string = gridSizesToText(g.rows)
 proc setRows(g: GridPanel, v: string) = g.rows = parseGridSizes(v)
 
+proc getShortcut(c: ShortcutEdit): string = $c.shortcut
+proc setShortcut(c: ShortcutEdit, v: string) = c.shortcut = shortcut(v)
 proc getShortcut(m: MenuItem): string = $m.shortcut
 proc setShortcut(m: MenuItem, v: string) = m.shortcut = shortcut(v)
 proc getShortcut(a: Action): string = $a.shortcut
@@ -686,6 +688,18 @@ registerClass(SearchEdit, parent = Container, kids = noKids()):
     onSearch: NotifyEvent
     onGetSuggestions: GetSuggestionsEvent
     onSuggestionPicked: SuggestionPickedEvent
+
+registerClass(ShortcutEdit, parent = Control):
+  category Appearance:
+    placeholder: string
+  category Behaviour:
+    requireModifier: bool
+    readOnly: bool
+  category Data:
+    prop shortcut, string, getShortcut, setShortcut
+  category Events:
+    onChange: NotifyEvent
+    onValidateShortcut: ValidateShortcutEvent
 
 registerClass(Memo, parent = ScrollingControl):
   category Appearance:
@@ -1381,7 +1395,7 @@ block:
   for cls in ["Edit", "Memo", "ComboBox", "ListBox", "CheckBox", "RadioButton",
               "ToggleSwitch", "SegmentedControl", "TrackBar", "RangeSlider", "ScrollBar", "SpinEdit",
               "CheckListBox", "RadioGroup", "CheckGroup", "FileNameEdit", "DirectoryEdit",
-              "FloatSpinEdit", "CalendarView", "DateEdit", "TimeEdit", "SearchEdit"]:
+              "FloatSpinEdit", "CalendarView", "DateEdit", "TimeEdit", "SearchEdit", "ShortcutEdit"]:
     setDefaultEvent cls, "onChange"
   setDefaultEvent "PaintBox", "onPaint"
   setDefaultEvent "ColorPicker", "onChange"

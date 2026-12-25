@@ -80,7 +80,7 @@ proc catIndex(id: string): int =
 proc categoryOf(ci: ClassInfo): string =
   case ci.name
   of "Label", "Button", "CheckBox", "RadioButton", "ToggleSwitch",
-     "SegmentedControl", "Edit", "SearchEdit", "Memo", "SpinEdit", "ComboBox", "ListBox",
+     "SegmentedControl", "Edit", "SearchEdit", "ShortcutEdit", "Memo", "SpinEdit", "ComboBox", "ListBox",
      "GroupBox", "Panel", "ScrollBox", "TrackBar", "RangeSlider", "ProgressBar", "ScrollBar",
      "ColorPicker", "ColorSwatchGrid":
     "standard"
@@ -136,6 +136,7 @@ const Descriptions = {
   "TabSheet": "One page of a PageControl: a container with a caption shown on its tab.",
   "Edit": "A single-line text field with placeholder, password mode, length limit and case conversion.",
   "SearchEdit": "A search field with magnifier icon, clear button and debounced onSearch event.",
+  "ShortcutEdit": "Records a keyboard shortcut before menu shortcuts, actions or mnemonics run.",
   "Memo": "A multi-line text editor with undo, word wrap and scroll bars.",
   "SpinEdit": "A number field with up and down buttons and a value range.",
   "ComboBox": "A drop-down list, optionally with an editable text field and auto-completion.",
@@ -202,6 +203,7 @@ proc moduleOf(name: string): string =
   of "TabBase", "TabControl", "PageControl", "TabSheet": "nimvcl/controls/pagecontrol"
   of "Edit": "nimvcl/controls/edit"
   of "SearchEdit": "nimvcl/controls/searchedit"
+  of "ShortcutEdit": "nimvcl/controls/shortcutedit"
   of "Memo": "nimvcl/controls/memo"
   of "SpinEdit": "nimvcl/controls/spinedit"
   of "ComboBox": "nimvcl/controls/combobox"

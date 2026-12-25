@@ -604,6 +604,11 @@ method wantsTextInput*(c: Control): bool {.base.} =
   ## (soft keyboard / IME) while it has focus. Base: false.
   false
 
+method wantsKey*(c: Control, key: Key, shift: ShiftState): bool {.base.} =
+  ## Whether the focused control wants this key before form `keyPreview`,
+  ## Tab traversal, menu shortcuts, actions or mnemonics. Base: false.
+  false
+
 method hasEditMenu*(c: Control): bool {.base.} =
   ## Whether a right click shows the standard Undo / Cut / Copy / Paste menu when
   ## neither the control nor its parents have a `popupMenu`. Base: false.
