@@ -33,6 +33,15 @@ between minor versions.
 
 ### Application and forms
 
+- `CodeEdit` built-in completion list (`controls/completion.nim`):
+  `CompletionItem` (`text`, `insertText`, `detail`, `kind`), `onCompletion`,
+  `onCompletionAccept`, `showCompletion()` / `showCompletion(items)` for async
+  delivery, `hideCompletion()`, `completionVisible`, `autoComplete`,
+  `autoCompleteMin`, `completionTriggers`, and bounded `wordCompletion` from
+  nearby document identifiers. Word-wrap safe placement, keyboard and mouse
+  navigation, single-step undo on accept, and Ctrl+Space left alone when no
+  handler or `wordCompletion` is enabled.
+
 - `CodeEdit` / `CodeModel` text encodings (`controls/textencoding.nim`):
   UTF-8, UTF-16 LE/BE, Windows-1252, ISO-8859-1 (Latin-1) and ISO-8859-15
   (Latin-9). `loadFromFile(path)` detects BOM and clear UTF-16 zero-byte

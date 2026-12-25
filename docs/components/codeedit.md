@@ -78,6 +78,10 @@ UTF-8 line (the status bar of an editor shows `line + 1`).
 | `stickyScroll` | bool | Pins the header lines of the enclosing blocks at the top of the view; click one to go there. Uses the fold regions, so needs `folding` (default false) |
 | `stickyMaxLines` | int | The most pinned rows, outermost kept (default 5) |
 | `hoverDelay` | float | Rest delay in seconds before `onHover` fires (default `0.4`; `0` fires immediately on mouse move) |
+| `autoComplete` | bool | Automatically open the completion list while typing (default false) |
+| `autoCompleteMin` | int | Minimum prefix characters before `autoComplete` opens (default 3) |
+| `completionTriggers` | string | Characters that immediately open completion when `autoComplete` is on (default `"."`) |
+| `wordCompletion` | bool | Include identifiers near the caret in completion items (default false) |
 
 Long lines scroll horizontally. With `wordWrap = true` they go on in further rows
 instead, broken after a blank where there is one and indented like the line. The
@@ -96,6 +100,8 @@ Home and End then go by rows (press Home or End again for the whole line);
 | `onGutterClick(sender, line, area, button, handled)` | A click on the marker column (`gaMarkers`) or on a line number (`gaNumbers`). Set `handled = true` to skip the default (selecting the line); an IDE toggles a breakpoint here |
 | `onHover(e, pos, area, pt)` | The mouse rested over text (`haText`) or the gutter (`haGutter`) for `hoverDelay` seconds; `pt` is in editor coordinates |
 | `onHoverEnd(e)` | Fired once when an active hover ends (mouse moved to another position, left the control, scrolled, clicked, or a key was pressed) |
+| `onCompletion(e, prefix, items)` | Fills `items` (`seq[CompletionItem]`) for the built-in completion list |
+| `onCompletionAccept(e, item)` | Fired after a completion item is inserted |
 
 Attach a `PopupMenu` with `attachPopupMenu(ed, menu)`: a right click moves the
 caret first unless it lands inside the selection.
@@ -122,6 +128,7 @@ caret first unless it lands inside the selection.
 | `setSyntaxStyles(styles)`, `clearSyntaxStyles()`, `hasCustomSyntaxStyles()`, `syntaxStyles()` | Override the theme's syntax highlighting palette (`SyntaxStyles`, `TokenStyle`, `syntaxStylesFor`) persistently across theme changes until cleared |
 | `checkHover()`, `endHover()`, `isHovering()`, `hoverPos()` | Programmatic hover helpers |
 | `posAtPoint(x, y)`, `pointOfPos(pos)`, `caretRect` | Hit testing in client coordinates |
+| `showCompletion()`, `showCompletion(items)`, `hideCompletion()`, `completionVisible` | Built-in completion popup (also supports asynchronous delivery) |
 | `stickyHeaders` | The header lines pinned for the current scroll position |
 | `setExtraCarets(carets)` | Replaces all secondary carets with a `seq`/array of `ExtraCaret(pos, anchor)` in one pass: positions are snapped, overlapping carets merge, and the selection is announced once (cheaper than `addCaret` per caret when restoring many). An empty list is `clearExtraCarets` |
 | `cancelChord()` | Forgets a pending Ctrl+K chord. A host that consumes the chord's second key itself calls this, or the next Ctrl+key would be taken as that second key |

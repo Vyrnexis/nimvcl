@@ -1071,6 +1071,10 @@ registerClass(CodeEdit, parent = ScrollingControl, kids = noKids()):
     encoding: TextEncoding
     ensureTrailingNewline: bool
     autoHighlighter: bool
+    autoComplete: bool
+    autoCompleteMin: int
+    completionTriggers: string
+    wordCompletion: bool
     fileName: string
     hoverDelay: float
   category Data:
@@ -1085,6 +1089,8 @@ registerClass(CodeEdit, parent = ScrollingControl, kids = noKids()):
     onCtrlClick: CodeClickEvent
     onHover: CodeHoverEvent
     onHoverEnd: CodeEditEvent
+    onCompletion: CompletionEvent
+    onCompletionAccept: CompletionAcceptEvent
 
 registerClass(TextView, parent = ScrollingControl, abstract = true, kids = noKids()):
   category Events:

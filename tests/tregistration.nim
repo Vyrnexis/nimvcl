@@ -94,7 +94,7 @@ const
     ("a part of a composite control", @[
       "BarButton", "BarEdit", "SpinButtons", "EditBase", "EditBaseField",
       "DockSplit", "DockTabs"]),
-    ("made by the library", @["HintPanel", "NonVisualTile", "SuggestList"])]
+    ("made by the library", @["HintPanel", "NonVisualTile", "SuggestList", "CompletionList"])]
 
 loadForm Registered, "nfm/registration.nif"
 

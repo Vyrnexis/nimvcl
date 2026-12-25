@@ -115,12 +115,15 @@
 ## IME: the composition is drawn inline at the caret and underlined; the commit
 ## arrives as text input. The clipboard hooks are those of `Edit`.
 
-import std/[unicode, monotimes, times, strutils, algorithm, os, syncio, tables]
+import std/[unicode, monotimes, times, strutils, algorithm, os, syncio, tables, sets]
 import ../graphics/context
-import ../core/[timer, form]
+import ../platform/window
+import ../core/[timer, form, popup]
 import ./[common, scrolling, edit, codemodel, highlight, nimlexer, weblexers, markuplexer,
-          markdown, folding, brackets, search, codecommands, findbar, dialogs, wrapmap]
+          markdown, folding, brackets, search, codecommands, findbar, dialogs, wrapmap,
+          completion]
 export scrolling, findbar.FindBar, findbar.FindStepEvent
+export completion.CompletionKind, completion.CompletionItem, completion.CompletionList
 export codemodel.CodePos, codemodel.Selection, codemodel.LineEnding, codemodel.LoadReport,
        codemodel.CodeModel, codemodel.TextEncoding, codemodel.encodingName
 export search.SearchOptions, search.Match, search.RegexError
@@ -176,6 +179,8 @@ type
   CodeClickEvent* = proc(e: CodeEdit, line, col: int)
   CodeHoverEvent* = proc(e: CodeEdit, pos: CodePos, area: HoverArea, pt: PointF)
   CodeEditEvent* = proc(e: CodeEdit)
+  CompletionEvent* = proc(e: CodeEdit, prefix: string, items: var seq[CompletionItem])
+  CompletionAcceptEvent* = proc(e: CodeEdit, item: CompletionItem)
 
   DragKind = enum dmChar, dmWord, dmLine, dmGutter, dmMinimap
 
@@ -313,6 +318,22 @@ type
       ## position or left, the view scrolled, a key or button was pressed.
     hoverDelay*: float
       ## Seconds the mouse must rest before `onHover` (default 0.4; 0 fires
+    onCompletion*: CompletionEvent
+      ## Fills `items` for completion at the caret prefix.
+    onCompletionAccept*: CompletionAcceptEvent
+      ## Fired after a completion item is inserted.
+    fAutoComplete: bool
+    fAutoCompleteMin: int
+    fCompletionTriggers: string
+    fWordCompletion: bool
+    fCompPopup: PopupWindow
+    fCompList: CompletionList
+    fCompItems: seq[CompletionItem]
+    fCompLine: int
+    fCompWordStart: int
+    fCompPending: bool
+    fCompInAccept: bool
+    fCompGen: int
       ## on the move itself).
 
 const
@@ -991,6 +1012,7 @@ proc ensureWarm(e: CodeEdit) =
   if not e.warmTimer.enabled: e.warmTimer.enabled = true
 
 proc stopDrag(e: CodeEdit)
+proc hideCompletion*(e: CodeEdit)
 
 method visibilityChanged*(e: CodeEdit) =
   procCall visibilityChanged(ScrollingControl(e))
@@ -1000,8 +1022,13 @@ method visibilityChanged*(e: CodeEdit) =
   if not e.isShowing:
     if e.hoverTimer != nil: e.hoverTimer.enabled = false
     if e.findTimer != nil: e.findTimer.enabled = false
+    e.hideCompletion()
     e.stopDrag()
   e.ensureWarm()
+
+method enabledChanged*(e: CodeEdit) =
+  procCall enabledChanged(Control(e))
+  if not e.isEnabled: e.hideCompletion()
 
 # ----------------------------------------------------------------- touched
 
@@ -1487,6 +1514,7 @@ proc `text=`*(e: CodeEdit, v: string) =
   ## Replaces everything: clears the undo history, the markers and the
   ## decorations and scrolls to the top. Works when `readOnly`.
   e.endHover()
+  e.hideCompletion()
   e.stopDrag()
   e.setComposition("")
   e.fModel.setText(v)
@@ -1507,6 +1535,7 @@ proc lineAt*(e: CodeEdit, i: int): string = e.fModel.line(i)
 proc readOnly*(e: CodeEdit): bool = e.fModel.readOnly
 proc `readOnly=`*(e: CodeEdit, v: bool) =
   e.fModel.readOnly = v
+  if v: e.hideCompletion()
   e.updateIme()
   e.invalidate()
 proc modified*(e: CodeEdit): bool = e.fModel.modified
@@ -2025,12 +2054,14 @@ proc restoreCarets(e: CodeEdit) =
   for i in 1 ..< l.len: e.fExtraCarets.add ExtraCaret(pos: l[i].caret, anchor: l[i].anchor)
 
 proc undo*(e: CodeEdit): bool {.discardable.} =
+  e.hideCompletion()
   result = e.fModel.undo()
   if result: e.restoreCarets()
   e.fDesiredX = -1
   e.touched()
 
 proc redo*(e: CodeEdit): bool {.discardable.} =
+  e.hideCompletion()
   result = e.fModel.redo()
   if result: e.restoreCarets()
   e.fDesiredX = -1
@@ -2867,6 +2898,7 @@ method doEnter*(e: CodeEdit) =
   e.touched(follow = false)
 
 method doExit*(e: CodeEdit) =
+  e.hideCompletion()
   e.setComposition("")
   e.stopDrag()
   e.fChord = false
@@ -3012,9 +3044,16 @@ proc minimapScrollTo(e: CodeEdit, y: float32, first: int) =
 method contentScrolled*(e: CodeEdit) =
   procCall contentScrolled(ScrollingControl(e))
   e.endHover()
+  if e.fCompPopup != nil and e.fCompPopup.isOpen and e.fCompLine >= 0:
+    let pt = e.pointOfPos((e.fCompLine, e.fCompWordStart))
+    let vp = e.viewport
+    let rh = e.rowHeight
+    if pt.y + rh < vp.y or pt.y > vp.y + vp.h or pt.x < vp.x or pt.x > vp.x + vp.w:
+      e.hideCompletion()
 
 method releaseResources*(e: CodeEdit) =
   ## `free` stops the editor's timers (none of them stays registered).
+  e.hideCompletion()
   while e.fLinkedBars.len > 0:
     e.fLinkedBars[^1].editor = nil
   e.stopDrag()
@@ -3077,6 +3116,7 @@ method doMouseDown*(e: CodeEdit, button: MouseButton, shift: ShiftState,
                     x, y: float32) =
   procCall doMouseDown(Control(e), button, shift, x, y)
   e.endHover()
+  e.hideCompletion()
   if e.composition.len > 0: return
   if button == mbMiddle:
     if e.readOnly or e.inMinimap(x, y) or e.gutterAreaAt(x) >= 0 or
@@ -3306,6 +3346,253 @@ proc chordKey(e: CodeEdit, key: var Key, shift: ShiftState): bool =
   key = Key(0)
   true
 
+# --------------------------------------------------------------- completion
+
+func autoComplete*(e: CodeEdit): bool = e.fAutoComplete
+proc `autoComplete=`*(e: CodeEdit, v: bool) = e.fAutoComplete = v
+
+func autoCompleteMin*(e: CodeEdit): int = e.fAutoCompleteMin
+proc `autoCompleteMin=`*(e: CodeEdit, v: int) = e.fAutoCompleteMin = max(v, 1)
+
+func completionTriggers*(e: CodeEdit): string = e.fCompletionTriggers
+proc `completionTriggers=`*(e: CodeEdit, v: string) = e.fCompletionTriggers = v
+
+func wordCompletion*(e: CodeEdit): bool = e.fWordCompletion
+proc `wordCompletion=`*(e: CodeEdit, v: bool) = e.fWordCompletion = v
+
+func completionVisible*(e: CodeEdit): bool =
+  e.fCompPopup != nil and e.fCompPopup.isOpen
+
+proc compOwnerForm(c: Control): Form =
+  let r = c.root
+  if r of Form: Form(r) else: nil
+
+proc isIdentText(s: string): bool =
+  if s.len == 0: return false
+  var i = 0
+  while i < s.len:
+    var r: Rune
+    fastRuneAt(s, i, r, true)
+    if not isIdentRune(r): return false
+  true
+
+proc compWordBounds(e: CodeEdit, pos: CodePos): tuple[ws, we: int] =
+  let m = e.fModel
+  let line = m.line(pos.line)
+  let (a, b) = identRangeIn(line, pos.col)
+  result = (a, b)
+
+proc collectWordCompletions(e: CodeEdit, pos: CodePos,
+                            exclude: string,
+                            existing: var HashSet[string],
+                            outItems: var seq[CompletionItem]) =
+  ## Collects identifiers near `pos` with bounded work so typing in huge files
+  ## stays fast (at most 200 lines each way, 32 KB scanned, 200 unique words).
+  const
+    MaxLinesEachWay = 200
+    MaxScanBytes = 32768
+    MaxWords = 200
+  let m = e.fModel
+  let first = max(0, pos.line - MaxLinesEachWay)
+  let last = min(m.lineCount - 1, pos.line + MaxLinesEachWay)
+  var scanned = 0
+  var added = 0
+  for li in first .. last:
+    if scanned >= MaxScanBytes or added >= MaxWords: break
+    let s = m.line(li)
+    scanned += s.len
+    var i = 0
+    while i < s.len and added < MaxWords:
+      let ch = s[i]
+      if ch in {'a'..'z', 'A'..'Z', '_'}:
+        let st = i
+        inc i
+        while i < s.len and s[i] in {'a'..'z', 'A'..'Z', '0'..'9', '_'}:
+          inc i
+        let w = s[st ..< i]
+        if w.len >= 2 and (li != pos.line or st != pos.col - exclude.len) and
+           w != exclude and w notin existing:
+          existing.incl w
+          outItems.add CompletionItem(text: w, kind: ckText)
+          inc added
+      else:
+        inc i
+
+proc hideCompletion*(e: CodeEdit) =
+  inc e.fCompGen
+  e.fCompPending = false
+  e.fCompLine = -1
+  e.fCompWordStart = 0
+  e.fCompItems.setLen 0
+  let p = e.fCompPopup
+  e.fCompPopup = nil
+  e.fCompList = nil
+  if p != nil:
+    p.onClosed = nil
+    closePopup(p)
+
+proc acceptCompletion(e: CodeEdit): bool =
+  let list = e.fCompList
+  if list == nil or not e.completionVisible: return false
+  let (ok, item) = list.selectedItem()
+  if not ok:
+    e.hideCompletion()
+    return false
+  if e.readOnly or e.hasMultipleCarets:
+    e.hideCompletion()
+    return false
+  let m = e.fModel
+  let c = m.caret
+  let (ws, we) = e.compWordBounds(c)
+  let ins = if item.insertText.len > 0: item.insertText else: item.text
+  e.hideCompletion()
+  e.fCompInAccept = true
+  try:
+    discard e.replaceRange((c.line, ws), (c.line, we), ins)
+  finally:
+    e.fCompInAccept = false
+  let cb = e.onCompletionAccept
+  if cb != nil: cb(e, item)
+  true
+
+proc openCompletionAt(e: CodeEdit, items: seq[CompletionItem],
+                      line, ws: int, prefix: string) =
+  if items.len == 0 or e.readOnly or e.hasMultipleCarets or
+     not e.isEnabled or not e.isShowing or e.composition.len > 0:
+    e.hideCompletion()
+    return
+  let f = e.compOwnerForm
+  if f == nil or not f.hasWindow or not f.visible:
+    e.hideCompletion()
+    return
+  let pt = e.pointOfPos((line, ws))
+  let rh = e.rowHeight
+  let anchor = e.clientToForm(rectF(pt.x, pt.y, max(e.charWidth, 1'f32), rh))
+  var list = newCompletionList()
+  list.font = e.font
+  list.setItems(items, prefix)
+  if list.matchCount == 0:
+    e.hideCompletion()
+    return
+  let sz = list.desiredSize()
+  let panel = newContainer()
+  panel.insertControl(list)
+  list.align = alClient
+  panel.setBounds(0, 0, sz.w, sz.h)
+  list.setBounds(0, 0, sz.w, sz.h)
+  e.hideCompletion()
+  e.fCompItems = items
+  e.fCompLine = line
+  e.fCompWordStart = ws
+  let gen = e.fCompGen
+  let ed = e
+  list.onPick = proc(item: CompletionItem) =
+    if ed.fCompGen == gen:
+      discard ed.acceptCompletion()
+  let p = showPopup(f, panel, anchor, plBelow, pkMenu, takesFocus = false)
+  p.inputToOwner = true
+  e.fCompPopup = p
+  e.fCompList = list
+  p.onClosed = proc(q: PopupWindow) =
+    if ed.fCompPopup == q:
+      ed.fCompPopup = nil
+      ed.fCompList = nil
+      ed.fCompItems.setLen 0
+      ed.fCompLine = -1
+      ed.fCompPending = false
+
+proc refilterCompletion(e: CodeEdit) =
+  let list = e.fCompList
+  if list == nil or not e.completionVisible: return
+  let m = e.fModel
+  let c = m.caret
+  if c.line != e.fCompLine or c.col < e.fCompWordStart:
+    e.hideCompletion()
+    return
+  let prefix = m.line(c.line)[e.fCompWordStart ..< c.col]
+  let count = list.applyFilter(prefix)
+  if count == 0:
+    e.hideCompletion()
+    return
+  let sz = list.desiredSize()
+  let p = e.fCompPopup
+  if p != nil and p.isOpen:
+    if p.content != nil:
+      p.content.setBounds(0, 0, sz.w, sz.h)
+      list.setBounds(0, 0, sz.w, sz.h)
+    p.ui.invalidateAll()
+    if p.ui.win != nil:
+      p.ui.win.setLogicalSize(sz.w, sz.h)
+      p.bounds.w = sz.w
+      p.bounds.h = sz.h
+      discard p.paintIfDirty()
+
+proc showCompletion*(e: CodeEdit, items: openArray[CompletionItem]) =
+  ## Shows completion `items` for the word before the caret (also used for
+  ## asynchronous delivery after `showCompletion()`). Ignored if the caret left
+  ## the word meanwhile, or when read-only, hidden, disabled, or with several
+  ## carets.
+  if items.len == 0 or e.readOnly or e.hasMultipleCarets or
+     not e.isEnabled or not e.isShowing or not e.focused or e.composition.len > 0:
+    return
+  let m = e.fModel
+  let c = m.caret
+  let (ws, _) = e.compWordBounds(c)
+  if e.fCompPending and (c.line != e.fCompLine or ws != e.fCompWordStart):
+    return
+  let prefix = m.line(c.line)[ws ..< c.col]
+  var copyItems = newSeq[CompletionItem](items.len)
+  for i in 0 ..< items.len: copyItems[i] = items[i]
+  e.fCompPending = false
+  e.openCompletionAt(copyItems, c.line, ws, prefix)
+
+proc showCompletion*(e: CodeEdit) =
+  ## Opens the completion list at the start of the word before the caret using
+  ## `onCompletion` and/or `wordCompletion`.
+  if e.readOnly or e.hasMultipleCarets or
+     not e.isEnabled or not e.isShowing or e.composition.len > 0:
+    e.hideCompletion()
+    return
+  let m = e.fModel
+  let c = m.caret
+  let (ws, _) = e.compWordBounds(c)
+  let prefix = m.line(c.line)[ws ..< c.col]
+  inc e.fCompGen
+  let gen = e.fCompGen
+  let ver = m.version
+  e.fCompPending = true
+  e.fCompLine = c.line
+  e.fCompWordStart = ws
+  var items: seq[CompletionItem] = @[]
+  var seen: HashSet[string] = initHashSet[string]()
+  let cb = e.onCompletion
+  if cb != nil:
+    cb(e, prefix, items)
+    if e.fCompGen != gen or e.fModel.version != ver or
+       e.readOnly or e.hasMultipleCarets or not e.isEnabled or not e.isShowing:
+      return
+    let c2 = e.fModel.caret
+    let (ws2, _) = e.compWordBounds(c2)
+    if c2.line != c.line or ws2 != ws:
+      return
+    for it in items:
+      seen.incl it.text
+  if e.fWordCompletion:
+    e.collectWordCompletions(c, prefix, seen, items)
+  if items.len == 0:
+    # Keep fCompPending=true if an async onCompletion handler may call showCompletion(items)
+    if cb == nil:
+      e.fCompPending = false
+    elif e.fCompPopup != nil and e.fCompPopup.isOpen:
+      let p = e.fCompPopup
+      e.fCompPopup = nil
+      e.fCompList = nil
+      p.onClosed = nil
+      closePopup(p)
+    return
+  e.fCompPending = false
+  e.openCompletionAt(items, c.line, ws, prefix)
+
 method doKeyDown*(e: CodeEdit, key: var Key, shift: ShiftState) =
   e.endHover()
   procCall doKeyDown(Control(e), key, shift)
@@ -3315,6 +3602,53 @@ method doKeyDown*(e: CodeEdit, key: var Key, shift: ShiftState) =
   let ctrl = ssCtrl in shift
   let shf = ssShift in shift
   let alt = ssAlt in shift
+  if e.completionVisible and not alt:
+    if ctrl and not shf and key == keySpace:
+      e.showCompletion()
+      key = Key(0)
+      return
+    elif not ctrl and not shf:
+      let list = e.fCompList
+      if key == keyUp and list != nil:
+        list.moveSelection(-1)
+        key = Key(0)
+        return
+      elif key == keyDown and list != nil:
+        list.moveSelection(1)
+        key = Key(0)
+        return
+      elif key == keyPageUp and list != nil:
+        list.moveSelection(-max(list.visibleRows, 1))
+        key = Key(0)
+        return
+      elif key == keyPageDown and list != nil:
+        list.moveSelection(max(list.visibleRows, 1))
+        key = Key(0)
+        return
+      elif key == keyEnter or key == keyTab:
+        discard e.acceptCompletion()
+        key = Key(0)
+        return
+      elif key == keyEscape:
+        e.hideCompletion()
+        key = Key(0)
+        return
+      elif key == keyBackspace:
+        e.backspace(false)
+        e.touched()
+        e.refilterCompletion()
+        key = Key(0)
+        return
+      else:
+        e.hideCompletion()
+    else:
+      e.hideCompletion()
+  if ctrl and not shf and not alt and key == keySpace:
+    if (e.onCompletion != nil or e.fWordCompletion) and
+       not e.hasMultipleCarets and not e.readOnly:
+      e.showCompletion()
+      key = Key(0)
+      return
   if e.fChord:
     if e.chordKey(key, shift):
       if key == Key(0) or key in [keyLCtrl, keyRCtrl, keyLShift, keyRShift]:
@@ -3411,10 +3745,30 @@ method doKeyPress*(e: CodeEdit, text: var string) =
   if had: e.setComposition("")
   var t = text
   t = t.replace("\t", "")                     # Tab is a key, handled in doKeyDown
+  let wasOpen = e.completionVisible
+  let identTyped = t.len > 0 and isIdentText(t)
+  if wasOpen and t.len > 0 and not identTyped:
+    e.hideCompletion()
   if t.len > 0 and not e.readOnly:
     e.fDesiredX = -1
     e.typeChars(t)
   if had or t.len > 0: e.touched()
+  if t.len > 0 and not e.readOnly and not e.hasMultipleCarets and
+     (e.onCompletion != nil or e.fWordCompletion):
+    if e.completionVisible:
+      e.refilterCompletion()
+    elif e.fAutoComplete:
+      var isTrig = false
+      if e.fCompletionTriggers.len > 0 and t.len == 1 and t[0] in e.fCompletionTriggers:
+        isTrig = true
+      if isTrig:
+        e.showCompletion()
+      elif identTyped:
+        let c = e.fModel.caret
+        let (ws, _) = e.compWordBounds(c)
+        let prefix = e.fModel.line(c.line)[ws ..< c.col]
+        if runeCount(prefix) >= e.fAutoCompleteMin:
+          e.showCompletion()
 
 method doTextEditing*(e: CodeEdit, text: string, cursor, selLen: int) =
   if e.readOnly: return
@@ -3483,6 +3837,9 @@ proc initCodeEdit*(e: CodeEdit, owner: Component = nil) =
   e.hoverDelay = 0.4
   e.fStickyMax = 5
   e.fEmptyHit = ((-1, -1), -1)
+  e.fAutoCompleteMin = 3
+  e.fCompletionTriggers = "."
+  e.fCompLine = -1
 
 proc newCodeEdit*(parent: Container = nil, text = "", left = 0'f32, top = 0'f32,
                   width = -1'f32, height = -1'f32): CodeEdit {.discardable.} =
@@ -3494,6 +3851,7 @@ proc newCodeEdit*(parent: Container = nil, text = "", left = 0'f32, top = 0'f32,
 proc applyLoadedData(e: CodeEdit, path, data: string, forced: bool,
                      enc: TextEncoding): LoadReport =
   e.endHover()
+  e.hideCompletion()
   e.stopDrag()
   e.setComposition("")
   e.fFileName = path
