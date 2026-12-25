@@ -1433,3 +1433,38 @@ suite "treeview columns":
     tv.columns[0].minWidth = 10
     tv.columns[0].width = 12
     check TreeView(loadNfm(formToNfm(f)).findComponent("tv")).columns[0].width == 12
+
+  test "no tooltip for text that custom drawing replaced":
+    let f = newShown()
+    let tv = newTreeView(f, 0, 0, 90, 100)
+    discard tv.columns.add("Name", 50)
+    discard tv.columns.add("Secret", 40)
+    let n = tv.items.addChild(nil, "a very long node label")
+    n.subItems = @["a very long column text"]
+    var (rows, cells) = (false, false)
+    tv.onCustomDrawItem = proc(s: Control, c: Canvas, n: TreeNode, r: RectF,
+                               st: ItemStates, def: var bool) = def = rows
+    tv.onCustomDrawSubItem = proc(s: Control, c: Canvas, n: TreeNode, col: int, r: RectF,
+                                  st: ItemStates, def: var bool) = def = cells
+    proc cell(): string =
+      let r = tv.nodeRect(n)
+      tv.clippedHint(pointF(60, r.y + r.h / 2), false).text
+    settle f
+    check tv.nodeHint(n) == "" and cell() == ""
+    rows = true
+    tv.invalidate()
+    settle f
+    check tv.nodeHint(n) == n.text and cell() == ""
+    cells = true
+    tv.invalidate()
+    settle f
+    check cell() == n.columnText(1)
+
+  test "F2 is free when the tree is read-only":
+    let f = newShown()
+    let tv = newTreeView(f)
+    tv.readOnly = true
+    tv.selected = tv.items.addChild(nil, "a")
+    var k = keyF2
+    tv.doKeyDown(k, {})
+    check k == keyF2

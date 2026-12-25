@@ -186,6 +186,8 @@ type
     onEditing*: TreeAllowEvent
     onEdited*: TreeEditedEvent
     onChecked*: TreeNodeEvent
+    fPlainRows: HashSet[TreeNode]     ## drawn with `defaultDraw`, when there is a handler
+    fPlainCells: HashSet[(TreeNode, int)]
     onCustomDrawItem*: TreeDrawEvent
     onCustomDrawSubItem*: TreeDrawSubItemEvent   ## a cell of column 1 and up
     onColumnClick*, onColumnResize*: TreeColumnEvent
@@ -1577,8 +1579,14 @@ proc autoFitColumn*(tv: TreeView, index: int) =
                else: ceil(tv.textWidth(n.columnText(index), tv.font)) + 2 * CellPad)
   tv.fColumns[index].width = max(w, MinColumnWidth)
 
+proc isDrawnPlain(tv: TreeView, n: TreeNode, col: int): bool =
+  if tv.onCustomDrawItem != nil and n notin tv.fPlainRows: return false
+  col == 0 or tv.onCustomDrawSubItem == nil or (n, col) in tv.fPlainCells
+
 proc cellHint(tv: TreeView, n: TreeNode, col: int): string =
-  ## The text of a cell of column 1 and up when it does not fit.
+  ## The text of a cell of column 1 and up when it does not fit. Not when custom
+  ## drawing replaced it.
+  if not tv.isDrawnPlain(n, col): return ""
   let text = n.columnText(col)
   let r = tv.columnRect(col)
   let room = min(r.right, tv.viewport.right) - max(r.x, tv.viewport.x) - 2 * CellPad
@@ -1664,10 +1672,11 @@ proc `showClippedHints=`*(tv: TreeView, v: bool) =
   if not v: tv.dismissHint()
 
 proc nodeHint*(tv: TreeView, n: TreeNode): string =
-  ## Full text for `n` when clipped by the viewport edge ("" otherwise).
+  ## Full text for `n` when clipped by the viewport edge ("" otherwise, and when
+  ## custom drawing replaced it).
   result = ""
   if not tv.fShowClippedHints or n == nil or n.fTree != tv or n.fRow < 0: return
-  if n.fText.len == 0: return
+  if n.fText.len == 0 or not tv.isDrawnPlain(n, 0): return
   let vp = tv.viewport
   let ih = tv.itemHeight
   let g = tv.geom(n, tv.rowTop(n.fRow, ih), ih)
@@ -1881,7 +1890,7 @@ method doKeyDown*(tv: TreeView, key: var Key, shift: ShiftState) =
     key = Key(0)
     tv.fSkipPress = true
     tv.doCollapse(f)
-  elif key == keyF2 and f != nil:
+  elif key == keyF2 and f != nil and not tv.fReadOnly:
     key = Key(0)
     tv.beginEdit(f)
   elif key == keySpace and f != nil and
@@ -1962,7 +1971,9 @@ proc paintCells(tv: TreeView, c: Canvas, n: TreeNode, row: RectF, st: ItemStates
     if cell.right < vp.x: continue
     if cell.x > vp.right: break
     var def = true
-    if tv.onCustomDrawSubItem != nil: tv.onCustomDrawSubItem(tv, c, n, k, cell, st, def)
+    if tv.onCustomDrawSubItem != nil:
+      tv.onCustomDrawSubItem(tv, c, n, k, cell, st, def)
+      if def: tv.fPlainCells.incl (n, k)
     if def and n.columnText(k).len > 0:
       c.textRect(n.columnText(k), tv.font,
                  rectF(cell.x + CellPad, cell.y, max(cell.w - 2 * CellPad, 0), cell.h),
@@ -2000,6 +2011,8 @@ method paint*(tv: TreeView, c: Canvas) =
   let ih = tv.itemHeight
   let focused = tv.focused
   let n = tv.fRows.len
+  if tv.fPlainRows.len > 0: tv.fPlainRows.clear()
+  if tv.fPlainCells.len > 0: tv.fPlainCells.clear()
   c.pushClip(vp)
   let first = max(int(floor(tv.scrollPosY / float64(ih))), 0)
   let last = min(int(ceil((tv.scrollPosY + float64(vp.h)) / float64(ih))), n)
@@ -2034,6 +2047,7 @@ method paint*(tv: TreeView, c: Canvas) =
     var def = true
     if tv.onCustomDrawItem != nil:
       tv.onCustomDrawItem(tv, c, node, row, st, def)
+      if def: tv.fPlainRows.incl node
     if not def: continue
     if tv.fColumns.len > 0:
       tv.paintCells(c, node, row, st,
