@@ -32,6 +32,8 @@ func isDragging*(s: Splitter): bool = s.fDrag
 func collapsible*(s: Splitter): bool = s.fCollapsible
   ## Allows the user to collapse/restore the neighbour (double-click, Enter).
 func collapsed*(s: Splitter): bool = s.fCollapsed
+func savedSize*(s: Splitter): float32 = s.fSavedSize
+  ## The neighbour size remembered before collapsing.
 
 func vertical(s: Splitter): bool = s.align in {alTop, alBottom}  ## a horizontal bar
 

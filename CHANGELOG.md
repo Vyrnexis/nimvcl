@@ -91,6 +91,9 @@ between minor versions.
 - `TaskDialog` component and `taskDlg` helper for rich modal dialogs with a
   main instruction, custom buttons (`&` mnemonics), common buttons, expandable
   details, and a verification checkbox.
+- `FormStorage` component to persist form normal bounds, maximized state,
+  splitters, and custom key/value pairs in an INI file with atomic writes and
+  display clamping.
 
 ### Menus and actions
 

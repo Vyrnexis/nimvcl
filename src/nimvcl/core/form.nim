@@ -71,6 +71,9 @@ type
     fIcon: Image                 ## the window icon (nil: the platform's default)
     fWindowState: WindowState    ## requested state (applied when the window is shown)
     fStateNative: bool           ## the platform accepted the last state request
+    fNormalBounds: RectF         ## last bounds while normal (not maximized/full screen)
+    fHasNormalBounds: bool
+    fFirstShown: bool
     fCreated: bool
     fDropActive: bool
     fDropBatch, fDropLines: seq[string]
@@ -180,6 +183,16 @@ proc windowOrigin*(f: Form): PointF =
   let (x, y) = f.win.position
   pointF(f.win.toLogical(float32(x)), f.win.toLogical(float32(y)))
 
+func hasNormalBounds*(f: Form): bool = f.fHasNormalBounds
+  ## True once the form has recorded its normal (unmaximized) bounds.
+
+func normalBounds*(f: Form): RectF =
+  ## The last recorded bounds while in `wsNormal` and not full screen.
+  if f.fHasNormalBounds: f.fNormalBounds
+  else: rectF(f.left, f.top, f.width, f.height)
+
+proc recordNormalBounds*(f: Form)
+
 # ------------------------------------------------------------ construction
 
 proc initForm*(f: Form, owner: Component = nil) =
@@ -243,6 +256,7 @@ proc `fullScreen=`*(f: Form, v: bool) =
   ## Covers the whole display, without title bar, until set to false again. The
   ## form gets its old size back. Give the user a key to leave it.
   if v == f.fFullScreen: return
+  if v: f.recordNormalBounds()
   f.fFullScreen = v
   f.applyFullScreen()
 proc handleFullScreen*(f: Form, on: bool) =
@@ -352,6 +366,15 @@ func windowState*(f: Form): WindowState =
     f.nativeState
   else: f.fWindowState
 
+proc recordNormalBounds*(f: Form) =
+  ## Remembers the form's current bounds when it is normal (not maximized,
+  ## minimized, or full screen).
+  if f.fFullScreen or f.windowState != wsNormal: return
+  let x = if f.hasWindow: f.windowOrigin.x else: f.left
+  let y = if f.hasWindow: f.windowOrigin.y else: f.top
+  f.fNormalBounds = rectF(x, y, f.width, f.height)
+  f.fHasNormalBounds = true
+
 proc applyWindowState(f: Form) =
   let w = f.fUi.win
   if w == nil or not f.fShown: return
@@ -362,6 +385,8 @@ proc applyWindowState(f: Form) =
     of wsNormal: w.restore() or f.nativeState == wsNormal
 
 proc `windowState=`*(f: Form, v: WindowState) =
+  if v != wsNormal and f.windowState == wsNormal and not f.fFullScreen:
+    f.recordNormalBounds()
   f.fWindowState = v
   f.applyWindowState()
 
@@ -530,11 +555,18 @@ method doResize*(f: Form) =
     let s = w.coordScale
     let want = (int(round(max(f.width * s, 1'f32))), int(round(max(f.height * s, 1'f32))))
     if w.pointSize != want: w.setLogicalSize(f.width, f.height)
+  if not f.fFullScreen and f.windowState == wsNormal:
+    f.recordNormalBounds()
 
 # ----------------------------------------------------------- show and hide
 
 proc show*(f: Form) =
   if f.fShown: return
+  if not f.fFirstShown:
+    f.fFirstShown = true
+    let owned = f.components
+    for c in owned:
+      if c != nil: c.beforeFormShow()
   f.ensureWindow()
   if gMainForm == nil and not f.fModal: setMainForm(f)
   let w = f.fUi.win
@@ -626,6 +658,9 @@ proc close*(f: Form) =
       if f.fModal: f.fModalResult = mrNone
       return
     let wasMain = f == gMainForm and not f.fModal
+    let owned = f.components
+    for c in owned:
+      if c != nil: c.beforeFormClose()
     if f.fModal and f.fModalResult == mrNone: f.fModalResult = mrCancel
     if action == caFree:
       let wasShown = f.fShown

@@ -480,6 +480,18 @@ proc displayUsableBounds*(w: PlatformWindow): tuple[ok: bool, x, y, w, h: float3
   if not getDisplayUsableBounds(getDisplayForWindow(w.window), r): return
   (true, float32(r.x), float32(r.y), float32(r.w), float32(r.h))
 
+proc allDisplayUsableBounds*(): seq[RectF] =
+  ## Usable areas of all current displays in global window points.
+  result = @[]
+  var count: cint = 0
+  let ids = getDisplays(count)
+  if ids == nil: return
+  defer: sdlFree(ids)
+  for i in 0 ..< int(count):
+    var r = Rect()
+    if getDisplayUsableBounds(ids[i], r) and r.w > 0 and r.h > 0:
+      result.add rectF(float32(r.x), float32(r.y), float32(r.w), float32(r.h))
+
 func clampWindowRect*(wx, wy, ww, wh, bx, by, bw, bh,
                       top, left, bottom, right: int): tuple[x, y, w, h: int] =
   ## Clamps a window's client rect `(wx, wy, ww, wh)` (in global window points)

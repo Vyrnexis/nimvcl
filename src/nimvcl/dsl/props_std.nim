@@ -27,7 +27,7 @@ import ../controls/[common, label, linklabel, button, checkbox, radiobutton, pan
                     statusbar, toolbar, pagecontrol, flowpanel, memo, combobox,
                     imagelist, treeview, listview, grids, valuelist, actions, codeedit,
                     codemodel, toggleswitch, segmentedcontrol, richview,
-                    colordialog, fontdialog, dialogs, taskdialog, trayicon, notifier, docking, diffview, findbar,
+                    colordialog, fontdialog, dialogs, taskdialog, formstorage, trayicon, notifier, docking, diffview, findbar,
                     checklistbox, pathedit, searchedit, shortcutedit, maskedit, calendar, collapsible, feedback, shapes]
 import ./props
 export props
@@ -1222,6 +1222,15 @@ registerClass(TaskDialog, parent = Component):
   category Events:
     onVerificationClick: TaskDialogEvent
 
+registerClass(FormStorage, parent = Component):
+  category Behaviour:
+    active: bool
+    fileName: string
+    section: string
+  category Events:
+    onSave: FormStorageEvent
+    onRestore: FormStorageEvent
+
 registerClass(TrayIcon, parent = Component):
   category Appearance:
     tooltip: string
@@ -1449,6 +1458,7 @@ block:
   setDefaultEvent "Notifier", "onAction"
   setDefaultEvent "Validator", "onValidate"
   setDefaultEvent "TaskDialog", "onVerificationClick"
+  setDefaultEvent "FormStorage", "onSave"
   setDefaultEvent "DataSource", "onIndexChange"
   setDefaultEvent "MenuItem", "onClick"
   setDefaultEvent "Action", "onExecute"

@@ -59,6 +59,16 @@ method prepareForDesign*(c: Component) {.base.} =
   ## but start nothing (no timer, no tray icon). Base: nothing.
   discard
 
+method beforeFormShow*(c: Component) {.base.} =
+  ## Called on components owned by a `Form` just before the form is shown for
+  ## the first time (before the window is created). Base: nothing.
+  discard
+
+method beforeFormClose*(c: Component) {.base.} =
+  ## Called on components owned by a `Form` when the form is closing (after
+  ## `onCloseQuery` and `onClose` allowed the close). Base: nothing.
+  discard
+
 proc removeComponent*(owner, c: Component)
 
 proc insertComponent*(owner, c: Component) =
