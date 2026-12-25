@@ -559,8 +559,9 @@ proc buildLists*(ctx: Showcase, body: Container) =
   lv.largeImages = ctx.bigIcons
   lv.viewStyle = vsReport
   lv.multiSelect = true
+  lv.allowColumnReorder = true
   lv.readOnly = true
-  lv.columns.add("Name", 220)
+  lv.columns.add("Name", 220).stretch = true
   lv.columns.add("Type", 130)
   lv.columns.add("Size", 110, taRight)
   lv.columns.add("Modified", 120)
