@@ -153,3 +153,62 @@ suite "statusbar events and images":
     il1.clear()
     Application.processMessages()
     f.freeWindow()
+
+suite "statusbar size grip":
+  proc ev(f: Form, kind: EventKind, x, y: float32, shift: ShiftState = {}) =
+    Application.dispatch(PlatformEvent(kind: kind, windowId: f.win.id, x: x, y: y,
+                                       button: mbLeft, clicks: 1, shift: shift))
+
+  test "dragging it resizes the form within its constraints, without a panel click":
+    let f = newForm(nil, 400, 300)
+    f.constraints = constraints(minWidth = 200, minHeight = 150)
+    let anchored = newButton(f, "x", 300, 200, 80, 30)
+    anchored.anchors = {akRight, akBottom}
+    let sb = newStatusBar(f)
+    sb.addPanel("a", 100)
+    sb.addPanel("b", 100)
+    sb.sizeGrip = true
+    var clicks = 0
+    sb.onPanelClick = proc(s: StatusBar, p: StatusPanel) = inc clicks
+    f.show()
+    discard f.paintIfDirty()
+    f.ev(ekMouseMove, 395, 295)
+    check sb.cursor == crSizeNWSE
+    f.ev(ekMouseDown, 395, 295, {ssLeft})
+    f.ev(ekMouseMove, 445, 325, {ssLeft})
+    f.syncMetrics()
+    discard f.paintIfDirty()
+    check f.width == 450 and f.height == 330
+    check anchored.left == 350 and anchored.top == 230
+    f.ev(ekMouseMove, 465, 335, {ssLeft})
+    f.syncMetrics()
+    discard f.paintIfDirty()
+    check f.width == 470 and f.height == 340
+    f.ev(ekMouseMove, 20, 20, {ssLeft})
+    f.syncMetrics()
+    discard f.paintIfDirty()
+    check f.width == 200 and f.height == 150
+    f.ev(ekMouseUp, 195, 145)
+    check clicks == 0
+    f.ev(ekMouseMove, 60, 145)
+    check sb.cursor == crDefault
+    f.ev(ekMouseMove, 100, 145, {ssLeft})
+    f.syncMetrics()
+    discard f.paintIfDirty()
+    check f.width == 200
+    f.freeWindow()
+
+  test "a form without a sizeable border keeps its size":
+    let f = newForm(nil, 400, 300)
+    f.borderStyle = bsSingle
+    let sb = newStatusBar(f)
+    sb.sizeGrip = true
+    f.show()
+    discard f.paintIfDirty()
+    f.ev(ekMouseDown, 395, 295, {ssLeft})
+    f.ev(ekMouseMove, 445, 325, {ssLeft})
+    f.syncMetrics()
+    discard f.paintIfDirty()
+    check f.width == 400
+    check sb.cursor == crDefault
+    f.freeWindow()

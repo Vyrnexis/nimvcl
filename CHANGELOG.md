@@ -230,6 +230,7 @@ between minor versions.
 
 ### Fixed
 
+- `StatusBar.sizeGrip` can be dragged to resize the form; it was only drawn.
 - `CodeEdit`: a click in a long run of CJK characters no longer lands a few
   characters off, and an editor filled before its form is shown uses the measured
   font afterwards.

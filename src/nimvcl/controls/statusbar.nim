@@ -3,7 +3,8 @@
 ## Either one line of `simpleText` (`simplePanel = true`) or `panels`: each
 ## has `text`, `width` and `alignment`; the LAST panel takes all the space that
 ## is left (its `width` is ignored). `sizeGrip` draws the resize grip in the
-## bottom-right corner (reserved from the last panel). Panels are `StatusPanel`
+## bottom-right corner (reserved from the last panel); dragging it resizes a
+## `bsSizeable` form when the bar is in that corner of it. Panels are `StatusPanel`
 ## refs: change `text` later and the bar repaints.
 ##
 ## Panel geometry is available as `panelRect(i)` (client coordinates).
@@ -11,7 +12,7 @@
 import std/math
 import ./[common, hint, imagelist, menus]
 import ../core/[application, form, input, popup]
-import ../platform/events
+import ../platform/[events, window]
 
 export imagelist
 
@@ -32,6 +33,11 @@ type
     fImages: ImageListRef
     fPressedPanel: int
     fLastPanel: int
+    fGripHot: bool                ## the resize cursor is shown
+    fCursorWas: Cursor       ## ... instead of this one
+    fGripDrag: bool
+    fGripFrom: PointF             ## the pointer, in the form, when the drag began
+    fGripSize: SizeF              ## the size of the form then
     hintObserver: EventObserver
     hintText: string
     onPanelClick*: StatusPanelEvent
@@ -180,9 +186,64 @@ proc panelAt*(s: StatusBar, x: float32): int =
     left += s.fPanels[i].width
   -1
 
+proc gripForm(b: StatusBar): Form =
+  ## The form the grip resizes; nil when the grip is only drawn: the form has
+  ## no sizeable border, fills the screen, or the bar is not in its corner.
+  result = nil
+  if not b.fSizeGrip or not (b.root of Form): return
+  let f = Form(b.root)
+  if f.win == nil or f.borderStyle != bsSizeable or f.windowState != wsNormal or f.fullScreen: return
+  let corner = b.clientToForm(pointF(b.width, b.height))
+  if corner.x > f.width - 2 and corner.y > f.height - 2: result = f
+
+proc overGrip(b: StatusBar, x, y: float32): bool =
+  x >= b.width - GripSize and x <= b.width and y >= 0 and y <= b.height and
+    b.gripForm != nil
+
+proc showGripCursor(b: StatusBar, on: bool) =
+  if on == b.fGripHot: return
+  b.fGripHot = on
+  if on:
+    b.fCursorWas = b.cursor
+    b.cursor = crSizeNWSE
+  else: b.cursor = b.fCursorWas
+
+method doMouseMove*(b: StatusBar, shift: ShiftState, x, y: float32) =
+  if b.fGripDrag:
+    let f = b.gripForm
+    if ssLeft notin shift or f == nil: b.fGripDrag = false
+    else:
+      # in the form: its top left corner stays while the bar moves
+      let p = b.clientToForm(pointF(x, y))
+      let k = f.constraints
+      var w = max(b.fGripSize.w + p.x - b.fGripFrom.x, max(k.minWidth, 40))
+      var h = max(b.fGripSize.h + p.y - b.fGripFrom.y, max(k.minHeight, b.height))
+      if k.maxWidth > 0: w = min(w, k.maxWidth)
+      if k.maxHeight > 0: h = min(h, k.maxHeight)
+      # the window, as when its border is dragged; the form follows its event
+      f.win.setLogicalSize(w, h)
+  b.showGripCursor(b.fGripDrag or b.overGrip(x, y))
+  procCall doMouseMove(Control(b), shift, x, y)
+
+method doMouseLeave*(b: StatusBar) =
+  if not b.fGripDrag: b.showGripCursor(false)
+  procCall doMouseLeave(Control(b))
+
+method captureLost*(b: StatusBar) =
+  b.fGripDrag = false
+  b.showGripCursor(false)
+  procCall captureLost(Control(b))
+
 method doMouseDown*(b: StatusBar, button: MouseButton, shift: ShiftState,
                     x, y: float32) =
-  if button == mbLeft:
+  if button == mbLeft and b.overGrip(x, y):
+    let f = b.gripForm
+    b.fGripDrag = true
+    b.fGripFrom = b.clientToForm(pointF(x, y))
+    b.fGripSize = sizeF(f.width, f.height)
+    b.fPressedPanel = -1            # no panel click
+    b.fLastPanel = -1
+  elif button == mbLeft:
     let idx = b.panelAt(x)
     b.fPressedPanel = idx
     b.fLastPanel = idx
@@ -192,6 +253,7 @@ method doMouseUp*(b: StatusBar, button: MouseButton, shift: ShiftState,
                   x, y: float32) =
   let pressed = b.fPressedPanel
   if button == mbLeft:
+    b.fGripDrag = false
     b.fPressedPanel = -1
     if b.isEnabled and not b.fSimple and b.onPanelClick != nil and
        b.clientRect.contains(pointF(x, y)):
