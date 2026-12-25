@@ -273,6 +273,26 @@ suite "shell views":
     check list.columns.len == 4
     check formToNfm(g) == text
 
+  test "onKeyDown comes before the keys of the views":
+    makeFiles()
+    let lv = newShellListView(f)
+    lv.directory = work / "src"
+    let tv = newShellTreeView(f, work)
+    var seen = 0
+    let handler = proc(s: Control, key: var Key, sh: ShiftState) =
+      inc seen
+      if seen == 1: key = Key(0)
+    lv.onKeyDown = handler
+    lv.tap(keyBackspace)
+    check seen == 1 and lv.directory == work / "src"
+    lv.tap(keyBackspace)
+    check seen == 2 and lv.directory == work
+    seen = 0
+    tv.onKeyDown = handler
+    tv.tap(keyF5)
+    tv.tap(keyF5)
+    check seen == 2
+
   test "a big folder is quick":
     createDir(work / "many")
     for i in 1 .. 3000: writeFile(work / "many" / "f" & $i, "")

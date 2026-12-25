@@ -147,7 +147,7 @@ proc topFolders(root: string): seq[tuple[label, path: string]] =
   result = @[]
   if root.len > 0: return @[(root.folderLabel, root)]
   let home = absolute(getHomeDir())
-  if home.len > 0: result.add ("Home", home)
+  if home.len > 0 and not home.isRootFolder: result.add ("Home", home)
   when defined(windows):
     let drives = getLogicalDrives()
     for i in 0 .. 25:
@@ -388,19 +388,21 @@ method doDblClick*(lv: ShellListView) =
   if lv.pathOf(i) == path: lv.open(i)         # unless a handler showed something else
 
 method doKeyDown*(lv: ShellListView, key: var Key, shift: ShiftState) =
-  if lv.isEnabled and not lv.isEditing:
-    let mods = shift * {ssShift, ssCtrl, ssAlt, ssSuper}
-    let k = key
-    var done = true
-    if k == keyEnter and mods == {} and lv.itemIndex >= 0: lv.open(lv.itemIndex)
-    elif (k == keyBackspace and mods == {}) or (k == keyUp and mods == {ssAlt}): lv.goUp()
-    elif k == keyF5 and mods == {}: lv.reload()
-    elif k == 'c'.key and mods == {ssCtrl} and lv.selCount > 0: lv.copyToClipboard()
-    else: done = false
-    if done:
-      key = Key(0)
-      return
-  procCall doKeyDown(ListView(lv), key, shift)
+  let mods = shift * {ssShift, ssCtrl, ssAlt, ssSuper}
+  let opens = key == keyEnter and mods == {} and lv.itemIndex >= 0
+  let up = (key == keyBackspace and mods == {}) or (key == keyUp and mods == {ssAlt})
+  let reloads = key == keyF5 and mods == {}
+  let copies = key == 'c'.key and mods == {ssCtrl} and lv.selCount > 0
+  if not (opens or up or reloads or copies) or not lv.isEnabled or lv.isEditing:
+    procCall doKeyDown(ListView(lv), key, shift)
+    return
+  procCall doKeyDown(Control(lv), key, shift)      # `onKeyDown` may take it
+  if key == Key(0): return
+  key = Key(0)
+  if opens: lv.open(lv.itemIndex)
+  elif up: lv.goUp()
+  elif reloads: lv.reload()
+  else: lv.copyToClipboard()
 
 method paint*(lv: ShellListView, c: Canvas) =
   procCall paint(ListView(lv), c)
@@ -562,7 +564,7 @@ proc reload*(tv: ShellTreeView) =
 proc `root=`*(tv: ShellTreeView, v: string) =
   ## The folder at the top; "" (the default) shows the home folder and all drives.
   let dir = absolute(v)
-  if dir == tv.fRootDir: return
+  if samePath(dir, tv.fRootDir): return
   tv.fRootDir = dir
   tv.addTops()
   if dir.len > 0: tv.fTops[0].node.expand()
@@ -606,16 +608,18 @@ method doChange*(tv: ShellTreeView) =
   procCall doChange(TreeView(tv))
 
 method doKeyDown*(tv: ShellTreeView, key: var Key, shift: ShiftState) =
-  if tv.isEnabled and not tv.isEditing and shift * {ssCtrl, ssAlt, ssSuper} == {}:
-    if key == keyF5:
-      key = Key(0)
-      tv.reload()
-      return
-    if key == '*'.key or key == Key(0x40000055):   # the keypad's; it would read the whole disk
-      key = Key(0)
-      if tv.selected != nil: tv.selected.expand()
-      return
-  procCall doKeyDown(TreeView(tv), key, shift)
+  let reloads = key == keyF5
+  # the second is the keypad's; a TreeView would read the whole disk
+  let expands = key == '*'.key or key == Key(0x40000055)
+  if not (reloads or expands) or not tv.isEnabled or tv.isEditing or
+     shift * {ssCtrl, ssAlt, ssSuper} != {}:
+    procCall doKeyDown(TreeView(tv), key, shift)
+    return
+  procCall doKeyDown(Control(tv), key, shift)      # `onKeyDown` may take it
+  if key == Key(0): return
+  key = Key(0)
+  if reloads: tv.reload()
+  elif tv.selected != nil: tv.selected.expand()
 
 method doKeyPress*(tv: ShellTreeView, text: var string) =
   if text == "*":
