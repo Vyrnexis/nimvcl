@@ -1171,3 +1171,29 @@ suite "grids clipped hints":
     check g.scrollPosX == 90
     let hk = g.clippedHint(pointF(0, 0), keyboard = true)
     check hk.anchor.isEmpty
+
+suite "sizes and header clicks":
+  test "sizes that are no numbers are the default":
+    let f = newShown()
+    let g = newStringGrid(f)
+    g.colWidthsText = "inf, 80, nan, 1e30, -5"
+    check g.colWidths[0] == g.defaultColWidth and g.colWidths[1] == 80
+    check g.colWidths[2] == g.defaultColWidth and g.colWidths[3] == g.defaultColWidth
+    g.rowHeightsText = "inf"
+    check g.contentSize.w < 10_000 and g.contentSize.h < 10_000
+
+  test "a header that went away during the click is not reported":
+    let f = newShown()
+    let g = newDrawGrid(f, 0, 0, 400, 200)
+    g.options = g.options + {goColMoving}
+    g.colCount = 4
+    var clicked = -1
+    g.onFixedCellClick = proc(s: Control, col, row: int) = clicked = col
+    g.doMouseDown(mbLeft, {}, 210, 10)
+    g.doMouseUp(mbLeft, {}, 210, 10)
+    check clicked == 3
+    clicked = -1
+    g.doMouseDown(mbLeft, {}, 210, 10)
+    g.colCount = 2
+    g.doMouseUp(mbLeft, {}, 210, 10)
+    check clicked == -1

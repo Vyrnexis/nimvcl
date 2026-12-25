@@ -1436,7 +1436,8 @@ method doMouseUp*(g: DrawGrid, button: MouseButton, shift: ShiftState,
     if wasMove:
       g.invalidate()
       if started: g.moveColumn(g.fMoveFrom, g.fMoveTo)
-      else: g.fixedCellClicked(g.fMoveFrom, g.fMoveRow)   # a plain header click
+      elif g.fMoveFrom < g.fCols.count and g.fMoveRow < g.fRows.count:
+        g.fixedCellClicked(g.fMoveFrom, g.fMoveRow)       # a plain header click
     g.updateCursor(pointF(x, y))
   procCall doMouseUp(Control(g), button, shift, x, y)
 
@@ -1632,8 +1633,10 @@ func parseSizeList(v: string): seq[float32] =
   result = @[]
   for part in v.split({',', ' ', ';'}):
     if part.len == 0: continue
-    try: result.add float32(parseFloat(part))
-    except ValueError: result.add -1
+    var size = -1'f32
+    try: size = float32(parseFloat(part))
+    except ValueError: discard
+    result.add(if size < 1e6: size else: -1)       # also for "inf" and "nan"
 
 func formatSize(f: float32): string =
   if f == float32(int(f)): $int(f) else: $f
