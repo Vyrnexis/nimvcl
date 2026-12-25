@@ -154,6 +154,8 @@ between minor versions.
   `ValueError` instead of crashing.
 - `FloatSpinEdit` no longer rounds past `minValue` or `maxValue`, and setting
   `decimals` rounds the value as well as the text.
+- `FloatSpinEdit`: a `minValue` above `maxValue` moves `maxValue` along, and the
+  other way round, as in `SpinEdit`.
 - `messageDlg` scrolls a message that is taller than the display, so its buttons
   stay reachable.
 - Closing a tab whose `onTabClose` handler frees the page itself no longer closes

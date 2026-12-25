@@ -296,6 +296,25 @@ block floatSpinRounding:
   g.decimals = 0
   doAssert g.value == 1'f32 and g.edit.text == "1" and changes == 1
 
+block floatSpinLimits:
+  # a limit set past the other one moves it, so the value loads as it was saved
+  let f = newForm(width = 200, height = 100)
+  defer: f.free()
+  f.name = "Limits"
+  let fs = newFloatSpinEdit(f)
+  fs.name = "Spin"
+  fs.maxValue = -5
+  doAssert fs.minValue == -5 and fs.maxValue == -5 and fs.value == -5
+  fs.minValue = 10
+  doAssert fs.minValue == 10 and fs.maxValue == 10 and fs.value == 10
+  fs.minValue = -20
+  fs.maxValue = 0
+  fs.value = 0
+  let g = loadNfm(formToNfm(f))
+  defer: g.free()
+  let spin = FloatSpinEdit(g.findComponent("Spin"))
+  doAssert spin.minValue == -20 and spin.maxValue == 0 and spin.value == 0
+
 block floatSpinPrecision:
   # an amount with cents does not fit a float32
   let f = newForm(width = 200, height = 100)

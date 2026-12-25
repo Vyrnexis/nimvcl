@@ -225,12 +225,14 @@ func minValue*(fs: FloatSpinEdit): float64 = fs.fMin
 proc `minValue=`*(fs: FloatSpinEdit, v: float64) =
   if not v.isFiniteFloat(): return
   fs.fMin = v
+  if fs.fMax < v: fs.fMax = v         # the other limit follows, as in SpinEdit
   fs.value = fs.fValue
 
 func maxValue*(fs: FloatSpinEdit): float64 = fs.fMax
 proc `maxValue=`*(fs: FloatSpinEdit, v: float64) =
   if not v.isFiniteFloat(): return
   fs.fMax = v
+  if fs.fMin > v: fs.fMin = v
   fs.value = fs.fValue
 
 func increment*(fs: FloatSpinEdit): float64 = fs.fIncrement

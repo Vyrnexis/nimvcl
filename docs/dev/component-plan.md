@@ -220,7 +220,7 @@ The work runs on subscription limits, so context size matters as much as the amo
 - **`borderIcons` (S9):** works on Windows only. SDL has no call for it, and Wayland has no protocol.
 - **`SaveDialog.defaultExt` (S11):** the system's dialog asks about overwriting the name as typed, so nimvcl asks again when the completed name exists.
 - **Design mode:** `prepareForDesign` is a method of `Component`. A component with a timer or a native resource overrides it; NimRAD needs no change for a new one.
-- **Left as it was:** a `FloatSpinEdit` with `minValue` above `maxValue` and `value` 0 loads with another value. It did so before stage 1. `SpinEdit` avoids it by moving the other limit along.
+- **Fixed in stage 2:** a `FloatSpinEdit` with `minValue` above `maxValue` loaded with another value. The other limit now moves along, as in `SpinEdit`.
 - **Trying it:** `examples/window_demo.nim` for errors, application and form; the showcase for the rest.
 
 ### Decisions made in stage 2
