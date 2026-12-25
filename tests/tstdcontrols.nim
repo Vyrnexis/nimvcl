@@ -840,6 +840,47 @@ suite "standard controls":
     check tc.tabImage(0) == -1 and tc.isTabMarked(0)
     f.freeWindow()
 
+  test "pagecontrol and tabcontrol: allowTabReorder drag, Escape and Ctrl+Shift+PageUp/Down":
+    let f = newShown()
+    let pc = newPageControl(f, 0, 0, 400, 200)
+    let a = newTabSheet(pc, "Alpha")
+    let b = newTabSheet(pc, "Beta")
+    let c = newTabSheet(pc, "Gamma")
+    pc.allowTabReorder = true
+    var movedFrom = -1
+    var movedTo = -1
+    var moves = 0
+    pc.onTabMoved = proc(s: Control, fi, ti: int) =
+      movedFrom = fi; movedTo = ti; inc moves
+    lay f
+    let ra = pc.tabRect(0)
+    let rc = pc.tabRect(2)
+    f.down(pc.fx(ra.x + 8), pc.fy(ra.y + ra.h / 2))
+    f.moveTo(pc.fx(rc.x + rc.w / 2), pc.fy(rc.y + rc.h / 2))
+    check pc.sheets == @[b, c, a]
+    check pc.activePage == a
+    # Escape cancels and restores original order
+    f.tap(keyEscape)
+    check pc.sheets == @[a, b, c] and moves == 0
+    # Drop fires onTabMoved once
+    f.down(pc.fx(ra.x + 8), pc.fy(ra.y + ra.h / 2))
+    f.moveTo(pc.fx(rc.x + rc.w / 2), pc.fy(rc.y + rc.h / 2))
+    f.up(pc.fx(rc.x + rc.w / 2), pc.fy(rc.y + rc.h / 2))
+    check pc.sheets == @[b, c, a] and pc.activePage == a
+    check moves == 1 and movedFrom == 0 and movedTo == 2
+    # Ctrl+Shift+PageUp moves active tab left
+    pc.setFocus()
+    f.tap(keyPageUp, {ssCtrl, ssShift})
+    check pc.sheets == @[b, a, c] and pc.activePage == a
+    check moves == 2 and movedFrom == 2 and movedTo == 1
+    let tc = newTabControl(f, @["One", "Two", "Three"], 0, 0, 300, 100)
+    tc.allowTabReorder = true
+    tc.tabIndex = 0
+    tc.setFocus()
+    f.tap(keyPageDown, {ssCtrl, ssShift})
+    check tc.tabs == @["Two", "One", "Three"] and tc.tabIndex == 1
+    f.freeWindow()
+
   # -------------------------------------------------------------- FlowPanel
   test "flowpanel: wraps left to right":
     let f = newShown()

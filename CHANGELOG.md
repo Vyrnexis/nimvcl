@@ -107,6 +107,8 @@ between minor versions.
   clipped label as a hint.
 - `PageControl` and `TabControl`: `images`, `TabSheet.imageIndex` / `marked`,
   and per-tab `tabImage` / `setTabImage` / `isTabMarked` / `setTabMarked`.
+- `PageControl` and `TabControl`: `allowTabReorder` and `onTabMoved` for live
+  drag reordering and Ctrl+Shift+PageUp/PageDown.
 
 ### Designer
 

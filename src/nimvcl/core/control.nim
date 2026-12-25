@@ -1076,6 +1076,19 @@ proc sendToBack*(c: Control) =
   markLayout(p)
   c.invalidateInParent(c.visualRect)
 
+proc moveChildTo*(p: Container, c: Control, index: int) =
+  ## Moves direct child `c` to position `index` (clamped) in `p.children`
+  ## without detaching it.
+  if p == nil or c == nil or c.fParent != p: return
+  let old = p.fChildren.find(c)
+  if old < 0: return
+  let dst = clamp(index, 0, p.fChildren.high)
+  if old == dst: return
+  p.fChildren.delete(old)
+  p.fChildren.insert(c, dst)
+  markLayout(p)
+  c.invalidateInParent(c.visualRect)
+
 # ------------------------------------------------------------------ scrolling
 
 proc setScrollOffset*(c: Container, x, y: float32) =

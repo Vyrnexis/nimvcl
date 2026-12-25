@@ -419,6 +419,7 @@ proc buildLists*(ctx: Showcase, body: Container) =
   let pages = newPageControl(body)
   pages.align = alClient
   pages.images = ctx.icons
+  pages.allowTabReorder = true
   ctx.listPages = pages
   # ------------------------------------------------ ListBox
   let lbSheet = newTabSheet(pages, "&ListBox")

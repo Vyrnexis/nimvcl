@@ -551,12 +551,14 @@ registerClass(TabBase, parent = Container, abstract = true):
     closeButtons: bool
   category Behaviour:
     tabIndex: int
+    allowTabReorder: bool
   category Data:
     images: ImageList
   category Events:
     onChange: NotifyEvent
     onChanging: TabChangingEvent
     onTabClose: TabCloseEvent
+    onTabMoved: TabMovedEvent
 
 registerClass(TabControl, parent = TabBase):
   category Data:
