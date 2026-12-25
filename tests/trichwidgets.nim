@@ -625,3 +625,86 @@ block calendarRangeAndPaging:
   # Hover and leave do not crash.
   cal.doMouseMove({}, 120, 100)
   cal.doMouseLeave()
+
+block dateEditDropDownAndFormat:
+  var custom = englishDateSettings()
+  custom.shortDateFormat = "dd.mm.yyyy"
+  dateSettings = custom
+  defer: resetDateSettings()
+  let f = newForm(width = 400, height = 360)
+  f.show()
+  defer: f.freeWindow()
+  let de = newDateEdit(f, "2026-05-14", 10, 10, 160, 28)
+  de.name = "DropDate"
+  var drops, closes, changes = 0
+  de.onDropDown = proc(s: Control) = inc drops
+  de.onCloseUp = proc(s: Control) = inc closes
+  de.onChange = proc(s: Control) = inc changes
+
+  # Default format is ISO.
+  doAssert de.edit.text == "2026-05-14" and de.dateIso == "2026-05-14"
+  # Empty format uses dateSettings.shortDateFormat while dateIso/valueText stay ISO.
+  de.dateFormat = ""
+  doAssert de.edit.text == "14.05.2026" and de.dateIso == "2026-05-14" and de.valueText == "2026-05-14"
+  # Typing lenient date parses and clamps to minDate/maxDate.
+  de.minDate = "2026-05-10"
+  de.maxDate = "2026-05-20"
+  de.edit.text = "25.05.2026"
+  de.commitText()
+  doAssert de.dateIso == "2026-05-20" and de.edit.text == "20.05.2026"
+  de.edit.text = "1.5.2026"
+  de.commitText()
+  doAssert de.dateIso == "2026-05-10" and de.edit.text == "10.05.2026"
+  # Reset range and open popup with Alt+Down.
+  de.minDate = ""
+  de.maxDate = ""
+  de.dateIso = "2026-05-14"
+  var k = keyDown
+  de.edit.doKeyDown(k, {ssAlt})
+  doAssert k == Key(0) and de.droppedDown and de.calendar != nil and drops == 1
+  doAssert de.calendar.dateIso == "2026-05-14"
+  # Moving in popup does not commit yet; header arrow paging does not close.
+  let cal = de.calendar
+  k = keyRight
+  cal.doKeyDown(k, {})
+  doAssert de.droppedDown and de.dateIso == "2026-05-14" and cal.dateIso == "2026-05-15"
+  cal.doMouseDown(mbLeft, {}, cal.width - 10, 10)
+  doAssert de.droppedDown and cal.dateIso == "2026-06-15"
+  # Enter picks and closes.
+  k = keyEnter
+  cal.doKeyDown(k, {})
+  doAssert not de.droppedDown and de.calendar == nil and closes == 1
+  doAssert de.dateIso == "2026-06-15"
+  # F4 opens and closes without changing date.
+  k = keyF4
+  de.edit.doKeyDown(k, {})
+  doAssert de.droppedDown and drops == 2
+  de.calendar.nextMonth()
+  de.closeUp()
+  doAssert not de.droppedDown and closes == 2 and de.dateIso == "2026-06-15"
+  # Hiding or disabling closes the popup.
+  de.dropDown()
+  doAssert de.droppedDown
+  de.enabled = false
+  doAssert not de.droppedDown
+  de.enabled = true
+  de.dropDown()
+  doAssert de.droppedDown
+  de.visible = false
+  doAssert not de.droppedDown
+  de.visible = true
+  # Round-trip keeps ISO date and format.
+  de.dateFormat = "dd.mm.yyyy"
+  de.minDate = "2026-01-01"
+  de.maxDate = "2026-12-31"
+  let saved = formToNfm(f)
+  let loaded = loadNfm(saved)
+  defer: loaded.free()
+  let de2 = DateEdit(loaded.findComponent("DropDate"))
+  doAssert de2 != nil and de2.dateIso == "2026-06-15" and de2.dateFormat == "dd.mm.yyyy"
+  doAssert de2.minDate == "2026-01-01" and de2.maxDate == "2026-12-31"
+  # Empty date with allowEmpty stays empty after commitText.
+  de.allowEmpty = true
+  de.edit.text = ""
+  de.commitText()
+  doAssert de.isEmpty and de.dateIso == "" and de.valueText == ""

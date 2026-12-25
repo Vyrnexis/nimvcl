@@ -418,10 +418,16 @@ registerClass(CalendarView, parent = Control):
 registerClass(DateEdit, parent = Container, kids = noKids()):
   category Behaviour:
     allowEmpty: bool
+    firstDayOfWeek: FirstDayOfWeek
   category Data:
     dateIso: string
+    dateFormat: string
+    minDate: string
+    maxDate: string
   category Events:
     onChange: NotifyEvent
+    onDropDown: NotifyEvent
+    onCloseUp: NotifyEvent
 
 registerClass(CollapsiblePanel, parent = Container):
   category Layout:

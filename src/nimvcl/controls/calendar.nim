@@ -2,6 +2,7 @@
 ## (`YYYY-MM-DD`) with leap-year validation and keyboard navigation.
 
 import std/[strutils, math, times]
+import ../core/[form, popup]
 import ../platform/localedate
 import ./common, ./edit, ./editbase, ./button, ./dateformat
 export localedate, dateformat
@@ -322,11 +323,25 @@ proc newCalendarView*(parent: Container = nil, year = 2026, month = 1, day = 1,
 # ------------------------------------------------------------------- DateEdit
 
 type
+  DateDropPanel = ref object of Container
+    ownerEdit: DateEdit
+
+  DateDropButton = ref object of Button
+
   DateEdit* = ref object of EditBase
     button*: Button
     fYear, fMonth, fDay: int         # all 0 while the date is empty
     fAllowEmpty: bool
+    fDateFormat: string
+    fMinDate, fMaxDate: string
+    fFirstDay: FirstDayOfWeek
     fSyncing: bool
+    fCal: CalendarView               # nil while closed
+    fPopup: PopupWindow
+    fPicked: bool
+    fPickY, fPickM, fPickD: int
+    onDropDown*: NotifyEvent
+    onCloseUp*: NotifyEvent
 
 func year*(de: DateEdit): int = de.fYear
 func month*(de: DateEdit): int = de.fMonth
@@ -334,19 +349,29 @@ func day*(de: DateEdit): int = de.fDay
 func isEmpty*(de: DateEdit): bool = de.fYear == 0
   ## There is no date; `year`, `month` and `day` are 0 and `dateIso` is "".
 func allowEmpty*(de: DateEdit): bool = de.fAllowEmpty
+func dateFormat*(de: DateEdit): string = de.fDateFormat
+func minDate*(de: DateEdit): string = de.fMinDate
+func maxDate*(de: DateEdit): string = de.fMaxDate
+func firstDayOfWeek*(de: DateEdit): FirstDayOfWeek = de.fFirstDay
+func droppedDown*(de: DateEdit): bool = de.fCal != nil
+func calendar*(de: DateEdit): CalendarView = de.fCal
+  ## The popup `CalendarView`, or nil while closed.
+func popupWindow*(de: DateEdit): PopupWindow = de.fPopup
 func dateIso*(de: DateEdit): string =
   if de.isEmpty: "" else: formatIsoDate(de.fYear, de.fMonth, de.fDay)
+
+proc formatDisplayDate(de: DateEdit): string =
+  if de.isEmpty: ""
+  else: formatDate(de.fYear, de.fMonth, de.fDay, de.fDateFormat, dateSettings)
 
 proc syncDateText(de: DateEdit) =
   if de.edit == nil: return
   de.fSyncing = true
-  de.edit.text = de.dateIso
+  de.edit.text = de.formatDisplayDate()
   de.fSyncing = false
 
 proc setDate*(de: DateEdit, y, m, d: int) =
-  let ny = clamp(y, 1, 9999)
-  let nm = clamp(m, 1, 12)
-  let nd = clamp(d, 1, daysInMonth(ny, nm))
+  let (ny, nm, nd) = clampToRange(de.fMinDate, de.fMaxDate, y, m, d)
   let changed = ny != de.fYear or nm != de.fMonth or nd != de.fDay
   de.fYear = ny
   de.fMonth = nm
@@ -381,6 +406,55 @@ proc `allowEmpty=`*(de: DateEdit, v: bool) =
   de.fAllowEmpty = v
   if not v and de.isEmpty: de.setToday()
 
+proc `dateFormat=`*(de: DateEdit, fmt: string) =
+  if fmt == de.fDateFormat: return
+  de.fDateFormat = fmt
+  de.syncDateText()
+
+proc `firstDayOfWeek=`*(de: DateEdit, v: FirstDayOfWeek) =
+  de.fFirstDay = v
+  if de.fCal != nil: de.fCal.firstDayOfWeek = v
+
+proc `minDate=`*(de: DateEdit, s: string) =
+  let trimmed = s.strip()
+  if trimmed.len == 0:
+    de.fMinDate = ""
+    if de.fCal != nil: de.fCal.minDate = ""
+    return
+  let p = parseIsoDate(trimmed)
+  if not p.ok: return
+  let norm = formatIsoDate(p.y, p.m, p.d)
+  de.fMinDate = norm
+  if de.fMaxDate.len > 0:
+    let mp = parseIsoDate(de.fMaxDate)
+    if mp.ok and compareDates(p.y, p.m, p.d, mp.y, mp.m, mp.d) > 0:
+      de.fMaxDate = norm
+  if not de.isEmpty:
+    de.setDate(de.fYear, de.fMonth, de.fDay)
+  if de.fCal != nil:
+    de.fCal.minDate = de.fMinDate
+    de.fCal.maxDate = de.fMaxDate
+
+proc `maxDate=`*(de: DateEdit, s: string) =
+  let trimmed = s.strip()
+  if trimmed.len == 0:
+    de.fMaxDate = ""
+    if de.fCal != nil: de.fCal.maxDate = ""
+    return
+  let p = parseIsoDate(trimmed)
+  if not p.ok: return
+  let norm = formatIsoDate(p.y, p.m, p.d)
+  de.fMaxDate = norm
+  if de.fMinDate.len > 0:
+    let mp = parseIsoDate(de.fMinDate)
+    if mp.ok and compareDates(p.y, p.m, p.d, mp.y, mp.m, mp.d) < 0:
+      de.fMinDate = norm
+  if not de.isEmpty:
+    de.setDate(de.fYear, de.fMonth, de.fDay)
+  if de.fCal != nil:
+    de.fCal.minDate = de.fMinDate
+    de.fCal.maxDate = de.fMaxDate
+
 proc `dateIso=`*(de: DateEdit, s: string) =
   ## "" makes the date empty when `allowEmpty` is set; any other text that is
   ## not a date changes nothing.
@@ -404,7 +478,15 @@ method setValueText*(de: DateEdit, s: string): bool =
   false
 
 method commitText*(de: DateEdit) =
-  if de.edit != nil: de.dateIso = de.edit.text
+  if de.edit == nil: return
+  let txt = de.edit.text.strip()
+  if txt.len == 0:
+    if de.fAllowEmpty: de.clear()
+    else: de.syncDateText()
+    return
+  let p = parseDate(txt, de.fDateFormat, dateSettings)
+  if p.ok: de.setDate(p.y, p.m, p.d)
+  else: de.syncDateText()
 
 method canStep*(de: DateEdit): bool = true
 
@@ -420,14 +502,134 @@ proc stepDay*(de: DateEdit, delta: int) =
 method stepValue*(de: DateEdit, dir: int, count = 1) =
   de.stepDay(dir * count)
 
+# ------------------------------------------------------------- drop-down popup
+
+proc closeUp*(de: DateEdit) =
+  ## Closes the drop-down calendar without committing a change.
+  if de.fPopup != nil: closePopup(de.fPopup)
+
+proc pickFromPopup(de: DateEdit, cal: CalendarView) =
+  if de.fPopup == nil or de.fCal != cal: return
+  de.fPicked = true
+  de.fPickY = cal.year
+  de.fPickM = cal.month
+  de.fPickD = cal.day
+  closePopup(de.fPopup)
+
+method doKeyDown*(p: DateDropPanel, key: var Key, shift: ShiftState) =
+  let de = p.ownerEdit
+  if de == nil or de.fCal == nil: return
+  let cal = de.fCal
+  if key == keyEscape: return           # the popup system closes it
+  if key == keyF4 or (key in [keyUp, keyDown] and ssAlt in shift):
+    key = Key(0)
+    de.closeUp()
+    return
+  if key == keyEnter and shift * {ssCtrl, ssAlt} == {}:
+    key = Key(0)
+    if inDateRange(cal.minDate, cal.maxDate, cal.year, cal.month, cal.day):
+      de.pickFromPopup(cal)
+    else:
+      de.closeUp()
+    return
+  if ssAlt in shift: return
+  cal.doKeyDown(key, shift)
+  if key != Key(0) and key != keyEscape:
+    procCall doKeyDown(Container(p), key, shift)
+
+proc dropDown*(de: DateEdit) =
+  ## Opens the drop-down calendar popup (no-op when open, disabled or not shown).
+  if de.fCal != nil or not de.isEnabled: return
+  let r = de.root
+  if not (r of Form): return
+  let f = Form(r)
+  if not f.hasWindow or not f.visible: return
+  de.commitText()
+  let hDrop = de.onDropDown
+  if hDrop != nil: hDrop(de)
+  if de.fCal != nil or not de.isEnabled: return
+  let cal = newCalendarView()
+  cal.tabStop = false
+  cal.firstDayOfWeek = de.fFirstDay
+  cal.minDate = de.fMinDate
+  cal.maxDate = de.fMaxDate
+  if de.isEmpty:
+    let t = now()
+    cal.setDate(t.year, ord(t.month), t.monthday)
+  else:
+    cal.setDate(de.fYear, de.fMonth, de.fDay)
+  const PopW = 240'f32
+  const PopH = 210'f32
+  cal.align = alClient
+  cal.setBounds(0, 0, PopW, PopH)
+  cal.onPick = proc(s: Control) =
+    if de.fCal == cal: de.pickFromPopup(cal)
+  let panel = DateDropPanel(ownerEdit: de)
+  panel.initContainer()
+  panel.setBounds(0, 0, PopW, PopH)
+  panel.insertControl cal
+  let anchor = de.clientToForm(de.clientRect)
+  de.fCal = cal
+  de.fPicked = false
+  let p = showPopup(f, panel, anchor, plBelow, pkMenu)
+  de.fPopup = p
+  p.onClosed = proc(q: PopupWindow) =
+    de.fCal = nil
+    de.fPopup = nil
+    panel.removeControl cal
+    cal.free()
+    let picked = de.fPicked
+    de.fPicked = false
+    if picked:
+      de.setDate(de.fPickY, de.fPickM, de.fPickD)
+    de.invalidate()
+    let hClose = de.onCloseUp
+    if hClose != nil: hClose(de)
+  p.ui.focusControl(cal)
+  de.invalidate()
+
+proc toggleDropDown(de: DateEdit) =
+  if de.fCal != nil: de.closeUp() else: de.dropDown()
+
+method onEditKeyDown*(de: DateEdit, key: var Key, shift: ShiftState) =
+  if key == keyF4 or (key == keyDown and ssAlt in shift):
+    key = Key(0)
+    de.toggleDropDown()
+
+method visibilityChanged*(de: DateEdit) =
+  procCall visibilityChanged(Container(de))
+  if not de.isShowing: de.closeUp()
+
+method enabledChanged*(de: DateEdit) =
+  procCall enabledChanged(Container(de))
+  if not de.enabled: de.closeUp()
+
+method releaseResources*(de: DateEdit) =
+  de.closeUp()
+  procCall releaseResources(Container(de))
+
+method paint*(b: DateDropButton, c: Canvas) =
+  procCall paint(Button(b), c)
+  let t = b.theme
+  let r = b.clientRect
+  let ctr = pointF(r.w / 2'f32, r.h / 2'f32)
+  c.drawArrow(ctr, 3.5'f32, adDown, if b.isEnabled: t.text else: t.textMuted)
+
 proc initDateEdit*(de: DateEdit, owner: Component = nil) =
   de.initEditBase(owner)
   de.fYear = 2026
   de.fMonth = 1
   de.fDay = 1
-  de.button = newButton(de, "+", width = 26'f32)
-  de.button.align = alRight
-  de.button.onClick = proc(s: Control) = de.stepDay(1)
+  de.fDateFormat = "yyyy-mm-dd"
+  let b = DateDropButton()
+  b.initButton(de)
+  b.caption = ""
+  b.setBounds(0, 0, 24'f32, de.height)
+  b.align = alRight
+  b.tabStop = false
+  b.onClick = proc(s: Control) = de.toggleDropDown()
+  de.insertControl b
+  de.button = b
   de.syncDateText()
 
 proc newDateEdit*(parent: Container = nil, dateIso = "2026-01-01",
