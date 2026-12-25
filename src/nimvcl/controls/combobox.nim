@@ -20,6 +20,10 @@
 ## `itemIndex` selects (and shows) an item; -1 clears the selection (and the
 ## text of a csDropDown).
 ##
+## An item can carry a value (`cb.addItem("Ada", value = "17")`, `itemValues`,
+## `selectedValue`), such as a database key, and an object (`itemData`,
+## `setItemData`). Both move with their item; `items=` drops them.
+##
 ## Events
 ## ------
 ## * `onChange`: the text (csDropDown) or the selected item (csDropDownList)
@@ -50,7 +54,7 @@
 import std/[strutils, algorithm]
 import ../graphics/context
 import ../core/[form, popup]
-import ./common, ./listbox, ./edit, ./rowview
+import ./common, ./listbox, ./edit, ./rowview, ./itemdata
 
 type
   ComboStyle* = enum csDropDown, csDropDownList
@@ -65,6 +69,7 @@ type
     ## drop-down `ListBox` is only a view: made when the list opens, filled
     ## from the model and dropped when it closes.
     fItems: seq[string]
+    fData: ItemDataList
     fSorted: bool
     fIndex: int                  # committed item, -1 none
     fLastIndex: int              # the index `onChange` last reported (list style)
@@ -228,9 +233,16 @@ proc textEdited(c: ComboBox) =
   if c.onChange != nil: c.onChange(c)
 
 method hasValue*(c: ComboBox): bool = true
-method valueText*(c: ComboBox): string = c.text
+method valueText*(c: ComboBox): string =
+  ## The value of the selected item, or the text when the items have no values.
+  if c.fIndex >= 0 and c.fData.hasValues: c.fData.value(c.fIndex) else: c.text
 method setValueText*(c: ComboBox, s: string): bool =
-  result = c.fStyle == csDropDown or s.len == 0 or c.findItem(s) >= 0
+  let byValue = s.len > 0 and c.fData.hasValues
+  let i = if byValue: c.fData.find(s) else: -1
+  if i >= 0:
+    c.itemIndex = i
+    return true
+  result = c.fStyle == csDropDown or s.len == 0 or (not byValue and c.findItem(s) >= 0)
   if result and s != c.text: c.text = s
 
 proc userSelect(c: ComboBox, i: int) =
@@ -532,6 +544,7 @@ proc resort(c: ComboBox) =
   for n, o in order:
     c.fItems[n] = old[o]
     if o == cur: c.fIndex = n
+  c.fData.reorder(order)
   c.fLastIndex = c.fIndex
   c.itemsChanged()
 
@@ -539,6 +552,7 @@ proc insert*(c: ComboBox, index: int, s: string) =
   ## Inserts at `index` (clamped); on a `sorted` combo the index is ignored.
   let i = if c.fSorted: c.upperBound(s) else: min(max(index, 0), c.fItems.len)
   c.fItems.insert(s, i)
+  c.fData.insert(i)
   if c.fIndex >= i:
     inc c.fIndex
     c.fLastIndex = c.fIndex
@@ -548,6 +562,7 @@ proc add*(c: ComboBox, s: string) = c.insert(c.fItems.len, s)
 proc delete*(c: ComboBox, i: int) =
   if i < 0 or i >= c.fItems.len: return
   c.fItems.delete i
+  c.fData.delete(i)
   if i < c.fIndex:
     dec c.fIndex
     c.fLastIndex = c.fIndex
@@ -559,11 +574,13 @@ proc delete*(c: ComboBox, i: int) =
     c.itemsChanged()
 proc clear*(c: ComboBox) =
   c.fItems.setLen(0)
+  c.fData.clear()
   c.itemsChanged()
   c.commit(-1, false, false, false)
 proc `[]`*(c: ComboBox, i: int): string = c.itemText(i)
 proc `items=`*(c: ComboBox, v: openArray[string]) =
   c.fItems = @v
+  c.fData.clear()
   if c.fSorted: c.fIndex = -1; c.resort()
   c.itemsChanged()
   c.commit(-1, false, false, false)
@@ -572,6 +589,35 @@ proc `sorted=`*(c: ComboBox, v: bool) =
   if v == c.fSorted: return
   c.fSorted = v
   if v: c.resort()
+
+# ---- data of an item
+
+func itemValue*(c: ComboBox, i: int): string = c.fData.value(i)
+  ## The value kept with item `i`, such as the key of a database row; "" for none.
+proc setItemValue*(c: ComboBox, i: int, value: string) =
+  if i in 0 ..< c.fItems.len: c.fData.setValue(i, value)
+func itemData*(c: ComboBox, i: int): RootRef = c.fData.obj(i)
+  ## The object kept with item `i` (the VCL's `Items.Objects`); nil for none.
+proc setItemData*(c: ComboBox, i: int, data: RootRef) =
+  if i in 0 ..< c.fItems.len: c.fData.setObj(i, data)
+
+func itemValues*(c: ComboBox): seq[string] = c.fData.values(c.fItems.len)
+  ## The values of all items, in their order; empty when no item has one.
+proc `itemValues=`*(c: ComboBox, v: seq[string]) = c.fData.setValues(v, c.fItems.len)
+  ## Set it after `items`. Values without an item are ignored.
+
+proc addItem*(c: ComboBox, s: string, value = "", data: RootRef = nil): int {.discardable.} =
+  ## Adds an item with its data and returns its index.
+  result = if c.fSorted: c.upperBound(s) else: c.fItems.len
+  c.add s
+  c.fData.setValue(result, value)
+  c.fData.setObj(result, data)
+
+func selectedValue*(c: ComboBox): string = c.fData.value(c.fIndex)
+  ## The value of the selected item; "" when there is none.
+proc `selectedValue=`*(c: ComboBox, v: string) =
+  ## Selects the first item with this value; without one nothing is selected.
+  c.itemIndex = if v.len == 0: -1 else: c.fData.find(v)
 
 func len*(l: ComboItems): int = l.cb.fItems.len
 func count*(l: ComboItems): int = l.cb.fItems.len

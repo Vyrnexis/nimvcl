@@ -646,6 +646,7 @@ registerClass(ComboBox, parent = Container, kids = noKids()):
     typeAheadTimeout: int
   category Data:
     prop items, seq[string], getItems, setItems
+    itemValues: seq[string]
     itemIndex: int
     text: string
   category Events:
@@ -673,6 +674,7 @@ registerClass(ListBox, parent = ScrollingControl, kids = noKids()):
     typeAheadTimeout: int
   category Data:
     prop items, seq[string], getItems, setItems
+    itemValues: seq[string]
     prop count, int, getCount, setCount
     itemIndex: int
   category Events:

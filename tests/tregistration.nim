@@ -18,7 +18,7 @@ const
       "Memo.modified", "PopupMenu.popupComponent",
       "CodeEdit.caretPos", "CodeEdit.selection", "CodeEdit.modified",
       "CodeEdit.overwrite", "CodeEdit.hasBom",
-      "ListBox.topIndex", "ListView.itemIndex", "TreeView.selected", "TreeView.dropTarget",
+      "ListBox.topIndex", "ListBox.selectedValue", "ComboBox.selectedValue", "ListView.itemIndex", "TreeView.selected", "TreeView.dropTarget",
       "DrawGrid.col", "DrawGrid.row", "DrawGrid.leftCol", "DrawGrid.topRow",
       "RichView.scrollY", "ColorSwatchGrid.focusedIndex", "Form.modalResult"]),
     ("set through another registered property", @[

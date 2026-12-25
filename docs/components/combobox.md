@@ -23,6 +23,7 @@ free.add "banana"
 |---|---|---|
 | `style` | `ComboStyle` | `csDropDown` (editable, default) or `csDropDownList` |
 | `items` | `ComboItems` | `items.add`, `insert`, `delete`, `clear`, `items[i]`, `items.len`, `items.indexOf(s)`, `items = [...]`. The combo owns its strings (the drop-down `ListBox` is only a view), so this is not the ListBox's item list |
+| `itemValues` | `seq[string]` | A value behind each item, such as a database key. `itemValue(i)`, `setItemValue(i, v)`; `selectedValue` reads or selects by value |
 | `itemIndex` | int | Selected item; -1 for none (clears the text of a `csDropDown`) |
 | `text` | string | The shown text |
 | `count` | int | Number of items |
@@ -55,6 +56,18 @@ Shortcuts also exist directly on the combo: `add`, `insert`, `delete`, `clear`,
 |---|---|
 | `dropDown()`, `closeUp()` | Open or close the list |
 | `dropList` | The popup's `ListBox` while open, nil when closed (a view made for each opening) |
+
+## Data of an item
+
+```nim
+combo.addItem("Ada Lovelace", value = "17")
+combo.addItem("Alan Turing", value = "42", data = someRefObject)
+combo.selectedValue = "42"
+echo combo.selectedValue, " ", combo.itemData(combo.itemIndex) != nil
+```
+
+Values and objects stay with their item when the list is sorted or changed.
+Assigning `items` drops them.
 
 ## Tips
 

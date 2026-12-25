@@ -37,6 +37,13 @@
 ## after `onChange`. `items=` keeps the scroll position (clamped).
 ## `onClick`, `onDblClick` are the usual mouse events.
 ##
+## Data
+## ----
+## An item can carry a value (`addItem("Ada", value = "17")`, `itemValues`,
+## `selectedValue`), such as a database key, and an object (`itemData`,
+## `setItemData`). Both move with their item; `items=` drops them. The items
+## of a virtual list have none.
+##
 ## Display
 ## -------
 ## `itemHeight` 0 = automatic (font line height + 8). Variable row heights are
@@ -60,7 +67,7 @@
 import std/[algorithm, strutils]
 import ../core/dragdrop
 import ../graphics/context
-import ./common, ./scrolling, ./indexset, ./rowview, ./hint
+import ./common, ./scrolling, ./indexset, ./rowview, ./hint, ./itemdata
 export scrolling, rowview.nowMs, rowview.prefixIC, rowview.typeAheadChar
 
 type
@@ -77,6 +84,7 @@ type
   ListBox* = ref object of ScrollingControl
     fBorder: BorderStyle
     fItems: seq[string]
+    fData: ItemDataList
     fCount: int                  # virtual item count
     fSel: IndexSet
     checks*: IndexSet            ## for `CheckListBox`: the ticked rows; they stay with their items
@@ -591,6 +599,7 @@ proc insert*(lb: ListBox, index: int, s: string) =
           else: min(max(index, 0), lb.fItems.len)
   lb.shiftIndices(i, 1)
   lb.fItems.insert(s, i)
+  lb.fData.insert(i)
   inc lb.fMeasureVer
   if lb.hasVarHeights:
     if lb.fHeights.len == lb.fItems.len - 1: lb.fHeights.insert(-1'f32, i)
@@ -623,6 +632,7 @@ proc delete*(lb: ListBox, i: int) =
   if lb.fDeferSelectIdx == i: lb.fDeferSelectIdx = -1
   lb.shiftIndices(i + 1, -1)
   lb.fItems.delete(i)
+  lb.fData.delete(i)
   inc lb.fMeasureVer
   if lb.hasVarHeights:
     if i < lb.fHeights.len: lb.fHeights.delete(i)
@@ -642,6 +652,7 @@ proc clear*(lb: ListBox) =
   let v = lb.fVer
   let had = lb.fSel.len > 0 or lb.fIndex >= 0
   lb.fItems.setLen(0)
+  lb.fData.clear()
   lb.fHeights.setLen(0)
   lb.fOffsets.setLen(0)
   lb.fDirtyFrom = 0
@@ -710,6 +721,7 @@ proc `sorted=`*(lb: ListBox, v: bool) =
   for n, o in order:
     pos[o] = n
     lb.fItems[n] = items[o]
+  lb.fData.reorder(order)
   inc lb.fMeasureVer
   if lb.hasVarHeights and oldHeights.len == order.len:
     for n, o in order: lb.fHeights[n] = oldHeights[o]
@@ -763,13 +775,48 @@ proc `items=`*(lb: ListBox, v: openArray[string]) =
   lb.scrollTo(sx, sy)                    # clamped to the new content
 
 proc `[]`*(lb: ListBox, i: int): string = lb.itemText(i)
+# ---- data of an item
+
+func itemValue*(lb: ListBox, i: int): string = lb.fData.value(i)
+  ## The value kept with item `i`, such as the key of a database row; "" for none.
+proc setItemValue*(lb: ListBox, i: int, value: string) =
+  if i in 0 ..< lb.fItems.len: lb.fData.setValue(i, value)
+func itemData*(lb: ListBox, i: int): RootRef = lb.fData.obj(i)
+  ## The object kept with item `i` (the VCL's `Items.Objects`); nil for none.
+proc setItemData*(lb: ListBox, i: int, data: RootRef) =
+  if i in 0 ..< lb.fItems.len: lb.fData.setObj(i, data)
+
+func itemValues*(lb: ListBox): seq[string] = lb.fData.values(lb.fItems.len)
+  ## The values of all items, in their order; empty when no item has one.
+proc `itemValues=`*(lb: ListBox, v: seq[string]) = lb.fData.setValues(v, lb.fItems.len)
+  ## Set it after `items`. Values without an item are ignored.
+
+proc addItem*(lb: ListBox, s: string, value = "", data: RootRef = nil): int {.discardable.} =
+  ## Adds an item with its data and returns its index.
+  if lb.isVirtual: return -1
+  result = if lb.fSorted: lb.upperBound(s) else: lb.fItems.len
+  lb.add s
+  lb.fData.setValue(result, value)
+  lb.fData.setObj(result, data)
+
+func selectedValue*(lb: ListBox): string = lb.fData.value(lb.fIndex)
+  ## The value of the selected item; "" when there is none.
+proc `selectedValue=`*(lb: ListBox, v: string) =
+  ## Selects the first item with this value; without one nothing is selected.
+  lb.itemIndex = if v.len == 0: -1 else: lb.fData.find(v)
+
 method hasValue*(lb: ListBox): bool = true
 method valueText*(lb: ListBox): string =
-  if lb.fIndex in 0 ..< lb.count: lb[lb.fIndex] else: ""
+  ## The value of the selected item, or its text when the items have no values.
+  if lb.fIndex notin 0 ..< lb.count: ""
+  elif not lb.isVirtual and lb.fData.hasValues: lb.selectedValue
+  else: lb[lb.fIndex]
 method setValueText*(lb: ListBox, s: string): bool =
-  ## Selects the row with the text `s`; a virtual list is not searched.
+  ## Selects the row with the value or text `s`; a virtual list is not searched.
   if lb.isVirtual: return false
-  let i = if s.len == 0: -1 else: lb.items.indexOf(s)
+  let i = if s.len == 0: -1
+          elif lb.fData.hasValues: lb.fData.find(s)
+          else: lb.items.indexOf(s)
   result = i >= 0 or s.len == 0
   if result: lb.itemIndex = i
 

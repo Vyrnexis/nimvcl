@@ -67,6 +67,10 @@ between minor versions.
 - `ListBox`: `onMeasureItem(sender, index, height)` supports variable row heights cached in a prefix-sum index (works with virtual `count`/`onData` lists and 100,000 rows without linear scans); `remeasureItems()` discards the cache and asks again.
 - `ListView`: `autoFitColumn(index)` sizes a column to its header and cells, and double-clicking the border at the right of a header does the same (with `ownerData` or more than 500 rows it samples around the visible rows). `ListColumn.stretch` shares the leftover report-view width among stretched columns, respecting `minWidth` and updating on resize and scrollbar changes. `allowColumnReorder` lets users drag report headers to reorder columns visually with an insertion mark, edge scrolling, Escape/capture-loss cancel, and `onColumnMoved`. Rubber-band selection works in multi-select mode when dragging from empty space (Ctrl toggles, Shift adds, Escape restores, scrolls at edges).
 
+- `ListBox` and `ComboBox` keep a value (`itemValues`, `selectedValue`, such as a
+  database key) and an object (`itemData`) with each item; `addItem` adds all three.
+- `Control.valueText`, `setValueText` and `hasValue` read and set the value of any
+  input control as text; a `ValueLink` follows it without using the events.
 - `LinkLabel`: static text with clickable inline `<a>` links, keyboard navigation
   and `onLinkClick`.
 - `Edit`, `Memo` and `CodeEdit`: primary selection support on Linux/BSD (X11,

@@ -27,6 +27,7 @@ const propDeps* = [
   ("colAlignments", @["colCount"]),
   ("items", @["ownerData"]),                     # changing the mode clears the list
   ("itemsCount", @["ownerData"]),
+  ("itemValues", @["items", "sorted"]),          # a sorted list orders its items first
   ("itemImages", @["items"]),                    # per-item data needs the items
   ("itemSelectedImages", @["items"]),
   ("checkedItems", @["items", "itemImages", "propagateChecks", "itemsCount"]),
