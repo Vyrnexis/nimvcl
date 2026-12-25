@@ -3,7 +3,7 @@
 import std/[unittest, strutils, monotimes, times, importutils, random]
 import nimvcl
 import nimvcl/controls/codeedit {.all.}
-import nimvcl/controls/[wrapmap, textutil]
+import nimvcl/controls/[wrapmap, textutil, completion]
 privateAccess(CodeEdit)
 
 editClipboardGet = proc(): string = ""
@@ -317,4 +317,99 @@ suite "word wrap: everything together":
     discard f.paintIfDirty()
     echo "  ", (getMonoTime() - t0).inMilliseconds, " ms"
     check e.caretCol > 1_000_000
+    f.free()
+
+suite "word wrap: found by review":
+  test "the minimap paints while a composition is longer than the line":
+    for wrap in [false, true]:
+      let (f, e) = mk("abc")
+      e.wordWrap = wrap
+      e.showMinimap = true
+      e.caretPos = (0, 3)
+      f.compose("hello")
+      discard f.paintIfDirty()
+      check e.composition == "hello"
+      f.free()
+
+  test "another font size keeps the line at the top":
+    let (f, e) = mk((Long & "\n").repeat(80), 360, 200)
+    e.ensureVisible(40)
+    discard f.paintIfDirty()
+    let top = e.topLine
+    check top > 20
+    let was = e.font
+    var font2 = was
+    font2.size = font2.size * 2
+    e.font = font2
+    discard f.paintIfDirty()
+    check e.topLine == top
+    e.font = was
+    discard f.paintIfDirty()
+    check e.topLine == top
+    # a scroll after the change, before the paint, wins
+    e.font = font2
+    discard e.rowsOfLine(0)
+    e.scrollTo(0, 0)
+    discard f.paintIfDirty()
+    check e.scrollPosY == 0
+    f.free()
+
+  test "the completion list follows its word to the next row":
+    let (f, e) = mk("")
+    var s = "aaa"
+    while true:                       # as long as "fo" still fits on the row
+      e.text = s & "a foo"
+      if e.rowsOfLine(0) > 1: break
+      s.add 'a'
+    s = s & "a fo"
+    e.text = s
+    check e.rowsOfLine(0) == 1
+    e.caretPos = (0, s.len)
+    discard f.paintIfDirty()
+    e.showCompletion([CompletionItem(text: "foobar"), CompletionItem(text: "foobaz")])
+    let before = e.fCompPopup.bounds
+    f.typeText("o")
+    check e.rowsOfLine(0) == 2
+    check e.completionVisible
+    check e.fCompPopup.bounds.x < before.x
+    check e.fCompPopup.bounds.y > before.y + 1
+    f.free()
+
+  test "a gutter handler may shorten the text or free the editor":
+    for free in [false, true]:
+      let (f, e) = mk("line0\nline1\nline2\nline3\nline4")
+      e.onGutterClick = proc(s: Control, line: int, area: GutterArea, b: MouseButton,
+                             handled: var bool) =
+        if free: s.free() else: CodeEdit(s).text = "only0"
+      f.mouse(ekMouseDown, 10 + e.gutterWidth / 2, 10 + e.yOf(4, 0) + 3)
+      if not free: check e.text == "only0"
+      f.free()
+
+  test "onHoverEnd may free the editor":
+    for delay in [0.0, 0.01]:
+      let (f, e) = mk("alpha beta gamma")
+      e.hoverDelay = delay
+      e.onHover = proc(ed: CodeEdit, pos: CodePos, area: HoverArea, pt: PointF) = discard
+      e.onHoverEnd = proc(ed: CodeEdit) = ed.free()
+      let y = 10 + e.yOf(0, 0) + 3
+      let x = e.xOf(0, 8)
+      f.mouse(ekMouseMove, 10 + e.xOf(0, 1), y)
+      if delay > 0: e.fireHover()
+      f.mouse(ekMouseMove, 10 + x, y)
+      check not e.isHovering
+      check e.hoverTimer == nil or not e.hoverTimer.enabled
+      f.free()
+
+  test "a 2 MB line is wrapped once, not in every repaint":
+    let (f, e) = mk("", 360, 200)
+    e.showMinimap = true
+    e.text = "proc big() =\n  " & "word ".repeat(400_000) & "\nendLine"
+    e.ensureVisible(2)
+    discard f.paintIfDirty()
+    let t0 = getMonoTime()
+    for _ in 0 ..< 10:
+      e.invalidate()
+      discard f.paintIfDirty()
+    echo "  repaint ", (getMonoTime() - t0).inMicroseconds.float / 10_000, " ms"
+    check e.fBreaks[1].line == 1
     f.free()

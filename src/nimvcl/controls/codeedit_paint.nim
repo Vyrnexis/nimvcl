@@ -207,7 +207,8 @@ proc paintMiniRow(e: CodeEdit, c: Canvas, s: string, toks: openArray[Token],
         c.fillRect(rectF(x + float32(runStart), y, float32(ec - runStart), 1),
                    base.withAlpha(120))
       runStart = -1
-  while i < sp.b and col < lim:
+  let stop = min(sp.b, s.len)           # `sp` counts a composition, `s` has none
+  while i < stop and col < lim:
     let ch = s[i]
     if ch == ' ' or ch == '\t':
       flush(col)

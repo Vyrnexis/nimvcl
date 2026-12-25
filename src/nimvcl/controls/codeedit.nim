@@ -240,7 +240,9 @@ type
     fWrapFold: tuple[map: FoldMap, rev: int]  ## the folded lines `fWrap` knows
     fWrapTop: tuple[active: bool, line, col: int, dy: float64]
       ## the row to keep at the top once new breaks are laid out
-    fBreaks: tuple[line: int, starts: seq[int], indent: float32]  ## of the last line asked for
+    fWrapRowH: float32            ## the row height `scrollPosY` was laid out for
+    fBreaks: array[2, tuple[line: int, starts: seq[int], indent: float32]]
+      ## of the last line asked for, and of the last very long one
     fCountStarts: seq[int]        ## scratch
     fGlyphW: Table[Rune, float32] ## widths of non-ASCII characters, for wrapping
     fDesiredX: float32            ## x the caret keeps over a run of Up/Down; < 0: none
@@ -331,6 +333,7 @@ type
     fCompList: CompletionList
     fCompLine: int
     fCompWordStart: int
+    fCompAnchor: RectF
     fCompGen: int                    ## tells a list or request from a later one
 
 const
@@ -498,6 +501,9 @@ proc wrapRule(e: CodeEdit): WrapRule =
   WrapRule(width: e.fWrapKey.width, advance: e.fWrapKey.adv, tabWidth: e.fWrapKey.tabWidth,
            measure: proc(text: string, a, b: int): float32 = e.clusterW(text, a, b))
 
+proc forgetBreaks(e: CodeEdit) =
+  for b in e.fBreaks.mitems: b.line = -1
+
 proc countRows(e: CodeEdit, first, last: int) =
   ## Counts the rows of the lines `first .. last` again.
   let rule = e.wrapRule
@@ -505,21 +511,28 @@ proc countRows(e: CodeEdit, first, last: int) =
   for i in first .. last:
     wrapLine(e.displayText(i), rule, e.fCountStarts, indent)
     e.fWrap.setRows(i, e.fCountStarts.len + 1)
-  e.fBreaks.line = -1
+  e.forgetBreaks()
+
+proc breakSlot(e: CodeEdit, line: int): int =
+  ## Long lines have their own: a short one on the same page must not make
+  ## each repaint wrap megabytes again.
+  ord(e.displayText(line).len > 4096)
 
 proc lineSpan(e: CodeEdit, line, k: int): RowSpan =
   ## Row `k` of `line`.
   template text: untyped = e.displayText(line)
   if e.fWrap == nil: return RowSpan(line: line, b: text.len, last: true)
-  if e.fBreaks.line != line:
-    wrapLine(text, e.wrapRule, e.fBreaks.starts, e.fBreaks.indent)
-    e.fBreaks.line = line
-  let n = e.fBreaks.starts.len
+  let slot = e.breakSlot(line)
+  template br: untyped = e.fBreaks[slot]
+  if br.line != line:
+    wrapLine(text, e.wrapRule, br.starts, br.indent)
+    br.line = line
+  let n = br.starts.len
   let k = clamp(k, 0, n)
   RowSpan(line: line, k: k, last: k == n,
-          a: if k == 0: 0 else: e.fBreaks.starts[k - 1],
-          b: if k == n: text.len else: e.fBreaks.starts[k],
-          x: if k == 0: 0'f32 else: e.fBreaks.indent)
+          a: if k == 0: 0 else: br.starts[k - 1],
+          b: if k == n: text.len else: br.starts[k],
+          x: if k == 0: 0'f32 else: br.indent)
 
 proc wrapKey(e: CodeEdit): WrapKey =
   let adv = e.adv
@@ -542,10 +555,11 @@ proc syncWrap(e: CodeEdit) =
   if key == e.fWrapKey: return
   if e.fWrapKey.width > 0 and e.scrollPosY > 0 and not e.fWrapTop.active:
     # other breaks above the view would move the text: keep its top row there
-    let row = e.scrollRow
+    let rowH = if e.fWrapRowH > 0: e.fWrapRowH else: e.fRowH    # a new font: the old height
+    let row = max(int(floor((e.scrollPosY - float64(PadY)) / float64(max(rowH, 1)))), 0)
     let (line, k) = e.fWrap.rowToLine(row)
     e.fWrapTop = (true, line, e.lineSpan(line, k).a,
-                  e.scrollPosY - float64(PadY) - float64(row) * float64(e.fRowH))
+                  e.scrollPosY - float64(PadY) - float64(row) * float64(rowH))
   e.fWrapKey = key
   e.countRows(0, e.fModel.lineCount - 1)
 
@@ -581,7 +595,7 @@ proc posSpan(e: CodeEdit, p: CodePos): RowSpan =
   e.syncWrap()
   result = e.lineSpan(p.line, 0)                    # fills `fBreaks`
   if not result.last and p.col >= result.b:
-    result = e.lineSpan(p.line, e.fBreaks.starts.upperBound(p.col))
+    result = e.lineSpan(p.line, e.fBreaks[e.breakSlot(p.line)].starts.upperBound(p.col))
 
 proc isHidden(e: CodeEdit, line: int): bool =
   e.fFold != nil and e.fFold.isHidden(line)
@@ -759,8 +773,11 @@ proc syncWrapped(e: CodeEdit) =
   ## the scroll bar the rows need. A bar only makes more rows, so this settles.
   for _ in 0 ..< 3:
     e.fContentRows = e.rowCount
+    let top = e.fWrapTop              # a scroll clears it, but not this one
     e.setContentSize(0, float64(2 * PadY) + float64(e.fContentRows) * float64(e.rowH))
+    e.fWrapTop = top
     if e.wrapKey == e.fWrapKey: break
+  e.fWrapRowH = e.rowH
   if e.fWrapTop.active:
     let t = e.fWrapTop
     e.fWrapTop.active = false
@@ -1606,7 +1623,7 @@ proc `wordWrap=`*(e: CodeEdit, v: bool) =
   e.fDesiredX = -1
   e.fWrapKey = default(WrapKey)
   e.fWrapFold = (nil, 0)
-  e.fBreaks.line = -1
+  e.forgetBreaks()
   if v:
     e.fWrap = newWrapMap(e.fModel.lineCount)
     e.fWrapTop = (e.scrollPosY > 0, top.line, 0, dy)
@@ -2999,6 +3016,7 @@ proc trackHover(e: CodeEdit, x, y: float32, buttons: bool) =
   if (e.fHover.armed or e.fHover.shown) and e.fHover.pos == pos and e.fHover.area == area:
     return                                    # resting: keep the pending or shown hover
   e.endHover()
+  if e.onHover == nil or e.parent == nil: return    # `onHoverEnd` freed the editor
   e.fHover = (armed: true, shown: false, pos: pos, area: area, pt: pointF(x, y),
               at: getMonoTime())
   if e.hoverDelay <= 0:
@@ -3041,6 +3059,7 @@ proc minimapScrollTo(e: CodeEdit, y: float32, first: int) =
 
 method contentScrolled*(e: CodeEdit) =
   procCall contentScrolled(ScrollingControl(e))
+  e.fWrapTop.active = false           # scrolled on purpose since
   e.endHover()
   if e.fCompPopup != nil and e.fCompPopup.isOpen and e.fCompLine >= 0:
     let pt = e.pointOfPos((e.fCompLine, e.fCompWordStart))
@@ -3194,7 +3213,8 @@ method doMouseDown*(e: CodeEdit, button: MouseButton, shift: ShiftState,
     var handled = false
     if e.onGutterClick != nil:
       e.onGutterClick(e, line, if area == 0: gaMarkers else: gaNumbers, button, handled)
-    if handled: return
+    # the handler may also have freed the editor or removed the line
+    if handled or e.parent == nil or line >= e.fModel.lineCount: return
     e.selectLineRange(line, line, ssShift in shift)
     e.dragKind = dmGutter
     e.dragA = (line, 0)
@@ -3491,6 +3511,7 @@ proc openCompletionAt(e: CodeEdit, items: seq[CompletionItem],
   e.hideCompletion()
   e.fCompLine = line
   e.fCompWordStart = ws
+  e.fCompAnchor = anchor
   let gen = e.fCompGen
   let ed = e
   list.onPick = proc(item: CompletionItem) =
@@ -3522,10 +3543,11 @@ proc refilterCompletion(e: CodeEdit) =
   let sz = list.desiredSize()
   let p = e.fCompPopup
   let old = p.bounds
-  if sz.w == old.w and sz.h == old.h: return
-  if sz.h > old.h or old.y < e.completionAnchor(c.line, e.fCompWordStart).y:
-    # its top stays where it is: a list above the line, or one that grows and
-    # may no longer fit below, is placed anew
+  let anchor = e.completionAnchor(c.line, e.fCompWordStart)
+  if anchor == e.fCompAnchor and sz.w == old.w and sz.h == old.h: return
+  if anchor != e.fCompAnchor or sz.h > old.h or old.y < anchor.y:
+    # its top stays where it is: a list above the line, one that grows and may
+    # no longer fit below, or one whose word went to another row is placed anew
     e.openCompletionAt(list.items, c.line, e.fCompWordStart, prefix)
     return
   p.content.setBounds(0, 0, sz.w, sz.h)
