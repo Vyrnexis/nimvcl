@@ -780,3 +780,28 @@ suite "main menu":
     p.scrollBy(20)
     check menuScrollOffset(p) == 0
     closeAllPopups(x.f)
+
+  test "MenuItem.hint updates StatusBar.autoHint on highlight and clears on close":
+    let x = build()
+    let sb = newStatusBar(x.f)
+    sb.autoHint = true
+    let pm = newPopupMenu(x.f)
+    let a = pm.addItem("Alpha")
+    a.hint = "First item hint"
+    let b = pm.addItem("Beta")
+    b.hint = "Second item hint"
+    let p = pm.popup(x.f, 10, 60, selectFirst = true)
+    check p != nil
+    check sb.currentHint == "First item hint"
+    var k = keyDown
+    p.content.doKeyDown(k, {})
+    check sb.currentHint == "Second item hint"
+    closeAllPopups(x.f)
+    check sb.currentHint == ""
+    # main menu dropdown works the same way
+    let fa = x.file[0]
+    fa.hint = "First file item"
+    x.mm.openDropdown(0, selectFirst = true)
+    check sb.currentHint == "First file item"
+    closeAllPopups(x.f)
+    check sb.currentHint == ""

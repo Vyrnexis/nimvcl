@@ -9,8 +9,8 @@
 ## Panel geometry is available as `panelRect(i)` (client coordinates).
 
 import std/math
-import ./[common, hint, imagelist]
-import ../core/[application, form, input]
+import ./[common, hint, imagelist, menus]
+import ../core/[application, form, input, popup]
 import ../platform/events
 
 export imagelist
@@ -38,21 +38,31 @@ type
     onPanelDblClick*: StatusPanelEvent
 
 func autoHint*(b: StatusBar): bool = b.hintObserver != nil
+func currentHint*(b: StatusBar): string = b.hintText
+  ## Hint text currently shown by `autoHint` ("" when none).
 
 proc `autoHint=`*(b: StatusBar, value: bool) =
-  ## Temporarily show the hovered control's hint without overwriting panel data.
+  ## Temporarily show the hovered control's or highlighted menu item's hint
+  ## without overwriting panel data.
   if value == b.autoHint: return
   if value:
     b.hintObserver = proc(f: Form, pe: PlatformEvent) =
       if f == nil or b.root != f: return
       if pe.kind notin {ekMouseMove, ekWindowMouseLeave, ekWindowFocusLost}: return
+      if pe.kind == ekMouseMove and topPopup(f) != nil: return
       let text = if pe.kind == ekMouseMove: hintFor(f.ui.hovered) else: ""
       if text != b.hintText:
         b.hintText = text
         b.invalidate()
     Application.addEventObserver(b.hintObserver)
+    addMenuHintListener(RootRef(b), proc(f: Form, text: string) =
+      if f == nil or b.root != f: return
+      if text != b.hintText:
+        b.hintText = text
+        b.invalidate())
   else:
     Application.removeEventObserver(b.hintObserver)
+    removeMenuHintListener(RootRef(b))
     b.hintObserver = nil
     b.hintText = ""
     b.invalidate()

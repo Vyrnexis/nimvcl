@@ -52,6 +52,7 @@ type
 
   MenuItem* = ref object of Component
     fCaption: string
+    fHint: string
     fShortcut: Shortcut
     fChecked, fRadio, fAutoCheck, fDisabled, fHidden: bool
     fGroup: int
@@ -106,6 +107,27 @@ type
 var
   menuOpening*: proc()   ## called just before a dropdown/popup menu is built (actions refresh here)
   submenuDelay* = 150    ## ms a hovered submenu item waits before opening it (0: at once)
+  menuHintListeners: seq[tuple[owner: RootRef, cb: proc(form: Form, text: string)]]
+
+proc addMenuHintListener*(owner: RootRef, cb: proc(form: Form, text: string)) =
+  ## Receives `(form, hint)` when a menu item is highlighted or the menu closes.
+  if cb == nil: return
+  for i in 0 ..< menuHintListeners.len:
+    if menuHintListeners[i].owner == owner:
+      menuHintListeners[i].cb = cb
+      return
+  menuHintListeners.add (owner, cb)
+
+proc removeMenuHintListener*(owner: RootRef) =
+  for i in countdown(menuHintListeners.high, 0):
+    if menuHintListeners[i].owner == owner:
+      menuHintListeners.delete(i)
+
+proc notifyMenuHint(form: Form, text: string) =
+  if form == nil or menuHintListeners.len == 0: return
+  let ls = menuHintListeners
+  for l in ls:
+    if l.cb != nil: l.cb(form, text)
 
 const
   noShortcut* = Shortcut()
@@ -198,6 +220,9 @@ proc newMenuItem*(caption = "", onClick: MenuItemEvent = nil,
 
 func caption*(m: MenuItem): string = m.fCaption
 proc `caption=`*(m: MenuItem, v: string) = m.fCaption = v
+func hint*(m: MenuItem): string = m.fHint
+  ## Hint shown by a `StatusBar` with `autoHint` while this item is highlighted.
+proc `hint=`*(m: MenuItem, v: string) = m.fHint = v
 func shortcut*(m: MenuItem): Shortcut = m.fShortcut
 proc `shortcut=`*(m: MenuItem, v: Shortcut) = m.fShortcut = v
 func imageIndex*(m: MenuItem): int = m.fImageIndex
@@ -515,6 +540,10 @@ proc setHot(p: MenuPanel, idx: int, fromMouse: bool) =
   if idx == p.hot: return
   p.hot = idx
   p.invalidate()
+  let h = if idx >= 0 and idx < p.entries.len and not p.entries[idx].isSeparator:
+            p.entries[idx].hint
+          else: ""
+  notifyMenuHint(p.ownerForm, h)
   if not fromMouse:
     p.reveal(idx)
     p.closeSub()
@@ -723,6 +752,13 @@ proc showPanel(owner: Form, root: MenuItem, anchor: RectF, placement: Placement,
   result.onClosed = proc(q: PopupWindow) =
     if panel.delay != nil: panel.delay.free()
     if panel.autoTimer != nil: panel.autoTimer.free()
+    let par = q.parent
+    if par != nil and par.isOpen and par.content of MenuPanel:
+      let pm = MenuPanel(par.content)
+      let ph = if pm.hot >= 0 and pm.hot < pm.entries.len: pm.entries[pm.hot].hint else: ""
+      notifyMenuHint(panel.ownerForm, ph)
+    else:
+      notifyMenuHint(panel.ownerForm, "")
     if onClosed != nil: onClosed(q)
 
 # ------------------------------------------------------------ registration
@@ -1179,12 +1215,17 @@ method doMouseMove*(m: MainMenu, shift: ShiftState, x, y: float32) =
     if i != m.barOpen and (m.fOpen >= 0 or m.fOverflow):
       if i == ChevIdx: m.openOverflow()
       elif i >= 0: m.openDropdown(i)
+    elif m.fOpen < 0 and not m.fOverflow:
+      let h = if i >= 0 and i < m.fRoot.count: m.fRoot[i].hint else: ""
+      notifyMenuHint(m.menuForm, h)
   procCall doMouseMove(Control(m), shift, x, y)
 
 method doMouseLeave*(m: MainMenu) =
   if m.fHot != -1:
     m.fHot = -1
     m.invalidate()
+    if m.fOpen < 0 and not m.fOverflow:
+      notifyMenuHint(m.menuForm, "")
   procCall doMouseLeave(Control(m))
 
 method doMouseDown*(m: MainMenu, button: MouseButton, shift: ShiftState,

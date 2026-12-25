@@ -177,10 +177,12 @@ form ShowcaseForm:
     view.addSeparator()
     self.toolbarItem = view.addItem("Show &toolbar", proc(s: MenuItem) =
       self.toolbar.visible = s.checked)
+    self.toolbarItem.hint = "Toggle the main toolbar"
     self.toolbarItem.autoCheck = true
     self.toolbarItem.checked = true
     self.statusItem = view.addItem("Show &status bar", proc(s: MenuItem) =
       self.statusBar.visible = s.checked)
+    self.statusItem.hint = "Toggle the bottom status bar"
     self.statusItem.autoCheck = true
     self.statusItem.checked = true
     let help = mm.addItem("&Help")
@@ -254,6 +256,7 @@ form ShowcaseForm:
     self.ctx.shotMode = gShotMode
     self.ctx.say = proc(text: string) = self.say(text)
     self.statusBar.images = self.ctx.icons
+    self.statusBar.autoHint = true
     let p0 = self.statusBar.addPanel("Ready", 640)
     p0.imageIndex = icInfo
     self.statusBar.addPanel("", 130, taCenter)

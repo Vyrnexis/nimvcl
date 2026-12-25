@@ -579,6 +579,7 @@ proc cloneMenuTree(dst, src: MenuItem) =
     copyItem.radioItem = ch.radioItem
     copyItem.groupIndex = ch.groupIndex
     copyItem.imageIndex = ch.imageIndex
+    copyItem.hint = ch.hint
     if ch.hasSubmenu:
       cloneMenuTree(copyItem, ch)
 

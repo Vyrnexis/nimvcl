@@ -12,6 +12,8 @@ between minor versions.
 - `FloatSpinEdit`: `value`, `minValue`, `maxValue` and `increment` are `float64`
   instead of `float32`, so 1234567.89 keeps its cents. Change variables declared
   as `float32`, or convert with `float32(edit.value)`.
+- `MenuItem` gains `hint: string`, shown by a `StatusBar` with `autoHint` on
+  the same form while the item is highlighted and cleared when the menu closes.
 - `StatusBar` gains `onPanelClick`, `onPanelDblClick`, `images: ImageList`,
   and `StatusPanel.imageIndex` (default `-1`), drawing aligned and clipped
   panel icons.

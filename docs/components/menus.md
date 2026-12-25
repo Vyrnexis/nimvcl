@@ -24,6 +24,7 @@ attachPopupMenu(area, ctx)                    # right click, Shift+F10, Menu key
 | Name | Type | Description |
 |---|---|---|
 | `caption` | string | `&` mnemonic, `&&` is a literal `&`, `"-"` is a separator |
+| `hint` | string | Shown in a `StatusBar` with `autoHint` while the item is highlighted |
 | `shortcut` | `Shortcut` | Shown right-aligned and fires the item anywhere in the form |
 | `checked` | bool | Check mark |
 | `autoCheck` | bool | A click toggles `checked` |

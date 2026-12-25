@@ -535,6 +535,7 @@ proc buildDialogs*(ctx: Showcase, body: Container) =
     area.alignment = taCenter
     it1.checked = false
     ctx.say "Panel reset")
+  reset.hint = "Restore the panel defaults"
   reset.imageIndex = icOpen
   let about = menu.addItem("&About this menu", proc(s: MenuItem) =
     showMessage("Popup menus are real popup windows: icons, shortcuts, checks, radio items and submenus."))

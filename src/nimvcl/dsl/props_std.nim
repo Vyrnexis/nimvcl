@@ -1020,6 +1020,7 @@ registerClass(MenuItem, parent = Component,
               kids = menuKids(self)):
   category Appearance:
     caption: string
+    hint: string
     imageIndex: int
     prop shortcut, string, getShortcut, setShortcut
     action: Action
