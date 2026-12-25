@@ -134,10 +134,12 @@ method doMouseDown*(c: CheckListBox, b: MouseButton, sh: ShiftState, x, y: float
     procCall doMouseDown(ListBox(c), b, sh, x, y)
     return
   let text = c.itemText(i)
+  let n = c.count
   procCall doMouseDown(ListBox(c), b, sh, x, y)
-  # a handler may have moved the item (the focus moves along) or deleted it
+  if not c.isEnabled: return
+  # a handler may have moved the item (the focus moves along), deleted or renamed it
   let at = if i < c.count and c.itemText(i) == text: i else: c.itemIndex
-  if at >= 0 and c.itemText(at) == text: c.toggle(at)
+  if at >= 0 and (c.itemText(at) == text or (at == i and c.count == n)): c.toggle(at)
 
 method doKeyDown*(c: CheckListBox, key: var Key, sh: ShiftState) =
   if key == keySpace and sh * {ssCtrl, ssAlt} == {}:

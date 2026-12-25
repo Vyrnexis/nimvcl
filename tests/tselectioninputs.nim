@@ -358,6 +358,35 @@ block checkListBoxHandlerMovesItems:
   clickSecond(proc() = clb.delete(1))
   doAssert clb.checkedItems.len == 0
 
+block clickWithHandlers:
+  let f = newForm(width = 300, height = 240)
+  defer: f.free()
+  let clb = newCheckListBox(f)
+  clb.add "a"
+  clb.add "b"
+  template click(i: int) =
+    let r = clb.itemRect(i)
+    clb.doMouseDown(mbLeft, {}, r.x + 40, r.y + 4)
+  clb.onChange = proc(s: Control) = clb[1] = "renamed"
+  click 1
+  doAssert clb.isChecked(1)
+  clb.onChange = proc(s: Control) = clb.enabled = false
+  click 0
+  doAssert not clb.isChecked(0)
+
+block spinSteps:
+  let f = newForm(width = 300, height = 240)
+  defer: f.free()
+  let s = newSpinEdit(f)
+  s.maxValue = 100
+  s.value = 50
+  s.stepBy(1, -2)
+  doAssert s.value == 48
+  s.stepBy(-1, -2)
+  doAssert s.value == 50
+  s.stepBy(low(int))
+  doAssert s.value == s.minValue
+
 block readOnlyButtons:
   let f = newForm(width = 300, height = 240)
   defer: f.free()

@@ -198,8 +198,10 @@ method selectAllAfterStep*(s: SpinEdit): bool = true
 proc stepBy*(s: SpinEdit, dir: int, count = 1) =
   ## Commits pending text, then moves `value` by `dir * count * increment`.
   s.commit()
-  let d = (if dir < 0: -1 else: 1) * satMul(satMul(abs(dir), count), s.fInc)
-  s.value = satAdd(s.fRng.pos, d, s.fRng.lo, s.fRng.hi)
+  func size(n: int): int = (if n == low(int): high(int) else: abs(n))
+  let d = satMul(satMul(size(dir), size(count)), s.fInc)
+  let back = (dir < 0) != (count < 0)
+  s.value = satAdd(s.fRng.pos, (if back: -d else: d), s.fRng.lo, s.fRng.hi)
 
 method stepValue*(s: SpinEdit, dir: int, count = 1) = s.stepBy(dir, count)
 

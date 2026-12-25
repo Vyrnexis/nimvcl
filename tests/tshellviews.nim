@@ -293,6 +293,29 @@ suite "shell views":
     tv.tap(keyF5)
     check seen == 2
 
+  test "a handler that disables the view, or takes the star, is obeyed":
+    let lv = newShellListView(f, work)
+    lv.itemIndex = lv.indexOfFile("notes.md")
+    var opened = 0
+    lv.onOpenFile = proc(s: Control, path: string) = inc opened
+    lv.onKeyDown = proc(s: Control, key: var Key, sh: ShiftState) = s.enabled = false
+    lv.tap(keyEnter)
+    check opened == 0
+    let tv = newShellTreeView(f, work)
+    let top = tv.items[0]
+    top.collapse()
+    tv.selected = top
+    var star = "*"
+    tv.onKeyDown = proc(s: Control, key: var Key, sh: ShiftState) = key = Key(0)
+    tv.tap('*'.key)
+    tv.doKeyPress(star)
+    check not top.expanded
+    tv.onKeyDown = nil
+    tv.tap('*'.key)
+    star = "*"
+    tv.doKeyPress(star)
+    check top.expanded
+
   test "a big folder is quick":
     createDir(work / "many")
     for i in 1 .. 3000: writeFile(work / "many" / "f" & $i, "")

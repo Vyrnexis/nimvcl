@@ -32,6 +32,7 @@ type
     fShowHidden, fShowFiles: bool
     fFileList: ShellListView
     fTelling: bool                ## the tree and the list are telling each other
+    fSkipStar: bool               ## the key of the next `*` is dealt with
 
   ShellListView* = ref object of ListView
     fDirectory, fFilter, fError: string
@@ -397,7 +398,7 @@ method doKeyDown*(lv: ShellListView, key: var Key, shift: ShiftState) =
     procCall doKeyDown(ListView(lv), key, shift)
     return
   procCall doKeyDown(Control(lv), key, shift)      # `onKeyDown` may take it
-  if key == Key(0): return
+  if key == Key(0) or not lv.isEnabled or lv.isEditing: return
   key = Key(0)
   if opens: lv.open(lv.itemIndex)
   elif up: lv.goUp()
@@ -615,16 +616,18 @@ method doKeyDown*(tv: ShellTreeView, key: var Key, shift: ShiftState) =
      shift * {ssCtrl, ssAlt, ssSuper} != {}:
     procCall doKeyDown(TreeView(tv), key, shift)
     return
+  tv.fSkipStar = expands                           # done or refused here
   procCall doKeyDown(Control(tv), key, shift)      # `onKeyDown` may take it
-  if key == Key(0): return
+  if key == Key(0) or not tv.isEnabled or tv.isEditing: return
   key = Key(0)
   if reloads: tv.reload()
   elif tv.selected != nil: tv.selected.expand()
 
 method doKeyPress*(tv: ShellTreeView, text: var string) =
   if text == "*":
-    if tv.selected != nil and not tv.isEditing: tv.selected.expand()
+    if tv.selected != nil and not tv.isEditing and not tv.fSkipStar: tv.selected.expand()
     text = ""
+  tv.fSkipStar = false
   procCall doKeyPress(TreeView(tv), text)
 
 method releaseResources*(tv: ShellTreeView) =
