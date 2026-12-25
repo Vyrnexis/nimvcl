@@ -234,7 +234,8 @@ proc poll*(n: DbusNotifier) =
   GC_ref(n)                     # a callback may close `n` and drop the caller's
   defer: GC_unref(n)            # last reference to it
 
-  discard api.readWrite(n.conn.p, 0.cint)
+  # 0: the bus is gone. What it sent before is still answered below.
+  let lost = api.readWrite(n.conn.p, 0.cint) == 0
   while not n.closed and n.conn.p != nil:
     let msg = api.popMessage(n.conn.p)
     if msg == nil:
@@ -302,6 +303,7 @@ proc poll*(n: DbusNotifier) =
     elif isClosed:
       let cb = n.onClosed
       if cb != nil: cb(notifId, reason)
+  if lost: closeBus(n.conn.p)            # `available` is false from now on
 
 proc close*(n: DbusNotifier) =
   ## Closes and cleans up the D-Bus connection. Idempotent.

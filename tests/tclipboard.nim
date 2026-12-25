@@ -105,6 +105,10 @@ suite "clipboard formats":
     check fromWindowsHtml("StartFragment:99999999999999999999999\r\nEndFragment:3") == ""
     check fromWindowsHtml("StartFragment:-1\r\nEndFragment:5") == ""
     check fromWindowsHtml("StartFragment:\r\nEndFragment:5") == ""
+    # only header lines count, not the same words in the page or in another name
+    check fromWindowsHtml("<html><body>StartFragment:12\nEndFragment:20\n</body></html>") == ""
+    check fromWindowsHtml("MyStartFragment:10\r\nMyEndFragment:15\r\n0123456789HELLO") == ""
+    check fromWindowsHtml("Version:0.9\nStartFragment:47\nEndFragment:48\n<a>xxxxxxx") == "x"
     check utf8Of("\xFF\xFEa\0\x3D\xD8\x00\xDE\0\0") == "a😀"
     check utf8Of("\xFE\xFF\0a") == "a"
     check utf8Of("\xFF\xFE\x3D\xD8") == "\uFFFD"

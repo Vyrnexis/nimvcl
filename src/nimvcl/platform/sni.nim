@@ -11,7 +11,7 @@
 ## are taken with `dbus_connection_pop_message`, so libdbus never calls back
 ## into Nim.
 
-import std/os
+import std/[os, sets]
 from sdl3 import ioFromDynamicMem, getIOSize, seekIO, readIO, closeIO, IOWhence
 from sdl3_image import nil
 import ../graphics/image
@@ -269,10 +269,6 @@ func layoutDepth*(requested: int32): int32 =
   ## unlimited and becomes -1, so no later arithmetic can overflow.
   if requested < 0: -1'i32 else: requested
 
-func hasItem(s: Sni, id: int32): bool =
-  var item: SniMenuItem
-  findItem(s.items, id, item)
-
 func allIds(items: seq[SniMenuItem]): seq[int32] =
   for item in items:
     result.add item.id
@@ -328,9 +324,10 @@ proc addMenuProps(it: var DBusMessageIter, s: Sni, id: int32, wanted: seq[string
           entry.addStr(name)
           entry.addMenuValue(s, id, name)
 
-proc addLayout(it: var DBusMessageIter, s: Sni, id: int32, depth: int32,
-               wanted: seq[string]) =
-  ## Appends one `(ia{sv}av)` menu node. `depth` < 0 means unlimited.
+proc addLayout(it: var DBusMessageIter, s: Sni, id: int32, items: seq[SniMenuItem],
+               depth: int32, wanted: seq[string]) =
+  ## Appends one `(ia{sv}av)` menu node with its children `items`. `depth` < 0
+  ## means unlimited.
   container(it, DbusTypeStruct, nil, node):
     node.addI32(id)
     node.addMenuProps(s, id, wanted)
@@ -338,11 +335,9 @@ proc addLayout(it: var DBusMessageIter, s: Sni, id: int32, depth: int32,
       if depth != 0:
         # Unlimited (< 0) stays unlimited; only a positive depth counts down.
         let childDepth = if depth > 0: depth - 1 else: -1
-        var item = SniMenuItem(children: (if id == 0: s.items else: @[]))
-        if id != 0: discard findItem(s.items, id, item)
-        for child in item.children:
+        for child in items:
           variant(children, "(ia{sv}av)", v):
-            v.addLayout(s, child.id, childDepth, wanted)
+            v.addLayout(s, child.id, child.children, childDepth, wanted)
 
 # ------------------------------------------------------------------ reading
 
@@ -389,18 +384,10 @@ proc readStrArray(it: var DBusMessageIter, limit: int, tooMany: var bool): seq[s
 func groupIds*(items: seq[SniMenuItem], requested: seq[int32]): seq[int32] =
   ## The ids a `GetGroupProperties` request answers: each known id (0 is the
   ## root) once, in request order; the whole menu when nothing is requested.
-  var seen: seq[int32]
-  template take(id: int32) =
-    if id notin seen:
-      seen.add id
-      result.add id
-  if requested.len == 0:
-    take(0'i32)
-    for id in allIds(items): take(id)
-  else:
-    var item: SniMenuItem
-    for id in requested:
-      if id == 0 or findItem(items, id, item): take(id)
+  let all = @[0'i32] & allIds(items)
+  var left = toHashSet(all)            # what has not been taken yet
+  for id in (if requested.len == 0: all else: requested):
+    if not left.missingOrExcl(id): result.add id
 
 func groupReplyEstimate*(items: seq[SniMenuItem], ids: seq[int32]): int =
   ## Upper-bound estimate of the bytes `GetGroupProperties` would append for
@@ -560,12 +547,13 @@ proc handleMenu(s: Sni, msg: DBusMessage, member: string, args: var DBusMessageI
     if tooMany:
       s.replyError(msg, ErrInvalidArgs, "too many property names")
       return
-    if parent != 0 and not s.hasItem(parent):
+    var item = SniMenuItem(children: s.items)
+    if parent != 0 and not findItem(s.items, parent, item):
       s.replyError(msg, ErrInvalidArgs, "no such menu item")
       return
     s.reply(msg, it):
       it.addU32(s.revision)
-      it.addLayout(s, parent, depth, wanted)
+      it.addLayout(s, parent, item.children, depth, wanted)
   of "GetGroupProperties":
     var tooMany = false
     let requested = args.readI32Array(MaxGroupRequestIds, tooMany)
@@ -601,6 +589,9 @@ proc handleMenu(s: Sni, msg: DBusMessage, member: string, args: var DBusMessageI
       var events: DBusMessageIter
       api.iterRecurse(addr args, addr events)
       while events.argType == DbusTypeStruct:
+        if pending.clicks.len >= MaxGroupRequestIds:
+          s.replyError(msg, ErrInvalidArgs, "too many events")
+          return
         var ev: DBusMessageIter
         api.iterRecurse(addr events, addr ev)
         let id = ev.readI32()
@@ -643,6 +634,7 @@ proc handleMenu(s: Sni, msg: DBusMessage, member: string, args: var DBusMessageI
 
 proc handleMessage(s: Sni, msg: DBusMessage, pending: var Pending) =
   if api.messageIsSignal(msg, "org.freedesktop.DBus", "NameOwnerChanged") != 0:
+    if $api.messageGetSender(msg) != "org.freedesktop.DBus": return      # forged
     # A restarted watcher (panel crash or restart) has forgotten us.
     var args: DBusMessageIter
     if api.iterInit(msg, addr args) != 0 and args.readStr() == WatcherName:
@@ -819,7 +811,8 @@ proc poll*(s: Sni) =
   if s == nil or s.conn.p == nil: return
   GC_ref(s)                     # a callback may drop the caller's last reference
   defer: GC_unref(s)            # (TrayIcon.hide), so keep `s` alive until we return
-  discard api.readWrite(s.conn.p, 0)              # fill the queue once
+  # fill the queue once; 0: the bus is gone, what it sent before is still answered
+  let lost = api.readWrite(s.conn.p, 0) == 0
   for _ in 1 .. MaxMessagesPerPoll:
     if s.conn.p == nil: return                    # a callback closed the item
     let msg = api.popMessage(s.conn.p)
@@ -838,3 +831,4 @@ proc poll*(s: Sni) =
       if s.conn.p == nil: return                  # a callback closed the item
       let cb = s.onMenuItemClick
       if cb != nil: cb(id)
+  if lost: closeBus(s.conn.p)

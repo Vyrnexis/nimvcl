@@ -111,14 +111,19 @@ func toWindowsHtml*(fragment: string): string =
 func fromWindowsHtml*(s: string): string =
   ## The fragment in "HTML Format" data, or "" when the header is wrong.
   func field(name: string): int =
+    ## The number in the header line `name:number`; the page starts at the first `<`.
     result = -1
-    let at = s.find(name & ":")
-    if at < 0: return
-    var i = at + name.len + 1
-    while i < s.len and s[i] in Digits:
-      if result > MaxData div 10: return -1
-      result = max(result, 0) * 10 + ord(s[i]) - ord('0')
-      inc i
+    var i = 0
+    while i < s.len and s[i] != '<':
+      if s.continuesWith(name & ":", i):
+        i += name.len + 1
+        while i < s.len and s[i] in Digits:
+          if result > MaxData div 10: return -1
+          result = max(result, 0) * 10 + ord(s[i]) - ord('0')
+          inc i
+        return
+      while i < s.len and s[i] notin {'\r', '\n', '<'}: inc i
+      while i < s.len and s[i] in {'\r', '\n'}: inc i
   let a = field("StartFragment")
   let b = field("EndFragment")
   if a < 0 or b < a or b > s.len: "" else: s[a ..< b]

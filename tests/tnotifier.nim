@@ -242,6 +242,9 @@ suite "Windows toasts":
     let many = newSeqWith(9, NotifyAction(id: long, label: long))
     for body in [repeat("é", 5000), repeat("漢", 5000), long]:
       check toastXml(repeat("漢", 500), body, "C:\\i.png", many, -1).len <= 5000
+    let five = newSeqWith(5, NotifyAction(id: "x", label: repeat("\"", 60)))
+    check toastXml(repeat("\"", 200), repeat("\"", 800), "C:\\" & repeat("é", 400) & ".png",
+                   five, -1).len <= 5000
     check fileUri("\\\\server\\my share\\i.png") == "file://server/my%20share/i.png"
     check fileUri("\\\\?\\C:\\i.png") == "file:///C:/i.png"
     check fileUri("\\\\?\\UNC\\server\\i.png") == "file://server/i.png"

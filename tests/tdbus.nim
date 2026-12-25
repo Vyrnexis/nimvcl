@@ -3,8 +3,33 @@
 
 import std/unittest
 import nimvcl/platform/dbus
+when defined(linux):
+  import std/[importutils, os, osproc, streams, strtabs, strutils, tempfiles]
+  import nimvcl/platform/[libdbus, sni]
 
-when defined(requireSessionBus):
+  const ChildVar = "NIMVCL_TEST_LOST_BUS"
+
+  if existsEnv(ChildVar):               # see "losing the session bus"; sends nothing
+    privateAccess(Sni)
+    let n = newDbusNotifier("Lost")
+    let s = Sni()
+    privateAccess(typeof(s.conn))
+    s.conn.p = openSessionBus()
+    n.poll()
+    s.poll()
+    if not n.available or s.conn.p == nil: quit 1
+    echo "connected"
+    flushFile stdout
+    for _ in 1 .. 500:
+      n.poll()
+      s.poll()
+      if not n.available and s.conn.p == nil:
+        echo "noticed"
+        quit 0
+      sleep 10
+    quit 1
+
+when defined(requireSessionBus) and not defined(linux):
   import std/importutils
 
 suite "D-Bus Notifier":
@@ -154,3 +179,33 @@ suite "D-Bus Notifier":
     check not signalTrusted(true, ":1.42", "")
     check not signalTrusted(true, "", "")
     check not signalTrusted(true, ":1.99", ":1.42")
+
+when defined(linux):
+  suite "losing the session bus":
+    test "a notifier and a tray item notice it":
+      # libdbus remembers the first address it used, so a process of its own; and a
+      # bus of its own without services, so nothing of the desktop is involved
+      if findExe("dbus-daemon").len == 0: skip()
+      else:
+        let dir = createTempDir("nimvcl_bus_", "")
+        defer: removeDir(dir)
+        writeFile(dir / "bus.conf", """<!DOCTYPE busconfig PUBLIC
+ "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig><type>session</type><listen>unix:dir=$1</listen>
+<policy context="default"><allow send_destination="*"/><allow receive_sender="*"/>
+<allow own="*"/></policy></busconfig>""" % dir)
+        let daemon = startProcess("dbus-daemon", args = ["--nofork", "--nopidfile",
+          "--print-address", "--config-file=" & dir / "bus.conf"], options = {poUsePath})
+        defer: daemon.close()
+        let env = newStringTable(modeCaseSensitive)
+        for k, v in envPairs(): env[k] = v
+        env["DBUS_SESSION_BUS_ADDRESS"] = daemon.outputStream.readLine()
+        env[ChildVar] = "1"
+        let child = startProcess(getAppFilename(), env = env)
+        defer: child.close()
+        check child.outputStream.readLine() == "connected"
+        daemon.terminate()
+        discard daemon.waitForExit()
+        check child.outputStream.readLine() == "noticed"
+        if child.waitForExit(10_000) != 0: child.kill()

@@ -116,6 +116,9 @@ func atspiRoleName*(n: A11yNode): string =
   of 48: "scroll bar"
   of 99: "grouping"
   of 27: "image"
+  of 5: "calendar"
+  of 80: "chart"
+  of 101: "notification"
   else: "unknown"
 
 func atspiStates*(n: A11yNode): array[2, uint32] =
@@ -461,8 +464,17 @@ when defined(linux):
   proc replyError(conn: DBusConnection, msg: DBusMessage, name, text: string) =
     reply(conn, msg, api.newError(msg, name.cstring, utf8Safe(text).cstring))
 
-  proc extents(n: A11yNode, coordType: int64): RectF =
-    if coordType == 0: n.bounds else: n.windowBounds
+  proc extents(snap: A11ySnapshot, n: A11yNode, coordType: int64): RectF =
+    ## `coordType`: 0 the screen, 1 the window, 2 the parent.
+    case coordType
+    of 0: result = n.bounds
+    of 1: result = n.windowBounds
+    else:
+      result = n.bounds
+      let p = snap.findNode(n.parentId)
+      if p >= 0:
+        result.x -= snap.nodes[p].bounds.x
+        result.y -= snap.nodes[p].bounds.y
 
   const
     AccessibleMembers = ["GetChildAtIndex", "GetChildren", "GetIndexInParent",
@@ -507,6 +519,8 @@ when defined(linux):
          "DoAction": "i"
       of "GetActions": ""
       else: "?"
+    of IfaceApplication:
+      if member == "GetLocale": "u" else: "?"
     else: "?"
 
   func coordTypeArg(iface, member: string): int =
@@ -650,21 +664,26 @@ when defined(linux):
     elif iface == IfaceComponent:
       case member
       of "Contains":
-        let e = n.extents(argInt(2))
+        let e = snap.extents(n, argInt(2))
         let x = float32(argInt(0))
         let y = float32(argInt(1))
         putBool(it, x >= e.x and y >= e.y and x < e.x + e.w and y < e.y + e.h)
       of "GetAccessibleAtPoint":
-        let ci = snap.nodeAtPoint(n.id, float32(argInt(0)), float32(argInt(1)),
-                                  screen = argInt(2) == 0)
+        var x = float32(argInt(0))
+        var y = float32(argInt(1))
+        if argInt(2) == 2:             # from the parent's corner to the screen
+          let e = snap.extents(n, 2)
+          x += n.bounds.x - e.x
+          y += n.bounds.y - e.y
+        let ci = snap.nodeAtPoint(n.id, x, y, screen = argInt(2) != 1)
         b.putRef(it, if ci >= 0: snap.nodes[ci].id else: A11yNoId)
       of "GetExtents":
-        let e = n.extents(argInt(0))
+        let e = snap.extents(n, argInt(0))
         container(it, DbusTypeStruct, "", s):
           putI32(s, int(e.x)); putI32(s, int(e.y))
           putI32(s, int(e.w)); putI32(s, int(e.h))
       of "GetPosition":
-        let e = n.extents(argInt(0))
+        let e = snap.extents(n, argInt(0))
         putI32(it, int(e.x)); putI32(it, int(e.y))
       of "GetSize":
         putI32(it, int(n.bounds.w)); putI32(it, int(n.bounds.h))

@@ -110,7 +110,7 @@ when defined(windows):
     if OpenPrinterW(name, addr h, nil) == 0: return
     defer: discard ClosePrinter(h)
     let size = DocumentPropertiesW(nil, h, name, nil, nil, 0)
-    if size <= 0: return
+    if size < DmCopies + sizeof(int16): return          # a broken driver
     result = newSeq[uint64](size div 8 + 1)
     if DocumentPropertiesW(nil, h, name, addr result[0], nil, DmOut) < 0: return @[]
     let bytes = cast[ptr UncheckedArray[uint8]](addr result[0])
@@ -165,6 +165,8 @@ else:
   import std/[osproc, os, streams, strtabs, tempfiles, monotimes, times]
   import std/posix except Time
 
+  const MaxOutput = 1 shl 20      # more than any list of printers
+
   proc runTool(cmd: string, args: openArray[string], ms: int): tuple[output: string, code: int] =
     ## Runs a CUPS program in English; `code` is not 0 when it is missing, fails
     ## or takes too long (a print server that does not answer).
@@ -185,7 +187,7 @@ else:
         if poll(addr fd, 1, max(left(), 0).cint) <= 0: continue     # a signal, or too late
         let n = read(p.outputHandle, addr buf[0], buf.len)
         if n == 0 or (n < 0 and errno != EINTR): break
-        if n > 0: result.output.add buf.substr(0, n - 1)
+        if n > 0 and result.output.len < MaxOutput: result.output.add buf.substr(0, n - 1)
       while p.running and left() > 0: sleep 2
       if p.running:
         p.kill()

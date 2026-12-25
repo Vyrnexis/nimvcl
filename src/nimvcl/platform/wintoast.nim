@@ -71,11 +71,12 @@ func toastXml*(summary, body, iconFile: string, actions: openArray[NotifyAction]
                timeoutMs: int32): string =
   ## A button passes its index, the toast itself -1. An action called "default" is
   ## the click on the toast, as on Linux, and gets no button. A long text is cut:
-  ## only a few lines are visible anyway.
+  ## only a few lines are visible anyway. Too long still, it loses its picture.
   result = ""
   for limit in [800, 400, 200, 50]:
     result = toastXml(summary, body, iconFile, actions, timeoutMs, limit)
     if result.len <= MaxXml: return
+  result = toastXml(summary, body, "", actions, timeoutMs, 50)
 
 when defined(windows):
   import std/[dynlib, locks, monotimes, times, os, widestrs]
@@ -308,7 +309,9 @@ when defined(windows):
     if lib == nil: return false
     template load(field: untyped, name: string) =
       field = cast[typeof(field)](lib.symAddr(name))
-      if field == nil: return false
+      if field == nil:
+        unloadLib(lib)
+        return false
     var init: proc(kind: int32): HResult {.stdcall, gcsafe, raises: [].}
     load init, "RoInitialize"
     load r.stop, "RoUninitialize"
@@ -418,7 +421,8 @@ when defined(windows):
     result = 0
     # a name of an icon theme means nothing here
     let icon = if appIcon.len > 0 and fileExists(appIcon): absolutePath(appIcon) else: ""
-    b.register(appName, icon)
+    if not b.connect(): return
+    b.register(appName, icon)                   # first: `available` asks about the entry
     if not b.available: return
     let doc = b.document(toastXml(summary, body, icon, actions, timeoutMs))
     if doc.p == nil: return
@@ -482,6 +486,7 @@ when defined(windows):
       of mkFailed: discard
       b.open.delete at                   # first: a callback may notify or close
       if key.len > 0 and b.onAction != nil: b.onAction(id, key)
+      if b.notifier.p == nil: return     # `onAction` closed it
       var again = false                  # `onAction` may have replaced it
       for t in b.open: again = again or t.id == id
       if not again and b.onClosed != nil: b.onClosed(id, reason)

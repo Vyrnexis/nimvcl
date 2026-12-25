@@ -429,6 +429,8 @@ suite "AT-SPI mapping":
     check atspiRoleOf(s.nodeOf(fx.ed)) == 40              # PASSWORD_TEXT
     check atspiRoleOf(s.nodeOf(fx.f)) == 23               # FRAME
     check atspiRoleName(s.nodeOf(fx.chk)) == "check box"
+    for role in A11yRole:
+      check role == arUnknown or atspiRoleName(A11yNode(role: role)) != "unknown"
     let st = atspiStates(s.nodeOf(fx.ed))
     check (st[0] and (1'u32 shl 12)) != 0                 # FOCUSED
     check (st[0] and (1'u32 shl 8)) != 0                  # ENABLED
@@ -452,6 +454,7 @@ suite "AT-SPI mapping":
       check callSignature("org.freedesktop.DBus.Properties", "Set") == "ssv"
       check callSignature("org.a11y.atspi.Accessible", "GetRole") == ""
       check callSignature("org.a11y.atspi.Accessible", "Nope") == "?"
+      check callSignature("org.a11y.atspi.Application", "GetLocale") == "u"
 
   test "introspection XML is well-formed and matches the interfaces":
     let fx = makeFixture()
