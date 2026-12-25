@@ -46,6 +46,8 @@ type
   FormPosition* = enum poDesigned, poScreenCenter, poMainFormCenter
   FormStyle* = enum fsNormal, fsStayOnTop
   WindowState* = enum wsNormal, wsMinimized, wsMaximized
+  BorderIcon* = enum biMinimize, biMaximize
+  BorderIcons* = set[BorderIcon]
 
   FormCloseEvent* = proc(sender: Form, action: var CloseAction)
   FormCloseQueryEvent* = proc(sender: Form, canClose: var bool)
@@ -61,6 +63,9 @@ type
     fPosition: FormPosition
     fBorderStyle: BorderStyle
     fFormStyle: FormStyle
+    fBorderIcons: BorderIcons
+    fOpacity: float32
+    fFullScreen: bool
     fIcon: Image                 ## the window icon (nil: the platform's default)
     fWindowState: WindowState    ## requested state (applied when the window is shown)
     fStateNative: bool           ## the platform accepted the last state request
@@ -174,6 +179,8 @@ proc initForm*(f: Form, owner: Component = nil) =
   f.fUi.rootGetsMouse = true
   f.fUi.autoSizeRoot = true
   f.fPosition = poScreenCenter
+  f.fBorderIcons = {biMinimize, biMaximize}
+  f.fOpacity = 1
   Control(f).caption = "Form"
   f.setBounds(0, 0, 640, 480)
 
@@ -193,6 +200,49 @@ method `caption=`*(f: Form, v: string) =
 func position*(f: Form): FormPosition = f.fPosition
 proc `position=`*(f: Form, v: FormPosition) = f.fPosition = v
 
+proc applyBorderIcons(f: Form) =
+  if f.fUi.win != nil and f.fBorderStyle != bsNone:
+    f.fUi.win.setTitleButtons(biMinimize in f.fBorderIcons,
+                              biMaximize in f.fBorderIcons and f.fBorderStyle == bsSizeable)
+
+func borderIcons*(f: Form): BorderIcons = f.fBorderIcons
+proc `borderIcons=`*(f: Form, v: BorderIcons) =
+  ## Which of the minimise and maximise buttons the title bar has (both by
+  ## default). Windows only: on Linux and macOS the window manager decides, but
+  ## `borderStyle = bsSingle` takes the maximise button away on most of them.
+  if v == f.fBorderIcons: return
+  f.fBorderIcons = v
+  let w = f.fUi.win
+  if w == nil: return
+  w.setBordered(f.fBorderStyle != bsNone)     # brings the usual buttons back
+  w.setResizable(f.fBorderStyle == bsSizeable)
+  f.applyBorderIcons()
+
+func opacity*(f: Form): float32 = f.fOpacity
+proc `opacity=`*(f: Form, v: float32) =
+  ## 1 (opaque, the default) to 0 (invisible), for the whole window. Ignored
+  ## where the desktop cannot do it.
+  let v = if v >= 0'f32: min(v, 1'f32) else: 0'f32
+  if v == f.fOpacity: return
+  f.fOpacity = v
+  if f.fUi.win != nil: f.fUi.win.setOpacity(v)
+
+func fullScreen*(f: Form): bool = f.fFullScreen
+proc applyFullScreen(f: Form) =
+  let w = f.fUi.win
+  if w == nil or not f.fShown or w.isFullScreen == f.fFullScreen: return
+  if not w.setFullScreen(f.fFullScreen): f.fFullScreen = w.isFullScreen
+proc `fullScreen=`*(f: Form, v: bool) =
+  ## Covers the whole display, without title bar, until set to false again. The
+  ## form gets its old size back. Give the user a key to leave it.
+  if v == f.fFullScreen: return
+  f.fFullScreen = v
+  f.applyFullScreen()
+proc handleFullScreen*(f: Form, on: bool) =
+  ## The window entered or left full screen, perhaps by the window manager.
+  f.fFullScreen = on
+  if not on: f.applyBorderIcons()
+
 func borderStyle*(f: Form): BorderStyle = f.fBorderStyle
 proc `borderStyle=`*(f: Form, v: BorderStyle) =
   f.fBorderStyle = v
@@ -200,6 +250,7 @@ proc `borderStyle=`*(f: Form, v: BorderStyle) =
   if w != nil:
     w.setBordered(v != bsNone)
     w.setResizable(v == bsSizeable)
+    f.applyBorderIcons()
 
 func formStyle*(f: Form): FormStyle = f.fFormStyle
 proc `formStyle=`*(f: Form, v: FormStyle) =
@@ -336,6 +387,8 @@ proc ensureWindow(f: Form) =
     f.fUi.win = nil
     raise
   if f.fBorderStyle == bsSingle: w.setResizable(false)
+  f.applyBorderIcons()
+  if f.fOpacity < 1: w.setOpacity(f.fOpacity)
   f.applyIcon()
   f.applyConstraints()
   f.fUi.useBackbuffer = true      # partial repaints into a persistent target
@@ -415,7 +468,7 @@ proc rescale(f: Form, oldCoord: float32): bool =
   let w = f.fUi.win
   w.refreshScale()
   if abs(w.coordScale - oldCoord) <= 0.001'f32: return false
-  if not w.isMaximized:
+  if not w.isMaximized and not w.isFullScreen:
     w.setLogicalSize(f.width, f.height)
     if f.fBorderStyle == bsSizeable and w.clampToDisplay():
       f.syncMetrics()
@@ -458,7 +511,7 @@ proc handleScaleChange*(f: Form) =
   ## size from it.
   let w = f.fUi.win
   if w == nil: return
-  if f.rescale(w.coordScale) and not w.isMaximized:
+  if f.rescale(w.coordScale) and not w.isMaximized and not w.isFullScreen:
     f.fUi.syncScale()        # the new window size arrives with its resize event
   else:
     f.syncMetrics()
@@ -488,6 +541,7 @@ proc show*(f: Form) =
   f.fUi.hidden = false
   f.fUi.dirty = true
   if f.fWindowState != wsNormal: f.applyWindowState()
+  if f.fFullScreen: f.applyFullScreen()
   Control(f).notifyVisibility()
   let h = f.onShow
   try:

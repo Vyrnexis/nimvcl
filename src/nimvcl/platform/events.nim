@@ -23,6 +23,7 @@ type
     ekWindowClose, ekWindowResized, ekWindowPixelSize, ekWindowScale,
     ekWindowExposed, ekWindowShown, ekWindowHidden, ekWindowMoved,
     ekWindowMouseLeave, ekWindowFocusGained, ekWindowFocusLost,
+    ekWindowFullScreenOn, ekWindowFullScreenOff,
     ekDropBegin, ekDropFile, ekDropComplete,
     ekRenderReset,     ## render targets or the device were lost (no window)
     ekClipboardUpdate  ## the system clipboard changed, here or in another app (windowId 0)
@@ -200,6 +201,8 @@ proc translateRaw(ev: Event): PlatformEvent =
   elif t == uint32(EVENT_WINDOW_MOUSE_LEAVE): return simple(ekWindowMouseLeave)
   elif t == uint32(EVENT_WINDOW_FOCUS_GAINED): return simple(ekWindowFocusGained)
   elif t == uint32(EVENT_WINDOW_FOCUS_LOST): return simple(ekWindowFocusLost)
+  elif t == uint32(EVENT_WINDOW_ENTER_FULLSCREEN): return simple(ekWindowFullScreenOn)
+  elif t == uint32(EVENT_WINDOW_LEAVE_FULLSCREEN): return simple(ekWindowFullScreenOff)
   elif t == uint32(EVENT_CLIPBOARD_UPDATE): return PlatformEvent(kind: ekClipboardUpdate)
   elif t == uint32(EVENT_DROP_BEGIN):
     return PlatformEvent(kind: ekDropBegin, windowId: ev.drop.windowID)

@@ -868,6 +868,37 @@ suite "attention, opacity, full screen":
     f.flash(on = false)
     f.freeWindow()
 
+  test "opacity is clamped and kept for the window":
+    let f = newForm(nil, 200, 100)
+    check f.opacity == 1
+    f.opacity = 0.5
+    f.show()
+    check f.opacity == 0.5
+    f.opacity = 7
+    check f.opacity == 1
+    f.opacity = -1
+    check f.opacity == 0
+    f.freeWindow()
+
+  test "borderIcons and fullScreen before and after showing":
+    let f = newForm(nil, 200, 100)
+    check f.borderIcons == {biMinimize, biMaximize} and not f.fullScreen
+    f.borderIcons = {biMinimize}
+    f.show()
+    f.borderIcons = {}
+    f.borderStyle = bsSingle
+    check f.borderIcons == {}
+    f.fullScreen = true
+    Application.processMessages()
+    f.fullScreen = false
+    Application.processMessages()
+    check not f.fullScreen
+    f.handleFullScreen(true)              # the window manager did it
+    check f.fullScreen
+    f.handleFullScreen(false)
+    check not f.fullScreen
+    f.freeWindow()
+
 suite "file drop":
   test "batches files between drop begin and complete":
     let f = newForm(nil, 200, 100)

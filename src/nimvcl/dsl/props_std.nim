@@ -232,6 +232,9 @@ registerClass(Form, parent = Container, create = newForm(owner)):
     borderStyle: BorderStyle
     formStyle: FormStyle
     windowState: WindowState
+    borderIcons: BorderIcons
+    opacity: float32
+    fullScreen: bool
     icon: Image
   category Behaviour:
     menu: MainMenu

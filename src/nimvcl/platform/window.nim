@@ -224,6 +224,47 @@ proc show*(w: PlatformWindow) = discard showWindow(w.window)
 proc hide*(w: PlatformWindow) = discard hideWindow(w.window)
 proc raiseWindow*(w: PlatformWindow) = discard sdl3.raiseWindow(w.window)
 
+proc setOpacity*(w: PlatformWindow, v: float32) = discard setWindowOpacity(w.window, v)
+
+proc setFullScreen*(w: PlatformWindow, v: bool): bool =
+  ## Fills the display without changing its mode, or goes back. Waits for the
+  ## answer; false when the platform does not support it.
+  result = setWindowFullscreen(w.window, v)
+  if result: discard syncWindow(w.window)
+
+proc isFullScreen*(w: PlatformWindow): bool =
+  w.window != nil and (getWindowFlags(w.window) and WINDOW_FULLSCREEN) != 0
+
+when defined(windows):
+  type LongPtr = int          # LONG_PTR
+  proc getStyle(h: pointer, index: cint): LongPtr {.stdcall, dynlib: "user32",
+    importc: (when sizeof(int) == 8: "GetWindowLongPtrW" else: "GetWindowLongW").}
+  proc setStyle(h: pointer, index: cint, v: LongPtr): LongPtr {.stdcall, dynlib: "user32",
+    importc: (when sizeof(int) == 8: "SetWindowLongPtrW" else: "SetWindowLongW").}
+  proc setWindowPos(h, after: pointer, x, y, cx, cy: cint, flags: cuint): cint
+    {.stdcall, dynlib: "user32", importc: "SetWindowPos".}
+
+proc setTitleButtons*(w: PlatformWindow, minimize, maximize: bool) =
+  ## Takes the minimise / maximise button off the title bar (Windows; elsewhere
+  ## the window manager decides and this does nothing). SDL sets the style again
+  ## with the border, the resizing and full screen: call it after those.
+  when defined(windows):
+    const
+      GwlStyle = -16.cint
+      MinBox = 0x20000
+      MaxBox = 0x10000
+      FrameChanged = 0x37.cuint     # NOSIZE, NOMOVE, NOZORDER, NOACTIVATE, FRAMECHANGED
+    let h = getPointerProperty(getWindowProperties(w.window),
+                               PROP_WINDOW_WIN32_HWND_POINTER.cstring, nil)
+    if h == nil: return
+    let old = getStyle(h, GwlStyle)
+    var v = old
+    if not minimize: v = v and not MinBox
+    if not maximize: v = v and not MaxBox
+    if v == old: return
+    discard setStyle(h, GwlStyle, v)
+    discard setWindowPos(h, nil, 0, 0, 0, 0, FrameChanged)
+
 proc flash*(w: PlatformWindow, on: bool): bool =
   ## Marks the window's taskbar entry until the window gets the focus (or takes
   ## the mark away); false when the platform does not support it.
