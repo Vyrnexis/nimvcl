@@ -159,6 +159,7 @@ proc nextYear*(c: CalendarView) =
   c.setDate(y, m, d)
 
 proc calendarLayout(c: CalendarView): tuple[headerH, dowH, gridTop, cellW, cellH: float32] =
+  result = default(typeof(result))
   result.headerH = 28'f32
   result.dowH = 20'f32
   result.gridTop = result.headerH + result.dowH + 2'f32

@@ -1699,7 +1699,7 @@ proc colPickListsLines*(g: DrawGrid): seq[string] =
   ## a space.
   result = @[]
   for c in 0 ..< min(g.fPickLists.len, g.colCount):
-    var items: seq[string]
+    var items: seq[string] = @[]
     for it in g.fPickLists[c]:
       items.add it.multiReplace(("\t", " "), ("\n", " "), ("\r", " "))
     result.add items.join("\t")

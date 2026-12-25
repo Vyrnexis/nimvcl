@@ -390,7 +390,7 @@ proc `selectedColor=`*(p: ColorPicker, c: Color) =
 method hasValue*(p: ColorPicker): bool = true
 method valueText*(p: ColorPicker): string = formatColorHex(p.fSelectedColor)
 method setValueText*(p: ColorPicker, s: string): bool =
-  var c: Color
+  var c = Color()
   result = parseColorText(s, 255, false, c)
   if result: p.selectedColor = c
 

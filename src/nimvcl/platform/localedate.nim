@@ -31,6 +31,7 @@ proc englishDateSettings*(): DateSettings =
 proc strftimeToDateFormat(s: string): string =
   ## Converts a POSIX strftime date pattern (from `D_FMT`) into tokens
   ## understood by `controls/dateformat.nim`.
+  result = ""
   var i = 0
   while i < s.len:
     if s[i] == '%' and i + 1 < s.len:
@@ -75,6 +76,7 @@ proc strftimeToTimeFormat(s: string): string =
 
 proc winFormatToDateFormat(s: string): string =
   ## Converts a Windows short-date format (e.g. "M/d/yyyy") to lowercase tokens.
+  result = ""
   var inQuote = false
   for ch in s:
     if ch == '\'':
@@ -99,6 +101,7 @@ proc winFormatToTimeFormat(s: string): string =
 
 proc shortDayLabel(name: string): string =
   ## Shortens a day name to at most 2 runes for compact calendar column headers.
+  result = ""
   var count = 0
   var idx = 0
   while idx < name.len and count < 2:

@@ -66,7 +66,7 @@ func filterSuggestions*(candidates: openArray[string], query: string,
   ## copying `candidates`, stopping after `limit` matches.
   result = @[]
   if query.len == 0 or limit <= 0: return
-  var qRunes: seq[Rune]
+  var qRunes: seq[Rune] = @[]
   for r in query.runes: qRunes.add toLower(r)
   if qRunes.len == 0: return
   for i, s in candidates:
@@ -81,7 +81,7 @@ func wrapCallbackSuggestions*(items: openArray[string], query: string,
   ## Wraps items supplied by `onGetSuggestions` without filtering them; still
   ## computes the matched span for bold highlighting when found.
   result = newSeqOfCap[SuggestMatch](items.len)
-  var qRunes: seq[Rune]
+  var qRunes: seq[Rune] = @[]
   if query.len > 0:
     for r in query.runes: qRunes.add toLower(r)
   for i, s in items:

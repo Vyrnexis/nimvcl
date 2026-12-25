@@ -47,6 +47,7 @@ func isFunctionKey(k: Key): bool =
   v >= uint32(keyF1) and v <= uint32(keyF12)
 
 func formatMods(mods: ShiftState): string =
+  result = ""
   if ssCtrl in mods: result.add "Ctrl+"
   if ssAlt in mods: result.add "Alt+"
   if ssShift in mods: result.add "Shift+"

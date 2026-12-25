@@ -7,7 +7,7 @@
 ## share a control: the first failing one decides the text, and clearing one
 ## never clears another's error.
 
-import std/[math, parseutils, strutils, unicode]
+import std/[math, parseutils, unicode]
 import ../core/[component, control, input]
 import ./[minire, rangevalue]
 

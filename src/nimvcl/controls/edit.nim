@@ -381,7 +381,7 @@ proc updateSuggestions(e: Edit) =
   var matches: seq[SuggestMatch]
   let cb = e.onGetSuggestions
   if cb != nil:
-    var custom: seq[string]
+    var custom: seq[string] = @[]
     cb(e, txt, custom)
     if not e.focused or e.model.readOnly or e.isPassword or e.composition.len > 0 or
        not e.isVisible or not e.isEnabled:

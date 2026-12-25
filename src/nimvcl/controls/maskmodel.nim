@@ -67,8 +67,9 @@ func applyCase(r: Rune, cm: MaskCase): Rune =
 
 func splitMaskSuffix(spec: string): tuple[body, saveStr, blankStr: string, hasSave, hasBlank: bool] =
   ## Splits `body;save;blank` while ignoring escaped `;`.
-  var parts: seq[string]
+  var parts: seq[string] = @[]
   var cur = ""
+  result = ("", "", "", false, false)
   var i = 0
   while i < spec.len:
     let ch = spec[i]
@@ -117,7 +118,7 @@ func parseMask*(spec: string): MaskModel =
       return
 
   if parts.hasBlank and parts.blankStr.len > 0:
-    var runes: seq[Rune]
+    var runes: seq[Rune] = @[]
     for r in parts.blankStr.runes: runes.add r
     if runes.len != 1:
       result.valid = false
@@ -125,7 +126,7 @@ func parseMask*(spec: string): MaskModel =
       return
     result.blankChar = runes[0]
 
-  var bodyRunes: seq[Rune]
+  var bodyRunes: seq[Rune] = @[]
   for r in parts.body.runes: bodyRunes.add r
 
   var cm = mcNone
@@ -205,6 +206,7 @@ func isComplete*(m: MaskModel): bool =
 
 func displayText*(m: MaskModel): string =
   ## Full masked text with literals and `blankChar` for empty slots.
+  result = ""
   for s in m.slots:
     if s.kind == mskLiteral:
       result.add s.literal.toUTF8
@@ -216,7 +218,8 @@ func displayText*(m: MaskModel): string =
 func storedText*(m: MaskModel): string =
   ## Value text according to `saveLiterals`. Empty when no editable slot is
   ## filled (so `Validator.required` treats an untouched mask as empty).
-  if m.isEmpty: return ""
+  result = ""
+  if m.isEmpty: return
   for s in m.slots:
     if s.kind == mskLiteral:
       if m.saveLiterals:
@@ -255,6 +258,7 @@ func lastEditable*(m: MaskModel): int =
 
 func byteIndexOfSlot*(m: MaskModel, slot: int): int =
   ## Byte offset in `displayText` corresponding to `slot` (`0 .. m.slots.len`).
+  result = 0
   let stop = clamp(slot, 0, m.slots.len)
   for i in 0 ..< stop:
     let s = m.slots[i]
@@ -317,7 +321,7 @@ proc insertAt*(m: var MaskModel, startSlot: int, text: string): tuple[changed: b
   ## Writes runes from `startSlot` on over what is there. Literals are jumped
   ## over; typing the next one moves behind it.
   var slot = max(startSlot, 0)
-  result.changed = false
+  result = (false, slot)
   for raw in text.runes:
     if slot >= m.slots.len: break
     if not m.slots[slot].isEditable:
@@ -340,6 +344,7 @@ proc insertAt*(m: var MaskModel, startSlot: int, text: string): tuple[changed: b
 
 proc blankRange*(m: var MaskModel, startSlot, endSlot: int): bool =
   ## Clears editable slots in `startSlot ..< endSlot`.
+  result = false
   let a = clamp(startSlot, 0, m.slots.len)
   let b = clamp(endSlot, 0, m.slots.len)
   for i in a ..< b:
@@ -351,12 +356,13 @@ proc deleteBack*(m: var MaskModel, slot: int): tuple[changed: bool, newSlot: int
   let prev = m.prevEditable(slot)
   if prev < 0:
     return (false, m.firstEditable)
-  result.newSlot = prev
+  result = (false, prev)
   if m.slots[prev].value != Rune(0):
     m.slots[prev].value = Rune(0)
     result.changed = true
 
 proc deleteFwd*(m: var MaskModel, slot: int): bool =
+  result = false
   let at = m.nextEditable(slot)
   if at >= m.slots.len: return false
   if m.slots[at].value != Rune(0):

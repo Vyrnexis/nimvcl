@@ -19,7 +19,7 @@
 
 import std/strutils
 import ../core/[component, control, input]
-import ./[datarows, label]
+import ./datarows
 export datarows
 
 type
