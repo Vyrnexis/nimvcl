@@ -1,5 +1,5 @@
 ## Minimal Linux D-Bus session-bus binding and `org.freedesktop.Notifications`
-## `Notifier`.
+## `DbusNotifier` backend.
 ##
 ## `libdbus-1` is loaded dynamically via `std/dynlib` (`libdbus-1.so.3` /
 ## `libdbus-1.so`) so there is no hard link dependency on D-Bus. When D-Bus is
@@ -94,12 +94,12 @@ type
   NotifyClosedCallback* = proc(notificationId: uint32, reason: uint32)
 
   NotifConn = object
-    ## Owns the libdbus connection. Its own `=destroy` runs when the `Notifier`
-    ## is collected: a custom destructor on `NotifierObj` itself would skip the
-    ## other (managed) fields.
+    ## Owns the libdbus connection. Its own `=destroy` runs when the
+    ## `DbusNotifier` is collected: a custom destructor on `DbusNotifierObj`
+    ## itself would skip the other (managed) fields.
     p: DBusConnection
 
-  NotifierObj = object
+  DbusNotifierObj = object
     appName*: string
     appIcon*: string
     onAction*: NotifyActionCallback
@@ -110,7 +110,7 @@ type
     ownerTracked: bool     ## the NameOwnerChanged subscription succeeded; without it `owner` could go stale, so no signal is trusted
     closed: bool
 
-  Notifier* = ref NotifierObj
+  DbusNotifier* = ref DbusNotifierObj
 
 when defined(nimvclDbusTest):
   var
@@ -218,23 +218,27 @@ proc addMatch(conn: DBusConnection, rule: cstring): bool =
   result = api.errorIsSet(addr err) == 0
   api.errorFree(addr err)
 
-func notificationsSubscribed*(n: Notifier): bool =
+proc available*(n: DbusNotifier): bool =
+  ## True when `n` is open and connected to the session bus.
+  n != nil and not n.closed and n.conn.p != nil and api.available
+
+func notificationsSubscribed*(n: DbusNotifier): bool =
   ## True when the `org.freedesktop.Notifications` signal subscription succeeded.
   n != nil and n.notifSubscribed
 
-func ownerTrackingActive*(n: Notifier): bool =
+func ownerTrackingActive*(n: DbusNotifier): bool =
   ## True when the `NameOwnerChanged` subscription succeeded.
   n != nil and n.ownerTracked
 
-func callbacksActive*(n: Notifier): bool =
+func callbacksActive*(n: DbusNotifier): bool =
   ## True when `n` is open and both D-Bus match subscriptions succeeded so
   ## `onAction` and `onClosed` can be delivered safely.
   n != nil and not n.closed and n.conn.p != nil and
     n.notifSubscribed and n.ownerTracked
 
-proc resolveOwner(n: Notifier): string
+proc resolveOwner(n: DbusNotifier): string
 
-proc newNotifier*(appName: string, appIcon = ""): Notifier =
+proc newDbusNotifier*(appName: string, appIcon = ""): DbusNotifier =
   ## Creates a desktop notifier connected to the D-Bus session bus (if
   ## available). Never raises when D-Bus is unavailable.
   ##
@@ -267,7 +271,7 @@ proc appendInt32(iter: ptr DBusMessageIter, v: int32): bool =
   var val = v
   api.iterAppendBasic(iter, DbusTypeInt32, addr val) != 0
 
-proc notify*(n: Notifier, summary, body: string,
+proc notify*(n: DbusNotifier, summary, body: string,
              actions: openArray[NotifyAction] = @[],
              timeoutMs: int32 = -1, replacesId: uint32 = 0): uint32 =
   ## Calls `org.freedesktop.Notifications.Notify` on the session bus and
@@ -340,7 +344,7 @@ func isFromOwner*(sender, owner: string): bool =
   ## the notification service; an unknown owner or sender never matches.
   owner.len > 0 and sender == owner
 
-proc resolveOwner(n: Notifier): string =
+proc resolveOwner(n: DbusNotifier): string =
   ## Asks the bus who currently owns `org.freedesktop.Notifications`; "" when
   ## nobody does or the call fails.
   let msg = api.newMethodCall(BusName.cstring, BusPath.cstring,
@@ -373,7 +377,7 @@ func ownerAfterChange*(current, sender, name, newOwner: string): string =
   ## An empty `newOwner` (the service left the bus) leaves the owner unknown.
   if sender == BusName and name == NotifBusName: newOwner else: current
 
-proc poll*(n: Notifier) =
+proc poll*(n: DbusNotifier) =
   ## Non-blocking dispatch of pending `ActionInvoked` and `NotificationClosed`
   ## signals. Safe to hook into `Application.onIdle` or a `Timer`.
   if n == nil or n.closed or n.conn.p == nil or not api.available:
@@ -450,7 +454,7 @@ proc poll*(n: Notifier) =
       let cb = n.onClosed
       if cb != nil: cb(notifId, reason)
 
-proc close*(n: Notifier) =
+proc close*(n: DbusNotifier) =
   ## Closes and cleans up the D-Bus connection. Idempotent.
   if n == nil:
     return

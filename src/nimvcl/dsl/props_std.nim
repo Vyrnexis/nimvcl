@@ -27,7 +27,7 @@ import ../controls/[common, label, linklabel, button, checkbox, radiobutton, pan
                     statusbar, toolbar, pagecontrol, flowpanel, memo, combobox,
                     imagelist, treeview, listview, grids, valuelist, actions, codeedit,
                     codemodel, toggleswitch, segmentedcontrol, richview,
-                    colordialog, fontdialog, dialogs, trayicon, docking, diffview, findbar,
+                    colordialog, fontdialog, dialogs, trayicon, notifier, docking, diffview, findbar,
                     checklistbox, pathedit, searchedit, shortcutedit, maskedit, calendar, collapsible, feedback, shapes]
 import ./props
 export props
@@ -1211,6 +1211,14 @@ registerClass(TrayIcon, parent = Component):
   category Events:
     onClick: TrayClickEvent
 
+registerClass(Notifier, parent = Component):
+  category Behaviour:
+    appName: string
+    appIcon: string
+  category Events:
+    onAction: NotifyActionCallback
+    onClosed: NotifyClosedCallback
+
 registerClass(Timer, parent = Component):
   category Behaviour:
     interval: int
@@ -1414,6 +1422,7 @@ block:
   setDefaultEvent "RichView", "onLinkClick"
   setDefaultEvent "LinkLabel", "onLinkClick"
   setDefaultEvent "Timer", "onTimer"
+  setDefaultEvent "Notifier", "onAction"
   setDefaultEvent "Validator", "onValidate"
   setDefaultEvent "DataSource", "onIndexChange"
   setDefaultEvent "MenuItem", "onClick"

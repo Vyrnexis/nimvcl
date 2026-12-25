@@ -1,4 +1,4 @@
-## Unit tests for `nimvcl/platform/dbus` (D-Bus Notifier).
+## Unit tests for `nimvcl/platform/dbus` (D-Bus DbusNotifier backend).
 ## Headless-safe: does not require a running notification daemon.
 
 import std/unittest
@@ -10,8 +10,8 @@ when defined(requireSessionBus):
 suite "D-Bus Notifier":
   when defined(requireSessionBus):
     test "owner tracking reflects the bus subscription limit":
-      privateAccess(Notifier)
-      let notifier = newNotifier("SubscriptionTest")
+      privateAccess(DbusNotifier)
+      let notifier = newDbusNotifier("SubscriptionTest")
       defer: notifier.close()
       check notifier.notificationsSubscribed
       check notifier.ownerTracked == (not defined(limitedSessionBus))
@@ -21,7 +21,7 @@ suite "D-Bus Notifier":
         check not signalTrusted(notifier.ownerTracked, ":1.42", ":1.42")
 
     test "invalid UTF-8 in a notification does not abort the process":
-      let notifier = newNotifier("Bad\xFFName")
+      let notifier = newDbusNotifier("Bad\xFFName")
       defer: notifier.close()
       discard notifier.notify("caf\xE9", "\xED\xA0\x80 \xC0\x80",
                               [NotifyAction(id: "a\xFF", label: "b\xFF")])
@@ -31,7 +31,7 @@ suite "D-Bus Notifier":
     test "rejecting either match rule marks callbacks inactive independently":
       failMatchRule = 1
       matchAttempts = 0
-      let n1 = newNotifier("FailFirst")
+      let n1 = newDbusNotifier("FailFirst")
       defer: n1.close()
       check not n1.notificationsSubscribed
       check n1.ownerTrackingActive
@@ -39,7 +39,7 @@ suite "D-Bus Notifier":
 
       failMatchRule = 2
       matchAttempts = 0
-      let n2 = newNotifier("FailSecond")
+      let n2 = newDbusNotifier("FailSecond")
       defer: n2.close()
       check n2.notificationsSubscribed
       check not n2.ownerTrackingActive
@@ -47,7 +47,7 @@ suite "D-Bus Notifier":
 
       failMatchRule = -1
       matchAttempts = 0
-      let n3 = newNotifier("FailBoth")
+      let n3 = newDbusNotifier("FailBoth")
       defer: n3.close()
       check not n3.notificationsSubscribed
       check not n3.ownerTrackingActive
@@ -55,13 +55,13 @@ suite "D-Bus Notifier":
 
       failMatchRule = 0
       matchAttempts = 0
-      let n4 = newNotifier("BothOk")
+      let n4 = newDbusNotifier("BothOk")
       defer: n4.close()
       check n4.notificationsSubscribed
       check n4.ownerTrackingActive
       check n4.callbacksActive
 
-  test "NotifyAction and Notifier fields and callbacks":
+  test "NotifyAction and DbusNotifier fields and callbacks":
     let act = NotifyAction(id: "open", label: "Open App")
     check act.id == "open"
     check act.label == "Open App"
@@ -71,7 +71,7 @@ suite "D-Bus Notifier":
     var gotClosedId: uint32 = 0
     var gotClosedReason: uint32 = 0
 
-    let n = newNotifier("TestApp", "dialog-information")
+    let n = newDbusNotifier("TestApp", "dialog-information")
     check n != nil
     check n.appName == "TestApp"
     check n.appIcon == "dialog-information"
@@ -105,22 +105,22 @@ suite "D-Bus Notifier":
     else:
       discard avail
 
-  test "nil Notifier operations are safe no-ops":
-    var n: Notifier = nil
+  test "nil DbusNotifier operations are safe no-ops":
+    var n: DbusNotifier = nil
     check n.notify("Summary", "Body") == 0'u32
     n.poll()
     n.close()
 
-  test "closed Notifier returns 0 and ignores poll":
-    let n = newNotifier("ClosedTest")
+  test "closed DbusNotifier returns 0 and ignores poll":
+    let n = newDbusNotifier("ClosedTest")
     n.close()
     check n.notify("Title", "Message", @[NotifyAction(id: "ok", label: "OK")],
                    timeoutMs = 1000, replacesId = 1'u32) == 0'u32
     n.poll()
     n.close()
 
-  test "graceful degradation on unconnected Notifier (no D-Bus connection)":
-    let n = Notifier(appName: "OfflineApp", appIcon: "icon")
+  test "graceful degradation on unconnected DbusNotifier (no D-Bus connection)":
+    let n = DbusNotifier(appName: "OfflineApp", appIcon: "icon")
     check n.appName == "OfflineApp"
     check n.appIcon == "icon"
     check n.notify("Hello", "World", @[NotifyAction(id: "a", label: "A")]) == 0'u32

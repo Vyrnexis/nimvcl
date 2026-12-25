@@ -95,7 +95,7 @@ proc categoryOf(ci: ClassInfo): string =
      "StatusPanel", "ActionList", "Action":
     "menus"
   of "Timer", "Validator", "DataSource", "ImageList", "ColorDialog", "FontDialog",
-     "OpenDialog", "SaveDialog", "SelectFolderDialog", "TrayIcon":
+     "OpenDialog", "SaveDialog", "SelectFolderDialog", "TrayIcon", "Notifier":
     "nonvisual"
   else:
     if ci.abstract: "base"
@@ -177,7 +177,8 @@ const Descriptions = {
   "OpenDialog": "A native modal file-open dialog with filter lists and optional multi-selection.",
   "SaveDialog": "A native modal file-save dialog with filter lists.",
   "SelectFolderDialog": "A native modal folder-selection dialog.",
-  "TrayIcon": "A system tray icon with shared ImageList/picture icons and a native menu (Linux StatusNotifierItem + SDL3 fallback)."
+  "TrayIcon": "A system tray icon with shared ImageList/picture icons and a native menu (Linux StatusNotifierItem + SDL3 fallback).",
+  "Notifier": "A non-visual desktop notification component over D-Bus (`org.freedesktop.Notifications`)."
 }.toTable
 
 proc moduleOf(name: string): string =
@@ -235,6 +236,7 @@ proc moduleOf(name: string): string =
   of "DockSite", "DockPanel": "nimvcl/controls/docking"
   of "ObjectInspector": "nimvcl/controls/inspector"
   of "TrayIcon": "nimvcl/controls/trayicon"
+  of "Notifier": "nimvcl/controls/notifier"
   else: ""
 
 proc hostOf(name: string): string =

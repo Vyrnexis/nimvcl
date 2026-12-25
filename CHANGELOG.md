@@ -28,6 +28,12 @@ between minor versions.
 
 ### Application and forms
 
+- `Notifier` is now a non-visual `Component` for the palette
+  (`controls/notifier.nim`), wrapping `DbusNotifier` (`platform/dbus.nim`). It
+  connects lazily on the first `notify`, polls automatically only while a
+  notification is open (zero cost when idle), and adds `newNotifier(owner)` and
+  `available()`. Existing `newNotifier(appName, appIcon)` code keeps compiling.
+
 - Drag and drop between controls, also in different forms: `dragMode`, `beginDrag`,
   `onStartDrag`, `onDragOver`, `onDragDrop`, `onEndDrag`, `dragCursor`. Escape
   cancels, and holding near an edge scrolls. `Form.windowOrigin`.
