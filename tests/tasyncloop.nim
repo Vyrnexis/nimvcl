@@ -1,0 +1,148 @@
+## Headless tests for `nimvcl/asyncloop` (`std/asyncdispatch` integration).
+
+import std/[unittest, asyncdispatch, asyncnet, monotimes, times]
+import nimvcl
+import nimvcl/asyncloop
+
+proc pumpUntil(cond: proc(): bool, timeoutMs = 2000) =
+  let deadline = getMonoTime() + initDuration(milliseconds = timeoutMs)
+  while not cond() and getMonoTime() < deadline:
+    Application.processMessages(50)
+
+suite "asyncloop":
+  setup:
+    Application.init()
+    Application.useAsyncDispatch()
+
+  teardown:
+    Application.stopAsyncDispatch()
+    Application.onException = nil
+    Application.onIdle = nil
+    Application.shutdown()
+
+  test "sleepAsync runs on the UI thread":
+    var done = false
+    proc sleeper() {.async.} =
+      await sleepAsync(40)
+      done = true
+    spawnAsync(sleeper())
+    pumpUntil(proc(): bool = done, 1500)
+    check done
+
+  test "spawnAsync routes errors to Application.onException":
+    var gotMsg = ""
+    Application.onException = proc(e: ref Exception) =
+      gotMsg = e.msg
+    proc boom() {.async.} =
+      await sleepAsync(10)
+      raise newException(IOError, "async boom")
+    spawnAsync(boom())
+    pumpUntil(proc(): bool = gotMsg.len > 0, 1500)
+    check gotMsg == "async boom"
+
+  test "local TCP echo on 127.0.0.1":
+    var reply = ""
+    var serverDone = false
+    let server = newAsyncSocket()
+    server.setSockOpt(OptReuseAddr, true)
+    server.bindAddr(Port(0), "127.0.0.1")
+    server.listen()
+    let (_, port) = server.getLocalAddr()
+
+    proc runServer() {.async.} =
+      let client = await server.accept()
+      let line = await client.recvLine()
+      await client.send(line & "\r\n")
+      client.close()
+      server.close()
+      serverDone = true
+
+    proc runClient() {.async.} =
+      let sock = newAsyncSocket()
+      await sock.connect("127.0.0.1", port)
+      await sock.send("hello-echo\r\n")
+      reply = await sock.recvLine()
+      sock.close()
+
+    spawnAsync(runServer())
+    spawnAsync(runClient())
+    pumpUntil(proc(): bool = reply.len > 0 and serverDone, 2000)
+    check reply == "hello-echo"
+    check serverDone
+
+  test "re-entrancy: async proc opening modal loop lets nested async finish":
+    var innerDone = false
+    var outerDone = false
+
+    proc inner() {.async.} =
+      await sleepAsync(30)
+      innerDone = true
+
+    proc outer() {.async.} =
+      await sleepAsync(10)
+      spawnAsync(inner())
+      runModalLoop(proc(): bool = innerDone)
+      outerDone = true
+
+    spawnAsync(outer())
+    pumpUntil(proc(): bool = outerDone, 2000)
+    check innerDone
+    check outerDone
+
+  test "idle loop with an open silent socket wakes only rarely":
+    let server = newAsyncSocket()
+    server.setSockOpt(OptReuseAddr, true)
+    server.bindAddr(Port(0), "127.0.0.1")
+    server.listen()
+    let (_, port) = server.getLocalAddr()
+
+    var accepted: AsyncSocket = nil
+    var connected = false
+    var readDone = false
+
+    proc acceptOne() {.async.} =
+      accepted = await server.accept()
+
+    proc connectSilent() {.async.} =
+      let sock = newAsyncSocket()
+      await sock.connect("127.0.0.1", port)
+      connected = true
+      # Wait on the silent socket (will be closed when test finishes)
+      discard await sock.recv(16)
+      sock.close()
+      readDone = true
+
+    spawnAsync(acceptOne())
+    spawnAsync(connectSilent())
+    pumpUntil(proc(): bool = connected and accepted != nil, 1500)
+    check connected and accepted != nil
+
+    # Pump with a long timeout (200 ms) while socket stays silent
+    var wakes = 0
+    let start = getMonoTime()
+    while getMonoTime() - start < initDuration(milliseconds = 200):
+      Application.processMessages(200)
+      inc wakes
+    check wakes <= 3
+
+    # Clean up the silent socket
+    if accepted != nil:
+      accepted.close()
+    server.close()
+    pumpUntil(proc(): bool = readDone, 1000)
+    check readDone
+
+  test "stopAsyncDispatch followed by useAsyncDispatch works again":
+    check Application.isAsyncDispatchActive
+    Application.stopAsyncDispatch()
+    check not Application.isAsyncDispatchActive
+    Application.useAsyncDispatch()
+    check Application.isAsyncDispatchActive
+
+    var done = false
+    proc again() {.async.} =
+      await sleepAsync(25)
+      done = true
+    spawnAsync(again())
+    pumpUntil(proc(): bool = done, 1500)
+    check done

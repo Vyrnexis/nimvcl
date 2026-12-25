@@ -28,6 +28,9 @@ between minor versions.
 
 ### Application and forms
 
+- Optional `nimvcl/asyncloop` module (`useAsyncDispatch`, `stopAsyncDispatch`,
+  `spawnAsync`) to run `std/asyncdispatch` sockets and timers on the UI thread
+  inside the main loop and modal dialogs without spinning while idle.
 - `Notifier` is now a non-visual `Component` for the palette
   (`controls/notifier.nim`), wrapping `DbusNotifier` (`platform/dbus.nim`). It
   connects lazily on the first `notify`, polls automatically only while a

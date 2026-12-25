@@ -54,6 +54,14 @@ export popup, dragdrop
 export clipboard.ClipboardContent, clipboard.ClipboardFormat
 
 type
+  LoopHook* = object
+    ## Optional generic hook into the event loop (`pump`).
+    maxWait*: proc(timeoutMs: int): int
+      ## Limits how long `pump` may block (-1 = forever). Return a non-negative
+      ## millisecond value to wake sooner, or `timeoutMs` unchanged.
+    tick*: proc()
+      ## Runs on the UI thread after waiting for events and running queued jobs.
+
   TApplication* = ref object
     terminated: bool
     fAppId: string
@@ -89,6 +97,7 @@ type
       ## reports whatever is on the clipboard then (once, if non-empty).
     lastClipboard: string
     idleHooks: seq[tuple[id: string, hook: proc(), failed: bool]]
+    loopHooks: seq[tuple[id: string, hook: LoopHook]]
 
   EventObserver* = proc(f: Form, pe: PlatformEvent)
     ## Sees every event after it was routed. `f` is the form it belongs to (the
@@ -389,6 +398,13 @@ proc handleError(a: TApplication, e: ref Exception, again = false) =
                 what & "\n\nSave your work and restart the program.")
   a.lastErrorAt = getMonoTime()                    # counts from when the box closed
 
+proc reportError*(a: TApplication, e: ref Exception) =
+  ## Routes an exception caught outside a normal UI callback through
+  ## `Application`'s standard error path (`onException` / `reraiseErrors` /
+  ## `showError`).
+  if e != nil:
+    a.handleError(e)
+
 proc reraiseDefects*(a: TApplication): bool {.deprecated: "use reraiseErrors".} =
   a.reraiseErrors
 proc `reraiseDefects=`*(a: TApplication, v: bool) {.deprecated: "use reraiseErrors".} =
@@ -588,6 +604,38 @@ proc removeIdleHook*(a: TApplication, id: string) =
       a.idleHooks.delete(i)
       return
 
+proc addLoopHook*(a: TApplication, id: string, hook: LoopHook) =
+  ## Registers a generic event-loop hook (wait-timeout limit and post-wait
+  ## tick). Runs in `run`, modal loops and `processMessages`. Same `id` replaces.
+  for h in a.loopHooks.mitems:
+    if h.id == id:
+      h.hook = hook
+      return
+  a.loopHooks.add (id, hook)
+
+proc removeLoopHook*(a: TApplication, id: string) =
+  ## Unregisters a loop hook added with `addLoopHook`.
+  for i in 0 ..< a.loopHooks.len:
+    if a.loopHooks[i].id == id:
+      a.loopHooks.delete(i)
+      return
+
+proc effectiveWaitMs(a: TApplication, timeoutMs: int): int =
+  result = timeoutMs
+  let hooks = a.loopHooks
+  for h in hooks:
+    if h.hook.maxWait != nil:
+      let lim = h.hook.maxWait(result)
+      if lim >= 0 and (result < 0 or lim < result):
+        result = lim
+
+proc runLoopTicks(a: TApplication) =
+  let hooks = a.loopHooks
+  for h in hooks:
+    if h.hook.tick != nil:
+      try: h.hook.tick()
+      except Exception as e: a.handleError(e)
+
 proc runIdleHooks(a: TApplication) =
   let hooks = a.idleHooks           # a copy: a hook may change the list
   for h in hooks:
@@ -629,16 +677,18 @@ proc trackActivation(a: TApplication) =
 
 proc pump(a: TApplication, timeoutMs: int) =
   ## Waits up to `timeoutMs` (-1 = forever) for one event, drains the pending
-  ## ones, runs queued procs and the idle hook.
+  ## ones, runs queued procs, loop hooks and the idle hook.
   # a quit request that was left over (it arrived in a modal state that has
   # unwound since, say from an idle hook) must not wait for another event
   if a.runPendingQuit(): return     # the loop re-checks whether the app is over
+  let waitMs = a.effectiveWaitMs(timeoutMs)
   var pe: PlatformEvent
-  if waitPlatformEvent(pe, timeoutMs):
+  if waitPlatformEvent(pe, waitMs):
     a.safeDispatch(pe)
     while pollPlatformEvent(pe): a.safeDispatch(pe)
   a.trackActivation()
   a.runQueued()
+  a.runLoopTicks()
   discard a.runPendingQuit()
   let idle = a.onIdle           # a copy: the handler may change `onIdle`
   if idle == nil: a.idleFailed = false
