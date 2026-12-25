@@ -40,7 +40,7 @@
 ## ```
 
 import std/syncio
-import std/[locks, isolation, deques]
+import std/[locks, isolation, deques, monotimes, times]
 from sdl3 import setHint, HINT_APP_ID
 
 when not (defined(gcOrc) or defined(gcArc) or defined(gcAtomicArc)):
@@ -56,11 +56,21 @@ type
     fAppId: string
     stayAliveWhenHidden*: bool            ## keep `run` alive when all forms are hidden until `terminate`
     onIdle*: proc()                       ## after each batch of events, before blocking
-    onException*: proc(e: ref Exception)  ## handler errors; default re-raises
-                                          ## exceptions, logs Defects (see `reraiseDefects`)
-    reraiseDefects*: bool                 ## default handler: re-raise Defects too (ends the loop).
-                                          ## An installed `onException` takes precedence: it must
-                                          ## rethrow Defects itself if tests want them to fail.
+    onException*: proc(e: ref Exception)
+      ## Replaces what happens to an exception that leaves a handler, a queued
+      ## job, layout or paint. Without it the error is written to stderr and
+      ## shown with `showError`, and the loop goes on.
+    reraiseErrors*: bool
+      ## Lets every such exception, Defects too, out of the loop, which ends it.
+      ## For tests: a failed assertion in a handler then fails the test. On from
+      ## the start with `-d:nimvclReraiseErrors`. `onException` goes first.
+    onShowError*: proc(message, details: string)
+      ## Replaces the message box of `showError`, also without a display.
+    showingError: bool                    ## one box at a time
+    shuttingDown: bool                    ## errors are only logged
+    lastError: string                     ## the last unhandled one that was shown ...
+    lastErrorAt: MonoTime                 ## ... and when it was last raised
+    idleFailed: bool                      ## `onIdle` raised the last time it ran
     onClipboardChange*: proc(text: string)
       ## the clipboard text changed (set here or by another app). Gets the new
       ## non-empty text, only when it differs from the last text seen. The
@@ -71,7 +81,7 @@ type
       ## while no handler is set, so the first check after installing one
       ## reports whatever is on the clipboard then (once, if non-empty).
     lastClipboard: string
-    idleHooks: seq[tuple[id: string, hook: proc()]]
+    idleHooks: seq[tuple[id: string, hook: proc(), failed: bool]]
 
   EventObserver* = proc(f: Form, pe: PlatformEvent)
     ## Sees every event after it was routed. `f` is the form it belongs to (the
@@ -90,7 +100,9 @@ type
     drop: proc(box: pointer) {.nimcall.}   ## frees `box` without running the handler
 
 var
-  Application* = TApplication()           ## the singleton
+  Application* = TApplication(            ## the singleton
+    reraiseErrors: defined(nimvclReraiseErrors))
+  uiThread = getThreadId()
   queueLock: Lock
   queued: Deque[Job]
   observers: seq[EventObserver]
@@ -107,6 +119,8 @@ proc init*(a: TApplication) =
   ## `terminate` (idempotent otherwise; `Form` and `Timer` also initialise SDL
   ## on demand).
   initPlatform()
+  uiThread = getThreadId()
+  a.shuttingDown = false
   a.terminated = false
 
 proc forms*(a: TApplication): seq[Form] = openForms()
@@ -226,16 +240,94 @@ proc queue*[T](a: TApplication, data: sink Isolated[T],
   ## Like the plain `data` overload for an isolated ref graph.
   a.queue(extract(data), handler)
 
-proc handleError(a: TApplication, e: ref Exception) =
-  ## Without `onException`, an exception is re-raised (the loop ends), but a
-  ## Defect (index error, assertion...) is logged to stderr and the loop
-  ## continues, so one bug in a handler does not close the app and lose the
-  ## user's work. Set `reraiseDefects` to get the old behaviour.
+# ------------------------------------------------------------------ errors
+
+proc logError(text: string) =
+  try: stderr.writeLine "nimvcl: " & text
+  except IOError: discard                # no console (a Windows GUI program)
+
+proc releaseInput() =
+  ## Closes the popups and ends every press and drag: the message box takes the
+  ## mouse and the keyboard, so their end would never arrive.
+  try:
+    closeAllPopups(nil)
+    for f in openForms(): f.ui.cancelInteraction()
+  except Exception as e:                 # a handler of the state being left
+    logError "while showing an error: " & $e.name & ": " & e.msg
+
+type ErrorText = tuple[message, details: string]
+
+proc showError*(a: TApplication, message: string, details = "") =
+  ## Shows an error to the user and returns when the box is closed. The way to
+  ## report an error that a handler has caught:
+  ##
+  ## ```nim
+  ## try: saveFile(path)
+  ## except IOError as e: Application.showError("The file was not saved.", e.msg)
+  ## ```
+  ##
+  ## It is the system's own simple box, which works even when the application's
+  ## forms do not. One is shown at a time: an error raised meanwhile, during
+  ## `shutdown` or without a display is written to stderr. From another thread
+  ## the box is shown later, on the UI thread, and the call returns at once.
+  if getThreadId() != uiThread:
+    runOnUi((message, details), proc(t: ErrorText) =
+      Application.showError(t.message, t.details))
+    return
+  let text = if details.len > 0: message & "\n\n" & details else: message
+  if a.showingError or a.shuttingDown or (a.onShowError == nil and not hasDisplay()):
+    logError text
+    return
+  a.showingError = true
+  defer: a.showingError = false
+  releaseInput()
+  if a.onShowError != nil:
+    try: a.onShowError(message, details)
+    except Exception as e:               # showing that one would fail the same way
+      if a.reraiseErrors: raise
+      logError text & "\nonShowError: " & $e.name & ": " & e.msg
+    return
+  let f = form.activeForm()
+  let owner = if f != nil: f else: form.mainForm()
+  let m = form.mainForm()
+  let title = if m != nil and m.caption.len > 0: m.caption else: "Error"
+  if not errorBox(title, text, if owner != nil and owner.hasWindow: owner.win.window else: nil):
+    logError text
+
+proc isRepeat(a: TApplication, what: string): bool =
+  ## The error just shown, raised again without a second's pause: a timer that
+  ## always fails must not fill the screen with boxes the user cannot get past.
+  let now = getMonoTime()
+  result = what == a.lastError and now - a.lastErrorAt < initDuration(seconds = 1)
+  a.lastError = what
+  a.lastErrorAt = now
+
+proc handleError(a: TApplication, e: ref Exception, again = false) =
+  ## An exception nobody caught. The loop goes on, so one bug in a handler does
+  ## not close the application and lose the user's work. `again`: the same place
+  ## failed the last time too and will keep failing (a paint, an idle handler),
+  ## so the user has seen it.
   let h = a.onException
-  if h != nil: h(e)
-  elif e of CatchableError or a.reraiseDefects: raise e
+  if h != nil:
+    h(e)
+    return
+  if a.reraiseErrors: raise e
+  if again: return
+  let what = $e.name & ": " & e.msg
+  logError "unhandled " & what & "\n" & e.getStackTrace()
+  if a.isRepeat(what): return
+  if a.shuttingDown or a.showingError: return      # logged above
+  if e of CatchableError:
+    a.showError(if e.msg.len > 0: e.msg else: $e.name)
   else:
-    stderr.writeLine "nimvcl: unhandled " & $e.name & ": " & e.msg & "\n" & e.getStackTrace()
+    a.showError("The program has an internal error.",
+                what & "\n\nSave your work and restart the program.")
+  a.lastErrorAt = getMonoTime()                    # counts from when the box closed
+
+proc reraiseDefects*(a: TApplication): bool {.deprecated: "use reraiseErrors".} =
+  a.reraiseErrors
+proc `reraiseDefects=`*(a: TApplication, v: bool) {.deprecated: "use reraiseErrors".} =
+  a.reraiseErrors = v
 
 proc addQueuedHook*(hook: proc() {.nimcall.}) =
   ## Registers a UI-thread drain callback run on every `runQueued` tick (e.g.
@@ -247,7 +339,7 @@ proc runQueued(a: TApplication) =
   ## queue just before it runs, so a job that opens a modal dialog (whose loop
   ## runs the queue again) does not hold back the jobs behind it. A job that
   ## raises goes to `handleError` and the others still run; when `handleError`
-  ## re-raises (the default), the jobs not run yet stay queued for the next round.
+  ## re-raises, the jobs not run yet stay queued for the next round.
   for h in queuedHooks:
     try: h()
     except Exception as e: a.handleError(e)
@@ -387,19 +479,20 @@ proc dispatchEvent*(a: TApplication, ev: var Event) =
   ## Translates and dispatches a raw SDL event; the same path the loop uses.
   a.dispatch(translate(ev))
 
-proc popupPaintFailed(e: ref Exception) =
-  Application.handleError(e)
-
 proc paintForms*(a: TApplication) =
-  ## Paints the dirty forms and popups. A failure in layout or paint goes to
-  ## `onException` like an event handler error. Without a handler an ordinary
-  ## exception is re-raised, but a Defect (a failed assertion, an index error)
-  ## is only logged to stderr and the loop continues unless `reraiseDefects`
-  ## is set (see `handleError`).
+  ## Paints the dirty forms and popups. A failure in layout or paint is handled
+  ## like one in an event handler. A failed paint is tried again each round, so
+  ## without `onException` it is reported once per window, until a paint succeeds.
+  template guarded(root: UiRoot, body: untyped) =
+    try: body
+    except Exception as e:
+      let again = root.paintFailed
+      root.paintFailed = true
+      a.handleError(e, again)
   for f in openForms():
-    try: discard f.paintIfDirty()
-    except Exception as e: a.handleError(e)
-  paintPopupsGuarded(popupPaintFailed)
+    guarded(f.ui): discard f.paintIfDirty()
+  for p in openPopups():
+    guarded(p.ui): discard p.paintIfDirty()
 
 proc safeDispatch(a: TApplication, pe: PlatformEvent) =
   if pe.kind == ekQuit:
@@ -418,13 +511,23 @@ proc addIdleHook*(a: TApplication, id: string, hook: proc()) =
     if h.id == id:
       h.hook = hook
       return
-  a.idleHooks.add (id, hook)
+  a.idleHooks.add (id, hook, false)
 
 proc removeIdleHook*(a: TApplication, id: string) =
   for i in 0 ..< a.idleHooks.len:
     if a.idleHooks[i].id == id:
       a.idleHooks.delete(i)
       return
+
+proc runIdleHooks(a: TApplication) =
+  let hooks = a.idleHooks           # a copy: a hook may change the list
+  for h in hooks:
+    var failure: ref Exception = nil
+    try: h.hook()
+    except Exception as e: failure = e
+    for cur in a.idleHooks.mitems:
+      if cur.id == h.id: cur.failed = failure != nil
+    if failure != nil: a.handleError(failure, again = h.failed)
 
 proc runPendingQuit(a: TApplication): bool =
   ## Runs the deferred quit request, once, when no modal state is active.
@@ -453,14 +556,15 @@ proc pump(a: TApplication, timeoutMs: int) =
     while pollPlatformEvent(pe): a.safeDispatch(pe)
   a.runQueued()
   discard a.runPendingQuit()
-  let idle = a.onIdle           # copies: a hook may change `onIdle` or the hook list
+  let idle = a.onIdle           # a copy: the handler may change `onIdle`
   if idle != nil:
-    try: idle()
-    except Exception as e: a.handleError(e)
-  let hooks = a.idleHooks
-  for h in hooks:
-    try: h.hook()
-    except Exception as e: a.handleError(e)
+    let again = a.idleFailed
+    a.idleFailed = true
+    try:
+      idle()
+      a.idleFailed = false
+    except Exception as e: a.handleError(e, again)
+  a.runIdleHooks()
 
 proc processMessages*(a: TApplication, timeoutMs = 0) =
   ## Handles pending events and queued procs, then paints dirty forms. Waits up
@@ -479,8 +583,9 @@ proc addShutdownHook*(hook: proc() {.nimcall.}) =
 proc shutdown*(a: TApplication) =
   ## Frees every form (renderer-bound resources first), stops timers, quits
   ## SDL_ttf and SDL. A later `init` starts them again. An exception from a
-  ## handler (`onExit`, `onClosed`) does not stop it: the first one is handled
-  ## like one in the main loop, after everything is released.
+  ## handler (`onExit`, `onClosed`) does not stop it: the first one goes to
+  ## `onException`, or to stderr, after everything is released.
+  a.shuttingDown = true
   var failed: ref Exception = nil
   template guarded(body: untyped) =
     try: body
@@ -510,10 +615,7 @@ proc run*(a: TApplication, mainForm: Form = nil) =
     if mainForm != nil:
       setMainForm(mainForm)
       mainForm.show()
-    let hooks = a.idleHooks
-    for h in hooks:                   # initial action state before the first frame
-      try: h.hook()
-      except Exception as e: a.handleError(e)
+    a.runIdleHooks()                  # initial action state before the first frame
     while not a.terminated and (a.stayAliveWhenHidden or openForms().len > 0):
       a.paintForms()
       a.pump(-1)
@@ -540,9 +642,8 @@ proc runModalLoop*(until: proc(): bool) =
   ## Runs a nested event loop (painting, dispatching, queued procs) until
   ## `until()` returns true or the application terminates. Input of every form
   ## is gated meanwhile (`beginModalState`); popups close. Errors in handlers
-  ## run by this loop follow `onException` / `reraiseDefects`: by default a
-  ## Defect (e.g. a failed assertion) is logged and the loop goes on, so tests
-  ## that drive dialogs should set `Application.reraiseDefects = true`. Use it to wait for
+  ## are handled as in the main loop, which goes on: tests that drive dialogs
+  ## should set `Application.reraiseErrors = true`. Use it to wait for
   ## something that has no form of its own, such as a native file dialog.
   ## `until` is checked after every batch of events; something must wake the
   ## loop (an event or `runOnUi`/`queue`) when it becomes true.

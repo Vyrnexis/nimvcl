@@ -40,11 +40,11 @@ suite "message dialogs":
   setup:
     Application.init()
     Application.forceScale = 0
-    savedReraise = Application.reraiseDefects
-    Application.reraiseDefects = true     # a failed assertion in a dialog handler must fail the test
+    savedReraise = Application.reraiseErrors
+    Application.reraiseErrors = true     # a failed assertion in a dialog handler must fail the test
     onMainThread = true
   teardown:
-    Application.reraiseDefects = savedReraise
+    Application.reraiseErrors = savedReraise
     for f in openForms(): f.freeWindow()
 
   test "showMessage closes with Enter":
@@ -176,10 +176,10 @@ suite "input box":
   setup:
     Application.init()
     Application.forceScale = 0
-    savedReraise = Application.reraiseDefects
-    Application.reraiseDefects = true     # a failed assertion in a dialog handler must fail the test
+    savedReraise = Application.reraiseErrors
+    Application.reraiseErrors = true     # a failed assertion in a dialog handler must fail the test
   teardown:
-    Application.reraiseDefects = savedReraise
+    Application.reraiseErrors = savedReraise
     for f in openForms(): f.freeWindow()
 
   test "inputBox returns the text or the default":
@@ -220,8 +220,8 @@ suite "file dialogs":
   setup:
     Application.init()
     Application.forceScale = 0
-    savedReraise = Application.reraiseDefects
-    Application.reraiseDefects = true     # a failed assertion in a dialog handler must fail the test
+    savedReraise = Application.reraiseErrors
+    Application.reraiseErrors = true     # a failed assertion in a dialog handler must fail the test
     onMainThread = true
     realImpl = showFileDialogImpl
     showFileDialogImpl = fakeImpl
@@ -231,7 +231,7 @@ suite "file dialogs":
     for t in fakeThreads.mitems: joinThread(t)
     fakeThreads.setLen 0
     showFileDialogImpl = realImpl
-    Application.reraiseDefects = savedReraise
+    Application.reraiseErrors = savedReraise
     for f in openForms(): f.freeWindow()
 
   test "execute: the callback arrives on the UI thread":

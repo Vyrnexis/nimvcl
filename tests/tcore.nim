@@ -1,7 +1,7 @@
 ## Regression tests for the code-review findings in core/, graphics/, platform/
 ## and the spinedit/scrollbar/splitter/trackbar/flowpanel controls. Headless.
 
-import std/[unittest, strutils, importutils]
+import std/[sequtils, unittest, strutils, importutils]
 import sdl3 except Color, Cursor
 import nimvcl
 import nimvcl/core/popup
@@ -163,7 +163,7 @@ suite "queue robustness (finding 2)":
   teardown:
     Application.onException = nil
 
-  test "a raising job does not drop the rest (default: re-raise)":
+  test "a raising job does not drop the rest (reraiseErrors)":
     Application.onException = nil
     var ran: seq[int]
     queued: (ran.add 1; raise newException(ValueError, "boom"))
@@ -183,18 +183,19 @@ suite "queue robustness (finding 2)":
     Application.processMessages()
     check ran == @[1, 2] and errors == 1
 
-  test "a Defect in a job is logged and the loop goes on (N1)":
+  test "without reraiseErrors the loop goes on after an error or a Defect (N1)":
     Application.onException = nil
+    Application.reraiseErrors = false
+    defer: Application.reraiseErrors = true
     var ran: seq[int]
     queued: (ran.add 1; raise newException(IndexDefect, "defect boom"))
-    queued: ran.add 2
+    queued: (ran.add 2; raise newException(ValueError, "boom"))
+    queued: ran.add 3
     Application.processMessages()
-    check ran == @[1, 2]
+    check ran == @[1, 2, 3]
 
-  test "reraiseDefects restores the old behaviour (N1)":
+  test "reraiseErrors re-raises Defects too (N1)":
     Application.onException = nil
-    Application.reraiseDefects = true
-    defer: Application.reraiseDefects = false
     queued: raise newException(IndexDefect, "defect boom")
     expect IndexDefect: Application.processMessages()
 
@@ -311,6 +312,117 @@ suite "modal state and loop guards (findings 3, 4)":
     Application.run(f)
     check errors >= 1
     Application.removeIdleHook("t")
+
+suite "errors shown to the user":
+  var shown: seq[string]
+  setup:
+    Application.init()
+    Application.reraiseErrors = false
+    shown.setLen(0)
+    Application.onShowError = proc(message, details: string) =
+      shown.add(if details.len > 0: message & "|" & details else: message)
+  teardown:
+    Application.reraiseErrors = true
+    Application.onShowError = nil
+    Application.onIdle = nil
+    for f in openForms(): f.freeWindow()
+
+  test "an exception shows its message, a Defect advises to save":
+    queued: raise newException(ValueError, "no such file")
+    queued: raise newException(IndexDefect, "index 3")
+    queued: raise newException(IOError, "")
+    Application.processMessages()
+    check shown.len == 3
+    check shown[0] == "no such file" and shown[2] == "IOError"
+    check "IndexDefect: index 3" in shown[1] and "restart" in shown[1]
+
+  test "one box at a time, and never for an error of the box itself":
+    Application.onShowError = proc(message, details: string) =
+      shown.add message
+      Application.showError("nested")
+      queued: raise newException(ValueError, "while shown")
+      Application.processMessages()       # what a box with its own loop does
+      raise newException(ValueError, "the box failed")
+    queued: Application.showError("first")
+    Application.processMessages()
+    check shown == @["first"]
+
+  test "the same error again within a second is only logged":
+    for i in 0 .. 3:
+      queued: raise newException(ValueError, "again")
+    queued: raise newException(ValueError, "another")
+    Application.processMessages()
+    check shown == @["again", "another"]
+    # an error the program reports itself is always shown
+    Application.showError("saved nothing")
+    Application.showError("saved nothing")
+    check shown.len == 4
+
+  test "a paint that keeps failing is shown once, until one succeeds":
+    let f = newForm(nil, 200, 100)
+    let b = Boom()
+    b.initControl(f)
+    b.setBounds(0, 0, 50, 50)
+    f.insertControl b
+    f.show()
+    for i in 0 .. 3:
+      queued: raise newException(ValueError, "between " & $i)   # not a repeat in a row
+      Application.processMessages()
+    check shown.count("paint boom") == 1
+    b.visible = false
+    Application.processMessages()
+    b.visible = true
+    Application.processMessages()
+    check shown.count("paint boom") == 2
+
+  test "an idle handler that keeps failing is shown once, until it succeeds":
+    var fail = true
+    Application.onIdle = proc() =
+      if fail: raise newException(ValueError, "idle boom")
+    for i in 0 .. 3:
+      queued: raise newException(ValueError, "between " & $i)
+      Application.processMessages()
+    check shown.count("idle boom") == 1
+    fail = false
+    Application.processMessages()
+    fail = true
+    Application.processMessages()
+    check shown.count("idle boom") == 2
+
+  test "popups close and a press ends before the box":
+    let f = newForm(nil, 200, 100)
+    f.show()
+    let b = newButton(f, "Go", 0, 0, 80, 30)
+    f.feed(ekMouseDown, 10, 10)
+    check b.isPressed
+    let content = newContainer()
+    content.setBounds(0, 0, 50, 30)
+    let p = showPopup(f, content, rectF(10, 10, 40, 20))
+    Application.showError("stop")
+    check not p.isOpen and not b.isPressed and f.ui.captured == nil
+
+  test "without a display and during shutdown it is only logged":
+    Application.onShowError = nil
+    Application.showError("no display", "logged")          # returns
+    Application.onShowError = proc(message, details: string) = shown.add message
+    let f = newForm(nil, 200, 100)
+    f.onHide = proc(s: Control) = Application.showError("hiding")
+    f.show()
+    f.hide()
+    check shown == @["hiding"]
+    f.show()
+    Application.shutdown()
+    Application.showError("over")
+    check shown == @["hiding"]
+
+  test "from another thread the box comes later on the UI thread":
+    var t: Thread[void]
+    createThread(t, proc() {.thread.} =
+      {.cast(gcsafe).}: Application.showError("from a worker", "details"))
+    joinThread(t)
+    check shown.len == 0
+    Application.processMessages()
+    check shown == @["from a worker|details"]
 
 suite "font, layout (findings 5, 10, 18)":
   setup:

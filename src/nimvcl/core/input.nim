@@ -54,6 +54,7 @@ type
     useBackbuffer*: bool         ## paint into a persistent per-window texture and
                                  ## repaint only the dirty regions (Form: true;
                                  ## Host and popups: false, they repaint fully)
+    paintFailed*: bool           ## the last frame raised (set by the application's loop)
     lastPaintFull*: bool         ## the last frame repainted everything
     lastPaintRects*: seq[RectF]  ## regions the last partial frame repainted
     keyPreview*: bool
@@ -867,6 +868,7 @@ proc paintFrame*(ui: UiRoot, clear, present: bool) =
   except Exception:           # Defects too: the next frame must repaint
     ui.invalidateAll()
     raise
+  ui.paintFailed = false
 
 proc closeContext*(ui: UiRoot) =
   ## Closes the RenderContext (before the renderer is destroyed).

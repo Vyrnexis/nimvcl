@@ -16,6 +16,16 @@ proc quitSdl*() =
   ## `SDL_Quit`, qualified (`quit` is also `system.quit` and `TTF_Quit`).
   sdl3.quit()
 
+proc hasDisplay*(): bool =
+  ## A real display is in use, so the user can see a window: not the headless
+  ## drivers and not before `initSdl` or after `quitSdl`.
+  let driver = sdl3.getCurrentVideoDriver()
+  driver != nil and $driver notin ["offscreen", "dummy"]
+
+proc errorBox*(title, text: string, parent: Window = nil): bool =
+  ## SDL's own error box; returns when the user closed it. False: not shown.
+  sdl3.showSimpleMessageBox(MESSAGEBOX_ERROR, title.cstring, text.cstring, parent)
+
 proc initTtf*(): bool =
   ## `TTF_Init`.
   sdl3_ttf.init()

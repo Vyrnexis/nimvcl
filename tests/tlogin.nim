@@ -33,10 +33,10 @@ suite "login demo, keyboard only":
   setup:
     Application.init()
     Application.forceScale = 0
-    savedReraise = Application.reraiseDefects
-    Application.reraiseDefects = true     # a failed assertion in a dialog handler must fail the test
+    savedReraise = Application.reraiseErrors
+    Application.reraiseErrors = true     # a failed assertion in a dialog handler must fail the test
   teardown:
-    Application.reraiseDefects = savedReraise
+    Application.reraiseErrors = savedReraise
     for f in openForms(): f.freeWindow()
 
   test "focus starts in the user edit; Tab order is user, password, remember, server, OK, Cancel":

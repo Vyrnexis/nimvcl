@@ -30,10 +30,9 @@
 ##   input of the application's forms is gated) until the dialog reports, then
 ##   returns ok.
 ##
-## Errors inside the handlers of a modal dialog follow `Application.onException`
-## and `Application.reraiseDefects`: by default a Defect (e.g. a failed
-## assertion) is logged and the dialog carries on, so tests that drive dialogs
-## should set `Application.reraiseDefects = true` (and restore it).
+## An error inside a handler of a modal dialog is handled like any other (see
+## `Application.onException`): it is shown and the dialog carries on, so tests
+## that drive dialogs should set `Application.reraiseErrors = true`.
 
 import std/tables
 import ../core/[form, application]

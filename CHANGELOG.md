@@ -34,6 +34,19 @@ between minor versions.
   `colAlignmentsText`.
 - `ComboBox.placeholder` and `maxLength`, also in the designer.
 
+- An exception that leaves an event handler no longer ends the program. Its
+  message is shown in a box and the program goes on, as in the VCL; a Defect,
+  which was only logged, is shown too. Set `Application.reraiseErrors = true`, or
+  compile with `-d:nimvclReraiseErrors`, for the old behaviour, for example in
+  tests that expect a failed assertion in a handler to fail the test. It replaces
+  `reraiseDefects`, which still works but is deprecated and now covers all errors.
+  `Application.onException` works as before.
+
+### Application and forms
+
+- `Application.showError(message, details)` shows an error you have caught, from
+  any thread. `Application.onShowError` replaces its box.
+
 ### Controls
 
 - `DateEdit.allowEmpty`: the date can be left empty, with `clear` and `isEmpty`.

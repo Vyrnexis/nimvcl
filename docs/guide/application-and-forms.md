@@ -24,7 +24,8 @@ Useful `Application` members:
 | `terminate()` | Leave the loop |
 | `mainForm`, `activeForm`, `forms` | The registry of open forms |
 | `onIdle: proc()` | Called after each batch of events |
-| `onException: proc(e: ref Exception)` | Errors from handlers, queued jobs, layout and paint (default: re-raise). A failing queued job does not stop the others |
+| `showError(message, details = "")` | Show an error in the system's message box, see [Errors](#errors) |
+| `onException: proc(e: ref Exception)` | Replaces what happens to an exception that leaves a handler, a queued job, layout or paint, see [Errors](#errors) |
 | `theme = themeDark()` | Switch the theme, see [theming](theming.md) |
 | `appId` | Application ID hint (`SDL_APP_ID`) for Wayland/X11 desktop integration and StatusNotifierItem |
 | `stayAliveWhenHidden` | Keep `Application.run` alive when all forms are hidden (and on main form `caHide`) until `terminate()` |
@@ -34,6 +35,34 @@ Useful `Application` members:
 | `addShutdownHook(hook: proc() {.nimcall.})` | A module-level cleanup that `Application.shutdown` runs after the forms are freed, for state that must not outlive one `init`/`shutdown` cycle |
 
 The loop blocks while nothing happens, so an idle app costs no CPU.
+
+## Errors
+
+Catch the errors you expect and report them with `showError`:
+
+```nim
+btnSave.onClick = proc(sender: Control) =
+  try: writeFile(path, memo.text)
+  except IOError as e: Application.showError("The file was not saved.", e.msg)
+```
+
+It takes text, not an exception, uses the system's own simple message box, and
+can be called from any thread. One box is shown at a time. A second error,
+errors during `shutdown` and errors of a program without a display go to stderr.
+
+An exception that you do not catch does not end the program. It is written to
+stderr, its message is shown in the same box, and the program goes on. For a
+Defect, which is a bug such as an index out of range, the box advises to save and
+restart. The same error is not shown again and again: a paint or idle handler
+that keeps failing is reported once, until it works again.
+
+| Member of `Application` | Description |
+|---|---|
+| `onException: proc(e: ref Exception)` | Your own handling of an uncaught exception; nothing else happens then |
+| `onShowError: proc(message, details: string)` | Your own box for `showError` and for uncaught exceptions |
+| `reraiseErrors: bool` | Let uncaught exceptions end the loop. For tests, so that a failed assertion in a handler fails the test; `-d:nimvclReraiseErrors` turns it on from the start |
+
+With `--panics:on` a Defect ends the program at once, before any of this.
 
 ## Form properties
 

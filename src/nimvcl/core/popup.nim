@@ -310,18 +310,22 @@ proc handlePopupEvent*(pe: PlatformEvent): bool =
     false
   else: false
 
+proc paintIfDirty*(p: PopupWindow): bool =
+  ## Paints the popup when it is open and needs it. True if a frame was drawn.
+  if p.fClosed or p.ui.win == nil or not p.ui.needsPaint: return false
+  paintPopup(p)
+  true
+
 proc paintPopupsGuarded*(onError: proc(e: ref Exception)) =
   ## Like `paintPopups`, but `onError` also gets Defects (an index error in a
   ## popup's paint must not leave the loop). Without `onError` the exception
   ## propagates.
   let all = gPopups
   for p in all:
-    if p.fClosed: continue
-    if p.ui.win != nil and p.ui.needsPaint:
-      try: paintPopup(p)
-      except Exception as e:
-        if onError == nil: raise
-        onError(e)
+    try: discard p.paintIfDirty()
+    except Exception as e:
+      if onError == nil: raise
+      onError(e)
 
 proc paintPopups*(onError: proc(e: ref CatchableError) = nil) =
   ## Paints the popups that need it (over a copy of the list: painting may open
