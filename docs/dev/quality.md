@@ -16,6 +16,8 @@ outside the baseline.
 
 Run `bash scripts/test.sh` for debug tests and `bash scripts/test.sh -d:release`
 for release tests. `TEST_SHARD=1/3` runs one part of three, as CI does.
+The parts are split by the times in `tests/times.txt`, which says how to refresh
+them; a new test needs no entry.
 
 CI runs the debug tests on Linux and Windows for every pull request. A push to
 `main` only builds the examples and runs the checks, and a tag runs nothing, so
