@@ -27,6 +27,7 @@ between minor versions.
 - `Memo`: `selText=`, `insertText(s)` and `replaceRange(first, last, s)` replace
   text programmatically as one undo step, even when `readOnly`.
 - `Memo`: `onSelectionChange` fires once per caret or selection change.
+- `Memo`: `followEnd` keeps the view scrolled to the end when text is appended.
 
 ### Designer
 

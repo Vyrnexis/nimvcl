@@ -87,7 +87,7 @@ type
     fSweep: int               ## lines [0, fSweep) are all measured (background sweep)
     sweeper: Timer
     fWrapW: float32
-    fWrap, fWantTabs, fWantReturns: bool
+    fWrap, fWantTabs, fWantReturns, fFollowEnd, fFollowPending: bool
     fScrollBars: MemoScrollBars
     fPlaceholder: string
     fEol: bool                ## caret drawn at the end of the previous visual line
@@ -719,9 +719,19 @@ proc newMemo*(parent: Container = nil, text = "", left = 0'f32, top = 0'f32,
 # -------------------------------------------------------------- properties
 
 proc text*(e: Memo): string = e.model.text
+proc isAtEnd(e: Memo): bool =
+  e.prepare()
+  e.scrollPosY >= e.maxScrollY - 2.0
+
+proc scrollToEnd(e: Memo) =
+  e.prepare()
+  e.scrollTo(e.scrollPosX, e.maxScrollY)
+
 proc `text=`*(e: Memo, v: string) =
   ## Replaces the text (caret to the start, undo history cleared, scrolled to
-  ## the top). Fires `onChange` when the text differs.
+  ## the top unless `followEnd` keeps it at the end). Fires `onChange` when the
+  ## text differs.
+  let stayEnd = e.fFollowEnd and e.isAtEnd()
   if e.composition.len > 0:
     e.composition = ""
     if e.layouts.len > 0: e.dropLayout(min(e.compLine, e.layouts.high))
@@ -730,7 +740,12 @@ proc `text=`*(e: Memo, v: string) =
   let same = not e.model.setText(v)     # compared after sanitising / maxLength
   if same: e.fChanged = false
   e.fPristine = e.model.lineCount == 1 and e.model.line(0).len == 0
-  e.touched()
+  if stayEnd:
+    e.touched(follow = false)
+    if e.fUpdating > 0: e.fFollowPending = true
+    else: e.scrollToEnd()
+  else:
+    e.touched()
 
 proc beginUpdate*(e: Memo) =
   ## Batches changes: no layout, scrolling, repaint or `onChange` until the
@@ -746,6 +761,9 @@ proc endUpdate*(e: Memo) =
   if e.fUpdating == 0 and e.fUpdDirty:
     e.fUpdDirty = false
     e.touched(follow = false)
+    if e.fFollowPending:
+      e.fFollowPending = false
+      e.scrollToEnd()
 
 proc lineCount*(e: Memo): int = e.model.lineCount
 proc lineAt*(e: Memo, i: int): string = e.model.line(i)
@@ -779,6 +797,8 @@ proc wantTabs*(e: Memo): bool = e.fWantTabs
 proc `wantTabs=`*(e: Memo, v: bool) = e.fWantTabs = v
 proc wantReturns*(e: Memo): bool = e.fWantReturns
 proc `wantReturns=`*(e: Memo, v: bool) = e.fWantReturns = v
+func followEnd*(e: Memo): bool = e.fFollowEnd
+proc `followEnd=`*(e: Memo, v: bool) = e.fFollowEnd = v
 
 proc scrollBars*(e: Memo): MemoScrollBars = e.fScrollBars
 proc `scrollBars=`*(e: Memo, v: MemoScrollBars) =
@@ -818,12 +838,19 @@ proc flattenBreaks(s: string): string
 proc replaceRange*(e: Memo, first, last: MemoPos, s: string): bool {.discardable.} =
   ## Replaces `[first, last)` with `s` as one undo step. Works when `readOnly`,
   ## respects `maxLength` and `wantReturns`, and fires `onChange`.
+  let endPos = if last < first: first else: last
+  let stayEnd = e.fFollowEnd and endPos >= e.model.docEnd and e.isAtEnd()
   let t = if e.fWantReturns: s else: flattenBreaks(s)
   result = e.model.replaceRange(first, last, t)
   if result:
     e.fEol = false
     e.fDesiredX = -1
-    e.touched()
+    if stayEnd:
+      e.touched(follow = false)
+      if e.fUpdating > 0: e.fFollowPending = true
+      else: e.scrollToEnd()
+    else:
+      e.touched()
 proc insertText*(e: Memo, s: string): bool {.discardable.} =
   ## Replaces the selection (or inserts at the caret) with `s` as one undo step.
   ## Works when `readOnly`, respects `maxLength` and `wantReturns`, and fires
@@ -917,25 +944,36 @@ proc insert*(l: MemoLines, i: int, s: string) =
   l.m.model.insertLine(i, s)
   l.m.programmatic()
 proc add*(l: MemoLines, s: string) =
+  let stayEnd = l.m.fFollowEnd and l.m.isAtEnd()
   let m = l.m.model
   if l.m.fPristine and m.lineCount == 1 and m.line(0).len == 0:
     m.setText(s)                        # splits at "\n" like a later add does
   else: m.insertLine(m.lineCount, s)
   l.m.programmatic()
+  if stayEnd:
+    if l.m.fUpdating > 0: l.m.fFollowPending = true
+    else: l.m.scrollToEnd()
 proc addStrings*(l: MemoLines, items: openArray[string]) =
   ## Appends the strings as lines (each splits at "\n" like `add`) as one
   ## change: one `onChange`, one layout. The caret, the selection and the undo
   ## history stay (a pristine memo is filled like `add` does).
   if items.len == 0: return
+  let stayEnd = l.m.fFollowEnd and l.m.isAtEnd()
   let m = l.m.model
   if l.m.fPristine and m.lineCount == 1 and m.line(0).len == 0:
     var t = items[0]
     for i in 1 ..< items.len: t.add '\n' & items[i]
     m.setText(t)
     l.m.programmatic()
+    if stayEnd:
+      if l.m.fUpdating > 0: l.m.fFollowPending = true
+      else: l.m.scrollToEnd()
     return
   m.appendLines(items)
   l.m.programmatic()
+  if stayEnd:
+    if l.m.fUpdating > 0: l.m.fFollowPending = true
+    else: l.m.scrollToEnd()
 proc delete*(l: MemoLines, i: int) =
   l.m.model.deleteLineAt(i)
   l.m.programmatic()

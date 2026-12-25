@@ -26,6 +26,7 @@ echo memo.text            # lines joined with "\n"
 | `readOnly` | bool | No typing (programmatic edits still work) |
 | `wantTabs` | bool | Tab inserts a tab character (default: moves focus) |
 | `wantReturns` | bool | Enter inserts a line break (default true). When false, every line break, typed, IME or pasted, becomes a space |
+| `followEnd` | bool | Keep scrolled to the end when appending while already at the end (default false) |
 | `scrollBars` | `MemoScrollBars` | `msNone`, `msHorizontal`, `msVertical`, `msBoth` |
 | `maxLength` | int | Limit in characters |
 | `placeholder` | string | Hint while empty |

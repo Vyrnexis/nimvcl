@@ -623,6 +623,34 @@ suite "memo":
     m.text = "new"                           # caret was already (0, 0)
     check sc == 0
 
+  test "followEnd keeps scrolled to bottom unless user scrolled up":
+    let f = newShown()
+    let m = f.mkMemo(h = 60)
+    m.followEnd = true
+    for i in 1 .. 20:
+      m.lines.add "line " & $i
+    settle(f)
+    check m.maxScrollY > 0
+    check abs(m.scrollPosY - m.maxScrollY) < 1.0
+    m.lines.add "line 21"
+    settle(f)
+    check abs(m.scrollPosY - m.maxScrollY) < 1.0
+    # text= while at end stays at end
+    m.text = m.text & "\nline 22"
+    settle(f)
+    check abs(m.scrollPosY - m.maxScrollY) < 1.0
+    # insertText at end stays at end
+    m.caretPos = (m.lineCount - 1, m.lineAt(m.lineCount - 1).len)
+    m.insertText("\nline 23")
+    settle(f)
+    check abs(m.scrollPosY - m.maxScrollY) < 1.0
+    # Scroll up: appending must not move the view
+    m.scrollTo(0, 0)
+    settle(f)
+    m.lines.add "line 24"
+    settle(f)
+    check m.scrollPosY == 0
+
 suite "memo large":
   setup:
     Application.init()

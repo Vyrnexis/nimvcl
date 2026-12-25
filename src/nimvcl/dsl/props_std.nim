@@ -580,6 +580,7 @@ registerClass(Memo, parent = ScrollingControl):
     maxLength: int
     wantTabs: bool
     wantReturns: bool
+    followEnd: bool
   category Data:
     prop lines, seq[string], getLines, setLines
   category Events:
