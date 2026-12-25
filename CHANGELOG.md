@@ -80,6 +80,19 @@ between minor versions.
   box or a "..." button: `colEditors`, `colPickLists`, `onGetEditorKind`,
   `onGetPickList`, `onEditButtonClick`. `onValidateCell` corrects or refuses a
   value before it is stored; `endEdit` tells whether the edit ended.
+- `TimeEdit`: a time field with up and down buttons that step the hour, minute,
+  second or AM/PM at the caret; 12 or 24 hours, seconds, limits, and lenient typing
+  ("930", "9:30 pm").
+- `DateEdit` drops down a calendar (the button, Alt+Down or F4), and has
+  `dateFormat`, `firstDayOfWeek`, `minDate` and `maxDate`. Typing accepts other
+  separators, month names and two-digit years.
+- `CalendarView` uses the month and day names and the first weekday of the system,
+  and has `firstDayOfWeek`, `minDate`, `maxDate` and `onPick`. Today is outlined,
+  and Page Up and Page Down change the month, with Ctrl the year.
+- `dateSettings` holds the date and time names and formats of the system, and
+  `formatDate`, `parseDate`, `formatTime` and `parseTime` use them.
+- `EditBase`: the shared base of `SpinEdit`, `FloatSpinEdit`, `DateEdit`,
+  `TimeEdit`, `FileNameEdit` and `DirectoryEdit`, for edits of your own with buttons.
 - `ValueListEditor`: a table of names and values, with an editor per name.
 - `ComboBox.borderStyle`; `ComboBox.onKeyDown` now also gets the keys typed in
   its edit.
@@ -158,6 +171,10 @@ between minor versions.
 
 ### Fixed
 
+- `DateEdit`, `FloatSpinEdit`, `FileNameEdit` and `DirectoryEdit` keep working when
+  the application sets `onExit`, `onKeyDown` or `onChange` of their inner edit.
+- `SpinEdit` and `FloatSpinEdit` no longer step with the keys when their edit is
+  read-only.
 - A dialog opened while a native file dialog is pending can be used; it ignored
   all input before.
 - The line between the columns of the Object Inspector is easier to grab, the

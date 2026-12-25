@@ -157,18 +157,20 @@ proc formatOrder(fmt: string): seq[TokenKind] =
     else:
       inc i
 
+proc sameName(name, low: string): bool =
+  ## Short names may end in a dot ("févr."), which the splitter drops.
+  name.toLowerAscii.strip(leading = false, chars = {'.'}) == low
+
 proc matchMonthName(tok: string, settings: DateSettings): int =
   let low = tok.toLowerAscii
   if low.len == 0: return 0
-  for i in 0 ..< 12:
-    if settings.longMonthNames[i].toLowerAscii == low or
-       settings.shortMonthNames[i].toLowerAscii == low:
-      return i + 1
   let eng = englishDateSettings()
   for i in 0 ..< 12:
-    if eng.longMonthNames[i].toLowerAscii == low or
-       eng.shortMonthNames[i].toLowerAscii == low:
-      return i + 1
+    if sameName(settings.longMonthNames[i], low) or
+       sameName(settings.shortMonthNames[i], low): return i + 1
+  for i in 0 ..< 12:
+    if sameName(eng.longMonthNames[i], low) or
+       sameName(eng.shortMonthNames[i], low): return i + 1
   0
 
 proc expandTwoDigitYear(yy: int): int =
@@ -182,15 +184,16 @@ proc expandTwoDigitYear(yy: int): int =
   candidate
 
 proc splitDateParts(s: string): seq[string] =
+  ## The numbers and words of `s`; "12月" is a number and a word.
   result = @[]
   var cur = ""
   for ch in s:
-    if ch in {'0'..'9'} or ch in {'a'..'z', 'A'..'Z'} or ord(ch) >= 128:
-      cur.add ch
-    else:
-      if cur.len > 0:
-        result.add cur
-        cur = ""
+    let digit = ch in {'0'..'9'}
+    let word = ch in {'a'..'z', 'A'..'Z'} or ord(ch) >= 128
+    if cur.len > 0 and (not (digit or word) or digit != (cur[0] in {'0'..'9'})):
+      result.add cur
+      cur = ""
+    if digit or word: cur.add ch
   if cur.len > 0:
     result.add cur
 
@@ -214,39 +217,33 @@ proc parseDate*(s: string, fmt: string, settings: DateSettings): tuple[ok: bool,
     if iso.ok:
       return iso
 
-  let pattern = if fmt.len > 0: fmt else: settings.shortDateFormat
-  var order = formatOrder(pattern)
-  let parts = splitDateParts(trimmed)
-  if parts.len != 3:
-    return (false, 0, 0, 0)
-  if order.len != 3:
-    order = @[tkYear, tkMonth, tkDay]
-
   var y = -1
   var m = -1
   var d = -1
-  for i in 0 ..< 3:
-    let tok = parts[i]
-    if isAllDigits(tok):
-      var n = 0
-      try:
-        n = parseInt(tok)
-      except ValueError:
-        return (false, 0, 0, 0)
-      case order[i]
-      of tkDay: d = n
-      of tkMonth, tkMonthName: m = n
-      of tkYear:
-        if tok.len <= 2: y = expandTwoDigitYear(n)
-        else: y = n
-    else:
+  var numbers: seq[string] = @[]
+  for tok in splitDateParts(trimmed):
+    if isAllDigits(tok): numbers.add tok
+    elif m < 0:
       let mn = matchMonthName(tok, settings)
-      if mn > 0 and (order[i] == tkMonthName or order[i] == tkMonth):
-        m = mn
-      elif mn > 0 and m < 0:
-        m = mn
-      else:
-        return (false, 0, 0, 0)
+      if mn > 0: m = mn                  # other words are part of the format
+  if numbers.len != (if m > 0: 2 else: 3):
+    return (false, 0, 0, 0)
+
+  let pattern = if fmt.len > 0: fmt else: settings.shortDateFormat
+  var order = formatOrder(pattern)
+  if order.len != 3 or (numbers[0].len == 4 and order[0] != tkYear):
+    order = @[tkYear, tkMonth, tkDay]
+  var next = 0
+  for kind in order:
+    if kind in {tkMonth, tkMonthName} and m > 0: continue
+    let tok = numbers[next]
+    inc next
+    if tok.len > 4: return (false, 0, 0, 0)
+    let n = parseInt(tok)
+    case kind
+    of tkDay: d = n
+    of tkMonth, tkMonthName: m = n
+    of tkYear: y = (if tok.len <= 2: expandTwoDigitYear(n) else: n)
 
   if y < 1 or y > 9999 or m < 1 or m > 12:
     return (false, 0, 0, 0)
@@ -382,4 +379,3 @@ proc parseTime*(s: string): tuple[ok: bool, h, m, sec: int] =
   if h < 0 or h > 23 or m < 0 or m > 59 or sec < 0 or sec > 59:
     return (false, 0, 0, 0)
   (true, h, m, sec)
-

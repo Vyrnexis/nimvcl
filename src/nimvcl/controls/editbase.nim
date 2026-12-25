@@ -46,7 +46,7 @@ method editFilter*(c: EditBase, text: string): string {.base.} =
   text
 
 method onEditExit*(c: EditBase) {.base.} =
-  ## Called when the inner edit loses focus, before `notifyValue`.
+  ## Called when the inner edit loses focus, before `notifyLeft`.
   c.commitText()
 
 method onEditEnter*(c: EditBase) {.base.} =
@@ -70,7 +70,7 @@ method doExit*(e: EditBaseField) =
   if b != nil: b.onEditExit()
   procCall doExit(Edit(e))
   if b != nil:
-    b.notifyValue()
+    b.notifyLeft()
     b.invalidate()
 
 method doEnter*(e: EditBaseField) =
@@ -83,7 +83,7 @@ method doKeyDown*(e: EditBaseField, key: var Key, shift: ShiftState) =
   if b != nil:
     b.onEditKeyDown(key, shift)
     if key == Key(0): return
-    if shift * {ssCtrl, ssAlt, ssSuper} == {}:
+    if shift * {ssCtrl, ssAlt, ssSuper} == {} and not e.readOnly:
       if key == keyUp and b.canStep():
         b.stepValue(1, 1)
         if b.selectAllAfterStep(): e.selectAll()
@@ -117,11 +117,8 @@ method doKeyPress*(e: EditBaseField, text: var string) =
   procCall doKeyPress(Edit(e), text)
 
 method pasteText*(e: EditBaseField, s: string) =
-  if not e.readOnly and s.len > 0:
-    let b = e.base
-    let filtered = if b != nil: b.editFilter(s) else: s
-    if filtered.len > 0:
-      discard e.insertText(filtered)
+  let b = e.base
+  procCall pasteText(Edit(e), if b != nil and s.len > 0: b.editFilter(s) else: s)
 
 method editChanged*(e: EditBaseField, byCode: bool) =
   let b = e.base

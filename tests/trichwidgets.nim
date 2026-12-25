@@ -784,3 +784,57 @@ block timeEditBehaviour:
   defer: loaded.free()
   let te2 = TimeEdit(loaded.findComponent("StartTime"))
   doAssert te2 != nil and te2.timeIso == "14:25"
+
+block dateAndTimeKeepWhatTheFormatHides:
+  dateSettings = englishDateSettings()
+  defer: resetDateSettings()
+  let f = newForm(width = 400, height = 300)
+  f.show()
+  defer: f.freeWindow()
+  let de = newDateEdit(f, "1950-03-04", 10, 10, 160, 28)
+  de.dateFormat = "mm/dd/yy"
+  de.edit.setFocus()
+  de.commitText()                          # 50 alone would mean 2050
+  doAssert de.dateIso == "1950-03-04" and de.edit.text == "03/04/50"
+  let te = newTimeEdit(f, "09:30:45", 10, 60, 130, 28)
+  doAssert te.edit.text == "09:30" and te.timeIso == "09:30:45"
+  te.edit.setFocus()
+  te.commitText()
+  doAssert te.second == 45
+  # a read-only edit neither steps nor opens
+  de.edit.readOnly = true
+  de.edit.setFocus()
+  var k = keyUp
+  de.edit.doKeyDown(k, {})
+  de.dropDown()
+  doAssert de.dateIso == "1950-03-04" and not de.droppedDown
+
+block calendarPicksOnRelease:
+  let f = newForm(width = 300, height = 260)
+  defer: f.free()
+  let cal = newCalendarView(f, 2026, 5, 15, 10, 10, 240, 210)
+  cal.firstDayOfWeek = fdMonday            # 1 May 2026 is a Friday
+  var k = keyEnter
+  cal.doKeyDown(k, {})
+  doAssert k == keyEnter                   # nothing to pick: left to a default button
+  var picks = 0
+  cal.onPick = proc(s: Control) = inc picks
+  let cw = (240'f32 - 8) / 7
+  let x = 4 + cw * 4.5'f32
+  cal.doMouseDown(mbLeft, {}, x, 55)
+  doAssert cal.day == 1 and picks == 0
+  cal.doMouseUp(mbLeft, {}, x, 55)
+  doAssert picks == 1
+  cal.doMouseDown(mbLeft, {}, x, 55)
+  cal.captureLost()
+  cal.doMouseUp(mbLeft, {}, x, 55)
+  doAssert picks == 1
+
+block pathPasteKeepsOneLine:
+  let f = newForm(width = 300, height = 100)
+  defer: f.free()
+  let fe = newFileNameEdit(f, "")
+  fe.edit.pasteText("/tmp/a\n")
+  doAssert '\n' notin fe.edit.text
+  let sp = newSpinEdit(f, 5)
+  doAssert not sp.setValueText("99999999999999999999") and sp.value == 5

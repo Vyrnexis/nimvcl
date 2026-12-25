@@ -19,6 +19,7 @@ type
     fMinDate, fMaxDate: string
     fHotDay: int                     # 1..31, 0 = none
     fHotArrow: int                   # -1 = prev, 1 = next, 0 = none
+    fPressDay: int                   # day the button went down on, 0 = none
     onChange*: NotifyEvent
     onPick*: NotifyEvent
 
@@ -267,8 +268,20 @@ method doMouseDown*(c: CalendarView, b: MouseButton, sh: ShiftState, x, y: float
     return
   let d = c.dayAtPoint(x, y)
   if d > 0 and inDateRange(c.fMinDate, c.fMaxDate, c.fYear, c.fMonth, d):
+    c.fPressDay = d
     c.setDate(c.fYear, c.fMonth, d)
-    c.firePick()
+
+method doMouseUp*(c: CalendarView, b: MouseButton, sh: ShiftState, x, y: float32) =
+  procCall doMouseUp(Control(c), b, sh, x, y)
+  if b != mbLeft: return
+  let pressed = c.fPressDay
+  c.fPressDay = 0
+  # `onChange` or a drag may have moved the date since the press
+  if pressed > 0 and pressed == c.fDay and c.dayAtPoint(x, y) == pressed: c.firePick()
+
+method captureLost*(c: CalendarView) =
+  c.fPressDay = 0
+  procCall captureLost(Control(c))
 
 method doKeyDown*(c: CalendarView, key: var Key, sh: ShiftState) =
   procCall doKeyDown(Control(c), key, sh)
@@ -285,7 +298,7 @@ method doKeyDown*(c: CalendarView, key: var Key, sh: ShiftState) =
   elif key == keyEnd:
     key = Key(0)
     c.setDate(c.fYear, c.fMonth, daysInMonth(c.fYear, c.fMonth))
-  elif key == keyEnter:
+  elif key == keyEnter and c.onPick != nil:   # else a default button gets it
     key = Key(0)
     if inDateRange(c.fMinDate, c.fMaxDate, c.fYear, c.fMonth, c.fDay):
       c.firePick()
@@ -335,7 +348,6 @@ type
     fDateFormat: string
     fMinDate, fMaxDate: string
     fFirstDay: FirstDayOfWeek
-    fSyncing: bool
     fCal: CalendarView               # nil while closed
     fPopup: PopupWindow
     fPicked: bool
@@ -366,9 +378,7 @@ proc formatDisplayDate(de: DateEdit): string =
 
 proc syncDateText(de: DateEdit) =
   if de.edit == nil: return
-  de.fSyncing = true
   de.edit.text = de.formatDisplayDate()
-  de.fSyncing = false
 
 proc setDate*(de: DateEdit, y, m, d: int) =
   let (ny, nm, nd) = clampToRange(de.fMinDate, de.fMaxDate, y, m, d)
@@ -479,6 +489,9 @@ method setValueText*(de: DateEdit, s: string): bool =
 
 method commitText*(de: DateEdit) =
   if de.edit == nil: return
+  # Untouched text changes nothing: the format may show less than the date
+  # (a two-digit year).
+  if de.edit.text == de.formatDisplayDate(): return
   let txt = de.edit.text.strip()
   if txt.len == 0:
     if de.fAllowEmpty: de.clear()
@@ -539,7 +552,7 @@ method doKeyDown*(p: DateDropPanel, key: var Key, shift: ShiftState) =
 
 proc dropDown*(de: DateEdit) =
   ## Opens the drop-down calendar popup (no-op when open, disabled or not shown).
-  if de.fCal != nil or not de.isEnabled: return
+  if de.fCal != nil or not de.isEnabled or de.edit.readOnly: return
   let r = de.root
   if not (r of Form): return
   let f = Form(r)
@@ -652,7 +665,6 @@ type
     fShowSeconds: bool
     fTimeFormat: string
     fMinTime, fMaxTime: string
-    fSyncing: bool
     repeat: Timer
     repeatDir: int
 
@@ -668,7 +680,8 @@ func maxTime*(te: TimeEdit): string = te.fMaxTime
 
 func timeIso*(te: TimeEdit): string =
   if te.fEmpty: ""
-  else: formatIsoTime(te.fHour, te.fMinute, te.fSecond, te.fShowSeconds)
+  else: formatIsoTime(te.fHour, te.fMinute, te.fSecond,
+                      te.fShowSeconds or te.fSecond != 0)
 
 proc clampTimeToRange(minIso, maxIso: string, h, m, s: int): tuple[h, m, s: int] =
   var total = timeToSeconds(h, m, s)
@@ -684,14 +697,13 @@ proc clampTimeToRange(minIso, maxIso: string, h, m, s: int): tuple[h, m, s: int]
       if total > hi: total = hi
   secondsToTime(total)
 
+proc formatDisplayTime(te: TimeEdit): string =
+  if te.fEmpty: ""
+  else: formatTime(te.fHour, te.fMinute, te.fSecond, te.fTimeFormat,
+                   dateSettings, te.fShowSeconds)
+
 proc syncTimeText(te: TimeEdit) =
-  if te.edit == nil: return
-  te.fSyncing = true
-  te.edit.text =
-    if te.fEmpty: ""
-    else: formatTime(te.fHour, te.fMinute, te.fSecond, te.fTimeFormat,
-                     dateSettings, te.fShowSeconds)
-  te.fSyncing = false
+  if te.edit != nil: te.edit.text = te.formatDisplayTime()
 
 proc stopRepeat(te: TimeEdit) =
   te.repeatDir = 0
@@ -802,6 +814,7 @@ method setValueText*(te: TimeEdit, s: string): bool =
 
 method commitText*(te: TimeEdit) =
   if te.edit == nil: return
+  if te.edit.text == te.formatDisplayTime(): return   # may hide the seconds
   let txt = te.edit.text.strip()
   if txt.len == 0:
     if te.fAllowEmpty: te.clear()
@@ -863,14 +876,9 @@ proc stepTime*(te: TimeEdit, dir: int, count = 1) =
     of tpMinute: total += step * 60
     of tpSecond: total += step
     of tpAmPm: total += (if step mod 2 == 0: 0 else: 12 * 3600)
-    if hasRange:
-      let day = 24 * 3600
-      total = clamp(total, 0, day - 1)
-      let (nh, nm, ns) = secondsToTime(total)
-      te.setTime(nh, nm, ns)
-    else:
-      let (nh, nm, ns) = secondsToTime(total)
-      te.setTime(nh, nm, ns)
+    if hasRange: total = clamp(total, 0, 24 * 3600 - 1)
+    let (nh, nm, ns) = secondsToTime(total)
+    te.setTime(nh, nm, ns)
   if te.edit != nil:
     let span = partSpan(te.edit.text, part)
     te.edit.select(span.start, span.length)
@@ -930,10 +938,11 @@ proc initTimeEdit*(te: TimeEdit, owner: Component = nil) =
   b.align = alRight
   b.onPress = proc(dir: int) =
     te.edit.setFocus()
-    te.stepTime(dir)
+    if te.edit.readOnly: return
     te.repeatDir = dir
     te.repeat.interval = RepeatDelayMs
     te.repeat.enabled = true
+    te.stepTime(dir)               # last: `onChange` may end the press
   b.onRelease = proc() = te.stopRepeat()
   te.insertControl b
   te.buttons = b

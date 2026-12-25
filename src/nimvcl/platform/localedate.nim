@@ -45,6 +45,8 @@ proc strftimeToDateFormat(s: string): string =
       of 'B': result.add "mmmm"
       of 'd': result.add "dd"
       of 'e': result.add "d"
+      of 'F': result.add "yyyy-mm-dd"
+      of 'D': result.add "mm/dd/yy"
       of '%': result.add '%'
       else: discard
     else:
@@ -114,29 +116,39 @@ proc shortDayLabel(name: string): string =
 
 when defined(linux) or defined(macosx):
   {.passC: "-D_GNU_SOURCE".}
+  when defined(macosx):
+    # `xlocale.h` declares the `_l` calls, for headers included before it.
+    const
+      LocaleHeader = "#include <locale.h>\n#include <langinfo.h>\n#include <xlocale.h>"
+      LangHeader = LocaleHeader
+  else:
+    const
+      LocaleHeader = "<locale.h>"
+      LangHeader = "<langinfo.h>"
+
   type
-    LocaleT {.importc: "locale_t", header: "<locale.h>".} = pointer
-    NlItem {.importc: "nl_item", header: "<langinfo.h>".} = cint
+    LocaleT {.importc: "locale_t", header: LocaleHeader.} = pointer
+    NlItem {.importc: "nl_item", header: LangHeader.} = cint
 
   var
-    LC_TIME_MASK {.importc: "LC_TIME_MASK", header: "<locale.h>".}: cint
-    D_FMT {.importc: "D_FMT", header: "<langinfo.h>".}: NlItem
-    T_FMT {.importc: "T_FMT", header: "<langinfo.h>".}: NlItem
-    MON_1 {.importc: "MON_1", header: "<langinfo.h>".}: NlItem
-    ABMON_1 {.importc: "ABMON_1", header: "<langinfo.h>".}: NlItem
-    ABDAY_1 {.importc: "ABDAY_1", header: "<langinfo.h>".}: NlItem
+    LC_TIME_MASK {.importc: "LC_TIME_MASK", header: LocaleHeader.}: cint
+    D_FMT {.importc: "D_FMT", header: LangHeader.}: NlItem
+    T_FMT {.importc: "T_FMT", header: LangHeader.}: NlItem
+    MON_1 {.importc: "MON_1", header: LangHeader.}: NlItem
+    ABMON_1 {.importc: "ABMON_1", header: LangHeader.}: NlItem
+    ABDAY_1 {.importc: "ABDAY_1", header: LangHeader.}: NlItem
 
   when defined(linux):
     var
-      NL_TIME_FIRST_WEEKDAY {.importc: "_NL_TIME_FIRST_WEEKDAY", header: "<langinfo.h>".}: NlItem
-      NL_TIME_WEEK_1STDAY {.importc: "_NL_TIME_WEEK_1STDAY", header: "<langinfo.h>".}: NlItem
+      NL_TIME_FIRST_WEEKDAY {.importc: "_NL_TIME_FIRST_WEEKDAY", header: LangHeader.}: NlItem
+      NL_TIME_WEEK_1STDAY {.importc: "_NL_TIME_WEEK_1STDAY", header: LangHeader.}: NlItem
 
   proc cNewLocale(categoryMask: cint, locale: cstring, base: LocaleT): LocaleT
-    {.importc: "newlocale", header: "<locale.h>".}
+    {.importc: "newlocale", header: LocaleHeader.}
   proc cFreeLocale(loc: LocaleT)
-    {.importc: "freelocale", header: "<locale.h>".}
+    {.importc: "freelocale", header: LocaleHeader.}
   proc cNlLanginfoL(item: NlItem, loc: LocaleT): cstring
-    {.importc: "nl_langinfo_l", header: "<langinfo.h>".}
+    {.importc: "nl_langinfo_l", header: LangHeader.}
 
   proc readLangStr(loc: LocaleT, item: NlItem): string =
     let p = cNlLanginfoL(item, loc)
@@ -171,7 +183,8 @@ when defined(linux) or defined(macosx):
           var baseDay = 0 # 0 = Sunday
           if w1Ptr != nil:
             # glibc returns _NL_TIME_WEEK_1STDAY as an integer encoded in the pointer value.
-            let w1 = cast[uint](w1Ptr)
+            # Only the low 32 bits are the value; glibc leaves the rest undefined.
+            let w1 = cast[uint](w1Ptr) and 0xFFFF_FFFF'u
             if w1 == 19971201'u: baseDay = 1
           if fw >= 1 and fw <= 7:
             result.firstDayOfWeek = (baseDay + fw - 1) mod 7

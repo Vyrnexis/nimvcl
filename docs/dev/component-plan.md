@@ -256,7 +256,7 @@ The work runs on subscription limits, so context size matters as much as the amo
 | 1 (0.11) | Done, desktop check passed on Linux | All packages, 11a to 11g. Debug, release and Windows: 104 tests each; NimRAD's tests and the warning check are clean; reviewed |
 | 2 (0.12) | Done, desktop check passed on Linux | All packages, 12a to 12f. Tests pass on Linux (debug, release) and Windows; NimRAD's too. The review's 16 findings are fixed |
 | 3 (0.13) | Done, desktop check passed on Linux | 13a to 13e, except ListView groups (V3). Tests pass on Linux (debug, release) and Windows; NimRAD's too. The findings of three reviews are fixed |
-| 4 (0.14) | In progress | 14d and 14e are merged and reviewed, B1 and O1 are done; 14a and 14b are being built, then 14c (brief: K2, K3, K6, E3 on top of `EditBase`), then [14f](#design-for-data-binding-14f), whose design is approved. Still to do at the end: a showcase page Data entry, `ValueListEditor` in `tools/gendocs.nim`, NimRAD's palette, icons and import entries for the new components, and the end-of-stage checks |
+| 4 (0.14) | In progress | 14a, 14b, 14d and 14e are merged and reviewed, B1 and O1 are done; 14c is being built (K2, K3, K6, E3 on top of `EditBase`), then [14f](#design-for-data-binding-14f), whose design is approved. Still to do at the end: a showcase page Data entry, `ValueListEditor` in `tools/gendocs.nim`, NimRAD's palette, icons and import entries for the new components, and the end-of-stage checks |
 | 5 and 6 (0.15, 0.16) | Not started | |
 
 ### Decisions made in stage 1

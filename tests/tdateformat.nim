@@ -54,6 +54,16 @@ suite "dateformat":
     check not parseDate("2025-02-29", "yyyy-mm-dd", eng).ok
     check parseDate("2024-02-29", "yyyy-mm-dd", eng) == (true, 2024, 2, 29)
     check not parseDate("99/99/2026", "dd/mm/yyyy", eng).ok
+    # dots in short names, words of the format, month names in any place
+    var fr = eng
+    fr.shortMonthNames[1] = "févr."
+    check parseDate("3 févr. 2026", "d mmm yyyy", fr) == (true, 2026, 2, 3)
+    check parseDate("5 de May de 2026", "d 'de' mmmm 'de' yyyy", eng) == (true, 2026, 5, 5)
+    check parseDate("2026年12月25日", "yyyy'年'm'月'd'日'", eng) == (true, 2026, 12, 25)
+    check parseDate("25 Dec 2026", "mm/dd/yyyy", eng) == (true, 2026, 12, 25)
+    check parseDate("2026/12/25", "dd.mm.yyyy", de) == (true, 2026, 12, 25)
+    check not parseDate("25 12", "dd.mm.yyyy", de).ok
+    check not parseDate("1 2 99999999999999999999", "dd.mm.yyyy", de).ok
 
   test "parseDate two-digit year window is 50 back and 49 ahead":
     let cur = now().year

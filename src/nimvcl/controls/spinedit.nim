@@ -15,7 +15,7 @@
 ## leading minus when negative values are allowed). `onChange` fires when
 ## `value` changes.
 
-import std/[strutils, parseutils]
+import std/strutils
 import ../core/timer
 import ./[common, edit, editbase, rangevalue]
 
@@ -174,7 +174,7 @@ method hasValue*(s: SpinEdit): bool = true
 method valueText*(s: SpinEdit): string = $s.value
 method setValueText*(s: SpinEdit, text: string): bool =
   var n = 0
-  result = text.len > 0 and parseInt(text, n) == text.len
+  result = parseWhole(text, n)
   if result: s.value = n
 
 proc `minValue=`*(s: SpinEdit, v: int) =
@@ -262,10 +262,11 @@ proc initSpinEdit*(s: SpinEdit, owner: Component = nil) =
   b.align = alRight
   b.onPress = proc(dir: int) =
     s.edit.setFocus()
-    s.stepBy(dir)
+    if s.edit.readOnly: return
     s.repeatDir = dir
     s.repeat.interval = RepeatDelayMs
     s.repeat.enabled = true
+    s.stepBy(dir)                  # last: `onChange` may end the press
   b.onRelease = proc() = s.stopRepeat()
   s.insertControl b
   s.buttons = b
