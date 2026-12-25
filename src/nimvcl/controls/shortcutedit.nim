@@ -262,5 +262,5 @@ proc newShortcutEdit*(parent: Container = nil, shortcut = noShortcut,
                       width = 160'f32, height = -1'f32): ShortcutEdit {.discardable.} =
   new result
   result.initShortcutEdit(parent)
-  result.fShortcut = shortcut
+  result.applyShortcut(shortcut, notify = false)
   placeControl(result, parent, left, top, width, height)

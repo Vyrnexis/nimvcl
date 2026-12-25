@@ -165,7 +165,10 @@ proc dropLines*(v: TextView, count: int) =
   # A lone caret goes with its line; else Shift with an arrow key would later
   # start from the first line.
   if not v.hasSelection and v.fCaret.line < count: v.fHasCaret = false
-  if not v.fHasCaret: return
+  if not v.fHasCaret:
+    v.fAnchor = (0, 0)
+    v.fCaret = (0, 0)
+    return
   v.setSelection(moved(v.fAnchor), moved(v.fCaret))
 
 proc copyToClipboard*(v: TextView) =

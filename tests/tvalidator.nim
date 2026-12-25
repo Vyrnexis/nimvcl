@@ -288,3 +288,6 @@ suite "Validator":
     e.text = "ab"
     check v.validate()
     discard first
+    v.pattern = "a)|(b"                   # not saved by the group around it
+    e.text = "b"
+    check not v.validate()

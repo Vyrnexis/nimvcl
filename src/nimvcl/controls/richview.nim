@@ -787,7 +787,7 @@ proc paintSpan(r: RichView, c: Canvas, lb: LaidBlock, sp: LaidSpan, t: Theme,
         let back = if run.background.a > 0: run.background else: t.surfaceAlt
         c.fillRoundRect(sp.rect, CodeChipRadius, back)
         c.strokeRoundRect(sp.rect, CodeChipRadius, t.border, 1'f32)
-        col = r.ink(t, t.surfaceAlt, r.isEnabled)
+        col = r.ink(t, back, r.isEnabled)
       elif run.background.a > 0:
         c.fillRect(sp.rect, run.background)
       if r.isEnabled:

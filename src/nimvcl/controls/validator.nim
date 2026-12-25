@@ -109,6 +109,7 @@ proc ensureCompiled(v: Validator): bool =
   if v.fPattern.len == 0:
     return true
   try:
+    discard compileRegex(v.fPattern)       # "a)|(b" is wrong, though not in a group
     # anchored, so an alternation such as a|ab finds the match that fits
     v.fCompiled = compileRegex("^(?:" & v.fPattern & ")$")
     result = true

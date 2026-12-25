@@ -5,7 +5,8 @@
 ## layout (needs a form with a window to measure; otherwise it keeps its size).
 ## `newLabel` turns it off when an explicit width/height is given.
 ## With `wordWrap` the width is kept and only the height follows the text.
-## Without `wordWrap`, text wider than the label is cut with an ellipsis.
+## Without `wordWrap`, text wider than the label is clipped, or cut with an
+## ellipsis when `ellipsisPosition` is set.
 ##
 ## Mnemonic: `&` in the caption underlines a letter while Alt is held;
 ## Alt+letter focuses `focusControl` (when set).

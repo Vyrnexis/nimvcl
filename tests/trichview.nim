@@ -899,3 +899,14 @@ suite "RichView selection":
     rv.clear()
     check rv.cursor == crDefault
     check hovers == @["u", ""]
+
+  test "dropped lines take a lone caret with them":
+    var doc = RichDocument()
+    for i in 1 .. 5:
+      doc.blocks.add RichBlock(kind: rbParagraph, runs: @[RichRun(text: "a match " & $i)])
+    rv.document = doc
+    down(30, 45)
+    f.feed(ekMouseUp, 30, 45)
+    check rv.selStartPos.line in 1 .. 3
+    rv.maxBlocks = 1                       # drops the four first blocks
+    check rv.selStartPos == (0, 0)
