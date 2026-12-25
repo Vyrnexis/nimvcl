@@ -595,3 +595,50 @@ proc buildLists*(ctx: Showcase, body: Container) =
   grid.onChange = proc(s: Control) = lv.gridLines = grid.checked
   let hl = ctx.mutedLabel(lvSheet, "Click a column header to sort.", 520, 20)
   lv.itemIndex = 4
+
+  # ------------------------------------------------ Drag & clipboard
+  let dcSheet = newTabSheet(pages, "&Drag && clipboard")
+  dcSheet.imageIndex = icImage
+  proc teamList(parent: Container, x, y, w, h: float32, items: openArray[string]): ListBox =
+    ## Items can be dragged within the list and to any other list made here.
+    let box = newListBox(parent, x, y, w, h)
+    box.items = items
+    box.dragMode = dmAutomatic
+    box.onDragOver = proc(s, src: Control, x, y: float32, st: DragState, accept: var bool) =
+      accept = src of ListBox and ListBox(src).itemIndex >= 0
+    box.onDragDrop = proc(s, src: Control, x, y: float32) =
+      let source = ListBox(src)
+      let i = source.itemIndex
+      var at = if box.dropTarget >= 0: box.dropTarget else: box.items.len
+      let text = source.items[i]
+      source.items.delete i
+      at = min(at, box.items.len)
+      box.items.insert(at, text)
+      box.itemIndex = at
+      ctx.say text & " moved"
+    box
+  discard newLabel(dcSheet, "Drag names between the lists", 16, 14)
+  discard teamList(dcSheet, 16, 40, 180, 300, ["Ada", "Blaise", "Charles", "Dennis", "Edsger"])
+  discard teamList(dcSheet, 212, 40, 180, 300, ["Grace"])
+  let other = newButton(dcSheet, "&Another window", 16, 354, 160, 32)
+  other.onClick = proc(s: Control) =
+    let w = newForm(nil, 240, 300)
+    w.caption = "Drop here too"
+    w.onClose = proc(s: Form, action: var CloseAction) = action = caFree
+    let l = teamList(w, 12, 12, 216, 276, ["Barbara"])
+    l.anchors = {akLeft, akTop, akRight, akBottom}
+    w.show()
+  discard newLabel(dcSheet, "A picture on the clipboard", 430, 14)
+  let pic = newImageControl(dcSheet, ctx.bigIcons[icImage], 430, 40, 340, 300)
+  pic.proportional = true
+  pic.stretch = true
+  let copyPic = newButton(dcSheet, "&Copy picture", 430, 354, 130, 32)
+  copyPic.onClick = proc(s: Control) =
+    Application.clipboardImage = pic.picture
+    ctx.say "Picture copied"
+  let pastePic = newButton(dcSheet, "&Paste picture", 572, 354, 130, 32)
+  pastePic.onClick = proc(s: Control) =
+    let img = Application.clipboardImage
+    if img != nil: pic.picture = img
+    ctx.say(if img == nil: "No picture on the clipboard"
+            else: "Pasted " & $img.width & " x " & $img.height)

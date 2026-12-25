@@ -93,7 +93,7 @@ suite "showcase":
     f.showPage(9)
     check not f.nextAct.enabled
     f.showPage(3)
-    for t in 0 .. 2:
+    for t in 0 .. 3:
       f.ctx.listPages.tabIndex = t
       discard f.paintIfDirty()
 
