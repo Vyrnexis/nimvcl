@@ -438,6 +438,12 @@ suite "textutil":
     check firstInvalidUtf8("ab\xFF", 1) == 2
 
 suite "editmodel: grapheme clusters":
+  test "a joiner between letters does not make them one":
+    let s = "\u0645\u200D\u0646"          # Persian letters
+    check nextCluster(s, 0) == 5
+    check prevCluster(s, s.len) == 5
+    check nextCluster(s, 5) == s.len
+
   test "prevCluster / nextCluster / snapCluster basics":
     # combining acute: e + U+0301
     let comb = "a" & "e\u{0301}" & "b"

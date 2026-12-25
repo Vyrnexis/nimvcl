@@ -4,7 +4,8 @@
 ## Mouse: drag, Shift+click, double click for a word, triple click for a line;
 ## dragging past an edge scrolls. Keyboard: Shift with the arrows (Ctrl for
 ## words), Home and End extends, Ctrl+A selects all, Ctrl+C copies. A right click
-## shows the standard edit menu.
+## shows the standard edit menu. On Linux a finished selection is also the primary
+## selection, which a middle click pastes.
 ##
 ## A position is a line and a byte index in the plain text of that line. A
 ## descendant decides what a line is and overrides `lineTotal`, `lineText`,
@@ -65,8 +66,8 @@ proc indexAtX*(c: Control, s: string, f: FontSpec, x: float32): int =
   var wb = c.textWidth(s, f)
   if x >= wb: return s.len
   while true:
-    var mid = snapIndex(s, (a + b) div 2)
-    if mid <= a: mid = nextBoundary(s, a)
+    var mid = snapCluster(s, (a + b) div 2)
+    if mid <= a: mid = nextCluster(s, a)
     if mid >= b: break
     let w = c.textWidth(s[0 ..< mid], f)
     if w <= x:
@@ -152,6 +153,11 @@ proc dropLines*(v: TextView, count: int) =
 proc copyToClipboard*(v: TextView) =
   ## Copies the selected text, if any.
   if v.hasSelection: editClipboardSet(v.selText)
+
+proc publishPrimary(v: TextView) =
+  if not v.hasSelection: return
+  let s = v.selText
+  if s.len <= MaxPrimarySelectionBytes: editPrimarySet(s)
 
 method hasEditMenu*(v: TextView): bool = true
 
@@ -253,7 +259,9 @@ method doMouseMove*(v: TextView, shift: ShiftState, x, y: float32) =
 
 method doMouseUp*(v: TextView, button: MouseButton, shift: ShiftState,
                   x, y: float32) =
-  if button == mbLeft: v.stopDrag()
+  if button == mbLeft:
+    if v.fPressed: v.publishPrimary()
+    v.stopDrag()
   procCall doMouseUp(ScrollingControl(v), button, shift, x, y)
 
 method captureLost*(v: TextView) =
@@ -315,10 +323,10 @@ proc extendBy(v: TextView, key: Key, word: bool): bool =
   var p = c
   case key
   of keyLeft:
-    if c.col > 0: p.col = if word: wordLeftIn(s, c.col) else: prevBoundary(s, c.col)
+    if c.col > 0: p.col = if word: wordLeftIn(s, c.col) else: prevCluster(s, c.col)
     elif c.line > 0: p = (c.line - 1, v.lineText(c.line - 1).len)
   of keyRight:
-    if c.col < s.len: p.col = if word: wordRightIn(s, c.col) else: nextBoundary(s, c.col)
+    if c.col < s.len: p.col = if word: wordRightIn(s, c.col) else: nextCluster(s, c.col)
     elif c.line < last: p = (c.line + 1, 0)
   of keyUp: p = v.verticalFrom(c, -1)
   of keyDown: p = v.verticalFrom(c, 1)
@@ -326,6 +334,7 @@ proc extendBy(v: TextView, key: Key, word: bool): bool =
   else: p = if word: (last, v.lineText(last).len) else: (c.line, s.len)
   v.setSelection(v.fAnchor, p)
   v.revealPos(p)
+  v.publishPrimary()
   result = true
 
 method doKeyDown*(v: TextView, key: var Key, shift: ShiftState) =
@@ -336,6 +345,7 @@ method doKeyDown*(v: TextView, key: var Key, shift: ShiftState) =
     if v.extendBy(key, ctrl): key = Key(0)
   elif ctrl and key == 'a'.key:
     v.selectAll()
+    v.publishPrimary()
     key = Key(0)
   elif ctrl and (key == 'c'.key or key == keyInsert) and v.hasSelection:
     v.copyToClipboard()

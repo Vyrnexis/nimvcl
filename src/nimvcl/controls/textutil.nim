@@ -65,6 +65,11 @@ func isClusterExtend(cp: int): bool {.inline.} =
   isCombiningMark(cp) or isVariationSelector(cp) or isSkinTone(cp) or
     isTagChar(cp)
 
+func isJoinable(cp: int): bool {.inline.} =
+  ## A joiner binds symbols such as emoji; between letters (Persian, Hindi) it
+  ## only changes their shape.
+  cp >= 0x2190
+
 func runeAt*(s: string, i: int): Rune =
   var r: Rune
   fastRuneAt(s, i, r, false)
@@ -101,7 +106,7 @@ func prevCluster*(s: string, i: int): int =
       break
     else:
       let prev = prevBoundary(s, cur)
-      if int(runeAt(s, prev)) == Zwj:
+      if isJoinable(curCp) and int(runeAt(s, prev)) == Zwj:
         cur = prev
         curCp = Zwj
         inc steps
@@ -139,7 +144,7 @@ func nextCluster*(s: string, i: int): int =
     if cp == Zwj:
       p = nextBoundary(s, p)
       inc steps
-      if p < s.len:
+      if p < s.len and isJoinable(int(runeAt(s, p))):
         p = nextBoundary(s, p)
         inc steps
     elif isClusterExtend(cp):

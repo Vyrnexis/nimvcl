@@ -521,6 +521,9 @@ suite "RichView selection":
     var clip = "untouched"
     let oldSet = editClipboardSet
     editClipboardSet = proc(s: string) = clip = s
+    var primary = ""
+    let oldPrimary = editPrimarySet
+    editPrimarySet = proc(s: string) = primary = s
     proc down(x, y: float32, shift: ShiftState = {}, clicks = 1) =
       f.feed(ekMouseDown, x, y, clicks = clicks, shift = shift)
     proc drag(x, y: float32) = f.feed(ekMouseMove, x, y, shift = {ssLeft})
@@ -530,6 +533,7 @@ suite "RichView selection":
       pointF(r.x, r.y + r.h / 2)
   teardown:
     editClipboardSet = oldSet
+    editPrimarySet = oldPrimary
     for f in openForms(): f.freeWindow()
 
   test "every position is where the mouse finds it":
@@ -562,6 +566,8 @@ suite "RichView selection":
     up(b.x, b.y)
     check rv.selText == "Notes\nVisit NimVCL"
     check changes == 1
+    check primary == rv.selText
+    check clip == "untouched"
     let plain = f.shot().count(f.theme.selection, 0 .. 199)
     check plain > 200
     f.press('c'.key, {ssCtrl})

@@ -11,6 +11,7 @@
 ## move between links; Enter and Space activate the focused link.
 
 import std/strutils
+import ../graphics/context
 import ./common, ./richview
 export richview.LinkClickEvent
 
@@ -42,6 +43,7 @@ type
     fLastCaption: string
     fLastWidth: float32
     fLastFont: FontSpec
+    fLastScale: float32   ## 0: laid out without a window
     onLinkClick*: LinkClickEvent
 
 # ------------------------------------------------------------------ parsing
@@ -289,8 +291,10 @@ proc layoutRuns(l: LinkLabel, maxW: float32): SizeF =
 
 proc ensureLayout(l: LinkLabel) =
   l.ensureParsed()
-  if not l.fLayoutDirty and l.fLastWidth == l.width and l.fLastFont == l.font:
-    return
+  let scale = if l.canMeasure: l.renderCtx.scale else: 0'f32
+  if not l.fLayoutDirty and l.fLastWidth == l.width and l.fLastFont == l.font and
+      l.fLastScale == scale: return
+  l.fLastScale = scale
   l.fLastWidth = l.width
   l.fLastFont = l.font
   l.fLayoutDirty = false
@@ -416,7 +420,7 @@ method paint*(l: LinkLabel, c: Canvas) =
       c.textRect(run.text, l.font, run.rect, plainCol, taLeft, vaTop,
                  wrap = false, ellipsis = false)
 
-  if en and l.focused and l.fFocusedLink >= 0 and l.fFocusedLink < l.fLinks.len:
+  if en and l.focusVisible and l.fFocusedLink >= 0 and l.fFocusedLink < l.fLinks.len:
     for r in l.fLinks[l.fFocusedLink].rects:
       drawFocusRing(c, r, t, 2)
 
