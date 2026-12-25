@@ -207,4 +207,16 @@ The work runs on subscription limits, so context size matters as much as the amo
 | Stage | State | Notes |
 |---|---|---|
 | Planning | Done | Windows baseline is clean |
-| 1 to 6 (0.11 to 0.16) | Not started | |
+| 1 (0.11) | Built, being tested | All packages, 11a to 11g |
+| 2 to 6 (0.12 to 0.16) | Not started | |
+
+### Decisions made in stage 1
+
+- **Registration test:** `tests/tregistration.nim` fails for any public property or event that is neither registered nor listed there with a reason. Every later stage gets it for free.
+- **Errors (S3):** as designed. The same error repeated within a second is not shown again. Tests are compiled with `-d:nimvclReraiseErrors` (`tests/nim.cfg`).
+- **Edit menu (F2):** a menu of a parent control goes before the standard edit menu, as it did before. Paste is only disabled for an empty clipboard when the menu opens; an `Action` does not ask the clipboard, which can be slow on X11.
+- **Edit actions:** one property, `Action.editCommand`, instead of a class per command as in the VCL. The collection editor then needs no second kind of action.
+- **`borderIcons` (S9):** works on Windows only. SDL has no call for it, and Wayland has no protocol.
+- **`SaveDialog.defaultExt` (S11):** the system's dialog asks about overwriting the name as typed, so nimvcl asks again when the completed name exists.
+- **Design mode:** `prepareForDesign` is a method of `Component`. A component with a timer or a native resource overrides it; NimRAD needs no change for a new one.
+- **Trying it:** `examples/window_demo.nim` for errors, application and form; the showcase for the rest.
