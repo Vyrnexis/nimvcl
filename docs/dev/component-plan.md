@@ -208,7 +208,7 @@ The work runs on subscription limits, so context size matters as much as the amo
 |---|---|---|
 | Planning | Done | Windows baseline is clean |
 | 1 (0.11) | Done, desktop check passed on Linux | All packages, 11a to 11g. Debug, release and Windows: 104 tests each; NimRAD's tests and the warning check are clean; reviewed |
-| 2 (0.12) | Done, waiting for the desktop check | All packages, 12a to 12f. Tests pass on Linux (debug, release) and Windows; NimRAD's too. The review's 16 findings are fixed |
+| 2 (0.12) | Done, desktop check passed on Linux | All packages, 12a to 12f. Tests pass on Linux (debug, release) and Windows; NimRAD's too. The review's 16 findings are fixed |
 | 3 to 6 (0.13 to 0.16) | Not started | |
 
 ### Decisions made in stage 1
