@@ -12,28 +12,60 @@ between minor versions.
 - `FloatSpinEdit`: `value`, `minValue`, `maxValue` and `increment` are `float64`
   instead of `float32`, so 1234567.89 keeps its cents. Change variables declared
   as `float32`, or convert with `float32(edit.value)`.
-- `MenuItem` gains `hint: string`, shown by a `StatusBar` with `autoHint` on
-  the same form while the item is highlighted and cleared when the menu closes.
-- `StatusBar` gains `onPanelClick`, `onPanelDblClick`, `images: ImageList`,
-  and `StatusPanel.imageIndex` (default `-1`), drawing aligned and clipped
-  panel icons.
-- `ToolButton` gains `tbsDropDown` and `dropDownMenu: PopupMenu` with an arrow
-  button part, `Alt+Down`/`F4` keyboard opening, overflow submenu support, and
-  automatic reference clearing when the menu is freed.
-- `Toast` gains `duration` (ms, default `0`) to dismiss itself after a delay,
-  pausing while hovered and restarting when shown again or updated.
-### Added
+- An exception that leaves an event handler no longer ends the program. Its
+  message is shown in a box and the program goes on, as in the VCL; a Defect,
+  which was only logged, is shown too. Set `Application.reraiseErrors = true`, or
+  compile with `-d:nimvclReraiseErrors`, for the old behaviour, for example in
+  tests that expect a failed assertion in a handler to fail the test. It replaces
+  `reraiseDefects`, which still works but is deprecated and now covers all errors.
+  `Application.onException` works as before.
+- Text controls (`Edit`, `Memo`, `CodeEdit` and the edits inside other controls)
+  show an edit menu on a right click when neither they nor their parents have a
+  `popupMenu`. `onContextPopup` with `handled = true` turns it off.
 
-- `Memo`: `selText=`, `insertText(s)` and `replaceRange(first, last, s)` replace
-  text programmatically as one undo step, even when `readOnly`.
-- `Memo`: `onSelectionChange` fires once per caret or selection change.
-- `Memo`: `followEnd` keeps the view scrolled to the end when text is appended.
-- `Edit` and `Memo`: `alignment` aligns text, caret, selection and placeholder.
-- `Edit`: `onPaste` receives the original clipboard text and can modify or refuse a paste.
-- `Edit` and `Memo`: `modified` tracks whether the user has edited the text.
-- `Edit` and `Memo`: `hideSelection` controls whether selection stays visible when unfocused (defaults: Edit true, Memo false).
-- `Label`: `ellipsisPosition` supports `epNone`, `epEndEllipsis` and `epPathEllipsis`.
-- `Label`: `showAccelChar = false` displays `&` literally without mnemonic underline or activation.
+### Application and forms
+
+- `Application.showError(message, details)` shows an error you have caught, from
+  any thread. `Application.onShowError` replaces its box.
+- `Application.openUrl` and `openFile` open the user's default application.
+- `Application.cursor` sets the mouse cursor for the whole application, and
+  `Application.withWaitCursor: ...` shows the wait cursor while code runs.
+- `Application.onActivate`, `onDeactivate` and `active`: the whole application
+  got or lost the focus.
+- `Form.flash` asks for attention by marking the taskbar button.
+- `Form.opacity`, `Form.fullScreen`, and `Form.borderIcons` to take the minimise
+  or maximise button off the title bar (Windows).
+- `Form.onDropText` for dropped text, and `Form.dropPos`: where files or text
+  were dropped.
+- `SaveDialog.defaultExt` completes a name typed without an extension.
+  `filterIndex` of the file dialogs tells which file type was selected.
+
+### Menus and actions
+
+- `Control.onContextPopup`: a context menu is asked for, with the position; show
+  your own, or none.
+- `PopupMenu.popupComponent`: the control a shared menu opened for.
+- `Action.editCommand` makes a ready-made Undo, Redo, Cut, Copy, Paste, Delete or
+  Select All action for the text control that has the focus.
+- `MenuItem.hint`, shown by a `StatusBar` with `autoHint` while the item is
+  highlighted. A linked action passes its hint on.
+
+### Controls
+
+- `Edit` and `Memo`: `alignment`; `modified`, true once the user has edited the
+  text; and `hideSelection`, whether the selection is hidden without the focus.
+- `Edit.onPaste` sees the clipboard text first and can change or refuse it.
+- `Memo`: `insertText`, `replaceRange` and `selText=` change text from code as one
+  undo step; `onSelectionChange`; `followEnd` stays at the end while text is
+  appended, as in a log.
+- `Label`: `ellipsisPosition` shortens text at the end or in the middle of a path;
+  `showAccelChar = false` shows `&` as it is.
+- `DateEdit.allowEmpty`: the date can be left empty, with `clear` and `isEmpty`.
+- `ToolButton` kind `tbsDropDown` with `dropDownMenu`: a button with an arrow part
+  that opens a menu.
+- `StatusBar`: `onPanelClick`, `onPanelDblClick`, and icons with `images` and
+  `StatusPanel.imageIndex`.
+- `Toast.duration` closes a toast by itself; it waits while the mouse is over it.
 
 ### Designer
 
@@ -56,25 +88,10 @@ between minor versions.
   `colAlignmentsText`.
 - `ComboBox.placeholder` and `maxLength`, also in the designer.
 
-- An exception that leaves an event handler no longer ends the program. Its
-  message is shown in a box and the program goes on, as in the VCL; a Defect,
-  which was only logged, is shown too. Set `Application.reraiseErrors = true`, or
-  compile with `-d:nimvclReraiseErrors`, for the old behaviour, for example in
-  tests that expect a failed assertion in a handler to fail the test. It replaces
-  `reraiseDefects`, which still works but is deprecated and now covers all errors.
-  `Application.onException` works as before.
-
-### Application and forms
-
-- `Application.showError(message, details)` shows an error you have caught, from
-  any thread. `Application.onShowError` replaces its box.
-
-### Controls
-
-- `DateEdit.allowEmpty`: the date can be left empty, with `clear` and `isEmpty`.
-
 ### Fixed
 
+- A dialog opened while a native file dialog is pending can be used; it ignored
+  all input before.
 - Form files and the Object Inspector keep all digits of `float64` properties.
 - `BusyIndicator` animates on its own while `active` and showing, and stops
   its timer when deactivated, hidden, freed or in design mode.
