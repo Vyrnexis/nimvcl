@@ -704,12 +704,9 @@ proc `onData=`*(lb: ListBox, v: DataEvent) =
   if lb.hasVarHeights: lb.invalidateAllHeights()
   lb.clampToCount()
 
-proc `sorted=`*(lb: ListBox, v: bool) =
-  if v == lb.fSorted: return
-  lb.fSorted = v
-  if not v or lb.isVirtual or lb.fItems.len == 0: return
+proc resort(lb: ListBox) =
+  ## Stable sort, keeping selection / focus / anchor attached to their items.
   lb.dismissHint()
-  # stable sort, keeping selection / focus / anchor attached to their items
   var order = newSeq[int](lb.fItems.len)
   for i in 0 ..< order.len: order[i] = i
   let items = lb.fItems
@@ -734,6 +731,11 @@ proc `sorted=`*(lb: ListBox, v: bool) =
   if lb.fDeferSelectIdx >= 0: lb.fDeferSelectIdx = pos[lb.fDeferSelectIdx]
   lb.invalidate()
 
+proc `sorted=`*(lb: ListBox, v: bool) =
+  if v == lb.fSorted: return
+  lb.fSorted = v
+  if v and not lb.isVirtual and lb.fItems.len > 0: lb.resort()
+
 func items*(lb: ListBox): ItemList = ItemList(lb: lb)
 proc len*(l: ItemList): int = l.lb.count
 proc count*(l: ItemList): int = l.lb.count
@@ -743,6 +745,7 @@ proc delete*(l: ItemList, i: int) = l.lb.delete i
 proc clear*(l: ItemList) = l.lb.clear()
 proc `[]`*(l: ItemList, i: int): string = l.lb.itemText(i)
 proc `[]=`*(l: ItemList, i: int, s: string) =
+  ## Replaces item `i` (a sorted list re-sorts).
   if l.lb.isVirtual or i < 0 or i >= l.lb.fItems.len: return
   l.lb.dismissHint()
   l.lb.fItems[i] = s
@@ -753,6 +756,7 @@ proc `[]=`*(l: ItemList, i: int, s: string) =
     l.lb.refresh()
   else:
     l.lb.invalidate()
+  if l.lb.fSorted: l.lb.resort()
 proc indexOf*(l: ItemList, s: string): int =
   for i in 0 ..< l.lb.count:
     if l.lb.itemText(i) == s: return i

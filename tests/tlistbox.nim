@@ -925,3 +925,17 @@ suite "listbox review regressions":
     f.feed(ekMouseUp, rowX, rowY(2), shift = {})
     check lb.selectedIndices == @[2]
     lb.releaseResources()
+
+  test "a replaced item of a sorted list goes to its place with its data":
+    let f = newShown()
+    let lb = newListBox(f)
+    lb.sorted = true
+    lb.items = @["alpha", "beta", "gamma"]
+    lb.setItemValue(0, "1")
+    lb.itemIndex = 0
+    lb.items[0] = "zebra"
+    lb.add "delta"
+    var got: seq[string]
+    for s in lb.items: got.add s
+    check got == @["beta", "delta", "gamma", "zebra"]
+    check lb.itemIndex == 3 and lb.itemValue(3) == "1"
