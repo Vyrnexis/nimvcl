@@ -694,7 +694,8 @@ suite "forms: findings of the review":
                  "(form@1,99999999 :F Form)", "(form~zzzzzz :F Form)",
                  "(.indexat 99999999999999999999999)\n(form :F Form)",
                  "(.indexat 0xFFFF_FFFF_FFFF_FFFF)\n(form :F Form)",
-                 "(form@1,99999999,form.nif :F Form)"]:
+                 "(form@1,99999999,form.nif :F Form)",
+                 "(form@1,2,f.nim:F@zzzzzzzzzzzz Form)", "(form@1,2,f.nim~zzzzzzzz :F Form)"]:
       try:
         discard parseNifForm(text, "bad.nif")
         check false

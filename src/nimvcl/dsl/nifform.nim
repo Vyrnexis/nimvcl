@@ -506,8 +506,9 @@ proc checkNumbers(c: var NifCtx) =
         if i - first > 5: c.fail(at, "the line information is out of range")
         if i >= s.len or s[i] != ',': break
         inc i
-        if part == 1:                      # the file name
-          while i < s.len and s[i] notin Whitespace + {'(', ')', '"', '#'}: inc i
+        if part == 1:                      # the file name, up to where the reader ends it
+          while i < s.len and s[i] notin Whitespace + {'(', ')', '[', ']', '{', '}', '~',
+                                                       '#', '\'', '"', ':', '@'}: inc i
       if i == at: inc i
     else: inc i
 
