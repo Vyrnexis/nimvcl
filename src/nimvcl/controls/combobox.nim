@@ -595,6 +595,7 @@ proc delete*(c: ComboBox, i: int) =
   elif i == c.fIndex:                     # the committed item is gone
     c.itemsChanged()
     c.commit(-1, false, false, false)
+    c.refindIndex()                       # another one with the same text
   else:
     c.itemsChanged()
 proc clear*(c: ComboBox) =
@@ -656,6 +657,7 @@ proc `[]=`*(l: ComboItems, i: int, s: string) =
   if i < 0 or i >= l.cb.fItems.len: return
   l.cb.fItems[i] = s
   if l.cb.fSorted: l.cb.resort() else: l.cb.itemsChanged()
+  l.cb.refindIndex()
 proc indexOf*(l: ComboItems, s: string): int = l.cb.findItem(s)
 iterator items*(l: ComboItems): string =
   for s in l.cb.fItems: yield s
