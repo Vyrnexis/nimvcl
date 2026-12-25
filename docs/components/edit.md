@@ -28,6 +28,7 @@ pass.password = true                       # shows dots
 | `charCase` | `EditCharCase` | `ecNormal`, `ecUpperCase`, `ecLowerCase` |
 | `numbersOnly` | bool | Accept only digits |
 | `borderStyle` | `EditBorder` | `ebSingle` or `ebNone` |
+| `alignment` | `HAlign` | `taLeft` (default), `taCenter` or `taRight`. Lines wider than the view behave as left aligned |
 | `autoSelect` | bool | Select all when the edit gets the focus (also by a click: see Tips) |
 | `selStart`, `selLength`, `selText`, `caretPos` | int / string | Selection and caret (UTF-8 byte indexes) |
 | `color` | Color | Own background: the box fill (`TEdit.Color`); default `theme.surface`. A disabled edit fades it. With no `font.color`, text stays readable on a dark or light fill. Set it and `parentColor` turns off |

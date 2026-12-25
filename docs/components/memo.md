@@ -31,6 +31,7 @@ echo memo.text            # lines joined with "\n"
 | `maxLength` | int | Limit in characters |
 | `placeholder` | string | Hint while empty |
 | `borderStyle` | `BorderStyle` | `bsSingle` (default) or `bsNone`: no border, no focus ring and square corners, so the control can sit flush in a panel |
+| `alignment` | `HAlign` | `taLeft` (default), `taCenter` or `taRight`. Lines wider than the view behave as left aligned |
 | `caretPos` | `MemoPos` | `(line, col)` with a byte column |
 | `selStart`, `selLength`, `selText` | | Selection in the joined text (byte offsets). Setting `selText` replaces the selection (one undo step, works when `readOnly`) |
 | `color` | Color | Own background: the editor background; default `theme.surface`. Set it and `parentColor` turns off |

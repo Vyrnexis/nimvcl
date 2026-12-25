@@ -590,6 +590,33 @@ suite "edit":
     e.pasteFromClipboard()
     check e.text == "a b c d"
 
+  test "alignment: caret, hit testing and overflow fallback":
+    let f = newShown()
+    let e = f.mkEdit("Hi", w = 200)
+    f.settle()
+    e.caretPos = 0
+    let xLeft = e.caretPixelX
+    e.alignment = taCenter
+    let xCenter = e.caretPixelX
+    e.alignment = taRight
+    let xRight = e.caretPixelX
+    check xLeft < xCenter and xCenter < xRight
+    # Hit testing agrees with caret
+    for al in [taLeft, taCenter, taRight]:
+      e.alignment = al
+      e.caretPos = 1
+      let cx = e.caretPixelX
+      check e.indexAtPoint(cx) == 1
+    # Line wider than view behaves as left aligned
+    e.text = "this is a very long line that definitely overflows the edit control width"
+    e.caretPos = 0
+    e.alignment = taLeft
+    let ol = e.caretPixelX
+    e.alignment = taCenter
+    check e.caretPixelX == ol
+    e.alignment = taRight
+    check e.caretPixelX == ol
+
   test "blink timer stops while the form is hidden":
     let f = newShown()
     let e = f.mkEdit("x")

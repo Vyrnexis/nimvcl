@@ -651,6 +651,37 @@ suite "memo":
     settle(f)
     check m.scrollPosY == 0
 
+  test "alignment: caret, hit testing, wrap and overflow fallback":
+    let f = newShown()
+    let m = f.mkMemo("Hi", w = 240, h = 100)
+    settle(f)
+    m.caretPos = (0, 0)
+    let xLeft = m.caretRect.x
+    m.alignment = taCenter
+    let xCenter = m.caretRect.x
+    m.alignment = taRight
+    let xRight = m.caretRect.x
+    check xLeft < xCenter and xCenter < xRight
+    for al in [taLeft, taCenter, taRight]:
+      m.alignment = al
+      m.caretPos = (0, 1)
+      let cr = m.caretRect
+      check m.posAtPoint(cr.x, cr.y + 2) == (0, 1)
+    # Overflow line behaves as left aligned
+    m.text = "this is a very long line that definitely overflows the memo viewport width"
+    m.caretPos = (0, 0)
+    m.alignment = taLeft
+    let ol = m.caretRect.x
+    m.alignment = taRight
+    check m.caretRect.x == ol
+    # Wrapped lines align per visual line
+    m.wordWrap = true
+    m.text = "alpha beta gamma delta epsilon zeta eta theta iota kappa"
+    settle(f)
+    m.alignment = taRight
+    let rLast = m.posAtPoint(m.viewport.right - 10, m.viewport.y + m.rowHeight + 2)
+    check rLast.line == 0 and rLast.col > 0
+
 suite "memo large":
   setup:
     Application.init()

@@ -28,6 +28,7 @@ between minor versions.
   text programmatically as one undo step, even when `readOnly`.
 - `Memo`: `onSelectionChange` fires once per caret or selection change.
 - `Memo`: `followEnd` keeps the view scrolled to the end when text is appended.
+- `Edit` and `Memo`: `alignment` aligns text, caret, selection and placeholder.
 
 ### Designer
 

@@ -30,7 +30,7 @@ import std/[unicode, monotimes, times, math]
 import ../graphics/[geometry, color, font, canvas, context]
 import ../core/[types, control, theme, input, timer, form, application]
 import ./editmodel, ./common
-export editmodel.EditCharCase, editmodel.runeCount
+export editmodel.EditCharCase, editmodel.runeCount, canvas.HAlign
 
 type
   EditBorder* = enum ebSingle, ebNone
@@ -40,6 +40,7 @@ type
     fPlaceholder: string
     fPasswordChar: Rune                ## Rune(0): not a password edit
     fBorderStyle: EditBorder
+    fAlignment: HAlign
     fAutoSelect: bool
     fScroll: float32
     scrollDirty: bool
@@ -179,16 +180,28 @@ proc indexAtX(e: Edit, s: string, x: float32): int =
   let w2 = ctx.measureDevice(s[0 ..< n2], e.font).w
   if xd - w1 < w2 - xd: n else: n2
 
+proc lineOriginX(e: Edit, lineW: float32): float32 =
+  ## Client x where text of width `lineW` starts (scroll applied).
+  ## Lines wider than the text area behave as left aligned.
+  let ta = e.textArea
+  if e.fAlignment == taLeft or lineW >= ta.w:
+    if e.scrollDirty: e.updateScroll()
+    return ta.x - e.fScroll
+  case e.fAlignment
+  of taLeft: ta.x - e.fScroll
+  of taCenter: ta.x + floor((ta.w - lineW) / 2)
+  of taRight: ta.x + (ta.w - lineW)
+
 proc modelIndexAt(e: Edit, x: float32): int =
   ## Model byte index for a client x (composition ignored).
   let m = e.model
-  let ta = e.textArea
-  let rel = x - ta.x + e.fScroll
+  let base = if e.isPassword: m.displayText(e.fPasswordChar) else: m.text
+  let rel = x - e.lineOriginX(e.textWidth(base))
   if e.isPassword:
-    let d = e.indexAtX(m.displayText(e.fPasswordChar), rel)
+    let d = e.indexAtX(base, rel)
     m.toModelIndex(d, e.fPasswordChar)
   else:
-    e.indexAtX(m.text, rel)
+    e.indexAtX(base, rel)
 
 proc updateIme(e: Edit) =
   if e.focused:
@@ -297,6 +310,13 @@ proc `borderStyle=`*(e: Edit, v: EditBorder) =
   e.fBorderStyle = nv
   e.touched()
 
+func alignment*(e: Edit): HAlign = e.fAlignment
+proc `alignment=`*(e: Edit, v: HAlign) =
+  ## Horizontal alignment of the text and placeholder (taLeft, taCenter, taRight).
+  if v == e.fAlignment: return
+  e.fAlignment = v
+  e.touched()
+
 proc selStart*(e: Edit): int = e.model.selStart
 proc `selStart=`*(e: Edit, v: int) = e.model.selStart = v; e.touched()
 proc selLength*(e: Edit): int = e.model.selLength
@@ -392,7 +412,7 @@ proc caretRect*(e: Edit): RectF =
   let ta = e.textArea
   let sh = e.shown
   let lh = e.lineHeight
-  let x = ta.x - e.scrollOffset + e.caretX(sh)
+  let x = e.lineOriginX(e.textWidth(sh.text)) + e.caretX(sh)
   rectF(x, ta.y + floor((ta.h - lh) / 2), 1, lh)
 
 proc caretPixelX*(e: Edit): float32 = e.caretRect.x
@@ -629,13 +649,14 @@ method paint*(e: Edit, c: Canvas) =
   let fm = c.fontMetrics(font)
   let lh = fm.lineHeight
   let ty = ta.y + floor((ta.h - lh) / 2)
-  let tx = ta.x - e.scrollOffset
   let textCol = e.ink(t, bg, enabled)
   c.pushClip(ta)
 
   let sh = e.shown
+  let tx = e.lineOriginX(e.textWidth(sh.text))
   if e.showsPlaceholder:
-    c.drawText(e.fPlaceholder, font, ta.x, ty,
+    let px = e.lineOriginX(e.textWidth(e.fPlaceholder))
+    c.drawText(e.fPlaceholder, font, px, ty,
                if enabled: legible(t.textMuted, bg) else: t.textDisabled)
   elif sh.text.len > 0:
     template xOf(i: int): float32 = tx + e.textWidth(sh.text[0 ..< i])

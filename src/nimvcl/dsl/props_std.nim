@@ -553,6 +553,7 @@ registerClass(TabSheet, parent = Container):
 registerClass(Edit, parent = Control):
   category Appearance:
     borderStyle: EditBorder
+    alignment: HAlign
     placeholder: string
   category Behaviour:
     password: bool
@@ -572,6 +573,7 @@ registerClass(Edit, parent = Control):
 registerClass(Memo, parent = ScrollingControl):
   category Appearance:
     borderStyle: BorderStyle
+    alignment: HAlign
     scrollBars: MemoScrollBars
     placeholder: string
   category Behaviour:

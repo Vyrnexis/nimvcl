@@ -73,6 +73,7 @@ type
 
   Memo* = ref object of ScrollingControl
     fBorder: BorderStyle
+    fAlignment: HAlign
     model: MemoModel
     layouts: seq[LineLayout]
     fRows: seq[int32]         ## visual rows per line (wrap mode)
@@ -551,6 +552,20 @@ proc caretDisplayCol(e: Memo): int =
   if e.composition.len > 0 and c.line == e.compLine: e.compCol + e.compCursor
   else: c.col
 
+proc alignOffset(e: Memo, lineW: float32): float32 {.inline.} =
+  if e.fAlignment == taLeft: return 0'f32
+  let avail = max(e.viewport.w - 2 * PadX, 0'f32)
+  if lineW >= avail: return 0'f32
+  case e.fAlignment
+  of taLeft: 0'f32
+  of taCenter: floor((avail - lineW) / 2)
+  of taRight: avail - lineW
+
+proc rowAlignOffset(e: Memo, line: int, text: string, a, b: int): float32 =
+  if e.fAlignment == taLeft: return 0'f32
+  let w = if e.fWrap: e.widthTabs(text, a, b) else: e.layouts[line].width
+  e.alignOffset(w)
+
 proc rowAndX(e: Memo, line, col: int, eol: bool): (int, float32) =
   ## Visual row and x (from the text origin) of byte `col` of `line` (displayed text).
   e.ensureLayout(line)
@@ -560,8 +575,9 @@ proc rowAndX(e: Memo, line, col: int, eol: bool): (int, float32) =
     let br = e.layouts[line].breaks
     while k < br.len and int(br[k]) <= col: inc k
     if eol and k > 0 and int(br[k - 1]) == col: dec k
-  let (a, _) = e.vlineBounds(line, k, text.len)
-  (e.rowStart(line) + k, e.widthTabs(text, a, min(col, text.len)))
+  let (a, b) = e.vlineBounds(line, k, text.len)
+  let ox = e.rowAlignOffset(line, text, a, b)
+  (e.rowStart(line) + k, ox + e.widthTabs(text, a, min(col, text.len)))
 
 proc posAtRowX(e: Memo, row: int, x: float32): (MemoPos, bool) =
   ## Model position nearest to visual `row` and `x` (from the text origin).
@@ -571,7 +587,8 @@ proc posAtRowX(e: Memo, row: int, x: float32): (MemoPos, bool) =
   let k = clamp(r - e.rowStart(line), 0, n - 1)
   let text = e.model.line(line)
   let (a, b) = e.vlineBounds(line, k, text.len)
-  var col = e.slotTabs(text, a, b, x)
+  let ox = e.rowAlignOffset(line, text, a, b)
+  var col = e.slotTabs(text, a, b, x - ox)
   var eol = false
   if k < n - 1 and col >= b:
     col = b
@@ -687,6 +704,14 @@ proc `borderStyle=`*(x: Memo, v: BorderStyle) =
   if v == x.fBorder: return
   x.fBorder = v
   x.invalidate()
+
+func alignment*(e: Memo): HAlign = e.fAlignment
+proc `alignment=`*(e: Memo, v: HAlign) =
+  ## Horizontal alignment of each visual line and the placeholder. Lines wider
+  ## than the viewport behave as left aligned.
+  if v == e.fAlignment: return
+  e.fAlignment = v
+  e.invalidate()
 
 proc initMemo*(e: Memo, owner: Component = nil) =
   e.initScrollingControl(owner)
@@ -1299,7 +1324,8 @@ method paint*(e: Memo, c: Canvas) =
   c.pushClip(vp)
 
   if e.showsPlaceholder:
-    c.drawText(e.fPlaceholder, font, o.x, e.rowTop(0),
+    let px = o.x + e.alignOffset(e.tw(e.fPlaceholder))
+    c.drawText(e.fPlaceholder, font, px, e.rowTop(0),
                if enabled: legible(t.textMuted, bg) else: t.textDisabled)
   else:
     let n = model.lineCount
@@ -1322,6 +1348,7 @@ method paint*(e: Memo, c: Canvas) =
         let (a, b) = e.vlineBounds(line, k, text.len)
         let y = e.rowTop(row)
         if y + rh > vp.y:
+          let rx = o.x + e.rowAlignOffset(line, text, a, b)
           var lo = 0
           var hi = 0
           var brk = false
@@ -1332,26 +1359,26 @@ method paint*(e: Memo, c: Canvas) =
             hi = min(hi, b)
             brk = line < selB.line and k == nv - 1
           if showSel and (hi > lo or brk):
-            let x0 = o.x + (if hi > lo: e.widthTabs(text, a, lo) else: e.widthTabs(text, a, b))
+            let x0 = rx + (if hi > lo: e.widthTabs(text, a, lo) else: e.widthTabs(text, a, b))
             var wsel = if hi > lo: e.widthTabs(text, lo, hi) else: 0'f32
             if brk: wsel += BreakMark
             c.fillRect(rectF(x0, y, wsel, rh), selCol)
-            e.drawRun(c, text, a, lo, o.x, y, textCol)
+            e.drawRun(c, text, a, lo, rx, y, textCol)
             if hi > lo:
-              e.drawRun(c, text, lo, hi, o.x + e.widthTabs(text, a, lo), y, selTxt)
-              e.drawRun(c, text, hi, b, o.x + e.widthTabs(text, a, hi), y, textCol)
+              e.drawRun(c, text, lo, hi, rx + e.widthTabs(text, a, lo), y, selTxt)
+              e.drawRun(c, text, hi, b, rx + e.widthTabs(text, a, hi), y, textCol)
           elif b > a:
-            e.drawRun(c, text, a, b, o.x, y, textCol)
+            e.drawRun(c, text, a, b, rx, y, textCol)
           if composing and line == e.compLine:
             let ca = max(e.compCol, a)
             let cb = min(e.compCol + e.composition.len, b)
             if cb > ca:
               let base = y + fm.ascent + 1.5'f32
-              underline(c, o.x + e.widthTabs(text, a, ca), o.x + e.widthTabs(text, a, cb),
+              underline(c, rx + e.widthTabs(text, a, ca), rx + e.widthTabs(text, a, cb),
                         base, 1, textCol)
               let sa = max(e.compCol + e.compCursor, a)
               if sa < cb:
-                underline(c, o.x + e.widthTabs(text, a, sa), o.x + e.widthTabs(text, a, cb),
+                underline(c, rx + e.widthTabs(text, a, sa), rx + e.widthTabs(text, a, cb),
                           base, 2, t.accent)
         inc row
         inc k
