@@ -681,6 +681,8 @@ registerClass(SearchEdit, parent = Container, kids = noKids()):
     suggestMode: SuggestMode
     maxSuggestions: int
   category Data:
+    dataSource: DataSource
+    dataField: string
     text: string
     suggestions: seq[string]
   category Events:
@@ -696,6 +698,8 @@ registerClass(ShortcutEdit, parent = Control):
     requireModifier: bool
     readOnly: bool
   category Data:
+    dataSource: DataSource
+    dataField: string
     prop shortcut, string, getShortcut, setShortcut
   category Events:
     onChange: NotifyEvent

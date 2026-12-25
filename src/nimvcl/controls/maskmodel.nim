@@ -278,61 +278,64 @@ func slotOfByteIndex*(m: MaskModel, byteIdx: int): int =
     off = nextOff
   m.slots.len
 
+func literalAfter(m: MaskModel, slot: int, r: Rune): int =
+  ## The next group of literals holds `r`: its slot, else -1.
+  result = -1
+  var i = slot
+  while i < m.slots.len and m.slots[i].isEditable: inc i
+  while i < m.slots.len and not m.slots[i].isEditable:
+    if m.slots[i].literal == r: return i
+    inc i
+
 proc setText*(m: var MaskModel, s: string) =
-  ## Populates editable slots from `s`; invalid characters are skipped so
-  ## valid characters that fit are kept.
+  ## Fills the places from `s`. A literal ends its group, so "1/2" leaves places
+  ## blank; characters that do not fit are skipped.
   m.clearValues()
-  if s.len == 0 or m.slots.len == 0: return
+  var places = 0
+  for slot in m.slots:
+    if slot.isEditable: inc places
+  # A text stored without literals has none, also when a digit looks like one.
+  let literals = m.saveLiterals or s.runeLen > places
   var slot = 0
   for raw in s.runes:
-    while slot < m.slots.len:
-      if m.slots[slot].kind == mskLiteral:
-        if raw == m.slots[slot].literal:
-          inc slot
-          break
+    if slot < m.slots.len and not m.slots[slot].isEditable:
+      if literals and raw == m.slots[slot].literal:
         inc slot
-      else:
-        let r = applyCase(raw, m.slots[slot].caseMode)
-        if r == m.blankChar:
-          m.slots[slot].value = Rune(0)
-          inc slot
-          break
-        if m.slots[slot].accepts(r):
-          m.slots[slot].value = r
-          inc slot
-          break
-        # Skip incompatible input rune instead of losing later matching runes.
-        break
+        continue
+      slot = m.nextEditable(slot)
     if slot >= m.slots.len: break
+    let r = applyCase(raw, m.slots[slot].caseMode)
+    if raw == m.blankChar: inc slot
+    elif m.slots[slot].accepts(r):
+      m.slots[slot].value = r
+      inc slot
+    elif literals:
+      let lit = m.literalAfter(slot, raw)
+      if lit >= 0: slot = lit + 1
 
 proc insertAt*(m: var MaskModel, startSlot: int, text: string): tuple[changed: bool, newSlot: int] =
-  ## Inserts/overwrites runes starting at `startSlot`. Jumps over literals;
-  ## typing a literal directly advances past it.
-  result.newSlot = m.nextEditable(startSlot)
-  if text.len == 0 or m.slots.len == 0: return
+  ## Writes runes from `startSlot` on over what is there. Literals are jumped
+  ## over; typing the next one moves behind it.
   var slot = max(startSlot, 0)
+  result.changed = false
   for raw in text.runes:
     if slot >= m.slots.len: break
-    if m.slots[slot].kind == mskLiteral:
+    if not m.slots[slot].isEditable:
       if raw == m.slots[slot].literal:
-        slot = m.nextEditable(slot + 1)
-        result.newSlot = slot
+        inc slot
         continue
       slot = m.nextEditable(slot)
       if slot >= m.slots.len: break
     let r = applyCase(raw, m.slots[slot].caseMode)
-    if m.slots[slot].accepts(r):
-      if m.slots[slot].value != r:
-        m.slots[slot].value = r
+    if raw == m.blankChar or m.slots[slot].accepts(r):
+      let v = if raw == m.blankChar: Rune(0) else: r
+      if m.slots[slot].value != v:
+        m.slots[slot].value = v
         result.changed = true
-      slot = m.nextEditable(slot + 1)
-      result.newSlot = slot
-    elif raw == m.blankChar:
-      if m.slots[slot].value != Rune(0):
-        m.slots[slot].value = Rune(0)
-        result.changed = true
-      slot = m.nextEditable(slot + 1)
-      result.newSlot = slot
+      inc slot
+    else:
+      let lit = m.literalAfter(slot, raw)
+      if lit >= 0: slot = lit + 1
   result.newSlot = m.nextEditable(slot)
 
 proc blankRange*(m: var MaskModel, startSlot, endSlot: int): bool =

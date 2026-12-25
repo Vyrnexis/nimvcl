@@ -143,7 +143,6 @@ method runEditCommand*(c: ShortcutEdit, cmd: EditCommand) =
 method doExit*(c: ShortcutEdit) =
   c.fPendingMods = {}
   procCall doExit(Control(c))
-  c.notifyLeft()
   c.invalidate()
 
 method doEnter*(c: ShortcutEdit) =
@@ -185,7 +184,10 @@ method doKeyDown*(c: ShortcutEdit, key: var Key, shift: ShiftState) =
     return
 
   c.fPendingMods = {}
-  if c.fRequireModifier and mods == {} and not isFunctionKey(key):
+  # Shift with a letter is how one types a capital, no shortcut
+  let plain = mods == {} or (mods == {ssShift} and uint32(key) in 32'u32 .. 0x3FFF_FFFF'u32 and
+                             key != keyDelete)
+  if ssSuper in shift or (c.fRequireModifier and plain and not isFunctionKey(key)):
     c.invalidate()
     key = Key(0)
     return

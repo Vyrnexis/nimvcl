@@ -34,7 +34,7 @@ import ../controls/[common, button, checkbox, radiobutton, toggleswitch, label,
                     edit, memo, panel, listbox, listview, treeview, grids,
                     pagecontrol, combobox, trackbar, rangeslider, progressbar, menus, toolbar,
                     statusbar, scrollbar, imagectl, spinedit, segmentedcontrol, checklistbox,
-                    calendar, collapsible, feedback, pathedit, searchedit, shortcutedit, maskedit, shapes]
+                    calendar, collapsible, feedback, pathedit, searchedit, shortcutedit, shapes]
 
 export options, tables
 
@@ -322,7 +322,6 @@ proc inferValue(c: Control): string =
   elif c of TimeEdit: TimeEdit(c).timeIso
   elif c of SearchEdit: SearchEdit(c).text
   elif c of ShortcutEdit: ShortcutEdit(c).text
-  elif c of MaskEdit: MaskEdit(c).text
   elif c of FileNameEdit: FileNameEdit(c).fileName
   elif c of DirectoryEdit: DirectoryEdit(c).directory
   elif c of CalendarView: CalendarView(c).dateIso

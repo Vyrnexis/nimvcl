@@ -61,6 +61,7 @@ type
     fHideSelection: bool
     fModified: bool
     fSettingText: bool                 ## the next model change comes from `text=`
+    fQuiet: bool                       ## `showText`: nobody is told
     fPickingSuggest: bool              ## replacing text with a picked suggestion
     fScroll: float32
     scrollDirty: bool
@@ -261,8 +262,13 @@ proc stopDrag(e: Edit) =
 
 # ------------------------------------------------------------ construction
 
+method editKey*(e: Edit, key: var Key, shift: ShiftState) {.base.} =
+  ## A key without Alt, after `onKeyDown` and before the edit's own handling;
+  ## `Key(0)` keeps it. Base: nothing.
+  discard
+
 method editChanged*(e: Edit, byCode: bool) {.base.} =
-  ## Called after the edit's text changed, before `onChange`.
+  ## Called after the edit's text changed, before links and `onChange` hear it.
   discard
 
 proc initEdit*(e: Edit, owner: Component = nil) =
@@ -282,8 +288,9 @@ proc initEdit*(e: Edit, owner: Component = nil) =
     e.fSettingText = false
     e.fPickingSuggest = false
     e.touched()
+    if e.fQuiet: return
+    e.editChanged(byCode)              # first: a descendant may correct the text
     e.notifyValue(done = byCode or picking)
-    e.editChanged(byCode)
     let h = e.onChange
     if h != nil: h(e)
 
@@ -432,6 +439,22 @@ proc updateSuggestions(e: Edit) =
     if e.fSuggestPopup == q:
       e.fSuggestPopup = nil
       e.fSuggestList = nil
+
+proc showText*(e: Edit, v: string) =
+  ## Replaces the text without telling anyone, for descendants that tell it
+  ## themselves (`notifyValue` and `onChange`).
+  e.composition = ""
+  e.stopDrag()
+  let was = e.fQuiet
+  e.fQuiet = true
+  e.model.setText(v)
+  e.fQuiet = was
+
+proc endComposition*(e: Edit) =
+  ## The input method's text was committed or dropped.
+  if e.composition.len == 0: return
+  e.composition = ""
+  e.touched()
 
 proc `text=`*(e: Edit, v: string) =
   ## Replaces the text (caret to the end, undo history cleared). Fires
@@ -850,8 +873,9 @@ method doKeyDown*(e: Edit, key: var Key, shift: ShiftState) =
         e.pickSuggestion(e.fSuggestList.selected)
         key = Key(0)
         return
-      elif key == keyTab:
-        e.closeSuggestions()
+      e.closeSuggestions()
+  e.editKey(key, shift)
+  if key == Key(0): return
   let prevAnchor = m.anchor
   let prevCaret = m.caret
   let prevText = m.text

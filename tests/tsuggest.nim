@@ -113,7 +113,9 @@ suite "Edit suggestions popup":
     # Enter without highlight is NOT consumed (default button still works)
     var k = keyEnter
     e.doKeyDown(k, {})
-    check k == keyEnter
+    check k == keyEnter and not e.suggestionsOpen
+    e.text = ""
+    f.typeText("a")
 
     # Down/Up highlight
     discard f.keyEv(keyDown)
