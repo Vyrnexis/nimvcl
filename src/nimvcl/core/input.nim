@@ -97,7 +97,12 @@ func hovered*(ui: UiRoot): Control = ui.fHovered
 func captured*(ui: UiRoot): Control = ui.fCaptured
 func focusedControl*(ui: UiRoot): Control = ui.fFocused
 
-func inside(a, b: Control): bool =
+func mousePos*(ui: UiRoot): PointF = ui.lastPos
+  ## The last known mouse position in form coordinates.
+func leftButtonDown*(ui: UiRoot): bool = mbLeft in ui.buttons
+  ## The left button was pressed in this form and is still down.
+
+func inside*(a, b: Control): bool =
   ## `b` is `a` or one of its descendants.
   b != nil and (a == b or a.isAncestorOf(b))
 
@@ -120,6 +125,14 @@ var debugDirty = -1              # NIMVCL_DEBUG_DIRTY=1: outline the repainted r
 proc debugDirtyOn(): bool =
   if debugDirty < 0: debugDirty = (if getEnv("NIMVCL_DEBUG_DIRTY") == "1": 1 else: 0)
   debugDirty == 1
+
+var dragHook*: proc(ui: UiRoot, pe: PlatformEvent, p: PointF): bool {.nimcall.}
+  ## Set by core/dragdrop.nim: sees each event first (`p`: form coordinates of a
+  ## mouse event); true when a drag used it.
+var dragPressHook*: proc(c: Control, x, y: float32) {.nimcall.}
+  ## Set by core/dragdrop.nim: the left button went down on a `dmAutomatic` control.
+var dragLostHook*: proc(c: Control) {.nimcall.}
+  ## Set by core/dragdrop.nim: `c` and all in it cannot take part in a drag now.
 
 func touches(a, b: RectF): bool =
   ## Overlap or share an edge.
@@ -224,6 +237,7 @@ proc currentFocusTimestamp(ui: UiRoot, changedAt = 0'u64): uint64 =
   else: eventTicksNs()
 
 method controlLost*(ui: UiRoot, c: Control) =
+  if dragLostHook != nil: dragLostHook(c)
   if inside(c, ui.fHovered):
     ui.hoverStale = true      # callers invalidate the area `c` covered
     let old = ui.fHovered
@@ -362,7 +376,7 @@ proc buttonShift(ui: UiRoot): ShiftState =
   if mbRight in ui.buttons: result.incl ssRight
   if mbMiddle in ui.buttons: result.incl ssMiddle
 
-proc hitAt(ui: UiRoot, p: PointF): Control =
+proc mouseTargetAt*(ui: UiRoot, p: PointF): Control =
   ## The mouse target at `p`. A disabled control (or one inside a disabled
   ## container) is hit but takes no input, and what lies below it does not get
   ## it either (VCL): the result is nil there.
@@ -374,7 +388,7 @@ proc hitAt(ui: UiRoot, p: PointF): Control =
 
 proc designFor(ui: UiRoot, p: PointF, h: Control): DesignHook =
   ## The design hook that owns the pointer at `p`, where `h` is the mouse
-  ## target there (`hitAt`); nil: normal routing.
+  ## target there (`mouseTargetAt`); nil: normal routing.
   if ui.fDesignCap != nil: return ui.fDesignCap
   if ui.fCaptured != nil: return nil
   for d in ui.designers:
@@ -390,7 +404,7 @@ proc hoverAt(ui: UiRoot, p: PointF, h: Control): Control =
   if ui.designers.len > 0 and ui.designFor(p, h) != nil: return nil
   h
 
-proc hoverAt(ui: UiRoot, p: PointF): Control = ui.hoverAt(p, ui.hitAt(p))
+proc hoverAt(ui: UiRoot, p: PointF): Control = ui.hoverAt(p, ui.mouseTargetAt(p))
 
 proc addDesigner*(ui: UiRoot, d: DesignHook) =
   ## Attaches a design hook (see core/design.nim). The first one gets the keys.
@@ -413,6 +427,7 @@ proc removeDesigner*(ui: UiRoot, d: DesignHook) =
 
 proc cancelInteraction*(ui: UiRoot) =
   ## Drops mouse capture, pressed state and hover (window deactivated/hidden).
+  if dragLostHook != nil: dragLostHook(ui.root)
   let cap = ui.fCaptured
   let dcap = ui.fDesignCap
   ui.fDesignCap = nil
@@ -428,7 +443,7 @@ proc mouseMove(ui: UiRoot, p: PointF, shift: ShiftState): bool =
   ui.mouseInside = true
   let shift = shift + ui.buttonShift
   var target: Control
-  let hit = if ui.fCaptured == nil: ui.hitAt(p) else: nil   # once per event
+  let hit = if ui.fCaptured == nil: ui.mouseTargetAt(p) else: nil   # once per event
   if ui.designers.len > 0:
     let d = ui.designFor(p, hit)
     if d != nil:
@@ -458,7 +473,7 @@ proc mouseDown(ui: UiRoot, p: PointF, button: MouseButton, shift: ShiftState,
                clicks: int): bool =
   ui.lastPos = p
   ui.mouseInside = true
-  let hit = if ui.fCaptured == nil: ui.hitAt(p) else: nil   # once per event
+  let hit = if ui.fCaptured == nil: ui.mouseTargetAt(p) else: nil   # once per event
   if ui.designers.len > 0:
     let d = ui.designFor(p, hit)
     if d != nil:
@@ -497,6 +512,9 @@ proc mouseDown(ui: UiRoot, p: PointF, button: MouseButton, shift: ShiftState,
   if popupHook != nil: popupHook(target, phRegister, button, p)
   target.doMouseDown(button, sh, lp.x, lp.y)
   if dbl: target.doDblClick()
+  elif button == mbLeft and target.dragMode == dmAutomatic and ui.fPressed == target and
+      dragPressHook != nil:
+    dragPressHook(target, lp.x, lp.y)
   true
 
 proc rehover(ui: UiRoot, p: PointF) =
@@ -539,7 +557,7 @@ proc mouseUp(ui: UiRoot, p: PointF, button: MouseButton, shift: ShiftState): boo
   true
 
 proc mouseWheel(ui: UiRoot, p: PointF, dx, dy: float32, shift: ShiftState): bool =
-  let hit = if ui.fCaptured == nil: ui.hitAt(p) else: nil   # once per event
+  let hit = if ui.fCaptured == nil: ui.mouseTargetAt(p) else: nil   # once per event
   if ui.designers.len > 0:
     let d = ui.designFor(p, hit)
     if d != nil:
@@ -727,6 +745,8 @@ proc handle*(ui: UiRoot, pe: PlatformEvent): bool =
   let prevEventTs = ui.activeEventTimestamp
   ui.activeEventTimestamp = ts
   defer: ui.activeEventTimestamp = prevEventTs
+  if dragHook != nil and ui.win != nil:
+    if dragHook(ui, pe, pointF(ui.win.toLogical(pe.x), ui.win.toLogical(pe.y))): return true
   case pe.kind
   of ekMouseMove, ekMouseDown, ekMouseUp, ekMouseWheel:
     if ui.win == nil: return false

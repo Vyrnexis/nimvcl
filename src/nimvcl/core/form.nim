@@ -173,6 +173,13 @@ func ctx*(f: Form): RenderContext = f.fUi.ctx
 func win*(f: Form): PlatformWindow = f.fUi.win
 func hasWindow*(f: Form): bool = f.fUi.win != nil
 
+proc windowOrigin*(f: Form): PointF =
+  ## Where the form's client area is on the screen, in logical px. Wayland does
+  ## not tell; it is (0, 0) there.
+  if not f.hasWindow: return pointF(0, 0)
+  let (x, y) = f.win.position
+  pointF(f.win.toLogical(float32(x)), f.win.toLogical(float32(y)))
+
 # ------------------------------------------------------------ construction
 
 proc initForm*(f: Form, owner: Component = nil) =

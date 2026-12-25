@@ -35,6 +35,7 @@ quick example, then tables for properties, events and methods.
 | [Form files](guide/form-files.md) | NIF (`.nif`) text forms, `loadForm`, `loadNfm`, inheritance, the property registry and the property order |
 | [Layout](guide/layout.md) | `align`, `anchors`, margins, padding, constraints, autoSize |
 | [Events and input](guide/events-and-input.md) | Event types, keyboard, focus, disabled controls, mnemonics, shortcuts |
+| [Drag and drop](guide/drag-and-drop.md) | Dragging items between controls and forms |
 | [Docking](guide/docking.md) | Dock panels, floating windows, saving the layout |
 | [Design mode](guide/designer.md) | `FormDesigner`: select, move, resize, create and undo on a form |
 | [Actions](guide/actions.md) | One command shared by menus, toolbars, buttons and keys; releasing clients |

@@ -49,9 +49,9 @@ when not (defined(gcOrc) or defined(gcArc) or defined(gcAtomicArc)):
 import ../graphics/geometry
 import ../platform/[events, cursors, sdlutil]
 from ../platform/window import keyboardFocusId
-import ./theme, ./control, ./form, ./timer, ./input, ./popup
+import ./theme, ./control, ./form, ./timer, ./input, ./popup, ./dragdrop
 import ../private/postgate
-export popup
+export popup, dragdrop
 
 type
   TApplication* = ref object

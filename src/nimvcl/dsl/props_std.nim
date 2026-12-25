@@ -175,6 +175,8 @@ registerClass(Control, parent = Component, abstract = true):
     tabStop: bool
     popupMenu: PopupMenu
     action: Action
+    dragMode: DragMode
+    dragCursor: Cursor
   category Events:
     onClick: NotifyEvent
     onDblClick: NotifyEvent
@@ -192,6 +194,10 @@ registerClass(Control, parent = Component, abstract = true):
     onKeyUp: KeyEvent
     onKeyPress: KeyPressEvent
     onPaint: PaintEvent
+    onStartDrag: NotifyEvent
+    onDragOver: DragOverEvent
+    onDragDrop: DragDropEvent
+    onEndDrag: EndDragEvent
   nostore parentFont, parentColor
   defaultWhen font, parentFont
   defaultWhen color, parentColor

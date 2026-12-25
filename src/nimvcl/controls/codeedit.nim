@@ -172,7 +172,7 @@ type
   CodeHoverEvent* = proc(e: CodeEdit, pos: CodePos, area: HoverArea, pt: PointF)
   CodeEditEvent* = proc(e: CodeEdit)
 
-  DragMode = enum dmChar, dmWord, dmLine, dmGutter, dmMinimap
+  DragKind = enum dmChar, dmWord, dmLine, dmGutter, dmMinimap
 
   ExtraCaret* = object
     ## A secondary caret (Sublime-style multi-cursor): `pos` is the caret,
@@ -223,7 +223,7 @@ type
     blink, dragTimer, warmTimer: Timer
     dragging: bool
     dragX, dragY: float32
-    dragMode: DragMode
+    dragKind: DragKind
     dragA, dragB: CodePos
     composition: string
     compCursor: int
@@ -846,7 +846,7 @@ proc touched*(e: CodeEdit, follow = true) =
 
 proc stopDrag(e: CodeEdit) =
   e.dragging = false
-  if e.dragMode == dmMinimap: e.dragMode = dmChar
+  if e.dragKind == dmMinimap: e.dragKind = dmChar
   if e.dragTimer != nil: e.dragTimer.enabled = false
 
 proc endHover*(e: CodeEdit)
@@ -2693,7 +2693,7 @@ proc selectLineRange(e: CodeEdit, a, b: int, extend: bool) =
   else:
     m.setSelection(sel((lo, 0), endPos))
 
-proc setDragRange(e: CodeEdit, p: CodePos, mode: DragMode) =
+proc setDragRange(e: CodeEdit, p: CodePos, mode: DragKind) =
   let m = e.fModel
   case mode
   of dmWord:
@@ -2706,7 +2706,7 @@ proc setDragRange(e: CodeEdit, p: CodePos, mode: DragMode) =
   else:
     e.dragA = p
     e.dragB = p
-  e.dragMode = mode
+  e.dragKind = mode
 
 # -------------------------------------------------------------------- hover
 
@@ -2938,7 +2938,7 @@ method doMouseDown*(e: CodeEdit, button: MouseButton, shift: ShiftState,
     return
   if e.inMinimap(x, y):
     e.fMiniFirst = e.minimapFirst
-    e.dragMode = dmMinimap
+    e.dragKind = dmMinimap
     e.dragging = true
     e.dragX = x
     e.dragY = y
@@ -2973,7 +2973,7 @@ method doMouseDown*(e: CodeEdit, button: MouseButton, shift: ShiftState,
       e.onGutterClick(e, line, if area == 0: gaMarkers else: gaNumbers, button, handled)
     if handled: return
     e.selectLineRange(line, line, ssShift in shift)
-    e.dragMode = dmGutter
+    e.dragKind = dmGutter
     e.dragA = (line, 0)
     e.dragging = true
     e.dragX = x
@@ -3006,7 +3006,7 @@ method doMouseDown*(e: CodeEdit, button: MouseButton, shift: ShiftState,
     e.dragY = y
   else:
     m.setCaret(p, extend = ssShift in shift)
-    e.dragMode = dmChar
+    e.dragKind = dmChar
     e.dragging = true
     e.dragX = x
     e.dragY = y
@@ -3015,7 +3015,7 @@ method doMouseDown*(e: CodeEdit, button: MouseButton, shift: ShiftState,
 proc dragTo(e: CodeEdit) =
   let m = e.fModel
   let p = e.textPosAt(e.dragX, e.dragY)
-  case e.dragMode
+  case e.dragKind
   of dmChar: m.setCaret(p, extend = true)
   of dmMinimap: discard
   of dmGutter:
@@ -3028,7 +3028,7 @@ proc dragTo(e: CodeEdit) =
     else: m.setSelection(sel(endPos, (lo, 0)))
   of dmWord, dmLine:
     var a, b: CodePos
-    if e.dragMode == dmWord:
+    if e.dragKind == dmWord:
       let (wa, wb) = wordRangeIn(m.line(p.line), p.col)
       a = (p.line, wa)
       b = (p.line, wb)
@@ -3059,7 +3059,7 @@ method doMouseMove*(e: CodeEdit, shift: ShiftState, x, y: float32) =
     return
   e.dragX = x
   e.dragY = y
-  if e.dragMode == dmMinimap:
+  if e.dragKind == dmMinimap:
     e.minimapScrollTo(y, e.fMiniFirst)
     return
   let before = e.fModel.selections

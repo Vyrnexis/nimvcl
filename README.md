@@ -198,6 +198,7 @@ example. It is generated from the property registry; build it locally into
 - Guide: [application and forms](docs/guide/application-and-forms.md),
   [layout](docs/guide/layout.md),
   [events and input](docs/guide/events-and-input.md),
+  [drag and drop](docs/guide/drag-and-drop.md),
   [actions](docs/guide/actions.md),
   [threads and timers](docs/guide/threads-and-timers.md),
   [painting](docs/guide/painting.md), [theming](docs/guide/theming.md),

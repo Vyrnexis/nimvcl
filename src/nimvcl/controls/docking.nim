@@ -672,10 +672,7 @@ proc capturePlace(p: DockPanel): DockPlace =
 
 proc screenOrigin(f: Form): PointF =
   if dockScreenOrigin != nil: return dockScreenOrigin(f)
-  if f.hasWindow:
-    let (x, y) = f.win.position
-    return pointF(f.win.toLogical(float32(x)), f.win.toLogical(float32(y)))
-  pointF(0, 0)
+  f.windowOrigin
 
 proc floatRectOf(s: DockSite): RectF =
   ## Window rect of a floating site, logical screen px.

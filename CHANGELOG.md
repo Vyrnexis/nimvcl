@@ -22,13 +22,15 @@ between minor versions.
 - Text controls (`Edit`, `Memo`, `CodeEdit` and the edits inside other controls)
   show an edit menu on a right click when neither they nor their parents have a
   `popupMenu`. `onContextPopup` with `handled = true` turns it off.
-
 - `RichView` takes the focus whenever it has text, not only when it has links, and
   the paging keys, Home and End scroll it. Up and Down scroll and stop at links on
   the way; Left and Right go from link to link.
 
 ### Application and forms
 
+- Drag and drop between controls, also in different forms: `dragMode`, `beginDrag`,
+  `onStartDrag`, `onDragOver`, `onDragDrop`, `onEndDrag`, `dragCursor`. Escape
+  cancels, and holding near an edge scrolls. `Form.windowOrigin`.
 - `Application.showError(message, details)` shows an error you have caught, from
   any thread. `Application.onShowError` replaces its box.
 - `Application.openUrl` and `openFile` open the user's default application.

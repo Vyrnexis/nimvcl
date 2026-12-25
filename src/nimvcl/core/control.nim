@@ -88,6 +88,13 @@ type
     onKeyDown*, onKeyUp*: KeyEvent
     onKeyPress*: KeyPressEvent
     onPaint*: PaintEvent
+    # drag and drop between controls, see core/dragdrop.nim
+    dragMode*: DragMode
+    dragCursor*: Cursor         ## shown over a control that accepts; `crDefault`: `crSizeAll`
+    onStartDrag*: NotifyEvent
+    onDragOver*: DragOverEvent
+    onDragDrop*: DragDropEvent
+    onEndDrag*: EndDragEvent
 
   Container* = ref object of Control
     ## A control that holds children (TWinControl). Children are positioned by
@@ -122,6 +129,19 @@ type
   KeyEvent* = proc(sender: Control, key: var Key, shift: ShiftState)
   KeyPressEvent* = proc(sender: Control, text: var string)
   PaintEvent* = proc(sender: Control, canvas: Canvas)
+
+  DragMode* = enum
+    dmManual        ## a drag starts with `beginDrag`
+    dmAutomatic     ## pressing and moving the left button drags the control
+  DragState* = enum dsDragEnter, dsDragLeave, dsDragMove
+  DragOverEvent* = proc(sender, source: Control, x, y: float32, state: DragState,
+                        accept: var bool)
+    ## `source` is dragged over `sender`; `x`, `y` are in the sender's client
+    ## coordinates. `accept` is true at first; set it to false to refuse.
+  DragDropEvent* = proc(sender, source: Control, x, y: float32)
+    ## `source` was dropped on `sender`.
+  EndDragEvent* = proc(sender, target: Control, x, y: float32)
+    ## The drag of `sender` ended; `target` is nil when nothing took the drop.
 
   RootHost* = ref object of RootObj
     ## What a tree's root reports to (implemented by Form in phase 2b). All
@@ -426,6 +446,28 @@ method doExit*(c: Control) {.base.} =
   ## Lost keyboard focus.
   let h = c.onExit
   if h != nil: h(c)
+
+method dragOver*(c, source: Control, x, y: float32, state: DragState,
+                 accept: var bool) {.base.} =
+  ## Something is dragged over the control. Only called when `onDragOver` is
+  ## set. A list or tree overrides it to mark the item under the mouse.
+  let h = c.onDragOver
+  if h != nil: h(c, source, x, y, state, accept)
+
+method dragDrop*(c, source: Control, x, y: float32) {.base.} =
+  ## Something was dropped on the control. No `dsDragLeave` comes before it.
+  let h = c.onDragDrop
+  if h != nil: h(c, source, x, y)
+
+method dragStartsAt*(c: Control, x, y: float32): bool {.base.} =
+  ## Whether a press here may start a drag with `dmAutomatic`. A list says no
+  ## for its header and its empty part. Base: true.
+  true
+
+method dragScroll*(c: Control, x, y: float32): bool {.base.} =
+  ## Called again and again while something is held over the control: scrolls
+  ## when the point is near an edge. True when it scrolled.
+  false
 
 method captureLost*(c: Control) {.base.} =
   ## Mouse capture was taken away without a mouse-up (the window lost focus or

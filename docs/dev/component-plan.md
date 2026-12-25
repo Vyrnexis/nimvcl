@@ -209,7 +209,8 @@ The work runs on subscription limits, so context size matters as much as the amo
 | Planning | Done | Windows baseline is clean |
 | 1 (0.11) | Done, desktop check passed on Linux | All packages, 11a to 11g. Debug, release and Windows: 104 tests each; NimRAD's tests and the warning check are clean; reviewed |
 | 2 (0.12) | Done, desktop check passed on Linux | All packages, 12a to 12f. Tests pass on Linux (debug, release) and Windows; NimRAD's too. The review's 16 findings are fixed |
-| 3 to 6 (0.13 to 0.16) | Not started | |
+| 3 (0.13) | In progress | 13a built |
+| 4 to 6 (0.14 to 0.16) | Not started | |
 
 ### Decisions made in stage 1
 
@@ -233,3 +234,8 @@ The work runs on subscription limits, so context size matters as much as the amo
 - **LinkLabel (K1):** its text uses `<a href="...">`, as the VCL's does.
 - **Index in code (F6):** caret moves go by whole characters as seen; `setCaret` and `select` in code can still point inside one.
 - **Trying it:** the showcase, page Rich document, tab Chat log.
+
+### Decisions made in stage 3
+
+- **Drag and drop (F5):** one manager in `core/dragdrop.nim` behind the input router; the events are fields of `Control`. A control without `onDragOver` is passed over and its parent asked, unlike in the VCL, because controls such as `SpinEdit` have inner controls.
+- **Other forms on Wayland:** a program does not know where its windows are, so a drop outside is completed when another form sees the mouse right after the release. There is no `onDragOver` before that.
