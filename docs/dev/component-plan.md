@@ -208,7 +208,7 @@ The work runs on subscription limits, so context size matters as much as the amo
 |---|---|---|
 | Planning | Done | Windows baseline is clean |
 | 1 (0.11) | Done, desktop check passed on Linux | All packages, 11a to 11g. Debug, release and Windows: 104 tests each; NimRAD's tests and the warning check are clean; reviewed |
-| 2 (0.12) | Built, being reviewed and tested | All packages, 12a to 12f |
+| 2 (0.12) | Done, waiting for the desktop check | All packages, 12a to 12f. Tests pass on Linux (debug, release) and Windows; NimRAD's too. The review's 16 findings are fixed |
 | 3 to 6 (0.13 to 0.16) | Not started | |
 
 ### Decisions made in stage 1
@@ -231,4 +231,5 @@ The work runs on subscription limits, so context size matters as much as the amo
 - **Keyboard (R5):** Up and Down scroll and stop at links on the way; Left and Right go from link to link. The view takes the focus whenever it has text.
 - **Colour emoji (X1):** the experiment worked, in `RichView` only. SDL_ttf cannot scale the font's bitmaps, so `graphics/emoji.nim` scales them and `RichView` places them like images. `Edit`, `Memo` and `Label` would need the text engine to mix images into a line; they keep the plain symbols.
 - **LinkLabel (K1):** its text uses `<a href="...">`, as the VCL's does.
+- **Index in code (F6):** caret moves go by whole characters as seen; `setCaret` and `select` in code can still point inside one.
 - **Trying it:** the showcase, page Rich document, tab Chat log.
