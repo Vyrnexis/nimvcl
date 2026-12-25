@@ -55,7 +55,6 @@ Methods: `show(msg, kind = tkInfo)`, `dismiss()`, `prepareForDesign()`.
 
 ## Tips
 
-* See [ProgressBar](progressbar.md) for determinate progress and
-  [Timer](timer.md) for driving `BusyIndicator.step()`.
+* See [ProgressBar](progressbar.md) for determinate progress.
 
 [Back to the index](../README.md)

@@ -4,8 +4,8 @@ A read-only, side-by-side comparison of two texts. Both halves share one pair of
 scroll bars and the same aligned rows, so unequal line lengths and inserted or
 deleted lines stay in step. Lines carry line numbers and optional syntax colours,
 and the words that changed inside a modified line are highlighted. A header with
-**Previous** and **Next** buttons moves between changes. `DiffView` subclasses
-`ScrollingControl`.
+**Previous** and **Next** buttons moves between changes. `DiffView` is a
+`TextView`.
 
 ## Quick example
 

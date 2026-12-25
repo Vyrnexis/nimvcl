@@ -42,7 +42,7 @@ big.onDrawCell = proc(sender: Control, c: Canvas, col, row: int,
 | `fixedCols`, `fixedRows` | int | Frozen header cells |
 | `defaultColWidth`, `defaultRowHeight` | float32 | Defaults (64 and 24) |
 | `colWidths[c]`, `rowHeights[r]` | float32 | Per-slot overrides. In a form file `colWidths = '64, 120, 64'` / `rowHeights = '24, 40'` (every slot, comma-separated; not written while all are the default) |
-| `options` | `GridOptions` | `goRangeSelect`, `goRowSelect`, `goColSizing`, `goRowSizing`, `goColMoving`, `goEditing`, `goTabs`, `goAlwaysShowEditor` |
+| `options` | `GridOptions` | `goRangeSelect`, `goRowSelect`, `goColSizing`, `goRowSizing`, `goColMoving`, `goEditing`, `goTabs`, `goAlwaysShowEditor`, and `goThumbTracking` (accepted for VCL code; scrolling always follows the thumb) |
 | `col`, `row` | int | Current cell (never a fixed one) |
 | `selection` | `GridRect` | Selected range (inclusive) |
 | `horzLines`, `vertLines`, `hotTrack` | bool | Look |
@@ -70,6 +70,7 @@ big.onDrawCell = proc(sender: Control, c: Canvas, col, row: int,
 | `onGetPickList(sender, col, row, items: var seq[string])` | Override the pick list per cell (defaults to `colPickLists[col]`) |
 | `onEditButtonClick(sender, col, row)` | The `"..."` button of a `gekButton` cell was clicked or Ctrl+Enter was pressed |
 | `onFixedCellClick(sender, col, row)` | A header cell was clicked |
+| `onMeasureColumn(sender, col)` | The width a double click on a column border gives (DrawGrid) |
 | `onColWidthChanged`, `onRowHeightChanged` | After a resize |
 | `onColumnMoved(sender, fromCol, toCol)` | After a column was moved (`goColMoving` or `moveColumn`) |
 
@@ -134,14 +135,11 @@ StringGrid's `cells` opens a dialog (`StringGridDlgForm` of
 `nimvcl/controls/propeditors`): an editable grid (type, Tab and arrows move,
 Ctrl+V pastes a block) with Add / Delete row and column; OK applies `colCount`,
 `rowCount` and the cells. In the form file `cells` is a string list, one entry
-per row with its cells separated by a tab (`\t`); trailing empty cells and rows
+per row with its cells separated by a tab (`\09`); trailing empty cells and rows
 are left out, and a tab or line break inside a cell is saved as a space:
 
 ```
-cells = (
-  'Item\tQty\tPrice'
-  'Pen\t12'
-)
+(cells (list "Item\09Qty\09Price" "Pen\0912"))
 ```
 
 `cells`, `colWidths` and `rowHeights` are applied after `colCount` and

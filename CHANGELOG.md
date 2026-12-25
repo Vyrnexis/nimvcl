@@ -33,29 +33,6 @@ between minor versions.
 
 ### Application and forms
 
-- `CodeEdit` built-in completion list (`controls/completion.nim`):
-  `CompletionItem` (`text`, `insertText`, `detail`, `kind`), `onCompletion`,
-  `onCompletionAccept`, `showCompletion()` / `showCompletion(items)` for async
-  delivery, `hideCompletion()`, `completionVisible`, `autoComplete`,
-  `autoCompleteMin`, `completionTriggers`, and bounded `wordCompletion` from
-  nearby document identifiers. Word-wrap safe placement, keyboard and mouse
-  navigation, single-step undo on accept, and Ctrl+Space left alone when no
-  handler or `wordCompletion` is enabled.
-
-- `CodeEdit` / `CodeModel` text encodings (`controls/textencoding.nim`):
-  UTF-8, UTF-16 LE/BE, Windows-1252, ISO-8859-1 (Latin-1) and ISO-8859-15
-  (Latin-9). `loadFromFile(path)` detects BOM and clear UTF-16 zero-byte
-  patterns (never guessing an 8-bit encoding); `loadFromFile(path, encoding)`
-  forces one; `LoadReport.encoding` reports it. Setting `encoding` marks the
-  text modified without changing it. `saveToFile` and `saveCopyTo` write in
-  `encoding` with a BOM when `hasBom` is set, and raise `IOError` naming line
-  and column before writing or marking saved when a character cannot be
-  encoded.
-
-- `Memo`: find and replace (`find`, `findNext`, `findText`, `replaceCurrent`,
-  `replaceAll` as one undo step with capture groups, `readOnly` and `maxLength`
-  support), match highlighting (including matches spanning wrapped rows), F3 /
-  Shift+F3 navigation, and `FindBar.memo` linking.
 - Optional `nimvcl/asyncloop` module (`useAsyncDispatch`, `stopAsyncDispatch`,
   `spawnAsync`) to run `std/asyncdispatch` sockets and timers on the UI thread
   inside the main loop and modal dialogs without spinning while idle.
@@ -76,7 +53,6 @@ between minor versions.
 - The clipboard holds more than text: `Application.clipboardImage`,
   `clipboardFiles`, `clipboardHtml` and `clipboardHas`, and `setClipboard` for one
   thing in several forms.
-- `Image.saveToFile` and `encode` write PNG, JPEG and BMP; `copy` and `flattened`.
 - `Application.showError(message, details)` shows an error you have caught, from
   any thread. `Application.onShowError` replaces its box.
 - `Application.openUrl` and `openFile` open the user's default application.
@@ -112,6 +88,7 @@ between minor versions.
 
 ### Drawing
 
+- `Image.saveToFile` and `encode` write PNG, JPEG and BMP; `copy` and `flattened`.
 - `Canvas.fillPath` and `strokePath` draw any shape (`PathData`): lines, Bezier
   curves, arcs, holes; lines with round or square ends, corners and dashes.
 - Gradients: `linearGradient` and `radialGradient` for paths and as the fill of
@@ -124,6 +101,29 @@ between minor versions.
 
 ### Controls
 
+- `CodeEdit` built-in completion list (`controls/completion.nim`):
+  `CompletionItem` (`text`, `insertText`, `detail`, `kind`), `onCompletion`,
+  `onCompletionAccept`, `showCompletion()` / `showCompletion(items)` for async
+  delivery, `hideCompletion()`, `completionVisible`, `autoComplete`,
+  `autoCompleteMin`, `completionTriggers`, and bounded `wordCompletion` from
+  nearby document identifiers. Word-wrap safe placement, keyboard and mouse
+  navigation, single-step undo on accept, and Ctrl+Space left alone when no
+  handler or `wordCompletion` is enabled.
+
+- `CodeEdit` / `CodeModel` text encodings (`controls/textencoding.nim`):
+  UTF-8, UTF-16 LE/BE, Windows-1252, ISO-8859-1 (Latin-1) and ISO-8859-15
+  (Latin-9). `loadFromFile(path)` detects BOM and clear UTF-16 zero-byte
+  patterns (never guessing an 8-bit encoding); `loadFromFile(path, encoding)`
+  forces one; `LoadReport.encoding` reports it. Setting `encoding` marks the
+  text modified without changing it. `saveToFile` and `saveCopyTo` write in
+  `encoding` with a BOM when `hasBom` is set, and raise `IOError` naming line
+  and column before writing or marking saved when a character cannot be
+  encoded.
+
+- `Memo`: find and replace (`find`, `findNext`, `findText`, `replaceCurrent`,
+  `replaceAll` as one undo step with capture groups, `readOnly` and `maxLength`
+  support), match highlighting (including matches spanning wrapped rows), F3 /
+  Shift+F3 navigation, and `FindBar.memo` linking.
 - `SimpleChart` draws pies with a legend (`chartKind = ckPie`), and `pointColors`
   gives each bar, dot or slice its own color.
 - `ProgressBar.showInTaskbar` shows the progress on the form's taskbar button as
@@ -277,6 +277,36 @@ between minor versions.
   its timer when deactivated, hidden, freed or in design mode.
 - A `FindBar` in replace mode, an unselected `ComboBox` with an empty item and a
   collapsed `CollapsiblePanel` load from a form file as they were saved.
+- A handler that raises while the mouse is down, or while a popup, drag or modal
+  form is closing, no longer leaves the control with the mouse.
+- `Form.bringToFront` uses the activation token of a notification or a second start
+  on Wayland, so the window really comes to the front.
+- `Notifier` listens for the answer to a notification with a long timeout until it ends.
+- A `runOnUi` job queued before `Application.init` runs without waiting for an event.
+- `asyncloop` reports the error of a future once.
+- `CodeEdit`: folds move with their lines, and the find bar says why nothing was
+  replaced (read-only text, or a pattern that is invalid or too complex).
+- `ListBox`, `ComboBox`, `CheckListBox`, `ListView` and grids: the selection, sorting
+  and check marks stay right when a handler changes the list, and when a bound
+  source changes.
+- `TrackBar`, `RangeSlider`, `ProgressBar` and `SpinEdit` work over the whole range
+  of an `int`. One turn of the wheel on a `RangeSlider` is one `onChange`.
+- The browse and arrow buttons of read-only path and number fields do nothing.
+- `MaskEdit` keeps its old value when a new one does not fit the mask.
+- Dragging in an `Edit` selects whole characters, also emoji and accents made of
+  several parts.
+- Docking: `onClose` of a floating panel and Ctrl+F4 with a `PageControl` inside work,
+  and the line between panels can be dragged at its edge.
+- Form files: `colEditors` and `colPickLists` work with `loadForm` as with `loadNfm`,
+  a panel without a name in a `DockSite` is an error instead of an invisible panel,
+  and a number out of range gives an error with its position instead of ending the
+  program.
+- The form designer keeps the order of controls dragged together along a `FlowPanel`
+  or `GridPanel`. The inspector takes any finite number for `float64` properties.
+- Screen readers: names and values for link labels, text views, code editors and
+  masked edits, role names for calendars, charts and notifications.
+- Text drawn under a very small zoom is left out instead of raising `IOError`.
+- A tray icon and a notifier notice when the session bus is gone.
 
 ## [0.10.1] - 2026-12-24
 

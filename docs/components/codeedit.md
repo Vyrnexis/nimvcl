@@ -57,6 +57,8 @@ UTF-8 line (the status bar of an editor shows `line + 1`).
 | `borderStyle` | `BorderStyle` | `bsSingle` (default) or `bsNone`: no border, no focus ring and square corners, so the control can sit flush in a panel |
 | `tabWidth` | int | Width of a TAB in cells (default 4) |
 | `insertSpaces` | bool | Tab and indentation insert spaces (default) or TABs |
+| `wordWrap` | bool | Long lines go on in further rows, see below (default false) |
+| `showMinimap` | bool | A small overview of the text at the right edge; click or drag it to scroll (default false) |
 | `showWhitespace` | bool | Dots for spaces, arrows for TABs |
 | `showLineNumbers` | bool | The number column of the gutter (default true) |
 | `showIndentGuides` | bool | Thin vertical lines in the indentation (default true) |
@@ -69,6 +71,7 @@ UTF-8 line (the status bar of an editor shows `line + 1`).
 | `indentAfter` | string | Characters that make Enter indent one more level (`:=([{` for Nim, `([{` otherwise) |
 | `lineEnding` | `LineEnding` | `leLF` or `leCRLF`, written by `saveToFile` |
 | `encoding` | `TextEncoding` | `teUtf8`, `teUtf16LE`, `teUtf16BE`, `teWindows1252`, `teLatin1`, `teLatin9` used by `saveToFile` / `saveCopyTo`; setting it marks the text modified without changing it, and turns `hasBom` on for UTF-16 and off otherwise. Assigning `text` goes back to UTF-8 |
+| `hasBom` | bool | The file started with a byte order mark; saving writes it again |
 | `ensureTrailingNewline` | bool | `saveToFile` adds a final newline when missing (default false: the file is written as read) |
 | `topLine`, `visibleRowCount` | int | First line in view, rows that fit |
 | `rowHeight`, `charWidth`, `gutterWidth` | float32 | Metrics in logical pixels |
@@ -98,6 +101,8 @@ Home and End then go by rows (press Home or End again for the whole line);
 | `onModifiedChanged` | `modified` changed |
 | `onOverwriteChange` | Insert toggled overwrite mode |
 | `onGutterClick(sender, line, area, button, handled)` | A click on the marker column (`gaMarkers`) or on a line number (`gaNumbers`). Set `handled = true` to skip the default (selecting the line); an IDE toggles a breakpoint here |
+| `onLinesMove(e, first, last, nbFirst, nbLast, up)` | Lines are about to swap places with the block next to them (Alt+Up, Alt+Down) |
+| `onCtrlClick(e, line, col)` | Ctrl+click on an identifier; while it is set, Ctrl+hover shows a hand |
 | `onHover(e, pos, area, pt)` | The mouse rested over text (`haText`) or the gutter (`haGutter`) for `hoverDelay` seconds; `pt` is in editor coordinates |
 | `onHoverEnd(e)` | Fired once when an active hover ends (mouse moved to another position, left the control, scrolled, clicked, or a key was pressed) |
 | `onCompletion(e, prefix, items)` | Fills `items` (`seq[CompletionItem]`) for the built-in completion list |

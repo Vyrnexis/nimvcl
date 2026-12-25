@@ -123,23 +123,15 @@ state. In the form file the data is four string lists, applied in this order
 (expansion is not stored):
 
 ```
-items = (
-  'Root'
-  '  Child'                # two spaces per level, a tab before each sub-item
-  'Second'
-)
-itemImages = (
-  '0'                      # imageIndex per node, in outline order
-  '1'
-)
-itemSelectedImages = (
-  '-1'
-  '2'                      # selectedIndex per node
-)
-checkedItems = (
-  '1'                      # outline indexes of the checked nodes
-)
+(items (list "Root" "  Child" "Second"))
+(itemImages (list "0" "1"))
+(itemSelectedImages (list "-1" "2"))
+(checkedItems (list "1"))
 ```
+
+`items` has two spaces per level and a tab (`\09`) before each sub-item. The
+images are one index per node in outline order, and `checkedItems` the outline
+indexes of the checked nodes.
 
 `columns` opens the collection editor. In code: `nodeLines`, `itemImages`, `itemSelectedImages` and `checkedItems`. With
 `propagateChecks`, a grayed parent is derived from its children and not listed.

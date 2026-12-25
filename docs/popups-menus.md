@@ -96,8 +96,8 @@ built (actions refresh their `onUpdate` there).
 
 ## Hints
 
-`Application.showHint`, `Application.hintPause` (600 ms), `hintShortPause`
-(100 ms, within `hintRecentWindow` 1000 ms of the last hint). Hides on leave,
+`Application.showHint`, `Application.hintPause` (600 ms), 100 ms within
+1000 ms of the last hint (`gHintShortPause`, `gHintRecentWindow`). Hides on leave,
 click, wheel, key, focus loss; never while a menu is open.
 
 ## Focus requests

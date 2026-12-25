@@ -143,17 +143,14 @@ caption, sub-items (one per line), image index (into `smallImages`) and check
 state. In the form file the data is three string lists, applied in this order:
 
 ```
-items = (
-  'a.txt\t10'            # caption, then the sub-items, separated by tabs
-  'b.txt\t20'
-)
-itemImages = (
-  '0'                    # imageIndex of each item; trailing "none" left out
-)
-checkedItems = (
-  '1'                    # indexes of the checked items
-)
+(items (list "a.txt\0910" "b.txt\0920"))
+(itemImages (list "0"))
+(checkedItems (list "1"))
 ```
+
+`items` has the caption, then the sub-items, separated by tabs (`\09`). `itemImages`
+is the `imageIndex` of each item (trailing "none" left out), and `checkedItems` the
+indexes of the checked items.
 
 In code: `itemLines`, `itemImages` and `checkedItems` (all `seq[string]`). The
 inspector lists only `items`; `itemImages` and `checkedItems` are edited by its

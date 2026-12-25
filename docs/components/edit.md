@@ -32,6 +32,10 @@ pass.password = true                       # shows dots
 | `alignment` | `HAlign` | `taLeft` (default), `taCenter` or `taRight`. Lines wider than the view behave as left aligned |
 | `hideSelection` | bool | Hide the selection while unfocused (default true). When false, painted in `selectionInactive` |
 | `autoSelect` | bool | Select all when the edit gets the focus (also by a click: see Tips) |
+| `suggestions` | `seq[string]` | Texts offered in a list below the edit while typing |
+| `suggestMode` | `SuggestMode` | `smPrefix`: the suggestions that start with the text; `smContains`: that contain it |
+| `suggestMinChars` | int | Characters typed before the list opens |
+| `maxSuggestions` | int | Rows shown in the list |
 | `selStart`, `selLength`, `selText`, `caretPos` | int / string | Selection and caret (UTF-8 byte indexes) |
 | `color` | Color | Own background: the box fill (`TEdit.Color`); default `theme.surface`. A disabled edit fades it. With no `font.color`, text stays readable on a dark or light fill. Set it and `parentColor` turns off |
 | `font.color` | Color | Text color (VCL `Font.Color`); alpha 0 (the default) uses the theme's text color. `fontColor` is a shortcut |
@@ -41,7 +45,9 @@ pass.password = true                       # shows dots
 | Event | Description |
 |---|---|
 | `onChange` | The text changed, by typing or by code |
-| `onPaste` | Before pasting; receives the original clipboard text and may change it or set `allow = false` |
+| `onPaste(sender, text, allow)` | Before pasting; receives the original clipboard text and may change it or set `allow = false` |
+| `onGetSuggestions` | Gives the suggestions for the typed text instead of `suggestions` |
+| `onSuggestionPicked` | A suggestion was chosen |
 | `onKeyDown`, `onKeyPress` | Filter keys, see [events](../guide/events-and-input.md) |
 | `onEnter`, `onExit` | Focus gained or lost |
 
@@ -55,6 +61,7 @@ pass.password = true                       # shows dots
 | `clear()` | Empty the text |
 | `undo()`, `redo()`, `canUndo`, `canRedo` | History |
 | `copyToClipboard()`, `cutToClipboard()`, `pasteFromClipboard()` | Clipboard |
+| `suggestionsOpen`, `closeSuggestions()` | The list of suggestions |
 
 ## Tips
 

@@ -3,7 +3,7 @@
 A non-visual component that validates one `Control` through its `ValueLink` interface without touching the control's events. Errors are displayed via `Control.errorText`: a danger-coloured frame around the control (including composite controls such as `SpinEdit` and `ComboBox`), the message as the tooltip hint, and the description and `asInvalid` state in accessibility.
 
 ```nim
-let email = newEdit(form, 16, 16, 220, 28)
+let email = newEdit(form, "", 16, 16, 220, 28)
 let v = newValidator(form, email)
 v.required = true
 v.kind = vkEmail

@@ -135,7 +135,10 @@ proc newBadge*(parent: Container = nil): Badge =
   `windowState`, `modalResult`, `designRect`, `designBase`, `designBaseSet` and the event
   names `onClick`, `onDblClick`, `onMouseEnter`, `onMouseLeave`, `onEnter`,
   `onExit`, `onResize`, `onMouseDown`, `onMouseUp`, `onMouseMove`, `onCreate`, `onShow`,
-  `onHide`, `onActivate`, `onDeactivate`, `onClose`, `onCloseQuery`. Pick
+  `onHide`, `onActivate`, `onDeactivate`, `onClose`, `onCloseQuery`, and the names the
+  form files use: `designLeft`, `designTop`, `handlerNames`, `handlerOverrides`,
+  `ancestorFile`, `ancestorPath` and `anchorLeftControl`, `anchorLeftSide`,
+  `anchorLeftSpace` (also `Top`, `Right`, `Bottom`). Pick
   another name, such as `captionEdit`.
 * `onChange: ...` on a non-`NotifyEvent` event (e.g. `Form.onClose`) is
   rejected with a hint to write the full `proc`.

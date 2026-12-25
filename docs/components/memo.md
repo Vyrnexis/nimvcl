@@ -58,6 +58,8 @@ echo memo.text            # lines joined with "\n"
 | `copyToClipboard()`, `cutToClipboard()`, `pasteFromClipboard()` | Clipboard |
 | `clear()` | Remove everything |
 | `scrollCaretIntoView()` | Reveal the caret |
+| `find(text, opts)`, `findNext(forward)` | Find and select the next match; false when there is none. F3 and Shift+F3 repeat it |
+| `replaceCurrent(replacement)`, `replaceAll(pattern, replacement, opts)` | Replace the selected match, or all of them in one undo step |
 | `extentsExact` | True when the scroll range is exact (see below) |
 | `measureAll()` | Finish measuring a big text now |
 
@@ -67,6 +69,7 @@ echo memo.text            # lines joined with "\n"
   *pristine* memo (empty text, never edited, nothing added yet) fills that line,
   so the first `add` gives one line, not two. After any edit or add it appends;
   `text = ""` makes the memo pristine again.
+* `FindBar.memo = memo` gives the memo a find and replace bar.
 * Cut, paste and `lines` edits all fire `onChange`, once per operation.
 * With `wantReturns = false` the memo acts like a single-line box: Enter is not
   consumed (a default button gets it) and pasted line breaks become spaces.

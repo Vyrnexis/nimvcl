@@ -42,7 +42,7 @@ view.onLinkClick = proc(sender: Control, href: string) =
 
 | Name | Type | Description |
 |---|---|---|
-| `document` | `RichDocument` | Document to render; resets scroll position to the top |
+| `document` | `RichDocument` | Document to render; scrolls to the top, unless `followEnd` is on and the view is at the end |
 | `markdown` | `seq[string]` | The document as lines of Markdown, also in the designer; a plain string can be assigned too |
 | `markerText` | string | Label in the marker line, see [below](#a-log-or-chat) |
 | `scrollY` | float32 | Vertical scroll offset in logical pixels |
@@ -147,8 +147,8 @@ view.onLinkClick = proc(sender: Control, href: string) =
 `parseMarkdown` supports ATX headings (`#`–`######`), paragraphs, unordered and
 ordered lists, blockquotes (rendered in italic), horizontal rules (which end
 the current paragraph), fenced code blocks (`` ``` `` or `~~~`), inline
-`` `code` ``, `**bold**`, `*italic*`, `***bold italic***`, `[label](href)`
-links, and backslash escapes.
+`` `code` ``, `**bold**`, `*italic*`, `***bold italic***`, links
+(`[label](href)`), and backslash escapes.
 
 `onLinkClick` receives the raw `href` string; `RichView` does not open files
 or web URLs itself. Inline image syntax (`![alt](path)`) is not rendered as an
@@ -165,7 +165,7 @@ Other controls draw the plain symbols of the text font.
 
 * Hovering a link switches the cursor to `crHand` and tints the link text.
 * `Tab` focuses a `RichView` that has text. `Up`, `Down`, `PageUp`, `PageDown`, `Home` and `End` scroll; `Up` and `Down` stop at links on the way. `Left` and `Right` go to the previous or next link, and `Enter` or `Space` fires `onLinkClick`.
-* `RichView` subclasses `ScrollingControl` with `hScrollMode = sbmNever` and `vScrollMode = sbmAuto`: long code lines soft-wrap to the viewport width.
+* `RichView` is a `TextView`, a `ScrollingControl` with `hScrollMode = sbmNever` and `vScrollMode = sbmAuto`: long code lines soft-wrap to the viewport width.
 * Explicit `\n` characters inside a `RichRun.text` force a line break within the same block.
 
 [Back to the index](../README.md)
