@@ -173,7 +173,7 @@ proc currentTheme*(): Theme =
   gTheme
 
 proc setTheme*(t: Theme) =
-  ## Sets the default theme. Does not repaint; the application layer (2b)
-  ## invalidates its forms. A host may override it per window via
-  ## `RootHost.theme`.
+  ## Sets the default theme. Does not repaint: applications set
+  ## `Application.theme`, which also repaints the forms. `UiRoot.theme` overrides
+  ## it for one window.
   gTheme = t

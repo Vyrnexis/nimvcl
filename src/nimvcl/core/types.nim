@@ -144,7 +144,8 @@ const NamedKeys = [
   (keyEscape, "Escape"), (keySpace, "Space"), (keyDelete, "Delete"),
   (keyInsert, "Insert"), (keyHome, "Home"), (keyPageUp, "PageUp"),
   (keyEnd, "End"), (keyPageDown, "PageDown"), (keyRight, "Right"),
-  (keyLeft, "Left"), (keyDown, "Down"), (keyUp, "Up")]
+  (keyLeft, "Left"), (keyDown, "Down"), (keyUp, "Up"),
+  (keyApplication, "Application")]
 
 func `$`*(k: Key): string =
   ## "Enter", "F5", "a", or "Key(0x01234567)" (8 hex digits) for anything else.

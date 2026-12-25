@@ -254,7 +254,7 @@ func isStaleTextControlEvent*(e: Event, focusChangedAt: uint64): bool =
 proc waitPlatformEvent*(pe: var PlatformEvent, timeoutMs = -1): bool =
   ## Blocks for the next event (forever when `timeoutMs` < 0). False on timeout.
   var ev: Event
-  let ok = if timeoutMs < 0: waitEvent(ev) else: waitEventTimeout(ev, int32(timeoutMs))
+  let ok = if timeoutMs < 0: waitEvent(ev) else: waitEventTimeout(ev, int32(min(timeoutMs, int(high(int32)))))
   if not ok: return false
   pe = translate(ev)
   true

@@ -190,6 +190,8 @@ proc showPopup*(owner: Form, content: Container, anchorRectInForm: RectF,
   ## still go to `content`, unless `inputToOwner` is set on the popup.
   if owner == nil or not owner.hasWindow or not owner.visible:
     raise newException(ValueError, "showPopup: the owner form is not shown")
+  if parent != nil and parent.owner != owner:
+    raise newException(ValueError, "showPopup: `parent` belongs to another form")
   case kind
   of pkMenu:
     if parent != nil:

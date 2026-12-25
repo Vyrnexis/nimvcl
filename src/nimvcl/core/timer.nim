@@ -38,7 +38,7 @@ proc start(t: Timer) =
   initPlatform()
   t.fId = nextId
   inc nextId
-  t.fHandle = startTimerImpl(uint32(max(t.fInterval, 1)), t.fId)
+  t.fHandle = startTimerImpl(uint32(clamp(t.fInterval, 1, int(high(int32)))), t.fId)
   if t.fHandle == 0:
     t.fId = 0
     raise newException(IOError, "SDL_AddTimer failed")

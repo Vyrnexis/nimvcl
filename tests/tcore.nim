@@ -86,6 +86,7 @@ template queued(body: untyped) =
       body)
 
 proc onUiString(s: string) = discard
+proc onUiNothing() {.nimcall.} = discard
 
 suite "handlers that clear themselves (finding 1)":
   setup:
@@ -1295,3 +1296,105 @@ suite "timer events from the SDL timer thread":
     check tryPushTimerEvent(424243)
     var pe: PlatformEvent
     while pollPlatformEvent(pe): discard
+
+type RaisingDesigner = ref object of DesignHook
+method designCancel(d: RaisingDesigner) = raise newException(ValueError, "cancel")
+
+type Detacher = ref object of Control
+  victim: Control
+method releaseResources(c: Detacher) =
+  if c.victim != nil: c.victim.parent = nil
+
+suite "handlers that raise in the input path":
+  setup:
+    Application.init()
+    let f = newForm(nil, 300, 200)
+    f.show()
+
+  teardown:
+    f.freeWindow()
+
+  test "a click whose handler raises ends the press":
+    let a = newButton(f, "A", 10, 10, 80, 30)
+    let b = newButton(f, "B", 100, 10, 80, 30)
+    var clicks = 0
+    a.onClick = proc(s: Control) = raise newException(ValueError, "boom")
+    b.onClick = proc(s: Control) = inc clicks
+    f.feed(ekMouseDown, 30, 20)
+    expect ValueError: f.feed(ekMouseUp, 30, 20)
+    check f.ui.captured == nil
+    f.feed(ekMouseDown, 120, 20)
+    f.feed(ekMouseUp, 120, 20)
+    check clicks == 1
+
+  test "hiding a control lets go of it whatever its handlers do":
+    let b = newButton(f, "B", 10, 10, 80, 30)
+    b.onMouseLeave = proc(s: Control) = raise newException(ValueError, "leave")
+    b.onExit = proc(s: Control) = raise newException(IOError, "exit")
+    f.feed(ekMouseMove, 30, 20)
+    f.feed(ekMouseDown, 30, 20)
+    check f.ui.captured == b and f.ui.focusedControl == b
+    expect ValueError: b.visible = false          # the first of the two
+    check f.ui.captured == nil and f.ui.focusedControl == nil
+    check not f.ui.leftButtonDown
+
+  test "cancelInteraction ends the press when a designer raises":
+    f.ui.addDesigner(RaisingDesigner(scope: f))
+    f.feed(ekMouseDown, 30, 20)
+    check f.ui.leftButtonDown
+    expect ValueError: f.ui.cancelInteraction()
+    check not f.ui.leftButtonDown
+
+  test "a mnemonic skips collapsed and blocked controls":
+    let cp = newCollapsiblePanel(f, "Section", true, 0, 0, 200, 90)
+    let hidden = newButton(cp, "&Help", 10, 40, 80, 30)
+    let blocked = newButton(f, "&Hold", 10, 100, 80, 30)
+    let good = newButton(f, "&Home", 100, 100, 80, 30)
+    var log = ""
+    hidden.onClick = proc(s: Control) = log.add "hidden "
+    blocked.onClick = proc(s: Control) = log.add "blocked "
+    good.onClick = proc(s: Control) = log.add "good "
+    cp.expanded = false
+    blocked.inputBlocked = true
+    f.feed(ekKeyDown, shift = {ssAlt}, key = key('h'))
+    check log == "good "
+    check f.controlAtPoint(pointF(20, 110)) == nil
+    check f.controlAtPoint(pointF(20, 110), includeDisabled = true) == blocked
+
+  test "free copes with a control that removes a sibling":
+    let p = newPanel(f)
+    let d = Detacher()
+    d.initControl()
+    p.insertControl(d)
+    d.victim = newButton(p, "x")
+    discard newButton(p, "y")
+    p.free()
+    check p notin f.children
+
+  test "a popup cannot extend the chain of another form":
+    let g = newForm(nil, 200, 100)
+    g.show()
+    let one = newPanel(nil, "", 0, 0, 50, 50)
+    let two = newPanel(nil, "", 0, 0, 50, 50)
+    let p = showPopup(f, one, rectF(0, 0, 10, 10))
+    expect ValueError: discard showPopup(g, two, rectF(0, 0, 10, 10), parent = p)
+    closeAllPopups(nil)
+    g.freeWindow()
+
+  test "very long waits are cut to what SDL takes":
+    let t = newTimer(f, high(int))
+    t.enabled = true
+    check t.enabled
+    Application.queue(onUiNothing)                 # wakes the wait below
+    Application.processMessages(high(int))
+
+  test "an idle hook removed by an earlier one does not run":
+    var ran = 0
+    Application.addIdleHook("test-a", proc() = Application.removeIdleHook("test-b"))
+    Application.addIdleHook("test-b", proc() = inc ran)
+    Application.processMessages()
+    Application.removeIdleHook("test-a")
+    check ran == 0
+
+  test "names of keys":
+    check $keyApplication == "Application"

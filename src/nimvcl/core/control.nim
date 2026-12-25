@@ -889,15 +889,16 @@ proc `padding=`*(c: Container, v: Spacing) =
   markLayout(c)
   c.invalidate()
 
-method constraintsChanged*(c: Control) {.base.} = discard
+method constraintsChanged*(c: Control) {.base.} =
+  ## Called after `constraints=` changed the value (a Form pushes the limits
+  ## to its window). Base: nothing.
+  discard
 method parentChanged*(c: Control) {.base.} =
   ## `c` was inserted into a container (`insertControl`). Base: nothing.
   discard
 method enabledChanged*(c: Control) {.base.} =
   ## `enabled` or `inputBlocked` of `c` itself was toggled. Base: nothing.
   discard
-  ## Called after `constraints=` changed the value (a Form pushes the limits
-  ## to its window).
 
 proc `constraints=`*(c: Control, v: SizeConstraints) =
   if v == c.fConstraints: return
@@ -1142,7 +1143,8 @@ proc releaseTree(c: Component) =
   ## Releases `c` and everything below it: child controls, then the components
   ## it owns that are not controls (timers, action lists, menus).
   if c of Container:
-    for k in Container(c).fChildren: releaseTree(k)
+    let kids = Container(c).fChildren   # copy: a release may remove a sibling
+    for k in kids: releaseTree(k)
   # A DataModule runs its destroy handler before releasing its own children.
   if not (c of DataModule):
     let owned = c.components            # copy: a release may edit the owner
@@ -1235,7 +1237,7 @@ proc controlAtPoint*(c: Container, p: PointF, includeDisabled = false): Control 
   for i in countdown(c.fChildren.high, 0):
     let ch = c.fChildren[i]
     if not ch.fVisible: continue
-    if not includeDisabled and not ch.fEnabled: continue
+    if not includeDisabled and (not ch.fEnabled or ch.fInputBlocked): continue
     if ch.fAlign == alNone and not inView: continue   # clipped to the viewport
     let lp = ch.parentToClient(p)
     if not ch.clientRect.contains(lp) or not ch.hitTest(lp): continue

@@ -240,19 +240,31 @@ proc currentFocusTimestamp(ui: UiRoot, changedAt = 0'u64): uint64 =
   elif ui.activeEventTimestamp != 0'u64: ui.activeEventTimestamp
   else: eventTicksNs()
 
+template guarded(failed: var ref Exception, body: untyped) =
+  ## Runs one of several steps that must all run; the first error is kept.
+  try: body
+  except Exception as e:
+    if failed == nil: failed = e
+
 method controlLost*(ui: UiRoot, c: Control) =
-  if dragLostHook != nil: dragLostHook(c)
-  if inside(c, ui.fHovered):
-    ui.hoverStale = true      # callers invalidate the area `c` covered
-    let old = ui.fHovered
-    ui.fHovered = nil
-    old.doMouseLeave()
-    ui.updateCursor()
-  if ui.fDesignCap != nil and inside(c, ui.fDesignCap.scope):
-    let d = ui.fDesignCap
-    ui.fDesignCap = nil
-    ui.buttons = {}
-    d.designCancel()
+  ## Lets go of `c`. All of it, also when one of the handlers this calls raises:
+  ## the mouse or the keyboard would stay with a removed control otherwise.
+  var failed: ref Exception = nil
+  guarded(failed):
+    if dragLostHook != nil: dragLostHook(c)
+  guarded(failed):
+    if inside(c, ui.fHovered):
+      ui.hoverStale = true      # callers invalidate the area `c` covered
+      let old = ui.fHovered
+      ui.fHovered = nil
+      old.doMouseLeave()
+      ui.updateCursor()
+  guarded(failed):
+    if ui.fDesignCap != nil and inside(c, ui.fDesignCap.scope):
+      let d = ui.fDesignCap
+      ui.fDesignCap = nil
+      ui.buttons = {}
+      d.designCancel()
   var lostCapture: Control
   if inside(c, ui.fCaptured):
     lostCapture = ui.fCaptured
@@ -264,9 +276,11 @@ method controlLost*(ui: UiRoot, c: Control) =
     let old = ui.fFocused
     ui.fFocused = nil
     ui.focusChangedAt = ui.currentFocusTimestamp()
-    old.doExit()
+    guarded(failed): old.doExit()
     ui.updateTextInput()
-  if lostCapture != nil: lostCapture.captureLost()
+  guarded(failed):
+    if lostCapture != nil: lostCapture.captureLost()
+  if failed != nil: raise failed
 
 # ------------------------------------------------------------------ focus
 
@@ -431,16 +445,22 @@ proc removeDesigner*(ui: UiRoot, d: DesignHook) =
 
 proc cancelInteraction*(ui: UiRoot) =
   ## Drops mouse capture, pressed state and hover (window deactivated/hidden).
-  if dragLostHook != nil: dragLostHook(ui.root)
+  ## All of it, also when one of the handlers this calls raises.
+  var failed: ref Exception = nil
+  guarded(failed):
+    if dragLostHook != nil: dragLostHook(ui.root)
   let cap = ui.fCaptured
   let dcap = ui.fDesignCap
   ui.fDesignCap = nil
-  if dcap != nil: dcap.designCancel()
   ui.buttons = {}
   ui.fCaptured = nil
   ui.fPressed = nil
-  ui.setHover(nil)
-  if cap != nil: cap.captureLost()
+  guarded(failed):
+    if dcap != nil: dcap.designCancel()
+  guarded(failed): ui.setHover(nil)
+  guarded(failed):
+    if cap != nil: cap.captureLost()
+  if failed != nil: raise failed
 
 proc mouseMove(ui: UiRoot, p: PointF, shift: ShiftState): bool =
   ui.lastPos = p
@@ -545,21 +565,23 @@ proc mouseUp(ui: UiRoot, p: PointF, button: MouseButton, shift: ShiftState): boo
   if t == nil: return false
   ui.buttons.excl button
   let lp = t.formToClient(p)
-  t.doMouseUp(button, shift + ui.buttonShift, lp.x, lp.y)
-  if button == mbRight and popupHook != nil and t.root == Control(ui.root):
-    popupHook(t, phMouseUp, button, p)
-  if button == mbLeft:
-    # the handler may have removed, hidden or freed `t`, or closed the form:
-    # `controlLost`/`cancelInteraction` then cleared the pressed control
-    let clicked = ui.fPressed == t
-    ui.fPressed = nil
-    if clicked and t.root == Control(ui.root) and t.isVisible and
-       t.isEnabled and t.clientRect.contains(t.formToClient(p)):
-      t.doClick()
-  if ui.buttons == {}:
-    ui.fCaptured = nil
-    ui.fPressed = nil
-    ui.rehover(p)
+  try:
+    t.doMouseUp(button, shift + ui.buttonShift, lp.x, lp.y)
+    if button == mbRight and popupHook != nil and t.root == Control(ui.root):
+      popupHook(t, phMouseUp, button, p)
+    if button == mbLeft:
+      # the handler may have removed, hidden or freed `t`, or closed the form:
+      # `controlLost`/`cancelInteraction` then cleared the pressed control
+      let clicked = ui.fPressed == t
+      ui.fPressed = nil
+      if clicked and t.root == Control(ui.root) and t.isVisible and
+         t.isEnabled and t.clientRect.contains(t.formToClient(p)):
+        t.doClick()
+  finally:
+    if ui.buttons == {}:            # also when a handler raised: the press is over
+      ui.fCaptured = nil
+      ui.fPressed = nil
+  if ui.buttons == {}: ui.rehover(p)
   true
 
 proc mouseWheel(ui: UiRoot, p: PointF, dx, dy: float32, shift: ShiftState): bool =
@@ -612,7 +634,7 @@ func hasKeyHandler*(ui: UiRoot, id: string): bool =
 
 proc findMnemonic(c: Control, ch: Rune): bool =
   ## Depth-first: the first visible, enabled control that claims `ch`.
-  if not c.visible or not c.enabled: return false
+  if not c.isVisible or not c.isEnabled: return false
   if c.activateMnemonic(ch): return true
   if c of Container:
     for k in Container(c).children:
