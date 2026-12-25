@@ -954,8 +954,7 @@ proc parseText(info: PropInfo, text: string, v: var PropValue): string =
     var f: float
     try: f = parseFloat(t)
     except ValueError: return "`" & t & "` is not a number"
-    if classify(f) in {fcNan, fcInf, fcNegInf} or
-       classify(float32(f)) in {fcNan, fcInf, fcNegInf}:
+    if not info.takesFloat(f):
       return "`" & t & "` is not a finite number"
     v = pvFloat(f)
   of pkColor:
@@ -966,7 +965,7 @@ proc parseText(info: PropInfo, text: string, v: var PropValue): string =
     try: v = pvColor(parseColor(t))
     except ValueError: return "`" & t & "` is not a colour (#rrggbb or a palette name)"
   of pkEvent:
-    if t.len > 0 and not validNfmName(t):
+    if t.len > 0 and not validHandlerName(t):
       return "`" & t & "` is not a valid handler name"
     v = pvEvent(t)
   else: return "this property is not edited as text"
@@ -1844,7 +1843,7 @@ method doMouseUp*(ins: ObjectInspector, button: MouseButton, shift: ShiftState,
 method doMouseMove*(ins: ObjectInspector, shift: ShiftState, x, y: float32) =
   if ins.fDragSplit and ssLeft in shift:
     ins.dismissHint()
-    ins.splitX = x
+    ins.splitX = clamp(x, 60, max(ins.width - 80, 60))
   else:
     let h = ins.rowAt(y)
     let overExtra = h >= 0 and ins.extraButtonRect(h).contains(pointF(x, y))

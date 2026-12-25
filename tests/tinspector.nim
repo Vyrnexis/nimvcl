@@ -928,3 +928,25 @@ suite "inspector clipped hints":
     check ins.commitEdit()
     check l.caption == "c\\nd"
     f.freeWindow()
+
+  test "handler names may have letters beyond ASCII, numbers any finite value":
+    let r = rig()
+    let e = newFloatSpinEdit(r.f)
+    r.ins.inspect(e)
+    check r.ins.beginEdit("maxValue")
+    r.ins.editText.text = "1e100"
+    check r.ins.commitEdit() and e.maxValue == 1e100
+    r.ins.tab = itEvents
+    check r.ins.beginEdit("onChange")
+    r.ins.editCombo.text = "klick_ä"
+    check r.ins.commitEdit() and e.handlerNameOf("onChange") == "klick_ä"
+
+  test "the divider stays where a drag past the edge left it":
+    let ins = newObjectInspector()
+    ins.setBounds(0, 0, 300, 400)
+    ins.doMouseDown(mbLeft, {}, ins.splitX, 100)
+    ins.doMouseMove({ssLeft}, 1000, 100)
+    ins.doMouseUp(mbLeft, {}, 1000, 100)
+    check ins.splitX == 220
+    ins.setBounds(0, 0, 600, 400)
+    check ins.splitX == 220

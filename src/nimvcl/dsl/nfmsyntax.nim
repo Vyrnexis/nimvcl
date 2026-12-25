@@ -621,7 +621,7 @@ proc nimExpr(cls, prop: string, v: NfmValue,
   ## property it is assigned to. A few properties have a text form that is not
   ## their Nim type: `shortcut`, `columns`/`rows` of a `GridPanel`, `lines` of a
   ## `Memo`, the item lists of the views and grids (`items`, `cells`,
-  ## `colWidths`, `rowHeights`, `colAlignments`).
+  ## `colWidths`, `rowHeights`, `colAlignments`, `colEditors`, `colPickLists`).
   result.prop = prop
   case v.kind
   of nvInt, nvFloat, nvBool: result.expr = v.text
@@ -629,7 +629,7 @@ proc nimExpr(cls, prop: string, v: NfmValue,
     if prop == "shortcut": result.expr = "shortcut(" & nimStr(v.text) & ")"
     elif cls == "GridPanel" and (prop == "columns" or prop == "rows"):
       result.expr = "parseGridSizes(" & nimStr(v.text) & ")"
-    elif cls in ["DrawGrid", "StringGrid"] and (prop == "colWidths" or prop == "rowHeights"):
+    elif cls in ["DrawGrid", "StringGrid"] and (prop == "colWidths" or prop == "rowHeights" or prop == "colEditors"):
       # not the Nim `colWidths` (an indexable view): the text accessors
       result.prop = prop & "Text"
       result.expr = nimStr(v.text)
@@ -645,8 +645,9 @@ proc nimExpr(cls, prop: string, v: NfmValue,
     if cls == "Memo" and prop == "lines":
       result.prop = "text"
       result.expr = nimStr(v.items.join("\n"))
-    elif cls == "StringGrid" and prop == "cells":
-      result.prop = "cellLines"
+    elif (cls == "StringGrid" and prop == "cells") or
+         (cls in ["DrawGrid", "StringGrid"] and prop == "colPickLists"):
+      result.prop = if prop == "cells": "cellLines" else: "colPickListsLines"
       var parts: seq[string]
       for s in v.items: parts.add nimStr(s)
       result.expr = "@[" & parts.join(", ") & "]"

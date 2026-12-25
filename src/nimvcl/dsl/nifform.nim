@@ -455,6 +455,36 @@ proc stripBom(text: string): string =
     text.substr(3)
   else: text
 
+proc checkNumbers(c: var NifCtx) =
+  ## The reader ends the program, or raises a Defect, for a number that is out of
+  ## range in a line info suffix (`@col,line,file`) or an `(.indexat` directive.
+  ## Neither says anything in a form file, so look before it reads them.
+  let s = c.pm.text
+  var i = 0
+  while i < s.len:
+    case s[i]
+    of '"', '\'', '#':                      # a string, character or comment
+      let stop = s.find(s[i], i + 1)
+      if stop < 0: return                  # the reader reports it
+      i = stop
+    of '@', '~', ',':
+      var j = i + 1
+      if j < s.len and s[j] == '~': inc j
+      let first = j
+      while j < s.len and s[j] in {'0'..'9', 'A'..'Z', 'a'..'z'}: inc j
+      if j - first > 5: c.fail(i, "the line information is out of range")
+      i = max(j - 1, i)
+    of '(':
+      const Index = "(.indexat"
+      if s.continuesWith(Index, i):
+        var j = i + Index.len
+        while j < s.len and s[j] in Whitespace: inc j
+        let first = j
+        while j < s.len and s[j] notin Whitespace + {')'}: inc j
+        if j - first > 15: c.fail(i, "the index position is out of range")
+    else: discard
+    inc i
+
 proc parseNifForm*(text: string, fileName = ""): NfmNode =
   ## Parses a `.nif` form file into its root object. Raises `NfmError` with the
   ## position of the problem (`file:line:col: message`, 1-based). A leading
@@ -463,6 +493,7 @@ proc parseNifForm*(text: string, fileName = ""): NfmNode =
   ## on its own is an error.
   var c = NifCtx(fileName: fileName,
                  pm: PosMap(text: stripBom(text), line: 1, col: 1))
+  c.checkNumbers()
   var r = openFromBuffer(c.pm.text, "")
   let top = c.readTree(r)
   if top.kids.len == 0:
