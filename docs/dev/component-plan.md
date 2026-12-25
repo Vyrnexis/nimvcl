@@ -137,7 +137,7 @@ A Defect can leave data half changed, so its box should advise saving and restar
 
 ## Design for data binding (14f)
 
-Waiting for approval; no code before that. The model is ordinary Nim data. There is no `TDataSet`, no connection and no table class.
+Approved on 25 December 2026, with databases to be kept in mind (see below). The model is ordinary Nim data. There is no `TDataSet`, no connection and no table class.
 
 ```nim
 type Person = object
@@ -173,6 +173,13 @@ How it behaves:
 6. **Wrong field names** are reported once, with the names that exist. In the designer nothing is bound; it only stores the two properties.
 
 Left out: filtering, sorting inside the source, master-detail and databases. A query result is just a `seq` of objects.
+
+**Databases come later,** possibly more than one kind; which ones suit nimvcl needs research first. So this package must leave room for them:
+
+- `DataSource`, the controls and the grid use only a small base type, `DataRows` (row count, field names, read and write a field as text, insert and delete a row, change notices). `DataList[T]` is the first kind; a database table or query becomes another, without changes to the controls.
+- `DataRows` is told when a changed row is left or `commit()` is called, and may refuse. A database then saves a whole row at once instead of each field.
+- Rows are read when needed, so a large table does not have to be in memory. An empty value and a database `NULL` must stay distinguishable in `DataRows`.
+- Nothing from a database library is imported by nimvcl itself; each one goes in an optional module.
 
 ## Done means
 
@@ -249,7 +256,7 @@ The work runs on subscription limits, so context size matters as much as the amo
 | 1 (0.11) | Done, desktop check passed on Linux | All packages, 11a to 11g. Debug, release and Windows: 104 tests each; NimRAD's tests and the warning check are clean; reviewed |
 | 2 (0.12) | Done, desktop check passed on Linux | All packages, 12a to 12f. Tests pass on Linux (debug, release) and Windows; NimRAD's too. The review's 16 findings are fixed |
 | 3 (0.13) | Done, desktop check passed on Linux | 13a to 13e, except ListView groups (V3). Tests pass on Linux (debug, release) and Windows; NimRAD's too. The findings of three reviews are fixed |
-| 4 (0.14) | In progress | 14e is merged and reviewed, B1 and O1 are done; 14a, 14b and 14d are being built, then 14c; the [design of 14f](#design-for-data-binding-14f) waits for approval |
+| 4 (0.14) | In progress | 14e is merged and reviewed, B1 and O1 are done; 14a, 14b and 14d are being built, then 14c (brief: K2, K3, K6, E3 on top of `EditBase`), then [14f](#design-for-data-binding-14f), whose design is approved. Still to do at the end: a showcase page Data entry, NimRAD's palette, icons and import entries for the new components, and the end-of-stage checks |
 | 5 and 6 (0.15, 0.16) | Not started | |
 
 ### Decisions made in stage 1

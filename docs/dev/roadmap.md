@@ -15,6 +15,7 @@ Items marked **↔** have companion IDE work in [NimRAD](https://github.com/Vyrn
 | Next | Control-to-control Drag & Drop | General `onDragOver` / `onDragDrop` / `beginDrag` framework on `Control` (dragging items within/between `ListBox`, `ListView`, `TreeView`, etc.). | Medium |
 | Next | Multi-format Clipboard | Extend `Application.clipboard` beyond plain text to support images, HTML, and custom MIME formats. | Small–medium |
 | Next | Lightweight Data Binding | Observable model/binding helpers for `Edit`, `CheckBox`, `ComboBox`, `ListView`, and `StringGrid` (simpler and lighter than Delphi's `TDataSet`). | Medium |
+| Later | Database access | After data binding. Research first which databases and Nim libraries suit best, possibly more than one (for example SQLite and a server database). Each as an optional module behind `DataRows`. | Large |
 | Next | Form Validation Framework | Composable field validators (`Required`, `Number`, `NumberRange`, `Email`, `Pattern`) and a `ValidatorManager` for VCL forms. Port/adapt reference: `nimui/validators/` (MIT). | Small–medium |
 
 ## Remaining Wishlist Controls
