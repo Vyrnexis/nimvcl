@@ -62,6 +62,7 @@ type
     asIndeterminate  ## a grayed (third state) check box
     asPassword       ## the text is masked
     asExpandable     ## can be opened (`asExpanded`) and closed
+    asInvalid        ## has a validation error (`Control.errorText`)
 
   A11yNode* = object
     id*: uint64                ## stable internal id (see module doc)
@@ -417,6 +418,8 @@ proc inferStates(c: Control, focused: Control): set[A11yState] =
     if CollapsiblePanel(c).expanded: result.incl asExpanded
   elif c of Form:
     if Form(c).isModal: result.incl asModal
+  if c.errorText.len > 0:
+    result.incl asInvalid
 
 # ------------------------------------------------------------------ walking
 
@@ -537,7 +540,9 @@ proc walk(w: var Walk, c: Control, parentIdx: int) =
     if n.name.len == 0: n.name = w.labels.getOrDefault(c, "")
     if n.name.len == 0: n.name = c.hint
     if n.name.len == 0: n.name = c.name
-    n.description = if n.name != c.hint: c.hint else: ""
+    n.description = if c.errorText.len > 0: c.errorText
+                    elif n.name != c.hint: c.hint
+                    else: ""
     n.value = inferValue(c)
     n.activatable = c of ClickableControl
     if c of CollapsiblePanel:

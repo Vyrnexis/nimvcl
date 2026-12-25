@@ -138,6 +138,7 @@ func atspiStates*(n: A11yNode): array[2, uint32] =
     of asModal: bits.incl 16
     of asIndeterminate: bits.incl 32
     of asPassword: discard          # a role (PASSWORD_TEXT), not a state
+    of asInvalid: bits.incl 36      # INVALID_ENTRY
   case n.role
   of arCheckBox, arRadioButton, arToggleSwitch: bits.incl 41      # CHECKABLE
   of arTextField:

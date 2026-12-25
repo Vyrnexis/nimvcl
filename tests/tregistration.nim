@@ -20,7 +20,8 @@ const
       "CodeEdit.overwrite", "CodeEdit.hasBom",
       "ListBox.topIndex", "ListBox.selectedValue", "ComboBox.selectedValue", "ListView.itemIndex", "TreeView.selected", "TreeView.dropTarget",
       "DrawGrid.col", "DrawGrid.row", "DrawGrid.leftCol", "DrawGrid.topRow",
-      "RichView.scrollY", "ColorSwatchGrid.focusedIndex", "Form.modalResult"]),
+      "RichView.scrollY", "ColorSwatchGrid.focusedIndex", "Form.modalResult",
+      "Control.errorText"]),
     ("set through another registered property", @[
       "Edit.textHint", "Memo.textHint",             # placeholder
       "Label.textColor", "Panel.textColor", "Control.fontColor",   # font

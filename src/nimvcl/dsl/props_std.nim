@@ -23,7 +23,7 @@ import ../graphics/[color, font, image, canvas]
 import ../core/[types, component, control, form, timer, datamodule]
 import ../controls/[common, label, linklabel, button, checkbox, radiobutton, panel, paintbox,
                     bevel, imagectl, edit, frame, scrollbar, scrolling, scrollbox,
-                    listbox, menus, progressbar, trackbar, rangeslider, spinedit, splitter,
+                    listbox, menus, progressbar, trackbar, rangeslider, validator, spinedit, splitter,
                     statusbar, toolbar, pagecontrol, flowpanel, memo, combobox,
                     imagelist, treeview, listview, grids, actions, codeedit,
                     codemodel, toggleswitch, segmentedcontrol, richview,
@@ -1066,6 +1066,23 @@ registerClass(Timer, parent = Component):
   category Events:
     onTimer: TimerEvent
 
+registerClass(Validator, parent = Component):
+  category Behaviour:
+    control: Control
+    enabled: bool
+    required: bool
+    kind: ValidatorKind
+    pattern: string
+    minLength: int
+    maxLength: int
+    minValue: float64
+    maxValue: float64
+    useRange: bool
+    message: string
+    validateOn: ValidateOn
+  category Events:
+    onValidate: ValidateEvent
+
 registerClass(DataModule, parent = Component):
   category Layout:
     width: float32
@@ -1238,6 +1255,7 @@ block:
   setDefaultEvent "RichView", "onLinkClick"
   setDefaultEvent "LinkLabel", "onLinkClick"
   setDefaultEvent "Timer", "onTimer"
+  setDefaultEvent "Validator", "onValidate"
   setDefaultEvent "MenuItem", "onClick"
   setDefaultEvent "Action", "onExecute"
   setDefaultEvent "ActionList", "onExecute"

@@ -94,7 +94,7 @@ proc categoryOf(ci: ClassInfo): string =
   of "MainMenu", "PopupMenu", "MenuItem", "ToolBar", "ToolButton", "StatusBar",
      "StatusPanel", "ActionList", "Action":
     "menus"
-  of "Timer", "ImageList", "ColorDialog", "FontDialog",
+  of "Timer", "Validator", "ImageList", "ColorDialog", "FontDialog",
      "OpenDialog", "SaveDialog", "SelectFolderDialog", "TrayIcon":
     "nonvisual"
   else:
@@ -151,6 +151,7 @@ const Descriptions = {
   "CodeEdit": "A source code editor: syntax highlighting, line numbers, folding, bracket matching, find and replace.",
   "RichView": "A read-only rich document viewer: headings, paragraphs, lists, code blocks, bold, italic and links.",
   "Timer": "Fires `onTimer` at an interval on the UI thread.",
+  "Validator": "Checks one control's value and shows any error at the control.",
   "ImageList": "A list of equally sized images that other controls refer to by index.",
   "MainMenu": "The menu bar of a form, with drop-down menus, shortcuts and check or radio items.",
   "PopupMenu": "A context menu, attached to a control with `attachPopupMenu`.",
@@ -179,6 +180,7 @@ proc moduleOf(name: string): string =
   of "Control", "Container": "nimvcl/core/control"
   of "Form": "nimvcl/core/form"
   of "Timer": "nimvcl/core/timer"
+  of "Validator": "nimvcl/controls/validator"
   of "ScrollingControl": "nimvcl/controls/scrolling"
   of "Label": "nimvcl/controls/label"
   of "Button": "nimvcl/controls/button"

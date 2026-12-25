@@ -62,7 +62,7 @@ type
     fAutoSize: bool
     # state
     fVisible, fEnabled: bool
-    fCaption, fHint: string
+    fCaption, fHint, fErrorText: string
     fCursor: Cursor
     fFont: FontSpec
     fParentFont: bool
@@ -472,6 +472,8 @@ method valueChanged*(l: ValueLink, c: Control, done: bool) {.base.} =
 method controlFreed*(l: ValueLink, c: Control) {.base.} =
   ## `c` is being freed; the link is already removed from it.
   discard
+
+func valueLinks*(c: Control): lent seq[ValueLink] = c.fValueLinks
 
 proc addValueLink*(c: Control, l: ValueLink) =
   if l != nil and l notin c.fValueLinks: c.fValueLinks.add l
@@ -919,6 +921,13 @@ proc `text=`*(c: Control, v: string) = c.caption = v
 func hint*(c: Control): string = c.fHint
 proc `hint=`*(c: Control, v: string) = c.fHint = v
 
+func errorText*(c: Control): string = c.fErrorText
+proc `errorText=`*(c: Control, v: string) =
+  ## Validation error text shown at the control ("" = none).
+  if v == c.fErrorText: return
+  c.fErrorText = v
+  c.invalidate()
+
 func cursor*(c: Control): Cursor = c.fCursor
 proc `cursor=`*(c: Control, v: Cursor) =
   if v == c.fCursor: return
@@ -1219,6 +1228,9 @@ proc paintTree*(c: Control, canvas: Canvas) =
       ch.paintTree(canvas)
     let over = Container(c).onPaintOver
     if over != nil: over(c, canvas)
+  if c.fErrorText.len > 0:
+    let bw = max(c.theme.borderWidth, 1.5'f32)
+    canvas.frameRect(c.clientRect.inflate(-bw * 0.5'f32), c.theme.danger, bw)
   canvas.popClip()
   canvas.popTranslate()
   if clipVp: canvas.popClip()
