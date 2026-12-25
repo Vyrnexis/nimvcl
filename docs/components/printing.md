@@ -59,7 +59,8 @@ should call `abort` in that case, or the next `beginDoc` raises `PrintError` too
 ## PrintDialog
 
 `execute(printer)` returns true when the user chose Print or Save, and puts the
-choices into `printer`. It does not print.
+choices into `printer`. It does not print. It asks before it takes the name of a
+PDF file that exists; `Printer` itself replaces the file without a question.
 
 | Persisted property | Type | Description |
 |---|---|---|

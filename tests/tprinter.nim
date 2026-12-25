@@ -259,6 +259,50 @@ suite "print dialog":
     d.apply(f, p)
     check p.fileName == "report.pdf" and d.includes(99)
 
+  test "it asks before it replaces a file":
+    let p = newPrinter()
+    let f = dialog(@[]).newPrintDialogForm(p)
+    defer: f.freeWindow()
+    let there = work / "there.pdf"
+    writeFile(there, "old")
+    var asked = 0
+    proc save(answer: Key): ModalResult =
+      f.modalResult = mrNone
+      let countAsked = addr asked
+      Application.queue(proc() {.closure, gcsafe.} =
+        {.cast(gcsafe).}:
+          let q = modalForm()
+          if q != nil:
+            inc countAsked[]
+            if answer == Key('y'):
+              for c in q.children:
+                if c of Button and c.caption == "Yes": Button(c).click()
+            else:
+              Application.dispatch(PlatformEvent(kind: ekKeyDown, windowId: q.win.id,
+                                                 key: answer)))
+      f.ok.click()
+      Application.processMessages()
+      f.modalResult
+    f.file.fileName = there
+    check save(keyEscape) == mrNone and asked == 1
+    check save(keyEnter) == mrNone and asked == 2        # No is the default
+    check save(Key('y')) == mrOk and asked == 3
+    f.file.fileName = work / "there"                     # it gets the extension
+    check save(keyEscape) == mrNone and asked == 4
+    f.file.fileName = work / "new"
+    check save(keyEscape) == mrOk and asked == 4
+    # the save dialog asked itself, but only about the name chosen there
+    f.file.onBrowse = proc(s: FileNameEdit, chosen: var string): bool =
+      chosen = there
+      true
+    f.file.button.click()
+    check save(keyEscape) == mrOk and asked == 4
+    f.file.onBrowse = proc(s: FileNameEdit, chosen: var string): bool =
+      chosen = work / "there"
+      true
+    f.file.button.click()
+    check save(keyEscape) == mrNone and asked == 5
+
   test "the wrong way round, and no printer at all":
     let p = newPrinter()
     let d = dialog(@["Office"], "gone")

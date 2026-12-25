@@ -9,7 +9,7 @@ import ../graphics/[image, imagecanvas, pdf]
 import ../platform/printing
 import ../core/[component, form]
 import ../dsl/formmacro
-import ./[common, label, button, checkbox, combobox, spinedit, pathedit]
+import ./[common, label, button, checkbox, combobox, spinedit, pathedit, dialogs]
 
 export printing.systemPrinters, printing.defaultPrinter
 
@@ -213,6 +213,7 @@ form PrintDlgForm:
   borderStyle = bsSingle
   position = poScreenCenter
   var hasFile, hasPages: bool
+  var agreed: string       # the name chosen in the save dialog, which asks itself
   Label printerLbl: caption = "&Printer:"; left = 20; top = 24; autoSize = false; width = 96; height = 20
   ComboBox printers: style = csDropDownList; left = 120; top = 20; width = 280
   Label fileLbl: caption = "&File:"; left = 20; top = 60; autoSize = false; width = 96; height = 20
@@ -241,6 +242,15 @@ form PrintDlgForm:
     self.first.enabled = self.some.checked
     self.last.enabled = self.some.checked
     self.problem.caption = if self.printers.items.len == 0: "No printer was found." else: ""
+
+proc pdfName(f: PrintDlgForm): string =
+  ## The file the user chose, with the extension it gets.
+  result = f.file.fileName
+  if result.splitFile.ext.len == 0: result.add ".pdf"
+
+proc browse(f: PrintDlgForm): bool {.discardable.} =
+  result = f.file.browse()
+  if result: f.agreed = f.file.fileName
 
 proc newPrintDialogForm*(d: PrintDialog, p: Printer): PrintDlgForm =
   ## The dialog without showing it (tests, screenshots).
@@ -274,16 +284,23 @@ proc newPrintDialogForm*(d: PrintDialog, p: Printer): PrintDlgForm =
   f.fileLbl.focusControl = f.file.edit
   f.paperLbl.focusControl = f.paper
   f.copiesLbl.focusControl = f.copies.edit
+  f.file.button.onClick = proc(s: Control) = f.browse()
   f.printers.onChange = proc(s: Control) = f.sync()
   f.some.onChange = proc(s: Control) = f.sync()
   f.ok.onClick = proc(s: Control) =
     f.first.commitText()
     f.last.commitText()
     if f.file.enabled and f.file.fileName.len == 0:
-      if not f.file.browse(): return
+      if not f.browse(): return
     if f.some.checked and f.first.value > f.last.value:
       f.problem.caption = "The first page comes after the last one."
       return
+    if f.file.enabled:
+      # differs from `agreed` too when only the extension was added
+      let name = f.pdfName
+      if name != f.agreed and fileExists(name) and
+          messageDlg(extractFilename(name) & " already exists. Replace it?",
+                     mtConfirmation, {mbYes, mbNo}, mbNo) != mrYes: return
     f.modalResult = mrOk
   f.sync()
   f
@@ -291,8 +308,7 @@ proc newPrintDialogForm*(d: PrintDialog, p: Printer): PrintDlgForm =
 proc apply*(d: PrintDialog, f: PrintDlgForm, p: Printer) =
   ## Takes over what the user chose in the dialog.
   if f.file.enabled:
-    p.fileName = f.file.fileName
-    if p.fileName.splitFile.ext.len == 0: p.fileName.add ".pdf"
+    p.fileName = f.pdfName
   else:
     p.fileName = ""
     p.printerName = f.printers.items[f.printers.itemIndex]
