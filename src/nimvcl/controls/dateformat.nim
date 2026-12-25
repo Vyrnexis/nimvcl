@@ -1,6 +1,7 @@
 ## Pure (SDL-free) date formatting, parsing and calendar arithmetic.
 
 import std/[strutils, times]
+from std/unicode import nil
 import ../platform/localedate
 
 proc isLeapYear*(y: int): bool =
@@ -159,10 +160,10 @@ proc formatOrder(fmt: string): seq[TokenKind] =
 
 proc sameName(name, low: string): bool =
   ## Short names may end in a dot ("févr."), which the splitter drops.
-  name.toLowerAscii.strip(leading = false, chars = {'.'}) == low
+  unicode.toLower(name).strip(leading = false, chars = {'.'}) == low
 
 proc matchMonthName(tok: string, settings: DateSettings): int =
-  let low = tok.toLowerAscii
+  let low = unicode.toLower(tok)
   if low.len == 0: return 0
   let eng = englishDateSettings()
   for i in 0 ..< 12:
@@ -231,11 +232,14 @@ proc parseDate*(s: string, fmt: string, settings: DateSettings): tuple[ok: bool,
 
   let pattern = if fmt.len > 0: fmt else: settings.shortDateFormat
   var order = formatOrder(pattern)
-  if order.len != 3 or (numbers[0].len == 4 and order[0] != tkYear):
+  for i, kind in order:
+    if kind == tkMonthName: order[i] = tkMonth
+  if order.len != 3 or order[0] == order[1] or order[0] == order[2] or
+     order[1] == order[2] or (numbers[0].len == 4 and order[0] != tkYear):
     order = @[tkYear, tkMonth, tkDay]
   var next = 0
   for kind in order:
-    if kind in {tkMonth, tkMonthName} and m > 0: continue
+    if kind == tkMonth and m > 0: continue
     let tok = numbers[next]
     inc next
     if tok.len > 4: return (false, 0, 0, 0)

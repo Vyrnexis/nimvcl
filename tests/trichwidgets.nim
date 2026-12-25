@@ -801,6 +801,16 @@ block dateAndTimeKeepWhatTheFormatHides:
   te.edit.setFocus()
   te.commitText()
   doAssert te.second == 45
+  # AM and PM swap within a range, too
+  te.timeFormat = "hh:nn am/pm"
+  te.minTime = "01:00"
+  te.maxTime = "20:00"
+  te.timeIso = "14:00"
+  te.edit.caretPos = te.edit.text.len
+  te.stepTime(1)
+  doAssert te.timeIso == "02:00", te.timeIso
+  te.stepTime(1)
+  doAssert te.timeIso == "14:00", te.timeIso
   # a read-only edit neither steps nor opens
   de.edit.readOnly = true
   de.edit.setFocus()

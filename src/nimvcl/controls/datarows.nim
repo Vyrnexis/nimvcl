@@ -22,7 +22,6 @@
 ## the ones made through it, so that all sources on it stay equal.
 
 import std/[parseutils, strutils]
-import ./rangevalue
 
 type
   DataValue* = object
@@ -152,14 +151,22 @@ proc writeText[F](v: var F, s: string, message: var string): bool =
       message = "Must be true or false"
       result = false
   elif F is SomeInteger:
-    var n = 0
-    if not parseWhole(s.strip(), n):
+    let t = s.strip()
+    when F is SomeUnsignedInt:
+      var n = 0'u64
+    else:
+      var n = 0'i64
+    var used = 0
+    try:                                 # raises when it is too large
+      when F is SomeUnsignedInt: used = parseBiggestUInt(t, n)
+      else: used = parseBiggestInt(t, n)
+      result = n >= typeof(n)(low(F)) and n <= typeof(n)(high(F))
+    except ValueError:
+      used = t.len
+      result = false
+    if t.len == 0 or used != t.len:
       message = "Must be a whole number"
       return false
-    when F is SomeUnsignedInt:
-      result = n >= 0 and uint64(n) >= uint64(low(F)) and uint64(n) <= uint64(high(F))
-    else:
-      result = int64(n) >= int64(low(F)) and int64(n) <= int64(high(F))
     if result: v = F(n)
     else: message = "Must be from " & $low(F) & " to " & $high(F)
   elif F is SomeFloat:
@@ -168,7 +175,11 @@ proc writeText[F](v: var F, s: string, message: var string): bool =
     if t.len == 0 or parseFloat(t, x) != t.len or x != x or x - x != 0:
       message = "Must be a number"
       return false
-    v = F(x)
+    let n = F(x)
+    if n - n != 0:                       # too large for a float32
+      message = "Must be a smaller number"
+      return false
+    v = n
   else:
     try:
       v = parseEnum[F](s)

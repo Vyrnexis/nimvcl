@@ -236,3 +236,30 @@ suite "Edit suggestions popup":
     check e.suggestionsOpen
     e.free()
     check not e.suggestionsOpen
+
+  test "read-only and password edits close the list":
+    let (f, e) = makeForm()
+    defer: f.free()
+    e.suggestions = @["alpha", "apricot"]
+    f.typeText("a")
+    check e.suggestionsOpen
+    e.readOnly = true
+    check not e.suggestionsOpen
+    e.readOnly = false
+    f.typeText("l")
+    check e.suggestionsOpen
+    e.password = true
+    check not e.suggestionsOpen
+
+  test "the list keeps its place beside the edit when its size changes":
+    let (f, e) = makeForm()
+    defer: f.free()
+    e.suggestions = @["alpha", "apricot", "avocado"]
+    f.typeText("a")
+    let three = e.suggestionPopup.bounds.h
+    f.typeText("l")
+    let one = e.suggestionPopup
+    check one.bounds.h < three and one.bounds.h == e.suggestList.desiredHeight
+    discard f.keyEv(keyBackspace)
+    check e.suggestionsOpen and e.suggestionPopup.bounds.h == three
+    check e.suggestList.items.len == 3 and openPopups().len == 1

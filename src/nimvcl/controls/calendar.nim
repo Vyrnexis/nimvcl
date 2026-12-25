@@ -880,7 +880,8 @@ proc stepTime*(te: TimeEdit, dir: int, count = 1) =
     of tpHour: total += step * 3600
     of tpMinute: total += step * 60
     of tpSecond: total += step
-    of tpAmPm: total += (if step mod 2 == 0: 0 else: 12 * 3600)
+    of tpAmPm:
+      if step mod 2 != 0: total += (if te.fHour < 12: 12 * 3600 else: -12 * 3600)
     if hasRange: total = clamp(total, 0, 24 * 3600 - 1)
     let (nh, nm, ns) = secondsToTime(total)
     te.setTime(nh, nm, ns)
@@ -893,7 +894,7 @@ method stepValue*(te: TimeEdit, dir: int, count = 1) =
 
 proc repeatTick*(te: TimeEdit) =
   if te.repeatDir == 0: return
-  if not te.buttons.isPressed:
+  if not te.buttons.isPressed or te.edit.readOnly or not te.isEnabled:
     te.stopRepeat()
     return
   te.stepTime(te.repeatDir)

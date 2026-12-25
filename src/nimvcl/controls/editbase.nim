@@ -60,8 +60,9 @@ method onEditKeyDown*(c: EditBase, key: var Key, shift: ShiftState) {.base.} =
   discard
 
 method onEditChanged*(c: EditBase, byCode: bool) {.base.} =
-  ## Called when the inner edit's text changes.
-  discard
+  ## Called when the inner edit's text changes. Tells the value links that the
+  ## user is typing, so that new data does not replace the text.
+  if not byCode: c.notifyValue(done = false)
 
 # --------------------------------------------------------- EditBaseField
 

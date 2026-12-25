@@ -12,7 +12,7 @@
 ## text. Suggestion properties of the inner `Edit` are forwarded directly.
 
 import std/math
-import ../core/timer
+import ../core/[layout, timer]
 import ./[common, edit, editbase, suggest]
 export edit.SuggestMode, edit.GetSuggestionsEvent, edit.SuggestionPickedEvent
 
@@ -122,7 +122,8 @@ proc updateClearVisibility(s: SearchEdit) =
   let show = s.edit.text.len > 0 and not s.edit.readOnly
   if s.fClearBtn != nil and s.fClearBtn.visible != show:
     s.fClearBtn.visible = show
-    s.requestLayout()
+    # now: the edit closes its suggestions when a later layout resizes it
+    s.layoutIfNeeded()
 
 proc fireSearch(s: SearchEdit, force = false) =
   s.stopTimer()
@@ -165,6 +166,7 @@ proc clear*(s: SearchEdit) =
 
 proc text*(s: SearchEdit): string = s.edit.text
 proc `text=`*(s: SearchEdit, v: string) =
+  s.stopTimer()
   s.edit.text = v
   s.updateClearVisibility()
 
@@ -210,8 +212,8 @@ method onEditExit*(s: SearchEdit) =
 method onEditChanged*(s: SearchEdit, byCode: bool) =
   s.updateClearVisibility()
   s.notifyValue(done = byCode)
-  if not byCode:
-    s.scheduleSearch()
+  if byCode: s.stopTimer()               # typed before; this text is not searched
+  else: s.scheduleSearch()
   let h = s.onChange
   if h != nil: h(s)
 

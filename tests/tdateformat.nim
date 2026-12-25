@@ -88,3 +88,9 @@ suite "timeformat":
     check not parseTime("24:00").ok
     check not parseTime("9:60").ok
     check not parseTime("").ok
+
+  test "odd formats and month names in other letter case":
+    check parseDate("May 15 2026", "dd-dd-yyyy", englishDateSettings()).ok == false
+    var st = englishDateSettings()
+    st.longMonthNames[2] = "M\u00e4rz"
+    check parseDate("3. M\u00c4RZ 2026", "dd.mm.yyyy", st) == (true, 2026, 3, 3)

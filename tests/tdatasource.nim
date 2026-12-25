@@ -47,6 +47,21 @@ suite "datarows":
     check l.setField(0, 1, DataValue(text: "255"), msg) and l[0].size == 255
     check l.insertRow(1, msg) and l[1] != nil and l.getField(1, 0).text == ""
 
+  test "numbers at the limits of their type":
+    type Wide = object
+      u: uint64
+      i: int64
+      f: float32
+    let l = newDataList(@[Wide()])
+    var m = ""
+    check l.setField(0, 0, DataValue(text: $high(uint64)), m) and l[0].u == high(uint64)
+    check l.setField(0, 1, DataValue(text: $low(int64)), m) and l[0].i == low(int64)
+    for (field, text) in [(0, "18446744073709551616"), (0, "-1"), (0, ""), (0, "1x"),
+                          (1, "9223372036854775808"), (2, "1e100")]:
+      m = ""
+      check not l.setField(0, field, DataValue(text: text), m) and m.len > 0
+    check l[0].f == 0
+
 suite "datasource":
   setup:
     let f = newForm(width = 640, height = 480)
@@ -215,6 +230,25 @@ suite "datasource":
     age.value = 3
     check list[1].age == 41
 
+  test "what is being typed stays when another field changes":
+    let born = newDateEdit(f, "", 10, 200)
+    born.dataSource = s
+    born.dataField = "born"
+    s.data = list
+    born.edit.setFocus()
+    born.edit.selectAll()
+    var t = "1999"
+    born.edit.doKeyPress(t)
+    list.changeRow(0, proc(p: var Person) = p.age = 37)
+    check born.edit.text == "1999" and age.value == 37
+
+  test "other objects in the same list are another row":
+    s.data = list
+    var moves = 0
+    s.onIndexChange = proc(x: DataSource) = inc moves
+    list.objects = @[Person(name: "Eve")]
+    check moves == 1 and name.text == "Eve"
+
   test "a wrong field name leaves the control empty":
     name.dataField = "nmae"
     s.data = list
@@ -234,7 +268,7 @@ suite "datasource":
 type Table = ref object of DataRows      # stands for a database
   saved: seq[string]
   rows: seq[string]
-  refuse: bool
+  refuse, broken: bool
 
 method rowCount(t: Table): int = t.rows.len
 method fieldNames(t: Table): seq[string] = @["v"]
@@ -245,6 +279,7 @@ method setField(t: Table, row, field: int, value: DataValue, message: var string
   t.notifyRows(dcRow, row)
   true
 method saveRow(t: Table, row: int, message: var string): bool =
+  if t.broken: raise newException(IOError, "no connection")
   if t.refuse:
     message = "locked"
     return false
@@ -270,6 +305,33 @@ suite "other rows":
     check not s.first() and s.index == 1 and s.errorMessage == "locked" and errors == 1
     t.refuse = false
     check s.first() and t.saved == @["y"]
+    f.free()
+
+  test "a row whose saving raised is saved again":
+    let f = newForm(width = 300, height = 200)
+    let t = Table(rows: @["a", "b"])
+    let s = newDataSource(f, t)
+    var value = "x"
+    var m = ""
+    check s.storeField(0, 0, value, m)
+    t.broken = true
+    expect IOError: discard s.commit()
+    t.broken = false
+    check s.next() and t.saved == @["x"]
+    f.free()
+
+  test "a row deleted by a handler is not saved":
+    let f = newForm(width = 300, height = 200)
+    let t = Table(rows: @["a"])
+    let s = newDataSource(f, t)
+    s.onDataChange = proc(x: DataSource) =
+      if t.rows.len > 0:
+        t.rows.setLen(0)
+        t.notifyRows(dcDeleted, 0)
+    var value = "x"
+    var m = ""
+    discard s.storeField(0, 0, value, m)
+    check t.saved.len == 0 and s.index == -1
     f.free()
 
 suite "grid and list view":
@@ -351,6 +413,24 @@ suite "grid and list view":
     check lv.count == 2 and lv.itemIndex == 0 and lv.getItem(0).caption == "Alan"
     s.data = nil
     check lv.count == 0
+
+  test "without a source the rows are gone":
+    let g = newStringGrid(f, 0, 0, 500, 300)
+    let lv = newListView(f, 0, 310, 500, 100)
+    let none = newDataSource(f)
+    for other in [DataSource(nil), none]:
+      g.dataSource = s
+      lv.dataSource = s
+      check g.rowCount == 4 and lv.count == 3
+      g.dataSource = other
+      lv.dataSource = other
+      check g.rowCount == g.fixedRows and lv.count == 0
+    # rows of its own are not the source's
+    let own = newStringGrid(f, 0, 0, 500, 300)
+    own.rowCount = 7
+    own.dataSource = none
+    own.dataSource = nil
+    check own.rowCount == 7
 
 suite "form files":
   test "the properties load, and the designer only keeps them":

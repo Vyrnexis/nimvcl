@@ -345,6 +345,9 @@ proc `maxSuggestions=`*(e: Edit, v: int) =
 
 proc pickSuggestion(e: Edit, listIdx: int) =
   let list = e.fSuggestList
+  if e.model.readOnly:
+    e.closeSuggestions()
+    return
   if list == nil or listIdx notin 0 ..< list.items.len: return
   let m = list.items[listIdx]
   e.closeSuggestions()
@@ -402,11 +405,18 @@ proc updateSuggestions(e: Edit) =
     return
   let anchor = e.clientToForm(e.clientRect)
   let h = e.fSuggestList
-  if e.fSuggestPopup != nil and e.fSuggestPopup.isOpen and h != nil:
+  let wantW = max(anchor.w, 80'f32)
+  var inPlace = e.fSuggestPopup != nil and e.fSuggestPopup.isOpen and h != nil
+  if inPlace:
     h.maxRows = e.fMaxSuggestions
     h.setItems(matches)
+    # Its top stays where it is: a list above the edit, or one that grows and may
+    # no longer fit below, is placed anew.
+    let old = e.fSuggestPopup.bounds
     let wantH = h.desiredHeight
-    let wantW = max(anchor.w, 80'f32)
+    inPlace = wantH == old.h or (wantH < old.h and old.y >= anchor.y)
+  if inPlace:
+    let wantH = h.desiredHeight
     e.fSuggestAnchor = anchor
     let panel = e.fSuggestPopup.content
     if panel != nil:
@@ -415,8 +425,11 @@ proc updateSuggestions(e: Edit) =
     e.fSuggestPopup.ui.invalidateAll()
     if e.fSuggestPopup.ui.win != nil:
       e.fSuggestPopup.ui.win.setLogicalSize(wantW, wantH)
+      e.fSuggestPopup.bounds.w = wantW
+      e.fSuggestPopup.bounds.h = wantH
       discard e.fSuggestPopup.paintIfDirty()
     return
+  e.closeSuggestions()
   var list = newSuggestList()
   list.font = e.font
   list.maxRows = e.fMaxSuggestions
@@ -427,7 +440,6 @@ proc updateSuggestions(e: Edit) =
   panel.initContainer()
   panel.insertControl(list)
   list.align = alClient
-  let wantW = max(anchor.w, 80'f32)
   let wantH = list.desiredHeight
   panel.setBounds(0, 0, wantW, wantH)
   list.setBounds(0, 0, wantW, wantH)
@@ -487,6 +499,7 @@ proc `passwordChar=`*(e: Edit, c: Rune) =
   ## The masking character; Rune(0) turns masking off.
   if c == e.fPasswordChar: return
   e.fPasswordChar = c
+  if e.isPassword: e.closeSuggestions()
   e.touched()
 proc `passwordChar=`*(e: Edit, c: char) = e.passwordChar = Rune(ord(c))
 proc `passwordChar=`*(e: Edit, s: string) =
@@ -505,7 +518,9 @@ proc readOnly*(e: Edit): bool = e.model.readOnly
 proc `readOnly=`*(e: Edit, v: bool) =
   if v == e.model.readOnly: return
   e.model.readOnly = v
-  if v: e.composition = ""
+  if v:
+    e.composition = ""
+    e.closeSuggestions()
   e.updateIme()
   e.invalidate()
 

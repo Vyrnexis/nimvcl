@@ -127,13 +127,15 @@ proc storeField*(s: DataSource, row, field: int, value: var string,
       message = "The row is gone"
       return false
   let was = s.fStoring
-  s.fStoring = row == s.fIndex
+  let current = row == s.fIndex         # a handler of `setField` may move on
+  s.fStoring = current
   try: result = rows.setField(row, field, DataValue(text: value), message)
   finally: s.fStoring = was
   if result:
     if row < rows.rowCount(): value = rows.getField(row, field).text
     # a row that is not the current one is never left, so it is saved at once
-    if row != s.fIndex and s.fRows == rows and not rows.saveRow(row, message):
+    if not current and s.fRows == rows and row < rows.rowCount() and
+       not rows.saveRow(row, message):
       s.fail(message)
       result = false
   elif message.len == 0: message = "The value does not fit"
@@ -236,11 +238,13 @@ proc commit*(s: DataSource): bool {.discardable.} =
       if c in s.fClients and not c.flush(): result = false
     if result and s.fDirty and s.fIndex >= 0 and s.fRows != nil:
       var message = ""
+      var saved = false
       s.fDirty = false
-      result = s.fRows.saveRow(s.fIndex, message)
-      if not result:
-        s.fDirty = true
-        s.fail(message)
+      try: saved = s.fRows.saveRow(s.fIndex, message)
+      finally:
+        if not saved: s.fDirty = true    # also when it raised
+      result = saved
+      if not saved: s.fail(message)
   finally:
     s.fCommitting = false
 
@@ -335,7 +339,7 @@ method rowsChanged(w: SourceWatcher, change: DataChange, row: int) =
   for c in clients:
     if c in s.fClients: c.dataChanged(change, row)
   if reload and s.fIndex == now: s.loadLinks()
-  if s.fIndex == now and (now != was or (reload and change == dcDeleted)): s.fireIndex()
+  if s.fIndex == now and (now != was or (reload and now >= 0)): s.fireIndex()
   let h = s.onDataChange
   if h != nil: h(s)
 

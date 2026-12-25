@@ -186,6 +186,7 @@ type
     fClient: ListClient              ## nil: not bound to a data source
     fDataFields: seq[string]
     fFieldIdx: seq[int]              ## field of each column
+    fShowsData: bool                 ## the items are rows of the source
     fDataSync: bool                   ## the list follows its source
     slowClickDelay*: int
     onChange*: NotifyEvent
@@ -2332,6 +2333,7 @@ proc bindData(lv: ListView) =
   if not lv.hasData: return
   let s = lv.fClient.source
   let names = s.data.fieldNames()
+  lv.fShowsData = true
   lv.fFieldIdx.setLen(0)
   if lv.fDataFields.len == 0:
     for i in 0 ..< names.len: lv.fFieldIdx.add i
@@ -2349,9 +2351,16 @@ proc bindData(lv: ListView) =
   lv.refreshData()
   lv.followIndex()
 
+proc dropData(lv: ListView) =
+  ## The rows that were shown are gone.
+  lv.fFieldIdx.setLen(0)
+  if not lv.fShowsData: return
+  lv.fShowsData = false
+  lv.itemsCount = 0
+
 method dataChanged(c: ListClient, change: DataChange, row: int) =
   let lv = c.view
-  if not lv.hasData: lv.itemsCount = 0
+  if not lv.hasData: lv.dropData()
   elif change == dcRow: lv.refreshData()
   else: lv.bindData()
 
@@ -2361,7 +2370,7 @@ method indexChanged(c: ListClient) =
 method sourceFreed(c: ListClient) =
   c.view.fClient = nil
   c.source = nil
-  c.view.itemsCount = 0
+  c.view.dropData()
 
 func dataSource*(lv: ListView): DataSource =
   if lv.fClient == nil: nil else: lv.fClient.source
@@ -2371,9 +2380,10 @@ proc `dataSource=`*(lv: ListView, s: DataSource) =
   if s == lv.dataSource: return
   if lv.fClient != nil: lv.fClient.source.removeClient(lv.fClient)
   lv.fClient = nil
-  if s == nil: return
-  lv.fClient = ListClient(view: lv, source: s)
-  s.addClient(lv.fClient)
+  if s != nil:
+    lv.fClient = ListClient(view: lv, source: s)
+    s.addClient(lv.fClient)
+  if not lv.hasData: lv.dropData()
   lv.bindData()
 
 func dataFields*(lv: ListView): seq[string] = lv.fDataFields

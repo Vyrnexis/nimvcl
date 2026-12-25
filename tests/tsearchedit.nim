@@ -1,6 +1,6 @@
 ## Tests for `SearchEdit` (K2, TSearchBox).
 
-import std/unittest
+import std/[os, unittest]
 import nimvcl
 
 proc typeText(f: Form, s: string) =
@@ -114,3 +114,24 @@ suite "SearchEdit":
     f.typeText("n")
     check se.edit.suggestionsOpen
     check se.edit.suggestList.items.len == 3
+    # the clear button that appears does not close them again
+    f.ui.root.layoutIfNeeded()
+    check se.edit.suggestionsOpen
+
+  test "a text set by code stops the search of a typed one":
+    let f = newForm(width = 320, height = 120)
+    defer: f.free()
+    let se = newSearchEdit(f, left = 10, top = 10, width = 200)
+    f.show()
+    f.syncMetrics()
+    f.activeControl = se.edit
+    var searched = 0
+    se.onSearch = proc(sender: Control) = inc searched
+    se.searchDelay = 20
+    f.typeText("a")
+    se.text = "b"
+    f.typeText("c")
+    se.text = "bc"                       # the same text as before
+    sleep(60)
+    Application.processMessages()
+    check searched == 0

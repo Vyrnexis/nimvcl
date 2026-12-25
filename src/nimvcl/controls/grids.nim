@@ -2134,11 +2134,21 @@ proc bindData(g: StringGrid) =
   g.followIndex()
   g.invalidate()
 
+proc dropData(g: StringGrid) =
+  ## The rows that were shown are gone. A grid that showed none keeps its own,
+  ## as in the designer.
+  g.fFieldIdx.setLen(0)
+  if g.fBoundTo == nil: return
+  g.fBoundTo = nil
+  g.endEdit(false)
+  g.errorText = ""
+  if g.rowCount > g.fFixedRows: g.rowCount = g.fFixedRows
+  g.invalidate()
+
 method dataChanged(c: GridClient, change: DataChange, row: int) =
   let g = c.grid
   if not g.hasData:                     # the source lost its data
-    g.fBoundTo = nil
-    if g.rowCount > g.fFixedRows: g.rowCount = g.fFixedRows
+    g.dropData()
     return
   case change
   of dcRow: g.invalidate()
@@ -2168,7 +2178,7 @@ method flush(c: GridClient): bool = c.grid.endEdit(true)
 method sourceFreed(c: GridClient) =
   c.source = nil
   c.grid.fClient = nil
-  c.grid.rowCount = c.grid.fFixedRows
+  c.grid.dropData()
 
 method rowLeaving*(g: StringGrid, newRow: int): bool =
   result = procCall rowLeaving(DrawGrid(g), newRow)
@@ -2216,10 +2226,10 @@ proc `dataSource=`*(g: StringGrid, s: DataSource) =
   g.endEdit(false)
   if g.fClient != nil: g.fClient.source.removeClient(g.fClient)
   g.fClient = nil
-  g.fFieldIdx.setLen(0)
-  if s == nil: return
-  g.fClient = GridClient(grid: g, source: s)
-  s.addClient(g.fClient)
+  if s != nil:
+    g.fClient = GridClient(grid: g, source: s)
+    s.addClient(g.fClient)
+  if not g.hasData: g.dropData()
   g.bindData()
 
 func dataFields*(g: StringGrid): seq[string] = g.fDataFields
