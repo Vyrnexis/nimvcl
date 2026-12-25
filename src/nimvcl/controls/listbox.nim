@@ -58,6 +58,7 @@
 ## `typeAheadTimeout` ms, 1000 by default).
 
 import std/[algorithm, strutils]
+import ../core/dragdrop
 import ../graphics/context
 import ./common, ./scrolling, ./indexset, ./rowview, ./hint
 export scrolling, rowview.nowMs, rowview.prefixIC, rowview.typeAheadChar
@@ -96,7 +97,12 @@ type
     fOnMeasureItem: MeasureItemEvent
     fHeights: seq[float32]         ## cached row heights (-1 = unmeasured)
     fOffsets: seq[float64]         ## prefix sums (len = count + 1)
-    fOffsetsDirty: bool
+    fDirtyFrom: int                ## smallest dirty height/offset index (high(int) = clean)
+    fMeasuring: bool
+    fMeasureVer: int
+    fLastScale: float32
+    fLastFont: FontSpec
+    fLastCanMeasure: bool
     onDrawItem*: DrawItemEvent
 
   ItemList* = object
@@ -152,30 +158,50 @@ proc itemHeight*(lb: ListBox): float32 =
 
 method scrollLineSize*(lb: ListBox): SizeF = sizeF(24, lb.itemHeight)
 
+proc markDirty(lb: ListBox, i: int) =
+  if i < lb.fDirtyFrom: lb.fDirtyFrom = max(i, 0)
+
+proc cancelGestures(lb: ListBox)
+
 proc ensureHeights(lb: ListBox) =
-  if lb.fOnMeasureItem == nil: return
+  if lb.fOnMeasureItem == nil or lb.fMeasuring: return
   let n = lb.count
   if lb.fHeights.len != n:
     let oldLen = lb.fHeights.len
     lb.fHeights.setLen(n)
     for i in oldLen ..< n: lb.fHeights[i] = -1'f32
-    lb.fOffsetsDirty = true
-  if not lb.fOffsetsDirty and lb.fOffsets.len == n + 1: return
+    lb.markDirty(min(oldLen, n))
+  if lb.fDirtyFrom >= n and lb.fOffsets.len == n + 1: return
+  let start = min(max(lb.fDirtyFrom, 0), n)
   let defH = lb.itemHeight
   lb.fOffsets.setLen(n + 1)
-  lb.fOffsets[0] = 0.0
-  for i in 0 ..< n:
-    if lb.fHeights[i] < 0'f32:
-      var h = defH
-      lb.fOnMeasureItem(lb, i, h)
-      lb.fHeights[i] = max(h, 1'f32)
-    lb.fOffsets[i + 1] = lb.fOffsets[i] + float64(lb.fHeights[i])
-  lb.fOffsetsDirty = false
+  if start == 0: lb.fOffsets[0] = 0.0
+  lb.fMeasuring = true
+  let ver = lb.fMeasureVer
+  var mutated = false
+  try:
+    for i in start ..< n:
+      if lb.fHeights[i] < 0'f32:
+        var h = defH
+        lb.fOnMeasureItem(lb, i, h)
+        if lb.fMeasureVer != ver or lb.fOnMeasureItem == nil or
+           lb.count != n or i >= lb.fHeights.len:
+          mutated = true
+          break
+        lb.fHeights[i] = max(h, 1'f32)
+      lb.fOffsets[i + 1] = lb.fOffsets[i] + float64(lb.fHeights[i])
+  finally:
+    lb.fMeasuring = false
+  if mutated:
+    # List changed inside onMeasureItem: mark stale so the next refresh remeasures.
+    lb.markDirty(0)
+  else:
+    lb.fDirtyFrom = high(int)
 
 proc rowAtY(lb: ListBox, y: float64): int =
   ## Largest row index in 0 ..< count whose top offset is <= y (O(log n)).
   let n = lb.count
-  if n == 0: return -1
+  if n == 0 or lb.fOffsets.len != n + 1: return -1
   if y < 0.0: return 0
   if y >= lb.fOffsets[n]: return n
   var lo = 0
@@ -186,20 +212,40 @@ proc rowAtY(lb: ListBox, y: float64): int =
     else: hi = mid - 1
   lo
 
+proc invalidateAllHeights(lb: ListBox) =
+  let n = lb.count
+  lb.fHeights.setLen(n)
+  for i in 0 ..< n: lb.fHeights[i] = -1'f32
+  lb.fDirtyFrom = 0
+  inc lb.fMeasureVer
+
 proc refresh(lb: ListBox) =
+  if lb.fMeasuring: return
   if lb.fUpdating > 0:                   # one refresh at endUpdate
     lb.fUpdDirty = true
     return
   let ih = lb.itemHeight
+  let cm = lb.canMeasure
+  let sc = if cm: lb.renderCtx.scale else: 0'f32
+  let fnt = lb.font
   let csW = float64(lb.fExtent)
   if lb.hasVarHeights:
-    lb.ensureHeights()
-    let csH = lb.fOffsets[lb.count]
+    if lb.fLastIh > 0 and (ih != lb.fLastIh or cm != lb.fLastCanMeasure or
+                           sc != lb.fLastScale or fnt != lb.fLastFont):
+      lb.invalidateAllHeights()
     lb.fLastIh = ih
+    lb.fLastCanMeasure = cm
+    lb.fLastScale = sc
+    lb.fLastFont = fnt
+    lb.ensureHeights()
+    let csH = if lb.fOffsets.len == lb.count + 1: lb.fOffsets[lb.count] else: 0.0
     lb.setContentSize(csW, csH)
     lb.invalidate()
     return
   let csH = float64(lb.count) * float64(ih)   # float64: exact for millions of rows
+  lb.fLastCanMeasure = cm
+  lb.fLastScale = sc
+  lb.fLastFont = fnt
   if lb.fLastIh > 0 and ih != lb.fLastIh:
     # row height changed (font, first measurement): keep the same rows in view
     let old = lb.fLastIh
@@ -217,20 +263,18 @@ proc remeasureItems*(lb: ListBox) =
   ## Discards cached row heights and asks `onMeasureItem` again for every row.
   lb.dismissHint()
   if lb.fOnMeasureItem == nil: return
-  let n = lb.count
-  lb.fHeights.setLen(n)
-  for i in 0 ..< n: lb.fHeights[i] = -1'f32
-  lb.fOffsetsDirty = true
+  lb.invalidateAllHeights()
   lb.refresh()
   lb.scrollBy(0, 0)
 
 proc `onMeasureItem=`*(lb: ListBox, v: MeasureItemEvent) =
   lb.fOnMeasureItem = v
+  inc lb.fMeasureVer
   lb.dismissHint()
   if v == nil:
     lb.fHeights.setLen(0)
     lb.fOffsets.setLen(0)
-    lb.fOffsetsDirty = false
+    lb.fDirtyFrom = high(int)
     lb.refresh()
     lb.scrollBy(0, 0)
   else:
@@ -344,7 +388,7 @@ proc itemRect*(lb: ListBox, i: int): RectF =
   let vp = lb.viewport
   if lb.hasVarHeights:
     lb.ensureHeights()
-    if i < 0 or i >= lb.count:
+    if i < 0 or i >= lb.count or lb.fOffsets.len != lb.count + 1 or i >= lb.fHeights.len:
       return rectF(vp.x - lb.scrollPos.x, vp.y, max(vp.w, lb.contentSize.w), 0)
     let y = vp.y + float32(lb.fOffsets[i] - lb.scrollPosY)
     return rectF(vp.x - lb.scrollPos.x, y, max(vp.w, lb.contentSize.w), lb.fHeights[i])
@@ -368,14 +412,14 @@ proc topIndex*(lb: ListBox): int =
   if lb.hasVarHeights:
     lb.ensureHeights()
     let n = lb.count
-    if n == 0: return 0
+    if n == 0 or lb.fOffsets.len != n + 1: return 0
     return min(max(lb.rowAtY(lb.scrollPosY), 0), n - 1)
   int(floor(lb.scrollPosY / float64(lb.itemHeight)))
 proc `topIndex=`*(lb: ListBox, v: int) =
   if lb.hasVarHeights:
     lb.ensureHeights()
     let n = lb.count
-    if n == 0: lb.scrollTo(lb.scrollPosX, 0)
+    if n == 0 or lb.fOffsets.len != n + 1: lb.scrollTo(lb.scrollPosX, 0)
     else: lb.scrollTo(lb.scrollPosX, lb.fOffsets[min(max(v, 0), n - 1)])
     return
   lb.scrollTo(lb.scrollPosX, float64(max(v, 0)) * float64(lb.itemHeight))
@@ -384,7 +428,7 @@ proc firstFullRow(lb: ListBox): int =
   if lb.hasVarHeights:
     lb.ensureHeights()
     let n = lb.count
-    if n == 0: return 0
+    if n == 0 or lb.fOffsets.len != n + 1: return 0
     let top = min(max(lb.rowAtY(lb.scrollPosY), 0), n - 1)
     if lb.fOffsets[top] < lb.scrollPosY - 0.5 and top + 1 < n: return top + 1
     return top
@@ -393,7 +437,7 @@ proc lastFullRow(lb: ListBox): int =
   if lb.hasVarHeights:
     lb.ensureHeights()
     let n = lb.count
-    if n == 0: return -1
+    if n == 0 or lb.fOffsets.len != n + 1: return -1
     let first = lb.firstFullRow
     let botY = lb.scrollPosY + float64(lb.viewport.h)
     var last = lb.rowAtY(max(botY - 0.5, 0.0))
@@ -407,6 +451,7 @@ proc makeVisible*(lb: ListBox, i: int) =
   if i < 0 or i >= lb.count: return
   if lb.hasVarHeights:
     lb.ensureHeights()
+    if lb.fOffsets.len != lb.count + 1 or i >= lb.fHeights.len: return
     lb.scrollIntoView(lb.scrollPosX, lb.fOffsets[i], 1, float64(lb.fHeights[i]))
     return
   let ih = lb.itemHeight
@@ -525,6 +570,7 @@ proc shiftIndices(lb: ListBox, at, delta: int) =
   lb.checks.shift(at, delta)
   if lb.fIndex >= at: lb.fIndex += delta
   if lb.fAnchor >= at: lb.fAnchor += delta
+  if lb.fDeferSelectIdx >= at: lb.fDeferSelectIdx += delta
   if lb.fHot >= at: lb.fHot = -1
   lb.fDropTarget = -1
 
@@ -544,9 +590,10 @@ proc insert*(lb: ListBox, index: int, s: string) =
           else: min(max(index, 0), lb.fItems.len)
   lb.shiftIndices(i, 1)
   lb.fItems.insert(s, i)
+  inc lb.fMeasureVer
   if lb.hasVarHeights:
     if lb.fHeights.len == lb.fItems.len - 1: lb.fHeights.insert(-1'f32, i)
-    lb.fOffsetsDirty = true
+    lb.markDirty(i)
   lb.refresh()
   lb.updateHot()                         # the row under a still pointer changed
 
@@ -555,9 +602,11 @@ proc add*(lb: ListBox, s: string) =
   if lb.fSorted: lb.insert(0, s)
   else:
     lb.fItems.add s
+    inc lb.fMeasureVer
     if lb.hasVarHeights:
-      if lb.fHeights.len == lb.fItems.len - 1: lb.fHeights.add -1'f32
-      lb.fOffsetsDirty = true
+      let n = lb.fItems.len
+      if lb.fHeights.len == n - 1: lb.fHeights.add -1'f32
+      lb.markDirty(n - 1)
     lb.refresh()
 
 proc delete*(lb: ListBox, i: int) =
@@ -570,11 +619,13 @@ proc delete*(lb: ListBox, i: int) =
   lb.checks.excl i
   if wasFocus: lb.fIndex = -1
   if lb.fAnchor == i: lb.fAnchor = -1
+  if lb.fDeferSelectIdx == i: lb.fDeferSelectIdx = -1
   lb.shiftIndices(i + 1, -1)
   lb.fItems.delete(i)
+  inc lb.fMeasureVer
   if lb.hasVarHeights:
     if i < lb.fHeights.len: lb.fHeights.delete(i)
-    lb.fOffsetsDirty = true
+    lb.markDirty(i)
   if wasSel or wasFocus: lb.touch()
   lb.refresh()
   lb.scrollBy(0, 0)         # re-clamp
@@ -586,12 +637,14 @@ proc clear*(lb: ListBox) =
   ## the data source: set `count`).
   if lb.isVirtual: return
   lb.dismissHint()
+  lb.cancelGestures()
   let v = lb.fVer
   let had = lb.fSel.len > 0 or lb.fIndex >= 0
   lb.fItems.setLen(0)
   lb.fHeights.setLen(0)
   lb.fOffsets.setLen(0)
-  lb.fOffsetsDirty = true
+  lb.fDirtyFrom = 0
+  inc lb.fMeasureVer
   lb.fSel.clear()
   lb.checks.clear()
   lb.fIndex = -1
@@ -614,6 +667,7 @@ proc clampToCount(lb: ListBox) =
     lb.fIndex = -1
     changed = true
   if lb.fAnchor >= lb.count: lb.fAnchor = -1
+  if lb.fDeferSelectIdx >= lb.count: lb.fDeferSelectIdx = -1
   if lb.fHot >= lb.count: lb.fHot = -1
   if changed: lb.touch()
   lb.refresh()
@@ -623,6 +677,7 @@ proc clampToCount(lb: ListBox) =
 proc `count=`*(lb: ListBox, n: int) =
   ## Virtual mode: the number of items. May be set before or after `onData`.
   lb.fCount = max(n, 0)
+  inc lb.fMeasureVer
   if lb.fOnData != nil: lb.clampToCount()
 
 func virtualCount*(lb: ListBox): int = lb.fCount
@@ -633,6 +688,8 @@ proc `onData=`*(lb: ListBox, v: DataEvent) =
   ## Switches to virtual mode (non-nil; `count` is the item count) or back to
   ## the stored items (nil).
   lb.fOnData = v
+  inc lb.fMeasureVer
+  if lb.hasVarHeights: lb.invalidateAllHeights()
   lb.clampToCount()
 
 proc `sorted=`*(lb: ListBox, v: bool) =
@@ -652,14 +709,16 @@ proc `sorted=`*(lb: ListBox, v: bool) =
   for n, o in order:
     pos[o] = n
     lb.fItems[n] = items[o]
+  inc lb.fMeasureVer
   if lb.hasVarHeights and oldHeights.len == order.len:
     for n, o in order: lb.fHeights[n] = oldHeights[o]
-    lb.fOffsetsDirty = true
+    lb.fDirtyFrom = 0
     lb.refresh()
   lb.fSel = lb.fSel.remapped(pos)
   lb.checks = lb.checks.remapped(pos)
   if lb.fIndex >= 0: lb.fIndex = pos[lb.fIndex]
   if lb.fAnchor >= 0: lb.fAnchor = pos[lb.fAnchor]
+  if lb.fDeferSelectIdx >= 0: lb.fDeferSelectIdx = pos[lb.fDeferSelectIdx]
   lb.invalidate()
 
 func items*(lb: ListBox): ItemList = ItemList(lb: lb)
@@ -674,7 +733,13 @@ proc `[]=`*(l: ItemList, i: int, s: string) =
   if l.lb.isVirtual or i < 0 or i >= l.lb.fItems.len: return
   l.lb.dismissHint()
   l.lb.fItems[i] = s
-  l.lb.invalidate()
+  if l.lb.hasVarHeights and i < l.lb.fHeights.len:
+    l.lb.fHeights[i] = -1'f32
+    l.lb.markDirty(i)
+    inc l.lb.fMeasureVer
+    l.lb.refresh()
+  else:
+    l.lb.invalidate()
 proc indexOf*(l: ItemList, s: string): int =
   for i in 0 ..< l.lb.count:
     if l.lb.itemText(i) == s: return i
@@ -691,7 +756,8 @@ proc `items=`*(lb: ListBox, v: openArray[string]) =
     for s in v: lb.add s
   else:
     for s in v: lb.fItems.add s
-    if lb.hasVarHeights: lb.fOffsetsDirty = true
+    inc lb.fMeasureVer
+    if lb.hasVarHeights: lb.fDirtyFrom = 0
     lb.refresh()
   lb.scrollTo(sx, sy)                    # clamped to the new content
 
@@ -710,8 +776,10 @@ method dragStartsAt*(lb: ListBox, x, y: float32): bool =
 
 method dragOver*(lb: ListBox, source: Control, x, y: float32, state: DragState,
                  accept: var bool) =
+  let wasDragging = dragSource() == source
   procCall dragOver(Control(lb), source, x, y, state, accept)
-  if state == dsDragLeave or not accept:
+  if state == dsDragLeave or not accept or not lb.isVisible or
+     (wasDragging and dragSource() != source):
     lb.setDropTarget(-1)
   else:
     lb.setDropTarget(lb.indexAt(pointF(x, y)))
@@ -746,6 +814,7 @@ method doMouseDown*(lb: ListBox, button: MouseButton, shift: ShiftState,
     let i = lb.indexAt(pointF(x, y))
     if i >= 0:
       if lb.dragMode == dmAutomatic and lb.fMulti and lb.selected(i) and
+         (not lb.fExtended or lb.fSel.len > 1) and
          shift * {ssShift, ssCtrl, ssDouble} == {}:
         lb.fDeferSelectIdx = i
         lb.fDragging = false
@@ -781,6 +850,10 @@ proc dragSelect(lb: ListBox) =
 proc stopDrag(lb: ListBox) =
   lb.fDragging = false
   lb.fDragScroll.stop()
+
+proc cancelGestures(lb: ListBox) =
+  lb.fDeferSelectIdx = -1
+  lb.stopDrag()
 
 method doMouseMove*(lb: ListBox, shift: ShiftState, x, y: float32) =
   lb.fMouseIn = true
@@ -818,8 +891,7 @@ method doMouseUp*(lb: ListBox, button: MouseButton, shift: ShiftState,
   procCall doMouseUp(Control(lb), button, shift, x, y)
 
 method captureLost*(lb: ListBox) =
-  lb.fDeferSelectIdx = -1
-  lb.stopDrag()
+  lb.cancelGestures()
   procCall captureLost(ScrollingControl(lb))
 
 proc moveFocus(lb: ListBox, target: int, shift: ShiftState) =
@@ -854,7 +926,8 @@ method doKeyDown*(lb: ListBox, key: var Key, shift: ShiftState) =
   let n = lb.count
   if shift * {ssAlt} != {}: return
   var target = NotNav
-  if lb.hasVarHeights and n > 0 and (key == keyPageDown or key == keyPageUp):
+  if lb.hasVarHeights and n > 0 and lb.fOffsets.len == n + 1 and
+     (key == keyPageDown or key == keyPageUp):
     lb.ensureHeights()
     let cur = lb.fIndex
     let vpH = float64(lb.viewport.h)
@@ -895,8 +968,7 @@ method doKeyDown*(lb: ListBox, key: var Key, shift: ShiftState) =
       lb.typeAhead(ch)
 
 method doExit*(lb: ListBox) =
-  lb.fDeferSelectIdx = -1
-  lb.stopDrag()
+  lb.cancelGestures()
   lb.dismissHint()
   lb.invalidate()
   procCall doExit(Control(lb))
@@ -944,7 +1016,7 @@ method paint*(lb: ListBox, c: Canvas) =
   var last = 0
   if lb.hasVarHeights:
     lb.ensureHeights()
-    if n > 0:
+    if n > 0 and lb.fOffsets.len == n + 1:
       first = min(max(lb.rowAtY(lb.scrollPosY), 0), n - 1)
       last = min(lb.rowAtY(lb.scrollPosY + float64(vp.h)) + 1, n)
   else:
@@ -1004,6 +1076,7 @@ proc initListBox*(lb: ListBox, owner: Component = nil) =
   lb.fSel = initIndexSet()
   lb.fShowFocusRect = true
   lb.fShowClippedHints = true
+  lb.fDirtyFrom = high(int)
   lb.padding = spacing(1)
 
 proc newListBox*(parent: Container = nil, left = 0'f32, top = 0'f32,
