@@ -11,9 +11,15 @@
 ## size of the resized control, default 30) and keeps `minSize` px for the
 ## space that is left over for the rest of the parent (what an `alClient`
 ## sibling gets). Default `align` is alLeft, width 6. `onMoved` fires after a
-## drag step changed the size.
+## drag step or a key changed the size.
+##
+## With `tabStop = true` (default false) the keyboard can move it: the arrow keys
+## move it by `SplitterKeyStep` pixels, with Ctrl by one, and Escape goes back to
+## the size from before the first of these keys.
 
 import ./common
+
+const SplitterKeyStep* = 10'f32   ## pixels an arrow key moves a `Splitter`
 
 type
   Splitter* = ref object of Control
@@ -23,6 +29,8 @@ type
     fCollapsible, fCollapsed: bool
     fStartPos: float32      # pointer position (form coords, main axis) at press
     fStartSize: float32
+    fKeyMoved: bool         # moved with the keys; Escape goes back to fKeyStart
+    fKeyStart: float32
     onMoved*: NotifyEvent
     onCollapsedChange*: NotifyEvent
 
@@ -135,6 +143,7 @@ method doMouseDown*(s: Splitter, button: MouseButton, shift: ShiftState,
     let n = s.neighbour
     if n != nil:
       s.fDrag = true
+      s.fKeyMoved = false
       s.fStartPos = s.mainAxis(x, y)
       s.fStartSize = sizeOf(n, s)
       s.invalidate()
@@ -164,12 +173,45 @@ method doDblClick*(s: Splitter) =
 
 method canFocus*(s: Splitter): bool = s.isVisible and s.isEnabled and s.tabStop
 
+proc moveByKey(s: Splitter, key: var Key, fine: bool) =
+  ## Handles the arrow keys along the axis, and Escape after one of them. Escape
+  ## is left to the dialog when there is nothing to take back.
+  let n = s.neighbour
+  if n == nil: return
+  if key == keyEscape:
+    if not s.fKeyMoved: return
+    s.fKeyMoved = false
+    key = Key(0)
+    s.resizeTo(s.fKeyStart)
+    return
+  let (back, forward) = if s.vertical: (keyUp, keyDown) else: (keyLeft, keyRight)
+  if key != back and key != forward: return
+  # right/bottom aligned neighbours grow when the splitter moves left/up
+  let grow = (key == forward) == (s.align in {alLeft, alTop})
+  key = Key(0)
+  if s.fCollapsed:
+    if grow and s.fCollapsible: s.collapsed = false
+    return
+  let size = sizeOf(n, s)
+  let step = if fine: 1'f32 else: SplitterKeyStep
+  s.resizeTo(size + (if grow: step else: -step))
+  if not s.fKeyMoved and sizeOf(n, s) != size:
+    s.fKeyMoved = true
+    s.fKeyStart = size
+
 method doKeyDown*(s: Splitter, key: var Key, shift: ShiftState) =
   procCall doKeyDown(Control(s), key, shift)
   if key == Key(0) or not s.isEnabled: return
   if s.fCollapsible and key == keyEnter:
+    s.fKeyMoved = false
     s.collapsed = not s.fCollapsed
     key = Key(0)
+  elif not s.fDrag and shift * {ssShift, ssAlt, ssSuper} == {}:
+    s.moveByKey(key, ssCtrl in shift)
+
+method doExit*(s: Splitter) =
+  s.fKeyMoved = false
+  procCall doExit(Control(s))
 
 method doMouseUp*(s: Splitter, button: MouseButton, shift: ShiftState,
                   x, y: float32) =

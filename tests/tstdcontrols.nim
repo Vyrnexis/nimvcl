@@ -56,6 +56,22 @@ proc pump(ms: int) =
   while (getMonoTime() - t0).inMilliseconds < ms:
     Application.processMessages(10)
 
+proc splitForm(al: Align): (Form, Panel, Splitter, Panel) =
+  let f = newShown(600, 400)
+  let a = newPanel(f)
+  let sp = newSplitter(f, al)
+  let rest = newPanel(f)
+  rest.align = alClient
+  case al
+  of alLeft, alRight:
+    a.align = al; a.width = 150
+    sp.width = 6
+  else:
+    a.align = al; a.height = 100
+    sp.height = 6
+  lay f
+  (f, a, sp, rest)
+
 suite "standard controls":
   setup:
     Application.init()
@@ -321,22 +337,6 @@ suite "standard controls":
     check s.value == v                              # stopped on release
 
   # --------------------------------------------------------------- Splitter
-  proc splitForm(al: Align): (Form, Panel, Splitter, Panel) =
-    let f = newShown(600, 400)
-    let a = newPanel(f)
-    let sp = newSplitter(f, al)
-    let rest = newPanel(f)
-    rest.align = alClient
-    case al
-    of alLeft, alRight:
-      a.align = al; a.width = 150
-      sp.width = 6
-    else:
-      a.align = al; a.height = 100
-      sp.height = 6
-    lay f
-    (f, a, sp, rest)
-
   test "splitter: drag resizes the left neighbour":
     let (f, a, sp, rest) = splitForm(alLeft)
     check a.width == 150 and sp.left == 150 and rest.left == 156
@@ -1411,6 +1411,75 @@ suite "button images":
     check sp.collapsed and p.width == 0
     sp.resizeTo(80)
     check not sp.collapsed and p.width == 80
+    f.freeWindow()
+
+  test "Splitter: the keyboard moves it when it is a tab stop":
+    for al in [alLeft, alRight, alTop, alBottom]:
+      let (f, a, sp, rest) = splitForm(al)
+      let sideways = al in {alLeft, alRight}
+      proc size(): float32 = (if sideways: a.width else: a.height)
+      let start = size()
+      let forward = if sideways: keyRight else: keyDown
+      let back = if sideways: keyLeft else: keyUp
+      let across = if sideways: keyDown else: keyRight
+      let grow = if al in {alLeft, alTop}: forward else: back
+      let shrink = if grow == forward: back else: forward
+      var moves = 0
+      sp.onMoved = proc(s: Control) = inc moves
+      check not sp.canFocus
+      sp.tabStop = true
+      f.activeControl = sp
+      f.tap(grow)
+      check size() == start + SplitterKeyStep and moves == 1
+      f.tap(shrink, {ssCtrl})
+      check size() == start + SplitterKeyStep - 1
+      f.tap(across)
+      f.tap(grow, {ssShift})
+      check size() == start + SplitterKeyStep - 1 and moves == 2
+      f.tap(keyEscape)
+      check size() == start and moves == 3
+      f.tap(grow)
+      sp.tabStop = true
+      f.activeControl = nil                     # leaving keeps the size
+      f.activeControl = sp
+      f.tap(keyEscape)
+      check size() == start + SplitterKeyStep
+      for i in 1 .. 40: f.tap(shrink)
+      check size() == sp.minSize
+      f.freeWindow()
+
+  test "Splitter: Escape is the dialog's when no key moved it":
+    let (f, a, sp, rest) = splitForm(alLeft)
+    var cancelled = 0
+    let b = newButton(rest, "Cancel")
+    b.isCancel = true
+    b.onClick = proc(s: Control) = inc cancelled
+    sp.tabStop = true
+    sp.collapsible = true
+    f.activeControl = sp
+    f.tap(keyEscape)
+    check cancelled == 1
+    f.tap(keyRight)
+    f.tap(keyEscape)
+    check cancelled == 1 and a.width == 150
+    f.tap(keyEnter)
+    f.tap(keyLeft)
+    check sp.collapsed
+    f.tap(keyRight)                             # opens it as wide as it was
+    check not sp.collapsed and a.width == 150
+    f.freeWindow()
+
+  test "SpinEdit: the wheel leaves a read-only edit alone":
+    let f = newShown()
+    let s = newSpinEdit(f, 5, 10, 10)
+    f.activeControl = s.edit
+    s.edit.readOnly = true
+    var handled = false
+    s.doMouseWheel({}, 0, 1, handled)
+    check s.value == 5 and not handled
+    s.edit.readOnly = false
+    s.doMouseWheel({}, 0, 1, handled)
+    check s.value == 6 and handled
     f.freeWindow()
 
   test "keys with the Super key are left alone":
