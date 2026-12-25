@@ -18,7 +18,7 @@ export notifybackend, dbus.dbusAvailable
 
 const
   PollIntervalMs = 200
-  DefaultMaxOpenMs = 5 * 60 * 1000   ## upper bound when daemon never reports closing
+  DefaultMaxOpenMs = 5 * 60 * 1000   ## without a timeout: upper bound when daemon never reports closing
   ExpiryGraceMs = 5 * 1000           ## extra window after timeoutMs before stopping poll
 
 type
@@ -145,13 +145,12 @@ proc ensurePolling(n: Notifier) =
       self.poll()
   n.fPoll.enabled = true
 
+func listenMs(timeoutMs: int32): int64 =
+  ## How long to wait for an answer to a notification.
+  if timeoutMs > 0: int64(timeoutMs) + ExpiryGraceMs else: DefaultMaxOpenMs
+
 proc trackOpen(n: Notifier, id: uint32, timeoutMs: int32) =
-  let durMs =
-    if timeoutMs > 0:
-      min(int64(timeoutMs) + ExpiryGraceMs, int64(DefaultMaxOpenMs))
-    else:
-      int64(DefaultMaxOpenMs)
-  let exp = getMonoTime() + initDuration(milliseconds = durMs)
+  let exp = getMonoTime() + initDuration(milliseconds = listenMs(timeoutMs))
   var replaced = false
   for item in n.fOpen.mitems:
     if item.id == id:

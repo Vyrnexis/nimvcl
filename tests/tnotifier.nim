@@ -5,6 +5,7 @@
 import std/[unittest, os, strutils, sequtils, tempfiles]
 import nimvcl
 import nimvcl/platform/[wintoast, macnotify]
+from nimvcl/controls/notifier {.all.} import listenMs
 
 type
   FakeBackend = ref object of NotifierBackend
@@ -122,6 +123,12 @@ suite "Notifier component":
     check not n.isPolling
     f.free()
     check fake.closed
+
+  test "a long notification is listened to until its own timeout":
+    check listenMs(5_000) > 5_000
+    check listenMs(20 * 60_000) > 20 * 60_000
+    check listenMs(high(int32)) > int64(high(int32))
+    check listenMs(-1) == 5 * 60_000
 
   test "empty appName falls back to main form caption or program name":
     let f = newForm()
