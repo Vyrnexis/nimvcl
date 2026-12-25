@@ -1,7 +1,7 @@
 ## Grid editor kinds (G1): gekText, gekList, gekCombo, gekCheckBox, gekButton.
 ## Headless (offscreen SDL), events routed through Application.dispatch.
 
-import std/unittest
+import std/[unittest, strutils]
 import nimvcl
 import nimvcl/controls/[scrolling, grids, edit, combobox, button]
 
@@ -323,3 +323,99 @@ suite "grid editor kinds":
     # Moving to button cell opens edit + button
     g.selectCell(4, 2)
     check g.editing and g.editKind == gekButton
+
+suite "grid cell validation":
+  setup:
+    Application.init()
+    Application.forceScale = 0
+    clip = ""
+  teardown:
+    closeAllPopups(nil)
+    Application.theme = themeLight()
+    for f in openForms(): f.freeWindow()
+
+  test "validateCell corrects value before storing":
+    let f = newShown()
+    let g = mkGrid(f)
+    g.onValidateCell = proc(s: Control, col, row: int, val: var string, accept: var bool) =
+      val = val.strip().toUpperAscii()
+    g.selectCell(5, 1)
+    f.tap(keyF2)
+    g.editor.text = "  hello  "
+    check g.endEdit(true)
+    check g.cells[5, 1] == "HELLO"
+
+  test "refused value keeps editor open with text selected on Enter/Tab/arrows/click":
+    let f = newShown()
+    let g = mkGrid(f)
+    g.onValidateCell = proc(s: Control, col, row: int, val: var string, accept: var bool) =
+      if col == 5 and val == "bad": accept = false
+    g.selectCell(5, 1)
+    f.tap(keyF2)
+    g.editor.text = "bad"
+    f.tap(keyEnter)
+    check g.editing and (g.col, g.row) == (5, 1)
+    check g.editor.selLength == 3
+    f.tap(keyTab)
+    check g.editing and (g.col, g.row) == (5, 1)
+    f.tap(keyDown)
+    check g.editing and (g.col, g.row) == (5, 1)
+    f.tap(keyUp)
+    check g.editing and (g.col, g.row) == (5, 1)
+    f.clickCell(g, 5, 2)
+    check g.editing and (g.col, g.row) == (5, 1)
+    check g.cells[5, 1] == "Plain"
+    check not g.endEdit(true)
+    g.editor.text = "good"
+    check g.endEdit(true)
+    check not g.editing and g.cells[5, 1] == "good"
+
+  test "focus leaving to another control cancels refused edit instead of trapping":
+    let f = newShown()
+    let g = mkGrid(f)
+    let other = newEdit(f, "", 10, 260, 120, 24)
+    f.settle()
+    g.onValidateCell = proc(s: Control, col, row: int, val: var string, accept: var bool) =
+      accept = false
+    g.selectCell(5, 1)
+    f.tap(keyF2)
+    g.editor.text = "nope"
+    other.setFocus()
+    check other.focused
+    check not g.editing
+    check g.cells[5, 1] == "Plain"
+
+  test "checkbox toggle, paste and delete respect validateCell":
+    let f = newShown()
+    let g = mkGrid(f)
+    g.cells[5, 2] = "keep"
+    g.cells[5, 3] = "drop"
+    g.onValidateCell = proc(s: Control, col, row: int, val: var string, accept: var bool) =
+      if col == 3 and row == 1: accept = false
+      if col == 5 and row == 2: accept = false
+    # checkbox toggle refused
+    g.selectCell(3, 1)
+    f.tap(keySpace)
+    check g.cells[3, 1] == "true"
+    # paste skips refused cell (5, 2) and writes (5, 3)
+    g.selectCell(5, 2)
+    check g.pasteText("new2\nnew3")
+    check g.cells[5, 2] == "keep"
+    check g.cells[5, 3] == "new3"
+    # Delete skips refused cell (5, 2) and clears (5, 3)
+    g.setSelection(5, 2, 5, 3)
+    f.tap(keyDelete)
+    check g.cells[5, 2] == "keep"
+    check g.cells[5, 3] == ""
+
+  test "raising onValidateCell leaves editor closed":
+    let f = newShown()
+    let g = mkGrid(f)
+    g.onValidateCell = proc(s: Control, col, row: int, val: var string, accept: var bool) =
+      raise newException(ValueError, "boom")
+    g.selectCell(5, 1)
+    f.tap(keyF2)
+    g.editor.text = "changed"
+    expect ValueError:
+      g.endEdit(true)
+    check not g.editing

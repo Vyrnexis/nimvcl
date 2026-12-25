@@ -893,6 +893,7 @@ registerClass(DrawGrid, parent = ScrollingControl, kids = noKids()):
     onRowHeightChanged: GridIndexEvent
     onGetEditText: GetEditTextEvent
     onSetEditText: SetEditTextEvent
+    onValidateCell: ValidateCellEvent
     onGetEditorKind: GetEditorKindEvent
     onGetPickList: GetPickListEvent
     onEditButtonClick: GridCellEvent

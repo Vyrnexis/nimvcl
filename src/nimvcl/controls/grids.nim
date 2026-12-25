@@ -117,6 +117,7 @@ type
                         rect: RectF, state: GridDrawStates)
   GetEditTextEvent* = proc(sender: Control, col, row: int, value: var string)
   SetEditTextEvent* = proc(sender: Control, col, row: int, value: string)
+  ValidateCellEvent* = proc(sender: Control, col, row: int, value: var string, accept: var bool)
   GetEditorKindEvent* = proc(sender: Control, col, row: int, kind: var GridEditorKind)
   GetPickListEvent* = proc(sender: Control, col, row: int, items: var seq[string])
   GridCellEvent* = proc(sender: Control, col, row: int)
@@ -162,6 +163,7 @@ type
     onDrawCell*: DrawCellEvent
     onGetEditText*: GetEditTextEvent
     onSetEditText*: SetEditTextEvent
+    onValidateCell*: ValidateCellEvent
     onGetEditorKind*: GetEditorKindEvent
     onGetPickList*: GetPickListEvent
     onEditButtonClick*: GridCellEvent
@@ -228,6 +230,13 @@ method setCellText*(g: DrawGrid, col, row: int, text: string) {.base.} =
   ## An edit was committed or text was pasted.
   let h = g.onSetEditText
   if h != nil: h(g, col, row, text)
+
+method validateCell*(g: DrawGrid, col, row: int, value: var string): bool {.base.} =
+  ## Called before a changed value is stored (editor commit, check box toggle,
+  ## paste, Delete). May adjust `value`. Returns false to refuse the change.
+  result = true
+  let h = g.onValidateCell
+  if h != nil: h(g, col, row, value, result)
 
 method getEditorKind*(g: DrawGrid, col, row: int): GridEditorKind {.base.} =
   ## Editor kind for cell `(col, row)`: defaults to `colEditors[col]`, then
@@ -549,19 +558,65 @@ proc hideActiveEditor(g: DrawGrid, refocus: bool) =
   of gekCheckBox:
     discard
 
-proc endEdit*(g: DrawGrid, commit: bool, refocus = true) =
-  ## Closes the editor, storing the text when `commit` and it changed.
-  if not g.fEditing: return
+proc focusActiveEditor(g: DrawGrid) =
+  case g.fEditKind
+  of gekText, gekButton:
+    if g.fEd.edit != nil and not g.fEd.edit.focused: g.fEd.edit.setFocus()
+  of gekList, gekCombo:
+    if g.fCombo != nil:
+      let target = g.fCombo.focusTarget()
+      if target != nil and not target.focused: target.setFocus()
+  of gekCheckBox:
+    discard
+
+proc selectActiveEditorAll(g: DrawGrid) =
+  case g.fEditKind
+  of gekText, gekButton:
+    if g.fEd.edit != nil: g.fEd.edit.selectAll()
+  of gekCombo:
+    if g.fCombo != nil: g.fCombo.edit.selectAll()
+  of gekList, gekCheckBox:
+    discard
+
+proc endEdit*(g: DrawGrid, commit: bool, refocus = true): bool {.discardable.} =
+  ## Closes the editor, storing the text when `commit` and it changed. Returns
+  ## whether the edit ended (false when `validateCell` refused the value and
+  ## focus stays in the editor; when focus moved to another control the edit is
+  ## cancelled instead so focus is never trapped).
+  if not g.fEditing: return true
   let txt = g.activeEditorText()
   let c = g.fEditCol
   let r = g.fEditRow
   let orig = g.fEditOrig
+  var val = txt
+  if commit and txt != orig:
+    var ok = true
+    try:
+      ok = g.validateCell(c, r, val)
+    except CatchableError:
+      g.fEditing = false
+      g.hideActiveEditor(refocus)
+      g.invalidate()
+      raise
+    if not g.fEditing: return true
+    if not ok:
+      if refocus:
+        g.focusActiveEditor()
+        g.selectActiveEditorAll()
+        g.invalidate()
+        return false
+      # Focus went to another control: cancel so focus is never trapped.
+      g.fEditing = false
+      g.hideActiveEditor(false)
+      g.invalidate()
+      return true
   g.fEditing = false
   try:
-    if commit and txt != orig: g.setCellText(c, r, txt)
+    if commit and val != orig: g.setCellText(c, r, val)
   finally:                  # the editor goes away even when onSetEditText raised
     g.hideActiveEditor(refocus)
     g.invalidate()
+  true
 
 proc triggerEditButton(g: DrawGrid) =
   if not g.fEditing or g.fEditKind != gekButton: return
@@ -584,8 +639,9 @@ proc triggerEditButton(g: DrawGrid) =
 
 proc toggleCheckCell(g: DrawGrid, col, row: int) =
   if not g.canEditCell(col, row): return
-  let nextVal = if isCheckedText(g.cellText(col, row)): "false" else: "true"
-  g.setCellText(col, row, nextVal)
+  var nextVal = if isCheckedText(g.cellText(col, row)): "false" else: "true"
+  if g.validateCell(col, row, nextVal):
+    g.setCellText(col, row, nextVal)
   g.invalidate()
 
 proc moveCurrent*(g: DrawGrid, col, row: int, extend = false): bool {.discardable.}
@@ -619,10 +675,10 @@ proc editorKey(g: DrawGrid, key: var Key, shift: ShiftState) =
     if nr >= g.fRows.count or nr < g.fFixedRows:
       # Tab at the very first / last cell (like moveTab): commit and leave the
       # grid; the key stays unhandled so focus moves on.
-      g.endEdit(true)
+      if not g.endEdit(true): key = Key(0)
       return
   key = Key(0)
-  g.endEdit(true)
+  if not g.endEdit(true): return
   g.moveCurrent(nc, nr)
 
 proc ensureEditor(g: DrawGrid) =
@@ -634,7 +690,7 @@ proc ensureEditor(g: DrawGrid) =
          not g.fInButtonClick and
          (g.fEditBtn == nil or not g.fEditBtn.focused) and
          not g.fEd.edit.focused:
-        g.endEdit(true, refocus = false))
+        g.endEdit(true, refocus = g.focused))
 
 proc ensureEditBtn(g: DrawGrid) =
   if g.fEditBtn != nil: return
@@ -660,12 +716,12 @@ proc ensureCombo(g: DrawGrid) =
        not cb.droppedDown and not cb.focused and
        (cb.style != csDropDown or not cb.edit.focused) and
        not g.fPopupClosing:
-      g.endEdit(true, refocus = false)
+      g.endEdit(true, refocus = g.focused)
   cb.edit.onExit = proc(s: Control) =
     if g.fEditing and g.fEditKind == gekCombo and
        not cb.droppedDown and not cb.edit.focused and
        not g.fPopupClosing:
-      g.endEdit(true, refocus = false)
+      g.endEdit(true, refocus = g.focused)
   cb.onSelect = proc(s: Control) =
     if g.fComboQuiet > 0 or not g.fEditing or g.fEditKind notin {gekList, gekCombo}:
       return
@@ -786,8 +842,10 @@ proc moveCurrent*(g: DrawGrid, col, row: int, extend = false): bool {.discardabl
     return true
   if g.fEditing:
     g.fMoving = true
-    try: g.endEdit(true)
+    var ended = false
+    try: ended = g.endEdit(true)
     finally: g.fMoving = false
+    if not ended: return false
   var ok = true
   if g.onSelectCell != nil: g.onSelectCell(g, nc, nr, ok)
   if not ok: return false
@@ -1123,8 +1181,10 @@ proc pasteText*(g: DrawGrid, text: string): bool {.discardable.} =
     for r in s.top .. s.bottom:
       for c in s.left .. s.right:
         if g.canEditCell(c, r):
-          g.setCellText(c, r, block0[0][0])
-          changed = true
+          var val = block0[0][0]
+          if g.validateCell(c, r, val):
+            g.setCellText(c, r, val)
+            changed = true
   else:
     var maxC = s.left
     var maxR = s.top
@@ -1133,10 +1193,12 @@ proc pasteText*(g: DrawGrid, text: string): bool {.discardable.} =
         let c = s.left + dc
         let r = s.top + dr
         if c < g.fCols.count and r < g.fRows.count and g.canEditCell(c, r):
-          g.setCellText(c, r, v)
-          changed = true
-          maxC = max(maxC, c)
-          maxR = max(maxR, r)
+          var val = v
+          if g.validateCell(c, r, val):
+            g.setCellText(c, r, val)
+            changed = true
+            maxC = max(maxC, c)
+            maxR = max(maxR, r)
     if changed and goRangeSelect in g.fOptions and
        (maxC > s.left or maxR > s.top):
       g.setSelection(s.left, s.top, maxC, maxR)
@@ -1150,7 +1212,9 @@ method clearSelectedCells*(g: DrawGrid) {.base.} =
   let s = g.selection
   for r in s.top .. s.bottom:
     for c in s.left .. s.right:
-      if g.canEditCell(c, r) and g.cellText(c, r).len > 0: g.setCellText(c, r, "")
+      if g.canEditCell(c, r) and g.cellText(c, r).len > 0:
+        var val = ""
+        if g.validateCell(c, r, val): g.setCellText(c, r, val)
   g.invalidate()
 
 # ---------------------------------------------------------------- user input
@@ -1870,7 +1934,10 @@ method clearSelectedCells*(g: StringGrid) =
   let s = g.selection
   for r in max(s.top, 0) .. min(s.bottom, g.fData.len - 1):
     for c in max(s.left, 0) .. min(s.right, g.fData[r].len - 1):
-      if g.fData[r][c].len > 0 and g.canEditCell(c, r): g.setCellText(c, r, "")
+      if r < g.fData.len and c < g.fData[r].len and
+         g.fData[r][c].len > 0 and g.canEditCell(c, r):
+        var val = ""
+        if g.validateCell(c, r, val): g.setCellText(c, r, val)
   g.invalidate()
 
 method measureColumn*(g: StringGrid, col: int): float32 =

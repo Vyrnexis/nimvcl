@@ -65,6 +65,7 @@ big.onDrawCell = proc(sender: Control, c: Canvas, col, row: int,
 | `onSelectionChanged` | The selection moved |
 | `onDrawCell(sender, canvas, col, row, rect, state)` | DrawGrid: paint a cell |
 | `onGetEditText`, `onSetEditText` | Editing hooks for a DrawGrid |
+| `onValidateCell(sender, col, row, value: var string, accept: var bool)` | Validate or adjust a changed value before storing it; refusing keeps the editor open (cancels on focus loss to another control) |
 | `onGetEditorKind(sender, col, row, kind: var GridEditorKind)` | Override the editor kind per cell (defaults to `colEditors[col]`) |
 | `onGetPickList(sender, col, row, items: var seq[string])` | Override the pick list per cell (defaults to `colPickLists[col]`) |
 | `onEditButtonClick(sender, col, row)` | The `"..."` button of a `gekButton` cell was clicked or Ctrl+Enter was pressed |
@@ -78,7 +79,7 @@ big.onDrawCell = proc(sender: Control, c: Canvas, col, row: int,
 |---|---|
 | `cellRect(c, r)`, `cellAt(point)`, `makeVisible(col, row)` | Geometry and scrolling |
 | `setSelection(l, t, r, b)`, `selectCell(c, r)`, `selectAll()` | Selection |
-| `startEdit()`, `endEdit(commit)`, `cancelEdit()` | In-place editor |
+| `startEdit()`, `endEdit(commit): bool`, `cancelEdit()` | In-place editor (`endEdit` returns whether the edit ended) |
 | `autoFitColumn(c)`, `setColWidth`, `setRowHeight`, `resetSizes()` | Sizes |
 | `moveColumn(fromCol, toCol)` | Reorder a scrolling column (what dragging a header does) |
 | `copySelection()`, `pasteFromClipboard()`, `clearSelectedCells()` | Clipboard (tab separated) |
