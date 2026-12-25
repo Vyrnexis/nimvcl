@@ -17,6 +17,9 @@ These change behaviour or the public API, so nothing was done yet.
 | 4 | `FloatSpinEdit` ignores the mouse wheel, PageUp and PageDown; `SpinEdit` does not | Do the same as `SpinEdit` |
 | 5 | Screen readers get no role or name for dock tabs, `ColorSwatchGrid`, `Splitter` and the panels of a `StatusBar`, and do not see the single links of a `LinkLabel` or `RichView` | Add a link role and virtual items, together with the roadmap item "Controls describe their own accessibility role" |
 | 6 | `RadioGroup.items =` moves the choice to the last item without an event when the list gets shorter | Set `itemIndex` to -1, as `ComboBox` does |
+| 7 | `CodeEdit` has no way to delete the selection or paste a text without the clipboard. NimRAD swaps `editClipboardSet` and `editClipboardGet` for a moment to do it | Add `CodeEdit.deleteSelection` and `CodeEdit.pasteText`, as `Edit` has |
+| 8 | A saved window position is checked against the screens by NimRAD itself (`onSomeDisplay`), with a copy of nimvcl's scaling rules | Offer that check in nimvcl; `FormStorage` needs the same |
+| 9 | NimRAD sends screen readers a whole new picture of its windows ten times a second | Report changes from the controls, with the roadmap item of row 5 |
 
 ## New public names
 
