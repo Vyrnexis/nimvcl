@@ -114,6 +114,10 @@ suite "statusbar events and images":
     sb.doMouseDown(mbLeft, {}, 20, 10)
     sb.doMouseUp(mbLeft, {}, 150, 10)
     check clicks.len == 2
+    # released below the bar: no click
+    sb.doMouseDown(mbLeft, {}, 20, 10)
+    sb.doMouseUp(mbLeft, {}, 20, sb.height + 30)
+    check clicks.len == 2
     # simplePanel suppresses panel events
     sb.simplePanel = true
     sb.doMouseDown(mbLeft, {}, 20, 10)

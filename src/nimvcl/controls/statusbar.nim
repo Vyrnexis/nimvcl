@@ -193,7 +193,8 @@ method doMouseUp*(b: StatusBar, button: MouseButton, shift: ShiftState,
   let pressed = b.fPressedPanel
   if button == mbLeft:
     b.fPressedPanel = -1
-    if b.isEnabled and not b.fSimple and b.onPanelClick != nil:
+    if b.isEnabled and not b.fSimple and b.onPanelClick != nil and
+       b.clientRect.contains(pointF(x, y)):
       let idx = b.panelAt(x)
       if idx >= 0 and idx == pressed and idx < b.fPanels.len:
         b.onPanelClick(b, b.fPanels[idx])
