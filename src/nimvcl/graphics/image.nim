@@ -5,7 +5,7 @@
 ## The GPU texture is created lazily by the `RenderContext` that draws it and
 ## re-uploaded when `generation` changes.
 
-import std/assertions
+import std/[assertions, os, strutils]
 import std/atomics
 import sdl3 except Color
 import sdl3_image
@@ -22,6 +22,8 @@ type
 
   Image* = ref ImageObj
     ## Pixel image. `width`/`height` are in pixels (not logical units).
+
+  ImageFormat* = enum ifPng, ifJpeg, ifBmp
 
 var nextImageId: Atomic[uint64]   # images may be loaded on worker threads
 
@@ -183,3 +185,44 @@ proc scaledImage*(img: Image, maxDim: int): Image =
 proc loadImageScaled*(path: string, maxDim: int): Image =
   ## `loadImage` followed by `scaledImage`. The image's `source` is `path`.
   scaledImage(loadImage(path), maxDim)
+
+proc copy*(img: Image): Image =
+  ## An image of its own with the same pixels and `source`.
+  result = wrap(duplicateSurface(img.surface), "copy")
+  result.source = img.source
+
+proc flattened*(img: Image, background = Color(r: 255, g: 255, b: 255, a: 255)): Image =
+  ## A copy without transparency, drawn on `background`.
+  result = newImage(img.width, img.height, background)
+  if not blitSurface(img.surface, nil, result.surface, nil):
+    raise newException(ImageError, "flattened: " & $getError())
+
+proc encode*(img: Image, format = ifPng, quality = 90): string =
+  ## The bytes of an image file in this format, for `imageFromMemory` or to store.
+  ## `quality` (1 .. 100) counts for JPEG. JPEG has no transparency: the
+  ## image is put on white. Raises `ImageError`.
+  let source = if format == ifJpeg: img.flattened else: img
+  let io = ioFromDynamicMem()
+  if io == nil: raise newException(ImageError, "encode: " & $getError())
+  defer: discard closeIO(io)
+  let ok = case format
+           of ifPng: sdl3_image.savePNG_IO(source.surface, io, false)
+           of ifJpeg: sdl3_image.saveJPG_IO(source.surface, io, false, clamp(quality, 1, 100).cint)
+           of ifBmp: sdl3.saveBMP_IO(source.surface, io, false)
+  let size = if ok: getIOSize(io) else: -1
+  if size <= 0 or seekIO(io, 0, IO_SEEK_SET) != 0:
+    raise newException(ImageError, "encode: " & $getError())
+  result = newString(int(size))
+  if readIO(io, addr result[0], csize_t(size)) != csize_t(size):
+    raise newException(ImageError, "encode: " & $getError())
+
+proc saveToFile*(img: Image, path: string, quality = 90) =
+  ## Writes the image; the extension (png, jpg, jpeg, bmp) chooses the
+  ## format, see `encode`. `source` stays as it is. Raises `ImageError`, also for
+  ## another extension, and `IOError` when the file cannot be written.
+  let format = case path.splitFile.ext.toLowerAscii
+               of ".png": ifPng
+               of ".jpg", ".jpeg": ifJpeg
+               of ".bmp": ifBmp
+               else: raise newException(ImageError, "saveToFile: unknown extension: " & path)
+  writeFile(path, img.encode(format, quality))
