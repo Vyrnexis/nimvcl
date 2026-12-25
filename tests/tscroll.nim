@@ -374,3 +374,20 @@ suite "ScrollBox":
     check sb.scrollPos.x == sb.maxScroll.x
     Application.dispatch(PlatformEvent(kind: ekKeyDown, windowId: f.win.id, key: keyHome, shift: {ssCtrl}))
     check sb.scrollPos.x == 0
+
+  test "ScrollBox does not swallow Ctrl+PageUp/PageDown inside PageControl":
+    let f = newShown()
+    let pc = newPageControl(f, 0, 0, 300, 200)
+    let s0 = newTabSheet(pc, "One")
+    discard newTabSheet(pc, "Two")
+    let sb = newScrollBox(s0, 0, 0, 200, 100)
+    sb.align = alClient
+    sb.tabStop = true
+    sb.contentSize = sizeF(200, 800)
+    settle f
+    sb.setFocus()
+    check sb.focused and pc.activePageIndex == 0
+    Application.dispatch(PlatformEvent(kind: ekKeyDown, windowId: f.win.id,
+                                       key: keyPageDown, shift: {ssCtrl}))
+    check pc.activePageIndex == 1
+    check sb.scrollPos.y == 0

@@ -13,8 +13,10 @@
 ## Shift+wheel come from `ScrollingControl` (scrolling.nim). When keyboard focus
 ## moves into a descendant of an alNone child (Tab, `setFocus`; not a mouse
 ## press) the box scrolls the minimum distance that reveals it.
-## The box is not focusable itself. It draws no background (set `color` via a
-## Panel parent, or use a Panel and give it scrolling children yourself).
+## The box is not focusable by default (`tabStop = false`); with `tabStop = true`
+## it takes focus and handles arrow, PageUp, PageDown, Home and End keys (Ctrl
+## with Home/End scrolls horizontally). It draws no background (set `color` via
+## a Panel parent, or use a Panel and give it scrolling children yourself).
 
 import ../core/input
 import ./common, ./scrolling
@@ -92,6 +94,7 @@ method doKeyDown*(b: ScrollBox, key: var Key, shift: ShiftState) =
   procCall doKeyDown(Control(b), key, shift)
   if key == Key(0) or not b.isEnabled or not b.tabStop: return
   if ssAlt in shift or ssSuper in shift: return
+  if ssCtrl in shift and key != keyHome and key != keyEnd: return
   let ls = b.scrollLineSize()
   let vp = b.viewport
   let pageH = max(float64(vp.h) - float64(ls.h), float64(ls.h))
