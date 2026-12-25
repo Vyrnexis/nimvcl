@@ -42,6 +42,7 @@ list.onChange = proc(sender: Control) =
 | `onSelect` | The **user** changed the selection (after `onChange`) |
 | `onDblClick` | Row double-clicked |
 | `onData(sender, index): string` | Virtual mode: supply item text |
+| `onMeasureItem(sender, index, height: var float32)` | Variable row heights (cached once per row in a prefix sum; call `remeasureItems()` to ask again) |
 | `onDrawItem` | Owner draw an item |
 
 ## Methods
@@ -52,6 +53,7 @@ list.onChange = proc(sender: Control) =
 | `setSelected(i, v)`, `selectAll()`, `clearSelection()` | Change it |
 | `setSelection(indices, focus = -1)` | Replace the whole selection in one step: one `onChange`; `focus` (default: the first index) becomes the focused row and is scrolled into view; out-of-range indices are ignored |
 | `makeVisible(i)` | Scroll a row into view |
+| `remeasureItems()` | Discard cached `onMeasureItem` heights and measure all rows again |
 | `itemHint(i)` | Complete item text when row `i` is clipped and eligible for a tooltip ("" otherwise) |
 | `indexAt(point)`, `itemRect(i)` | Hit testing |
 

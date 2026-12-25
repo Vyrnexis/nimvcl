@@ -675,3 +675,72 @@ suite "listbox clipped hints":
     f.moveTo(rowX, rowY(2))
     check waitTip(f, "/virtual/gen1/recycled/very/long/path/row_2/other.nim")
     lb.releaseResources()
+
+suite "listbox variable row heights":
+  setup:
+    Application.init()
+    Application.forceScale = 0
+  teardown:
+    for f in openForms(): f.freeWindow()
+
+  test "onMeasureItem caches heights, remeasureItems asks again":
+    let f = newShown()
+    let lb = newListBox(f, LB.x, LB.y, 160, 82)
+    lb.items = @["a", "b", "c", "d", "e"]
+    var calls = 0
+    var mult = 1'f32
+    lb.onMeasureItem = proc(s: Control, i: int, h: var float32) =
+      inc calls
+      h = (if i mod 2 == 0: 20'f32 else: 40'f32) * mult
+    settle f
+    check calls == 5
+    check lb.contentSize.h == 140'f32
+    check lb.itemRect(0).h == 20
+    check lb.itemRect(1).h == 40
+    check lb.itemRect(1).y == lb.viewport.y + 20
+    # Hit testing matches variable heights
+    check lb.indexAt(pointF(10, lb.viewport.y + 10)) == 0
+    check lb.indexAt(pointF(10, lb.viewport.y + 25)) == 1
+    check lb.indexAt(pointF(10, lb.viewport.y + 55)) == 1
+    check lb.indexAt(pointF(10, lb.viewport.y + 65)) == 2
+    # Repainting does not re-ask onMeasureItem
+    lb.invalidate()
+    settle f
+    check calls == 5
+    # topIndex and makeVisible
+    lb.topIndex = 2
+    check lb.topIndex == 2
+    lb.makeVisible(4)
+    check lb.itemRect(4).bottom <= lb.viewport.bottom + 0.5'f32
+    # remeasureItems asks again with new multiplier
+    calls = 0
+    mult = 2'f32
+    lb.remeasureItems()
+    settle f
+    check calls == 5
+    check lb.contentSize.h == 280'f32
+    lb.releaseResources()
+
+  test "variable heights with 100,000 virtual rows":
+    let f = newShown()
+    let lb = newListBox(f, LB.x, LB.y, 180, 202)
+    lb.onData = proc(s: Control, i: int): string = "Row " & $i
+    lb.onMeasureItem = proc(s: Control, i: int, h: var float32) =
+      h = 18'f32 + float32((i mod 4) * 10)
+    lb.count = 100_000
+    settle f
+    let t0 = getMonoTime()
+    lb.topIndex = 50_000
+    check lb.topIndex == 50_000
+    let r = lb.itemRect(50_000)
+    check lb.indexAt(pointF(10, r.y + 2)) == 50_000
+    lb.itemIndex = 50_000
+    lb.setFocus()
+    f.tap(keyPageDown)
+    check lb.itemIndex > 50_000
+    f.tap(keyPageUp)
+    check lb.itemIndex <= 50_000
+    settle f
+    let elapsed = (getMonoTime() - t0).inMilliseconds
+    check elapsed < 200
+    lb.releaseResources()

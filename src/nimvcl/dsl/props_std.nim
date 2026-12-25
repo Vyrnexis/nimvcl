@@ -679,6 +679,7 @@ registerClass(ListBox, parent = ScrollingControl, kids = noKids()):
     onChange: NotifyEvent
     onSelect: NotifyEvent
     onData: DataEvent
+    onMeasureItem: MeasureItemEvent
     onDrawItem: DrawItemEvent
 
 registerClass(CheckListBox, parent = ListBox, kids = noKids()):
