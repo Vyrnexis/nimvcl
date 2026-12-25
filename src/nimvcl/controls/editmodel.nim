@@ -2,9 +2,7 @@
 ## SDL, no drawing.
 ##
 ## * `text` is UTF-8. Every index is a BYTE index and is always snapped to a
-##   codepoint boundary (the caret can never split a rune).
-##   TODO: grapheme clusters (combining marks, ZWJ emoji sequences, flags) are
-##   still several carets; a later pass should move by grapheme.
+##   grapheme cluster boundary (the caret can never split a rune or cluster).
 ## * The selection is `anchor` .. `caret` (the caret is the moving end).
 ##   `selStart` / `selLength` are the VCL-style view of it.
 ## * `maxLength` counts runes (0 = unlimited). `readOnly` blocks every edit
@@ -21,6 +19,7 @@
 import std/unicode
 import ./textutil
 export textutil.snapIndex, textutil.prevBoundary, textutil.nextBoundary,
+       textutil.snapCluster, textutil.prevCluster, textutil.nextCluster,
        textutil.runeCount
 
 type
@@ -144,11 +143,11 @@ proc selectWord*(m: EditModel, at: int) =
 
 proc moveLeft*(m: EditModel, extend = false) =
   if not extend and m.hasSelection: m.setCaret(m.selStart)
-  else: m.setCaret(prevBoundary(m.fText, m.fCaret), extend)
+  else: m.setCaret(prevCluster(m.fText, m.fCaret), extend)
 
 proc moveRight*(m: EditModel, extend = false) =
   if not extend and m.hasSelection: m.setCaret(m.selEnd)
-  else: m.setCaret(nextBoundary(m.fText, m.fCaret), extend)
+  else: m.setCaret(nextCluster(m.fText, m.fCaret), extend)
 
 proc moveHome*(m: EditModel, extend = false) = m.setCaret(0, extend)
 proc moveEnd*(m: EditModel, extend = false) = m.setCaret(m.fText.len, extend)
@@ -229,19 +228,19 @@ proc deleteRun(m: EditModel, a, b: int, kind: OpKind, newCaret: int): bool =
   true
 
 proc deleteBackward*(m: EditModel, word = false): bool =
-  ## Backspace: the selection, else the rune (or word) before the caret.
+  ## Backspace: the selection, else the cluster (or word) before the caret.
   if m.fReadOnly: return false
   if m.hasSelection: return m.deleteSelection()
   if m.fCaret == 0: return false
-  let a = if word: m.wordLeftOf(m.fCaret) else: prevBoundary(m.fText, m.fCaret)
+  let a = if word: m.wordLeftOf(m.fCaret) else: prevCluster(m.fText, m.fCaret)
   m.deleteRun(a, m.fCaret, (if word: opNone else: opDelBack), a)
 
 proc deleteForward*(m: EditModel, word = false): bool =
-  ## Delete: the selection, else the rune (or word) after the caret.
+  ## Delete: the selection, else the cluster (or word) after the caret.
   if m.fReadOnly: return false
   if m.hasSelection: return m.deleteSelection()
   if m.fCaret >= m.fText.len: return false
-  let b = if word: m.wordRightOf(m.fCaret) else: nextBoundary(m.fText, m.fCaret)
+  let b = if word: m.wordRightOf(m.fCaret) else: nextCluster(m.fText, m.fCaret)
   m.deleteRun(m.fCaret, b, (if word: opNone else: opDelFwd), m.fCaret)
 
 proc setText*(m: EditModel, s: string) =

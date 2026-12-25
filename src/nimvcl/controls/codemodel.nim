@@ -50,6 +50,7 @@ import std/syncio
 import std/[strutils, os]
 import ./textutil
 export textutil.snapIndex, textutil.prevBoundary, textutil.nextBoundary,
+       textutil.snapCluster, textutil.prevCluster, textutil.nextCluster,
        textutil.runeCount, textutil.runeColOf, textutil.byteOfRuneCol,
        textutil.wordLeftIn, textutil.wordRightIn, textutil.wordRangeIn,
        textutil.identRangeIn, textutil.CharClass, textutil.charClass,
@@ -599,7 +600,7 @@ proc deleteBackward*(m: CodeModel, word = false): bool =
   var a: CodePos
   if c.col > 0:
     a = (c.line, if word: wordLeftIn(m.lines[c.line], c.col)
-                 else: prevBoundary(m.lines[c.line], c.col))
+                 else: prevCluster(m.lines[c.line], c.col))
   elif c.line > 0: a = (c.line - 1, m.lines[c.line - 1].len)
   else: return false
   m.replace(a, c, "", if word: ekOther else: ekDelBack)
@@ -610,7 +611,7 @@ proc deleteForward*(m: CodeModel, word = false): bool =
   var b: CodePos
   if c.col < m.lines[c.line].len:
     b = (c.line, if word: wordRightIn(m.lines[c.line], c.col)
-                 else: nextBoundary(m.lines[c.line], c.col))
+                 else: nextCluster(m.lines[c.line], c.col))
   elif c.line < m.lines.high: b = (c.line + 1, 0)
   else: return false
   m.replace(c, b, "", if word: ekOther else: ekDelFwd)
@@ -979,12 +980,13 @@ func wordRightPos*(m: CodeModel, p: CodePos): CodePos =
   else: (p.line, wordRightIn(m.lines[p.line], p.col))
 
 func prevPos*(m: CodeModel, p: CodePos): CodePos =
-  ## One codepoint left; crosses to the end of the previous line.
-  if p.col > 0: (p.line, prevBoundary(m.lines[p.line], p.col))
+  ## One grapheme cluster left; crosses to the end of the previous line.
+  if p.col > 0: (p.line, prevCluster(m.lines[p.line], p.col))
   elif p.line > 0: (p.line - 1, m.lines[p.line - 1].len)
   else: p
 
 func nextPos*(m: CodeModel, p: CodePos): CodePos =
-  if p.col < m.lines[p.line].len: (p.line, nextBoundary(m.lines[p.line], p.col))
+  ## One grapheme cluster right; crosses to the start of the next line.
+  if p.col < m.lines[p.line].len: (p.line, nextCluster(m.lines[p.line], p.col))
   elif p.line < m.lines.high: (p.line + 1, 0)
   else: p

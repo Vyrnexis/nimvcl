@@ -165,14 +165,14 @@ proc slotIn(e: Memo, seg: string, x: float32): int =
     var n = 0
     var i = 0
     while i < seg.len and float32(n) + 0.5 < x / per:
-      i = nextBoundary(seg, i)
+      i = nextCluster(seg, i)
       inc n
     return i
   let ctx = e.renderCtx
   let xd = x * ctx.scale
-  let n = snapIndex(seg, ctx.fitPrefix(seg, e.font, xd))
+  let n = snapCluster(seg, ctx.fitPrefix(seg, e.font, xd))
   if n >= seg.len: return seg.len
-  let n2 = nextBoundary(seg, n)
+  let n2 = nextCluster(seg, n)
   let w1 = ctx.measureWidthDevice(seg[0 ..< n], e.font)
   let w2 = ctx.measureWidthDevice(seg[0 ..< n2], e.font)
   if xd - w1 < w2 - xd: n else: n2

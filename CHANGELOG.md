@@ -56,6 +56,9 @@ between minor versions.
 
 ### Controls
 
+- `Edit`, `Memo` and `CodeEdit`: caret movement, Shift selection, Delete,
+  Backspace and mouse hits treat grapheme clusters (combining marks, variation
+  selectors, skin tones, ZWJ sequences, flags, keycaps, tag sequences) as one.
 - `Edit` and `Memo`: `alignment`; `modified`, true once the user has edited the
   text; and `hideSelection`, whether the selection is hidden without the focus.
 - `Edit.onPaste` sees the clipboard text first and can change or refuse it.

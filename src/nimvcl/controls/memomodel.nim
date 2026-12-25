@@ -33,6 +33,7 @@
 import std/strutils
 import ./textutil
 export textutil.snapIndex, textutil.prevBoundary, textutil.nextBoundary,
+       textutil.snapCluster, textutil.prevCluster, textutil.nextCluster,
        textutil.runeCount, textutil.runeColOf, textutil.byteOfRuneCol,
        textutil.wordLeftIn, textutil.wordRightIn, textutil.wordRangeIn
 
@@ -212,7 +213,7 @@ proc moveLeft*(m: MemoModel, extend = false) =
   if m.hasSelection and not extend: m.setCaret(m.selStartPos)
   else:
     let c = m.fCaret
-    if c.col > 0: m.setCaret((c.line, prevBoundary(m.lines[c.line], c.col)), extend)
+    if c.col > 0: m.setCaret((c.line, prevCluster(m.lines[c.line], c.col)), extend)
     elif c.line > 0: m.setCaret((c.line - 1, m.lines[c.line - 1].len), extend)
     else: m.setCaret(c, extend)
 
@@ -221,7 +222,7 @@ proc moveRight*(m: MemoModel, extend = false) =
   else:
     let c = m.fCaret
     if c.col < m.lines[c.line].len:
-      m.setCaret((c.line, nextBoundary(m.lines[c.line], c.col)), extend)
+      m.setCaret((c.line, nextCluster(m.lines[c.line], c.col)), extend)
     elif c.line < m.lines.high: m.setCaret((c.line + 1, 0), extend)
     else: m.setCaret(c, extend)
 
@@ -416,7 +417,7 @@ proc deleteSelection*(m: MemoModel): bool =
   true
 
 proc deleteBackward*(m: MemoModel, word = false): bool =
-  ## Backspace: the selection, else the rune (or word) before the caret; at
+  ## Backspace: the selection, else the cluster (or word) before the caret; at
   ## the start of a line it joins with the previous one.
   if m.fReadOnly: return false
   if m.hasSelection: return m.deleteSelection()
@@ -425,7 +426,7 @@ proc deleteBackward*(m: MemoModel, word = false): bool =
   var a: MemoPos
   if c.col == 0: a = (c.line - 1, m.lines[c.line - 1].len)
   elif word: a = (c.line, wordLeftIn(m.lines[c.line], c.col))
-  else: a = (c.line, prevBoundary(m.lines[c.line], c.col))
+  else: a = (c.line, prevCluster(m.lines[c.line], c.col))
   m.edit(a, c, "", (if word: opNone else: opDelBack))
   true
 
@@ -438,7 +439,7 @@ proc deleteForward*(m: MemoModel, word = false): bool =
     if c.line >= m.lines.high: return false
     b = (c.line + 1, 0)
   elif word: b = (c.line, wordRightIn(m.lines[c.line], c.col))
-  else: b = (c.line, nextBoundary(m.lines[c.line], c.col))
+  else: b = (c.line, nextCluster(m.lines[c.line], c.col))
   m.edit(c, b, "", (if word: opNone else: opDelFwd))
   true
 

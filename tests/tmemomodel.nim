@@ -346,3 +346,20 @@ suite "memomodel undo bounds":
     while k.undo(): inc c
     check c == 1000 and k.canUndo == false
     check k.redo() and k.canUndo
+
+suite "memomodel: grapheme clusters":
+  test "caret moves and deletes whole emoji and combining clusters":
+    let fam = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"
+    let m = mk("a" & fam & "e\u{0301}b")
+    m.moveDocEnd()
+    m.moveLeft()                       # before b
+    m.moveLeft()                       # before é
+    check m.caret == (0, 1 + fam.len)
+    m.moveLeft()                       # before family
+    check m.caret == (0, 1)
+    m.moveRight()                      # after family
+    check m.caret == (0, 1 + fam.len)
+    check m.deleteForward()
+    check m.text == "a" & fam & "b"
+    check m.deleteBackward()
+    check m.text == "ab"

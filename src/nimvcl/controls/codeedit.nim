@@ -389,11 +389,11 @@ proc colAtX(e: CodeEdit, text: string, x: float32): int =
     if ch == '\t':
       w = (floor(cx / tabW + 0.001'f32) + 1) * tabW - cx
       j = i + 1
-    elif ch < '\x80':
+    elif ch < '\x80' and (i + 1 >= text.len or text[i + 1] < '\x80'):
       w = a
       j = i + 1
     else:
-      j = nextBoundary(text, i)
+      j = nextCluster(text, i)
       w = e.measureRun(text[i ..< j])
     if x < cx + w:
       return if x - cx < w / 2: i else: j
@@ -1919,7 +1919,7 @@ proc backFrom(e: CodeEdit, c: CodePos, word: bool): CodePos =
         var n = c.col mod m.tabWidth
         if n == 0: n = m.tabWidth
         return (c.line, c.col - min(n, c.col))
-    (c.line, if word: wordLeftIn(ln, c.col) else: prevBoundary(ln, c.col))
+    (c.line, if word: wordLeftIn(ln, c.col) else: prevCluster(ln, c.col))
   elif c.line > 0: (c.line - 1, m.lineLen(c.line - 1))
   else: c
 
@@ -1928,7 +1928,7 @@ proc forwardFrom(e: CodeEdit, c: CodePos, word: bool): CodePos =
   let m = e.fModel
   if c.col < m.lineLen(c.line):
     let ln = m.line(c.line)
-    (c.line, if word: wordRightIn(ln, c.col) else: nextBoundary(ln, c.col))
+    (c.line, if word: wordRightIn(ln, c.col) else: nextCluster(ln, c.col))
   elif c.line < m.lineCount - 1: (c.line + 1, 0)
   else: c
 
@@ -2596,7 +2596,7 @@ proc typeChars(e: CodeEdit, t: string) =
       let c = m.caret
       let s = $r
       if c.col < m.lineLen(c.line):
-        discard m.replace(c, (c.line, nextBoundary(m.line(c.line), c.col)), s, ekTyping)
+        discard m.replace(c, (c.line, nextCluster(m.line(c.line), c.col)), s, ekTyping)
       else:
         discard m.replace(c, c, s, ekTyping)
     return
@@ -2725,11 +2725,11 @@ proc charColAtX(e: CodeEdit, text: string, x: float32): int =
     if ch == '\t':
       w = (floor(cx / tabW + 0.001'f32) + 1) * tabW - cx
       j = i + 1
-    elif ch < '\x80':
+    elif ch < '\x80' and (i + 1 >= text.len or text[i + 1] < '\x80'):
       w = a
       j = i + 1
     else:
-      j = nextBoundary(text, i)
+      j = nextCluster(text, i)
       w = e.measureRun(text[i ..< j])
     if x < cx + w: return i
     cx += w

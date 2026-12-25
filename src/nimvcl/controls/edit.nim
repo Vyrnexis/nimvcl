@@ -169,21 +169,21 @@ proc updateScroll(e: Edit) =
 
 proc indexAtX(e: Edit, s: string, x: float32): int =
   ## Byte index in `s` of the caret slot nearest to `x` (relative to the text
-  ## origin, logical px). Always on a rune boundary.
+  ## origin, logical px). Always on a grapheme cluster boundary.
   if x <= 0 or s.len == 0: return 0
   if not e.canMeasureText:
     let per = max(e.font.size * 0.55'f32, 1'f32)
     var n = 0
     var i = 0
     while i < s.len and float32(n) + 0.5 < x / per:
-      i = nextBoundary(s, i)
+      i = nextCluster(s, i)
       inc n
     return i
   let ctx = e.renderCtx
   let xd = x * ctx.scale
-  let n = snapIndex(s, ctx.fitPrefix(s, e.font, xd))
+  let n = snapCluster(s, ctx.fitPrefix(s, e.font, xd))
   if n >= s.len: return s.len
-  let n2 = nextBoundary(s, n)
+  let n2 = nextCluster(s, n)
   let w1 = ctx.measureDevice(s[0 ..< n], e.font).w
   let w2 = ctx.measureDevice(s[0 ..< n2], e.font).w
   if xd - w1 < w2 - xd: n else: n2
