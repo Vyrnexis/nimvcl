@@ -243,6 +243,10 @@ proc buildText*(ctx: Showcase, body: Container) =
   let rawAmp = newLabel(echoBox, "A & B (showAccelChar = false)", 14, 134, 340, 20)
   rawAmp.showAccelChar = false
   rawAmp.muted = true
+  let docsLink = newLinkLabel(echoBox, "Docs: <a href=\"https://nim-lang.org\">nim-lang.org</a>", 14, 114, 340, 20)
+  docsLink.alignment = taRight
+  docsLink.onLinkClick = proc(s: Control, href: string) =
+    greet.caption = "Clicked link: " & href
   proc update(s: Control) =
     var t = "Hello, " & (if name.text.len > 0: name.text else: "stranger") & "!"
     if name.modified: t.add " (modified)"

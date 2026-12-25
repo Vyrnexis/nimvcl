@@ -14,7 +14,7 @@ import nimvcl/graphics/[color, geometry, font, image, context, canvas, rastersur
 import nimvcl/platform/[sdlutil, events, window, dbus]
 import nimvcl/core/[types, component, theme, control, layout, input, form,
                     timer, datamodule, application, host]
-import nimvcl/controls/[common, label, button, checkbox, radiobutton, panel,
+import nimvcl/controls/[common, label, linklabel, button, checkbox, radiobutton, panel,
                         paintbox, bevel, imagectl, edit, frame,
                         scrollbar, scrolling, scrollbox, listbox, menus, hint,
                         progressbar, trackbar, spinedit, splitter, statusbar,
@@ -35,7 +35,7 @@ import nimvcl/dsl/formmacro
 export color, geometry, font, image, context, canvas, rastersurface, sdlutil, events, window, dbus
 export types, component, theme, control, layout, input, form, timer, datamodule,
        application, host
-export common, label, button, checkbox, radiobutton, panel, paintbox, bevel,
+export common, label, linklabel, button, checkbox, radiobutton, panel, paintbox, bevel,
        imagectl, edit, frame, scrollbar, scrolling, scrollbox, listbox, menus,
        hint, progressbar, trackbar, spinedit, splitter, statusbar, toolbar,
        pagecontrol, flowpanel, dialogs, colordialog, fontdialog, memomodel, memo, combobox,

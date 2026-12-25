@@ -56,6 +56,8 @@ between minor versions.
 
 ### Controls
 
+- `LinkLabel`: static text with clickable inline `<a>` links, keyboard navigation
+  and `onLinkClick`.
 - `Edit`, `Memo` and `CodeEdit`: primary selection support on Linux/BSD (X11,
   Wayland); selecting text publishes it and a middle click inserts it at the
   click without touching the clipboard.

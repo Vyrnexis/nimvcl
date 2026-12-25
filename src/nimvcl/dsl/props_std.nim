@@ -21,7 +21,7 @@
 import std/[strutils, unicode]
 import ../graphics/[color, font, image, canvas]
 import ../core/[types, component, control, form, timer, datamodule]
-import ../controls/[common, label, button, checkbox, radiobutton, panel, paintbox,
+import ../controls/[common, label, linklabel, button, checkbox, radiobutton, panel, paintbox,
                     bevel, imagectl, edit, frame, scrollbar, scrolling, scrollbox,
                     listbox, menus, progressbar, trackbar, spinedit, splitter,
                     statusbar, toolbar, pagecontrol, flowpanel, memo, combobox,
@@ -269,6 +269,15 @@ registerClass(Label, parent = Control):
   category Behaviour:
     focusControl: Control
   skipWhen textRole, self.muted
+
+registerClass(LinkLabel, parent = Control):
+  category Appearance:
+    caption: string
+    alignment: HAlign
+    wordWrap: bool
+    linkColor: Color
+  category Events:
+    onLinkClick: LinkClickEvent
 
 registerClass(Button, parent = Control):
   category Appearance:
@@ -1185,6 +1194,7 @@ block:
   setDefaultEvent "ColorSwatchGrid", "onPick"
   setDefaultEvent "FindBar", "onFindChange"
   setDefaultEvent "RichView", "onLinkClick"
+  setDefaultEvent "LinkLabel", "onLinkClick"
   setDefaultEvent "Timer", "onTimer"
   setDefaultEvent "MenuItem", "onClick"
   setDefaultEvent "Action", "onExecute"

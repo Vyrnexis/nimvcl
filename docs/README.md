@@ -51,6 +51,7 @@ quick example, then tables for properties, events and methods.
 | Page | Components |
 |---|---|
 | [Label](components/label.md) | Static text with mnemonics |
+| [LinkLabel](components/linklabel.md) | Text with clickable inline links |
 | [Button](components/button.md) | Push button, default and cancel roles, icon |
 | [CheckBox](components/checkbox.md) | Two or three state check box |
 | [RadioButton](components/radiobutton.md) | One choice from a group |
