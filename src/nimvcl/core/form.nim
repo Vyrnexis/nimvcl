@@ -657,6 +657,8 @@ proc showModal*(f: Form): ModalResult =
     if o != f: o.fUi.cancelInteraction()
   f.fModal = true
   gModals.add f
+  let gates = gGates           # a form opened inside `runModalLoop` gets input
+  gGates = 0
   try:
     if parent != nil and parent.fUi.win != nil: f.fUi.win.setModalFor(parent.fUi.win)
     f.show()
@@ -665,6 +667,7 @@ proc showModal*(f: Form): ModalResult =
     result = f.fModalResult
   finally:
     # always restore the modal state, also when show/onShow/a handler raised
+    gGates = gates
     let i = gModals.find(f)
     if i >= 0: gModals.delete(i)
     f.fModal = false
