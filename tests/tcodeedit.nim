@@ -1089,6 +1089,14 @@ suite "codeedit":
     e.findBar.onReplaceAll(e.findBar)
     check e.lines == @["qux bar qux", "qux baz", "bar"]
     check e.findBar.status == "2 replaced"
+    e.findBar.setOptions(true, false, true)
+    e.findBar.onOptionsChange(e.findBar)
+    e.findBar.findEdit.text = "[bad"
+    check e.findBar.status == "Invalid pattern"
+    e.findBar.onReplaceAll(e.findBar)
+    check e.findBar.status == "Invalid pattern" and e.findBar.statusBad
+    e.findBar.setOptions(true, false, false)
+    e.findBar.onOptionsChange(e.findBar)
     e.undo()
     check e.lines == @["qux bar foo", "foo baz", "bar"]
     # programmatic API
@@ -1900,4 +1908,21 @@ suite "codeedit":
     f.key(keyDelete)
     Application.processMessages()
     check e.contentSize.w < 155 * e.charWidth + 100
+    f.freeWindow()
+
+suite "moving folded blocks":
+  test "a collapsed block stays collapsed when it moves":
+    let f = newShown()
+    let e = f.mk("let top = 1\nproc a() =\n  echo 1\n  echo 2\nlet x = 2", "nim")
+    e.folding = true
+    check e.foldMap.collapse(1)
+    e.caretPos = (1, 0)
+    e.moveLineUp()
+    check e.lineAt(0) == "proc a() =" and e.lineAt(3) == "let top = 1"
+    check e.foldMap.collapsedLines == @[0]
+    e.moveLineDown()
+    check e.lineAt(1) == "proc a() =" and e.foldMap.collapsedLines == @[1]
+    e.caretPos = (4, 0)                      # another line over the folded block
+    e.moveLineUp()
+    check e.lineAt(1) == "let x = 2" and e.foldMap.collapsedLines == @[2]
     f.freeWindow()

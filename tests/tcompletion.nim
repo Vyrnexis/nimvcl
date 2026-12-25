@@ -430,3 +430,15 @@ suite "CodeEdit completion":
     list.doMouseDown(mbLeft, {}, 20, rh * 1.5'f32)
     check not e.completionVisible
     check accepted == expected
+
+  test "a resize closes the list":
+    let (f, e) = makeEditorForm()
+    defer: f.free()
+    e.onCompletion = proc(ed: CodeEdit, prefix: string, items: var seq[CompletionItem]) =
+      items = @[CompletionItem(text: "alpha"), CompletionItem(text: "alps")]
+    sendText(e, "al")
+    e.showCompletion()
+    check e.completionVisible
+    e.align = alNone
+    e.setBounds(50, 50, 200, 100)
+    check not e.completionVisible

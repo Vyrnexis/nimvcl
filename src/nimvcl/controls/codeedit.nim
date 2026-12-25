@@ -2353,6 +2353,7 @@ proc moveLines(e: CodeEdit, up: bool) =
     if nl > lastReal: return
   e.fMove = (true, f, l, nf, nl, up)       # the markers go with their lines
   if e.onLinesMove != nil: e.onLinesMove(e, f, l, nf, nl, up)
+  if e.fFold != nil: e.fFold.swapLines(f, l, nf, nl)
   let moved = try: moveLines(m, f, l, up, nf, nl)
               finally: e.fMove.active = false
   if moved:
@@ -2530,6 +2531,12 @@ proc hideFindBar*(e: CodeEdit) =
   e.setFocus()
   e.invalidate()
 
+proc setReplaceStatus(e: CodeEdit, replaced: int) =
+  ## Tells every find bar of the editor how `replaceAll` went.
+  if e.fSearchError.len > 0: e.setFindStatus("Invalid pattern", true)
+  elif e.searchAborted: e.setFindStatus("Pattern too complex: nothing replaced", true)
+  else: e.setFindStatus($replaced & " replaced", false)
+
 proc ensureBar(e: CodeEdit) =
   if e.fBar != nil: return
   let bar = newFindBar(e)
@@ -2554,13 +2561,7 @@ proc ensureBar(e: CodeEdit) =
     ed.invalidate()
   bar.onReplace = proc(s: Control) = ed.replaceCurrent(ed.fBar.replaceText)
   bar.onReplaceAll = proc(s: Control) =
-    let n = ed.replaceAll(ed.fFindText, ed.fBar.replaceText, ed.fFindOpts)
-    if ed.searchAborted:
-      ed.fBar.setStatus("Pattern too complex: nothing replaced", true)
-      ed.setFindStatus("Pattern too complex: nothing replaced", true)
-    else:
-      ed.fBar.setStatus($n & " replaced", false)
-      ed.setFindStatus($n & " replaced", false)
+    ed.setReplaceStatus(ed.replaceAll(ed.fFindText, ed.fBar.replaceText, ed.fFindOpts))
   if e.fFindText.len > 0: bar.setFindText(e.fFindText)
 
 proc showFindBar*(e: CodeEdit, replace = false) =
@@ -2622,16 +2623,7 @@ method targetReplaceAll(l: CodeEditFindLink) =
   let ed = l.editor
   if ed == nil: return
   ed.syncFromLinkedBar(l.bar)
-  let n = ed.replaceAll(ed.fFindText, l.bar.replaceText, ed.fFindOpts)
-  if ed.fSearchError.len > 0:
-    l.bar.setStatus("Invalid pattern", true)
-    ed.setFindStatus("Invalid pattern", true)
-  elif ed.searchAborted:
-    l.bar.setStatus("Pattern too complex: nothing replaced", true)
-    ed.setFindStatus("Pattern too complex: nothing replaced", true)
-  else:
-    l.bar.setStatus($n & " replaced", false)
-    ed.setFindStatus($n & " replaced", false)
+  ed.setReplaceStatus(ed.replaceAll(ed.fFindText, l.bar.replaceText, ed.fFindOpts))
 
 method targetClose(l: CodeEditFindLink) =
   let ed = l.editor
@@ -2892,6 +2884,7 @@ method scrollLineSize*(e: CodeEdit): SizeF = sizeF(e.adv * 4, e.rowH)
 
 method doResize*(e: CodeEdit) =
   procCall doResize(ScrollingControl(e))
+  e.hideCompletion()                  # its popup would stay where the caret was
   e.positionBar()
   e.syncContent()
 

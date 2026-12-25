@@ -335,6 +335,7 @@ proc isHidden*(f: FoldMap, line: int): bool =
 
 proc expandTo*(f: FoldMap, line: int) =
   ## Expands every collapsed region hiding `line` (e.g. before jumping there).
+  if f.dirty: f.rebuild()             # may drop collapsed lines: not in the loop
   var any = false
   var k = 0
   while k < f.collapsed.len:
@@ -345,6 +346,18 @@ proc expandTo*(f: FoldMap, line: int) =
       any = true
     else: inc k
   if any: f.changed()
+
+proc swapLines*(f: FoldMap, first, last, nbFirst, nbLast: int) =
+  ## The model is about to swap the lines `first .. last` with the neighbouring
+  ## lines `nbFirst .. nbLast`, in one change: collapsed headers go with their
+  ## lines. Call it right before that change.
+  let size = last - first + 1
+  let nbSize = nbLast - nbFirst + 1
+  let up = nbFirst < first
+  for s in f.collapsed.mitems:
+    if s >= first and s <= last: s += (if up: -nbSize else: nbSize)
+    elif s >= nbFirst and s <= nbLast: s += (if up: size else: -size)
+  f.collapsed.sort()
 
 proc visibleLineCount*(f: FoldMap): int =
   result = f.model.lineCount

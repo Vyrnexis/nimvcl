@@ -137,6 +137,12 @@ suite "Memo find and replace":
     bar.replaceAllBtn.onClick(bar.replaceAllBtn)
     check m.text == "fox dog fox bird fox"
     check bar.status == "2 replaced"
+    bar.setOptions(false, false, true)
+    bar.setFindText("[bad")
+    bar.replaceAllBtn.onClick(bar.replaceAllBtn)
+    check bar.status == "Invalid pattern" and bar.statusBad
+    bar.setOptions(false, false, false)
+    bar.setFindText("cat")
 
     # Escape closes bar and returns focus to Memo
     bar.findEdit.setFocus()

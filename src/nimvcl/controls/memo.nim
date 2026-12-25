@@ -1660,6 +1660,10 @@ proc replaceCurrent*(e: Memo, replacement: string): bool {.discardable.} =
     e.touched()
   discard e.findNext(true)
 
+proc tooComplex(e: Memo): int =
+  if e.fFindBar != nil:
+    e.fFindBar.setStatus("Pattern too complex: nothing replaced", true)
+
 proc replaceAll*(e: Memo, pattern, replacement: string,
                  opts = SearchOptions(ignoreCase: true)): int {.discardable.} =
   ## Replaces every match of `pattern` with `replacement` in ONE undo step,
@@ -1673,6 +1677,7 @@ proc replaceAll*(e: Memo, pattern, replacement: string,
   try:
     s = newSearcher(pattern, opts)
   except RegexError:
+    if e.fFindBar != nil: e.fFindBar.setStatus("Invalid pattern", true)
     return 0
   let n = e.model.lineCount
   var hasFirst = false
@@ -1700,16 +1705,14 @@ proc replaceAll*(e: Memo, pattern, replacement: string,
           lineCursor = 0
         outText.add line[lineCursor ..< mt.a]
       let raw = s.replacementForLine(line, mt.a, replacement)
-      if s.aborted:
-        return 0
+      if s.aborted: return e.tooComplex()
       outText.add(if e.fWantReturns: raw else: flattenBreaks(raw))
       lastLine = lineIdx
       lastCol = mt.b
       lineCursor = mt.b
       lastPos = (lineIdx, mt.b)
       inc count
-    if s.aborted:
-      return 0
+    if s.aborted: return e.tooComplex()
 
   if not hasFirst or count == 0:
     return 0

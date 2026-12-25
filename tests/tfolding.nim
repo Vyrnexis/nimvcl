@@ -257,3 +257,13 @@ suite "folding: incremental facts and row mapping":
             check f.regs == fresh.regs
         let fresh = newFoldMap(m, hl, kinds)
         check f.regs == fresh.regs
+
+suite "folding: the collapsed lines follow the text":
+  test "expandTo after an edit that removes a region":
+    let m = newCodeModel("a:\n  b\nc:\n  d\n  e")
+    let f = newFoldMap(m)
+    check f.collapse(0)
+    check f.collapse(2)
+    check m.replace((0, 0), (1, 3), "a\nb")          # line 0 heads nothing any more
+    f.expandTo(3)
+    check not f.isHidden(3) and f.collapsedLines.len == 0

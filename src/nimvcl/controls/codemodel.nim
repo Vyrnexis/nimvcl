@@ -15,7 +15,8 @@
 ##
 ## * Lines are UTF-8 without terminators; there is always at least one line.
 ##   Only "\n" separates lines. A "\r" directly before a "\n" is the CRLF
-##   terminator and is stripped; a lone "\r" stays in the line text.
+##   terminator and is stripped; a lone "\r" is a line break as well (see
+##   `LoadReport.loneCr`).
 ##   `lineEnding` (dominant style: LF or CRLF), `mixedEndings` and
 ##   `trailingNewline` are detected on load and used by `toText` / `saveFile`,
 ##   so an untouched file is written back identically (a file with mixed
