@@ -30,6 +30,7 @@ func minSize*(s: Splitter): float32 = s.fMinSize
 proc `minSize=`*(s: Splitter, v: float32) = s.fMinSize = max(v, 0)
 func isDragging*(s: Splitter): bool = s.fDrag
 func collapsible*(s: Splitter): bool = s.fCollapsible
+  ## Allows the user to collapse/restore the neighbour (double-click, Enter).
 func collapsed*(s: Splitter): bool = s.fCollapsed
 
 func vertical(s: Splitter): bool = s.align in {alTop, alBottom}  ## a horizontal bar
@@ -65,28 +66,43 @@ proc maxAllowed(s: Splitter, n: Control): float32 =
 
 proc resizeTo*(s: Splitter, size: float32) =
   ## Sets the neighbour's size (clamped as described in the module comment).
+  ## A size above 0 clears `collapsed` and fires `onCollapsedChange`.
   let n = s.neighbour
   if n == nil: return
   let target = clamp(round(size), s.fMinSize, s.maxAllowed(n))
   let before = sizeOf(n, s)
+  let wasCollapsed = s.fCollapsed and size > 0
+  if wasCollapsed:
+    s.fCollapsed = false
   if s.vertical: n.height = target else: n.width = target
   let h = s.onMoved         # copy: the handler may clear or replace itself
   if sizeOf(n, s) != before and h != nil: h(s)
+  if wasCollapsed:
+    let ch = s.onCollapsedChange
+    if ch != nil: ch(s)
+    s.invalidate()
 
 proc `collapsed=`*(s: Splitter, v: bool) =
+  ## Collapses (`true`) or restores (`false`) the neighbour. `collapsible` only
+  ## governs user gestures (mouse and double-click); code may set `collapsed`
+  ## without it. Stays false if the neighbour's constraints prevent size 0.
   if v == s.fCollapsed: return
   let n = s.neighbour
   if v:
     if n != nil:
       let cur = sizeOf(n, s)
-      if cur > 0: s.fSavedSize = cur
       if s.vertical: n.height = 0 else: n.width = 0
+      if sizeOf(n, s) > 0:
+        if s.vertical: n.height = cur else: n.width = cur
+        return
+      if cur > 0: s.fSavedSize = cur
     s.fCollapsed = true
   else:
     s.fCollapsed = false
     if n != nil:
       let restore = if s.fSavedSize > 0: s.fSavedSize else: s.fMinSize
-      if s.vertical: n.height = restore else: n.width = restore
+      let clamped = clamp(round(restore), s.fMinSize, s.maxAllowed(n))
+      if s.vertical: n.height = clamped else: n.width = clamped
   s.invalidate()
   let h = s.onCollapsedChange
   if h != nil: h(s)
@@ -113,7 +129,7 @@ proc mainAxis(s: Splitter, x, y: float32): float32 =
 
 method doMouseDown*(s: Splitter, button: MouseButton, shift: ShiftState,
                     x, y: float32) =
-  if button == mbLeft:
+  if button == mbLeft and ssDouble notin shift:
     let n = s.neighbour
     if n != nil:
       s.fDrag = true
@@ -133,16 +149,13 @@ method doMouseMove*(s: Splitter, shift: ShiftState, x, y: float32) =
       let delta = if s.align in {alLeft, alTop}: d else: -d
       if s.fCollapsed:
         if delta > 2:
-          s.fCollapsed = false
           s.resizeTo(max(delta, s.fMinSize))
-          let h = s.onCollapsedChange
-          if h != nil: h(s)
-          s.invalidate()
       else:
         s.resizeTo(s.fStartSize + delta)
   procCall doMouseMove(Control(s), shift, x, y)
 
 method doDblClick*(s: Splitter) =
+  s.fDrag = false
   if s.fCollapsible and s.isEnabled:
     s.collapsed = not s.fCollapsed
   procCall doDblClick(Control(s))

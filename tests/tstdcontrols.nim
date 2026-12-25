@@ -410,6 +410,61 @@ suite "standard controls":
     check not s.collapsed and left.width > 0 and changes == 4
     f.freeWindow()
 
+  test "splitter: double-click with jitter before release keeps restored size":
+    let f = newShown(600, 300)
+    let left = newPlain(f, 150, 300); left.align = alLeft
+    let s = newSplitter(f, alLeft)
+    s.minSize = 30
+    s.collapsible = true
+    let client = newPlain(f, 100, 300); client.align = alClient
+    lay f
+    s.collapsed = true
+    lay f
+    check s.collapsed and left.width == 0
+    Application.dispatch(PlatformEvent(kind: ekMouseDown, windowId: f.win.id,
+                                       x: s.cx, y: s.cy, button: mbLeft, clicks: 2,
+                                       shift: {ssDouble}))
+    f.feed(ekMouseMove, s.cx + 1, s.cy, shift = {ssLeft})
+    Application.dispatch(PlatformEvent(kind: ekMouseUp, windowId: f.win.id,
+                                       x: s.cx + 1, y: s.cy, button: mbLeft, clicks: 2))
+    lay f
+    check not s.collapsed and left.width == 150
+    f.freeWindow()
+
+  test "splitter: collapsed respects parent shrink, constraints, and resizeTo":
+    let f = newShown(400, 300)
+    let left = newPlain(f, 300, 300); left.align = alLeft
+    let s = newSplitter(f, alLeft)
+    s.minSize = 30
+    let client = newPlain(f, 100, 300); client.align = alClient
+    lay f
+    # 13c: code may collapse without collapsible=true
+    var changes = 0
+    s.onCollapsedChange = proc(sender: Control) = inc changes
+    s.collapsed = true
+    lay f
+    check s.collapsed and left.width == 0 and changes == 1
+    # 13a: shrinking parent before uncollapsing clamps restored size
+    f.width = 200
+    lay f
+    s.collapsed = false
+    lay f
+    check not s.collapsed and left.width <= 200 - 30 - s.width and client.width >= 30
+    check changes == 2
+    # 13c: resizeTo(> 0) clears collapsed and fires onCollapsedChange
+    s.collapsed = true
+    lay f
+    check s.collapsed and changes == 3
+    s.resizeTo(100)
+    lay f
+    check not s.collapsed and left.width == 100 and changes == 4
+    # 13b: minWidth constraint prevents size 0 -> collapsed stays false
+    left.constraints = constraints(minWidth = 80)
+    s.collapsed = true
+    lay f
+    check not s.collapsed and left.width == 100 and changes == 4
+    f.freeWindow()
+
   # -------------------------------------------------------------- StatusBar
   test "statusbar: panel geometry":
     let f = newShown(400, 300)

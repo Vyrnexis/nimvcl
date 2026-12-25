@@ -34,6 +34,7 @@ const propDeps* = [
   ("valueLines", @["labels"]),                   # keep chart values ordered after labels
   ("expandedHeight", @["headerHeight", "height"]), # preserve intended height over collapsed height
   ("expanded", @["headerHeight", "expandedHeight", "height"]),
+  ("collapsed", @["align", "collapsible", "minSize"]), # neighbour depends on align
   ("imageIndex", @["images"]),
   ("dateIso", @["allowEmpty"]),
   ("stickyScroll", @["folding"]),
