@@ -34,7 +34,8 @@ import ../controls/[common, button, checkbox, radiobutton, toggleswitch, label,
                     edit, memo, panel, listbox, listview, treeview, grids,
                     pagecontrol, combobox, trackbar, rangeslider, progressbar, menus, toolbar,
                     statusbar, scrollbar, imagectl, spinedit, segmentedcontrol, checklistbox,
-                    calendar, collapsible, feedback, pathedit, searchedit, shortcutedit, shapes]
+                    calendar, collapsible, feedback, pathedit, searchedit, shortcutedit, shapes,
+                    maskedit, linklabel, richview, codeedit, diffview, completion]
 
 export options, tables
 
@@ -282,13 +283,13 @@ proc inferRole(c: Control): A11yRole =
   elif c of ToolButton: arButton
   elif c of ToolBar: arToolBar
   elif c of ClickableControl: arButton
-  elif c of Label: arLabel
+  elif c of Label or c of LinkLabel: arLabel
   elif c of Edit: arTextField
-  elif c of Memo: arTextArea
+  elif c of Memo or c of CodeEdit or c of TextView: arTextArea
   elif c of SpinEdit: arTextField
   elif c of ComboBox: arComboBox
   elif c of ListBox: arList
-  elif c of ListView: arList
+  elif c of ListView or c of CompletionList: arList
   elif c of TreeView: arTree
   elif c of DrawGrid: arTable
   elif c of TabSheet: arTab
@@ -313,7 +314,8 @@ proc inferRole(c: Control): A11yRole =
   else: arUnknown
 
 proc inferValue(c: Control): string =
-  if c of Edit:
+  if c of MaskEdit: MaskEdit(c).text           # not the blanks of the mask
+  elif c of Edit:
     let e = Edit(c)
     if e.passwordChar == Rune(0): e.text else: ""
   elif c of SpinEdit: $SpinEdit(c).value
@@ -416,6 +418,9 @@ proc inferStates(c: Control, focused: Control): set[A11yState] =
     if e.passwordChar != Rune(0): result.incl asPassword
   elif c of Memo:
     if Memo(c).readOnly: result.incl asReadOnly
+  elif c of CodeEdit:
+    if CodeEdit(c).readOnly: result.incl asReadOnly
+  elif c of TextView: result.incl asReadOnly   # RichView, DiffView
   elif c of CollapsiblePanel:
     result.incl asExpandable
     if CollapsiblePanel(c).expanded: result.incl asExpanded
@@ -535,6 +540,7 @@ proc walk(w: var Walk, c: Control, parentIdx: int) =
     n.role = inferRole(c)
     n.name = if c of Toast: Toast(c).message
              elif c of SimpleChart: SimpleChart(c).title
+             elif c of LinkLabel: LinkLabel(c).displayText
              elif c of BusyIndicator or c of CollapsiblePanel: c.caption   # drawn as it is
              else: stripMnemonic(c.caption)
     if n.role in {arTextField, arTextArea, arComboBox, arSlider, arList,

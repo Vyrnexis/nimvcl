@@ -156,6 +156,11 @@ proc ensureParsed(l: LinkLabel) =
       l.fFocusedLink = 0
     l.fLayoutDirty = true
 
+proc displayText*(l: LinkLabel): string =
+  ## The caption as shown: without the link tags.
+  l.ensureParsed()
+  for sp in l.fSpans: result.add sp.text
+
 func alignment*(l: LinkLabel): HAlign = l.fAlignment
 proc `alignment=`*(l: LinkLabel, v: HAlign) =
   if v == l.fAlignment: return

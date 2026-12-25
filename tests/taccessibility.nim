@@ -3,7 +3,7 @@
 
 import std/[unittest, os, parsexml, streams, strutils, sequtils, unicode, importutils]
 import nimvcl/core/[control, form, layout]
-import nimvcl/controls/[common, button, checkbox, edit, label, panel, listbox,
+import nimvcl/controls/[linklabel, richview, codeedit, maskedit, common, button, checkbox, edit, label, panel, listbox,
                         menus, segmentedcontrol, toolbar, inspector, checklistbox,
                         calendar, collapsible, feedback, pathedit, shapes]
 import nimvcl/core/accessibility
@@ -885,4 +885,24 @@ suite "newer controls":
     check panel.expanded
     s = buildA11ySnapshot(f)
     check asExpanded in s.nodeOf(panel).states
+    f.freeWindow()
+
+  test "text views, links, masks and editors":
+    let f = newForm(nil, 600, 500)
+    let link = newLinkLabel(f, "See <a href=\"x\">the manual</a>.")
+    let rich = newRichView(f)
+    let code = newCodeEdit(f, "a = 1")
+    let mask = newMaskEdit(f, "000-00")
+    code.readOnly = true
+    f.show()
+    var s = buildA11ySnapshot(f)
+    check s.nodeOf(link).role == arLabel and s.nodeOf(link).name == "See the manual."
+    check s.nodeOf(rich).role == arTextArea and asReadOnly in s.nodeOf(rich).states
+    check s.nodeOf(code).role == arTextArea and asReadOnly in s.nodeOf(code).states
+    check s.nodeOf(mask).role == arTextField and s.nodeOf(mask).value == ""
+    mask.text = "123"
+    code.readOnly = false
+    s = buildA11ySnapshot(f)
+    check s.nodeOf(mask).value == mask.text and s.nodeOf(mask).value.len > 0
+    check asReadOnly notin s.nodeOf(code).states
     f.freeWindow()
