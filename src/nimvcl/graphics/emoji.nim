@@ -10,6 +10,7 @@ import std/[os, tables]
 import sdl3 except Color, Image
 import sdl3_ttf except Color, Font
 import ./image
+import ../platform/events
 
 const
   RenderPx = 109'f32               ## the size of Noto's bitmaps; others scale to it
@@ -84,6 +85,7 @@ func isEmoji*(cluster: string): bool =
 proc render(path, cluster: string): Image =
   ## The emoji at its fixed size, nil when the font does not have it.
   result = nil
+  ensureTtf()                              # text may be laid out before a window shows
   # Opened per emoji: a kept font would have to be closed before SDL_ttf stops.
   let f = openFont(path.cstring, RenderPx)
   if f == nil: return

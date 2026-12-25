@@ -236,7 +236,8 @@ proc moveVertical(m: MemoModel, delta: int, extend: bool) =
     m.setCaret(m.docEnd, extend)
     return
   let want = if m.fDesiredCol >= 0: m.fDesiredCol else: runeColOf(m.lines[c.line], c.col)
-  m.setCaret((target, byteOfRuneCol(m.lines[target], want)), extend)
+  let s = m.lines[target]
+  m.setCaret((target, snapCluster(s, byteOfRuneCol(s, want))), extend)
   m.fDesiredCol = want
 
 proc moveUp*(m: MemoModel, extend = false) = m.moveVertical(-1, extend)

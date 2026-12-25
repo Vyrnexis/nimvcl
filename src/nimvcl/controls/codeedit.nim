@@ -2894,7 +2894,8 @@ method doMouseDown*(e: CodeEdit, button: MouseButton, shift: ShiftState,
   e.endHover()
   if e.composition.len > 0: return
   if button == mbMiddle:
-    if e.readOnly: return
+    if e.readOnly or e.inMinimap(x, y) or e.gutterAreaAt(x) >= 0 or
+        e.stickyRowAt(x, y) >= 0: return
     let s = editPrimaryGet()
     if s.len == 0: return
     e.clearExtraCarets()

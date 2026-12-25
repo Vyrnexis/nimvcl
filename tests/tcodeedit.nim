@@ -624,6 +624,10 @@ suite "codeedit":
     # non-empty primary selection: inserts at click without touching clipboard
     clip = "keep"
     primary = "XYZ"
+    let before = e.text
+    f.mouse(ekMouseDown, e.left + 4, y5, button = mbMiddle)     # the gutter
+    f.mouse(ekMouseUp, e.left + 4, y5, button = mbMiddle)
+    check e.text == before
     f.mouse(ekMouseDown, x5, y5, button = mbMiddle)
     f.mouse(ekMouseUp, x5, y5, button = mbMiddle)
     check "XYZ" in e.text and clip == "keep"

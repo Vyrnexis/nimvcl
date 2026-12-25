@@ -2,7 +2,8 @@
 ## SDL, no drawing.
 ##
 ## * `text` is UTF-8. Every index is a BYTE index and is always snapped to a
-##   grapheme cluster boundary (the caret can never split a rune or cluster).
+##   rune boundary. Caret moves and deletes go by whole grapheme clusters; only
+##   an index set in code (`setCaret`, `select`) can stand inside one.
 ## * The selection is `anchor` .. `caret` (the caret is the moving end).
 ##   `selStart` / `selLength` are the VCL-style view of it.
 ## * `maxLength` counts runes (0 = unlimited). `readOnly` blocks every edit

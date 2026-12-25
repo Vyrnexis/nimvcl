@@ -67,8 +67,8 @@ func isClusterExtend(cp: int): bool {.inline.} =
 
 func isJoinable(cp: int): bool {.inline.} =
   ## A joiner binds symbols such as emoji; between letters (Persian, Hindi) it
-  ## only changes their shape.
-  cp >= 0x2190
+  ## only changes their shape. Flags pair up without one.
+  cp >= 0x2190 and not isRegionalIndicator(cp)
 
 func runeAt*(s: string, i: int): Rune =
   var r: Rune
@@ -136,7 +136,7 @@ func nextCluster*(s: string, i: int): int =
       inc riCount
     if (riCount and 1) == 0 and p < s.len and isRegionalIndicator(int(runeAt(s, p))):
       p = nextBoundary(s, p)
-    return p
+  elif firstCp == Zwj: p = firstStart      # a stray one at the start joins too
   var steps = 0
   while p < s.len and steps < MaxClusterScan:
     if ord(s[p]) < 0x80: break

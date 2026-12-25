@@ -133,11 +133,9 @@ proc parseLinks(caption: string, spans: var seq[LinkSpan], links: var seq[LinkIn
         if close.ok:
           appendPlain(spans, caption[plainStart ..< i])
           let linkText = decodeEntities(caption[open.afterGt ..< close.closeStart])
-          let href = if open.hasHref: open.href else: linkText
-          let idx = links.len
-          links.add LinkInfo(href: href)
-          if linkText.len > 0:
-            spans.add LinkSpan(text: linkText, linkIdx: idx)
+          if linkText.len > 0:             # else there is nothing to click
+            spans.add LinkSpan(text: linkText, linkIdx: links.len)
+            links.add LinkInfo(href: if open.hasHref: open.href else: linkText)
           i = close.afterClose
           plainStart = i
           continue
@@ -150,10 +148,12 @@ proc ensureParsed(l: LinkLabel) =
   if l.fLastCaption != l.caption:
     l.fLastCaption = l.caption
     parseLinks(l.caption, l.fSpans, l.fLinks)
+    if l.fHoverLink >= 0: l.cursor = crDefault
     l.fHoverLink = -1
     l.fPressedLink = -1
     if l.fLinks.len == 0: l.fFocusedLink = -1
-    elif l.fFocusedLink >= l.fLinks.len: l.fFocusedLink = 0
+    elif l.fFocusedLink >= l.fLinks.len or (l.focused and l.fFocusedLink < 0):
+      l.fFocusedLink = 0
     l.fLayoutDirty = true
 
 func alignment*(l: LinkLabel): HAlign = l.fAlignment
@@ -382,7 +382,7 @@ method captureLost*(l: LinkLabel) =
 
 method doKeyDown*(l: LinkLabel, key: var Key, shift: ShiftState) =
   procCall doKeyDown(Control(l), key, shift)
-  if key == Key(0) or not l.isEnabled: return
+  if key == Key(0) or not l.isEnabled or shift * {ssCtrl, ssAlt, ssSuper} != {}: return
   l.ensureParsed()
   if l.fLinks.len == 0: return
   if key == keyLeft:
@@ -421,8 +421,14 @@ method paint*(l: LinkLabel, c: Canvas) =
                  wrap = false, ellipsis = false)
 
   if en and l.focusVisible and l.fFocusedLink >= 0 and l.fFocusedLink < l.fLinks.len:
+    # One ring per line; the words and spaces of a link are separate rects.
+    var ring = RectF()
     for r in l.fLinks[l.fFocusedLink].rects:
-      drawFocusRing(c, r, t, 2)
+      if ring.w > 0 and r.y == ring.y: ring.w = r.right - ring.x
+      else:
+        if ring.w > 0: drawFocusRing(c, ring, t, 2)
+        ring = r
+    if ring.w > 0: drawFocusRing(c, ring, t, 2)
 
   procCall paint(Control(l), c)
 

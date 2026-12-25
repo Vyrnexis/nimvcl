@@ -122,6 +122,7 @@ proc setComparison*(v: DiffView, data: sink LineDiff, leftCaption = "Old",
   v.scrollTo(0, 0)
   v.nextChange()
   v.invalidate()
+  v.updateFindStatus()
 
 proc setTexts*(v: DiffView, oldText, newText: string, leftCaption = "Old",
                rightCaption = "New", lexer: Highlighter = nil) =
@@ -219,6 +220,7 @@ method doMouseDown*(v: DiffView, button: MouseButton, shift: ShiftState,
     v.forgetSelection()
     v.selRight = right
     v.invalidate()
+    v.updateFindStatus()
   procCall doMouseDown(TextView(v), button, shift, x, y)
 
 proc drawLine(v: DiffView, c: Canvas, box: RectF, line: string, spans: seq[DiffSpan],

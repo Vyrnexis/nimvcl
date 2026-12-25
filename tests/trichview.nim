@@ -805,3 +805,97 @@ suite "RichView selection":
       rv.document = rv.document
       check yellow() == 0
       setEmojiFont(font)
+
+  test "handlers may use the view while blocks go":
+    rv.setBounds(0, 0, 200, 100)
+    for i in 1 .. 20: rv.appendBlock(para("line " & $i))
+    rv.scrollToEnd()
+    var calls = 0
+    rv.onSelectionChange = proc(s: Control) =
+      inc calls
+      discard rv.textPosAt(20, 50)
+      discard rv.rectOfPos(rv.selEndPos)
+      discard rv.linkAt(20, 50)
+      rv.scrollToEnd()
+    rv.select((2, 0), (19, 3))
+    rv.maxBlocks = 5
+    var more: seq[RichBlock]
+    for i in 1 .. 8: more.add para("new " & $i)
+    rv.appendBlocks(more)
+    check calls >= 3
+    check rv.blockCount == 5
+    # an error in `onScroll` does not stop the layout
+    var fail = false
+    rv.onScroll = proc(s: Control) =
+      if fail: raise newException(ValueError, "in a handler")
+    rv.maxBlocks = 0
+    rv.followEnd = true
+    rv.scrollToEnd()
+    fail = true
+    expect ValueError: rv.appendBlock(para("follows"))
+    fail = false
+    let was = rv.contentH
+    for i in 1 .. 10: rv.appendBlock(para("after " & $i))
+    check rv.contentH > was
+
+  test "an image that only fits without the scroll bar settles":
+    rv.setBounds(0, 0, 200, 200)
+    var px = newSeq[uint8](4 * 40 * 40)
+    for v in px.mitems: v = 255
+    let img = imageFromRgba(40, 40, px)
+    for h in 170 .. 200:
+      let doc = RichDocument(blocks: @[RichBlock(kind: rbParagraph, runs: @[
+        RichRun(image: scaledImage(img, 40), imageHeight: float32(h))])])
+      rv.document = doc
+      for i in 1 .. 4: discard f.paintIfDirty()
+      checkpoint $h
+      check not f.paintIfDirty()
+
+  test "tabs and the hanging indent follow the width":
+    rv.setBounds(0, 0, 400, 100)
+    var b = para("12:00\tHi")
+    b.hangIndent = 100
+    rv.document = RichDocument(blocks: @[b])
+    let left = rv.rectOfPos((0, 0)).x
+    let tab = rv.rectOfPos((0, 5)).x
+    let word = rv.rectOfPos((0, 6)).x
+    check tab < word - 20 and tab > left
+    check word - left == 100
+    rv.width = 150
+    let narrow = rv.rectOfPos((0, 6)).x - left
+    check narrow < 100
+    rv.width = 400
+    check rv.rectOfPos((0, 6)).x - left == 100
+    rv.width = 150
+    check rv.rectOfPos((0, 6)).x - left == narrow
+
+  test "a trimmed log keeps its place for the keyboard":
+    rv.setBounds(0, 0, 200, 100)
+    rv.maxBlocks = 20
+    rv.followEnd = true
+    for i in 1 .. 40: rv.appendBlock(para("line " & $i))
+    rv.setFocus()
+    let y = rv.scrollY
+    check y > 0
+    f.press(keyDown, {ssShift})
+    check rv.scrollY >= y - 1
+    # emptied while scrolled up, it follows again
+    rv.scrollY = 0
+    rv.clear()
+    for i in 1 .. 20: rv.appendBlock(para("line " & $i))
+    check rv.scrollY > 0
+    check rv.scrollPosY >= rv.maxScrollY - 1
+
+  test "links after a change, before the next paint":
+    rv.setBounds(0, 0, 300, 100)
+    let link = RichBlock(kind: rbParagraph, runs: @[
+      RichRun(text: "a long link", styles: {rsLink}, href: "u")])
+    rv.document = RichDocument(blocks: @[link])
+    check rv.linkAt(20, 20) == "u"
+    var hovers: seq[string]
+    rv.onLinkHover = proc(s: Control, href: string) = hovers.add href
+    f.moveTo(20, 20)
+    check rv.cursor == crHand
+    rv.clear()
+    check rv.cursor == crDefault
+    check hovers == @["u", ""]

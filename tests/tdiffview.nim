@@ -167,3 +167,33 @@ block longLine:
   # when the guard skips syntax highlighting on the long line.
   doAssert endPixels(prefix, DefaultMaxLexLineBytes) == endPixels("", 1)
   doAssert endPixels(prefix, 0) == endPixels("", 0)
+
+block selectAcrossFiller:
+  # twelve filler rows on the left; Shift with an arrow key gets past them
+  let f = newForm(width = 500, height = 400)
+  defer: f.free()
+  f.show()
+  let v = newDiffView(f, 0, 0, 500, 400)
+  var added = "first line\n"
+  for i in 1 .. 12: added.add "added " & $i & "\n"
+  v.setTexts("first line\nsecond line", added & "second line")
+  let bar = newFindBar(f)
+  bar.textView = v
+  bar.findEdit.text = "first"
+  v.find("first")
+  doAssert v.selStartPos == (0, 0) and v.selEndPos == (0, 5)
+  v.setFocus()
+  var key = keyDown
+  v.doKeyDown(key, {ssShift})
+  doAssert v.selEndPos == (1, 5), $v.selEndPos
+  key = keyUp
+  v.doKeyDown(key, {ssShift})
+  doAssert v.selEndPos == (0, 5), $v.selEndPos
+  # the counter is about the half that is in use
+  v.setTexts("abc abc", "xyz")
+  v.find("abc")
+  doAssert bar.status == "1 of 2", bar.status
+  let p = v.rectOfPos((0, 1))
+  v.doMouseDown(mbLeft, {ssLeft}, 400, p.y + 3)
+  v.doMouseUp(mbLeft, {}, 400, p.y + 3)
+  doAssert bar.status == "No results", bar.status

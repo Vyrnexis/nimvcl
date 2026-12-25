@@ -95,6 +95,7 @@ const
 # ---------------------------------------------------------------- properties
 
 proc ensureLayout*(r: RichView)
+proc setHover(r: RichView, href: string)
 
 func blockCount*(r: RichView): int = r.fBlocks.len
 
@@ -111,11 +112,11 @@ proc dropOldest(r: RichView, count: int) =
   if n < r.fLaid: r.fTrimmed += r.fBlocks[n].top - r.fBlocks[0].top
   else: r.fTrimmed = r.contentH            # nothing that was on screen is left
   for _ in 1 .. n: r.fBlocks.popFirst()
-  r.dropLines(n)
   r.fLaid = max(r.fLaid - n, 0)
   r.fRestack = max(r.fRestack - n, 0)
   r.fMarker = max(r.fMarker - n, 0)
   r.fLink = if r.fLink.blk < n: (0, 0) else: (r.fLink.blk - n, r.fLink.link)
+  r.dropLines(n)                           # last: it may call `onSelectionChange`
 
 proc trimBlocks(r: RichView) =
   if r.fMaxBlocks > 0: r.dropOldest(r.fBlocks.len - r.fMaxBlocks)
@@ -133,10 +134,12 @@ proc `document=`*(r: RichView, doc: RichDocument) =
   r.fMarkdown = @[]
   r.fTrimmed = 0
   r.fLink = (0, 0)
-  r.fHoverHref = ""
   r.fPressedHref = ""
   if not (r.fFollowEnd and r.fAtEnd): r.scrollTo(0, 0)
+  if r.fBlocks.len == 0: r.fAtEnd = true   # what comes next is followed again
   r.invalidate()
+  r.setHover("")
+  r.updateFindStatus()
 
 proc appendBlocks*(r: RichView, blocks: openArray[RichBlock]) =
   ## Adds `blocks` at the end without laying out the others. The visible text
@@ -266,6 +269,7 @@ proc layoutRuns(r: RichView, lb: var LaidBlock, baseFont: FontSpec,
                 startX, maxW: float32, y: var float32, t: Theme) =
   let defaultLineH = r.textHeight(baseFont)
   let hang = min(max(lb.src.hangIndent, 0'f32), maxW / 2)
+  if hang < lb.src.hangIndent: lb.wrapped = true   # it depends on the width
   let rightX = startX + maxW
   let scale = if r.canMeasure: r.renderCtx.scale else: 1'f32
   var lineX = startX                       # where the current line starts
@@ -448,7 +452,8 @@ proc layoutFrom(r: RichView, first: int, w: float32, all, keepUnwrapped: bool) =
   let markerH = r.markerHeight
   for i in first ..< r.fBlocks.len:
     if i >= r.fLaid or (all and not (keepUnwrapped and not r.fBlocks[i].wrapped and
-                                     r.fBlocks[i].right <= w)):
+                                     r.fBlocks[i].right <= w and
+                                     r.fBlocks[i].src.hangIndent * 2 <= w - BulletIndent)):
       r.layoutBlock(r.fBlocks[i], w, t)
     var top = 0.0
     if i > 0:
@@ -467,10 +472,10 @@ proc place(r: RichView, h, y: float64) =
   ## position is not clamped to the new height on the way.
   let was = r.fPlacing
   r.fPlacing = true
+  defer: r.fPlacing = was                  # an `onScroll` handler may raise
   if y < r.scrollPosY: r.scrollTo(0, y)
   r.setContentSize(0, h)
   r.scrollTo(0, y)
-  r.fPlacing = was
 
 proc layoutKey(r: RichView): LayoutKey =
   (r.viewport.w, r.font, r.theme.monoFont,
@@ -482,8 +487,8 @@ proc ensureLayout*(r: RichView) =
   ## block then keeps its place.
   if r.fPlacing: return                    # called from an `onScroll` handler
   let follow = r.fFollowEnd and r.fAtEnd
-  # Twice at most: showing or hiding the scroll bar changes the width.
-  for pass in 1 .. 2:
+  # Showing or hiding the scroll bar changes the width, so more than once.
+  for pass in 1 .. 3:
     let now = r.layoutKey
     let was = r.fLayoutKey
     let first = if now == was: min(r.fLaid, r.fRestack) else: 0
@@ -501,10 +506,13 @@ proc ensureLayout*(r: RichView) =
       y = round(r.yOf(anchor) + into * r.fBlocks[anchor].height)
     r.fLayoutKey = now
     r.place(r.fullHeight, y)
-  if follow and r.scrollPosY < r.maxScrollY:
-    r.fPlacing = true
-    r.scrollTo(0, r.maxScrollY)
-    r.fPlacing = false
+    if pass > 1 and r.viewport.w > now.width:
+      # A wide image: the text only fits without the bar at the width with the
+      # bar. That layout stays, or the bar would come and go in every paint.
+      r.fLayoutKey.width = r.viewport.w
+      break
+  if follow and r.scrollPosY < r.maxScrollY: r.place(r.contentH, r.maxScrollY)
+  if r.maxScrollY <= 0: r.fAtEnd = true
 
 method contentScrolled*(r: RichView) =
   if not r.fPlacing: r.fAtEnd = r.scrollPosY >= r.maxScrollY - 1
@@ -592,6 +600,7 @@ proc stepLink(r: RichView, step: int, reach: float64): bool =
 
 proc linkPosAt(r: RichView, x, y: float32): LinkPos =
   result = (-1, 0)
+  r.ensureLayout()
   let vp = r.viewport
   if not vp.contains(pointF(x, y)): return
   let cy = float64(y - vp.y) + r.scrollPosY
@@ -617,6 +626,8 @@ proc xOfCol(r: RichView, lb: LaidBlock, ln: LaidLine, col: int): float32 =
   result = 0
   for i in ln.spans:
     template sp: untyped = lb.spans[i]
+    # A tab has no span; its left edge is the end of the text before it.
+    if col < sp.first and i > ln.spans.a: return
     if col <= sp.first: return sp.rect.x
     if col < sp.first + sp.text.len and sp.image == nil:
       return sp.rect.x + lb.pad(sp) + r.textWidth(sp.text[0 ..< col - sp.first], sp.font)

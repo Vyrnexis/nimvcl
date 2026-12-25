@@ -103,3 +103,25 @@ suite "linklabel":
     setTheme(themeDark())
     f.settle()
     setTheme(themeLight())
+
+  test "links that change, modifiers and empty links":
+    let f = newShown()
+    let ll = newLinkLabel(f, "<a href=\"a\">A</a> <a href=\"b\">B</a>", 10, 10, 300, 28)
+    var clicked: seq[string]
+    ll.onLinkClick = proc(s: Control, href: string) = clicked.add href
+    ll.setFocus()
+    ll.caption = "none"
+    check ll.focusedLink == -1
+    ll.caption = "<a href=\"c\">C</a> <a href=\"d\">D</a>"
+    check ll.focusedLink == 0
+    var key = keyEnter
+    ll.doKeyDown(key, {ssCtrl})
+    check key == keyEnter and clicked.len == 0
+    key = keyRight
+    ll.doKeyDown(key, {ssAlt})
+    check key == keyRight and ll.focusedLink == 0
+    key = keyEnter
+    ll.doKeyDown(key, {})
+    check key == Key(0) and clicked == @["c"]
+    ll.caption = "x<a href=\"e\"></a>y"
+    check ll.linkCount == 0 and not ll.canFocus

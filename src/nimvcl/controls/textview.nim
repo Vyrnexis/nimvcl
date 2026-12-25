@@ -142,12 +142,17 @@ proc select*(v: TextView, first, last: TextPos) =
 
 proc selectAll*(v: TextView) = v.select((0, 0), (high(int), 0))
 
-proc clearSelection*(v: TextView) = v.setSelection(v.fCaret, v.fCaret)
+proc clearSelection*(v: TextView) =
+  if v.hasSelection: v.setSelection(v.fCaret, v.fCaret)
+
+proc stopDrag(v: TextView) =
+  v.fPressed = false
+  v.fDragging = false
+  if v.fDragTimer != nil: v.fDragTimer.enabled = false
 
 proc forgetSelection*(v: TextView) =
   ## For a descendant whose text was replaced.
-  v.fPressed = false
-  v.fDragging = false
+  v.stopDrag()
   v.setSelection((0, 0), (0, 0))
   v.fHasCaret = false
 
@@ -157,6 +162,10 @@ proc dropLines*(v: TextView, count: int) =
   func moved(p: TextPos): TextPos =
     if p.line < count: (0, 0) else: (p.line - count, p.col)
   v.fPivot = [moved(v.fPivot[0]), moved(v.fPivot[1])]
+  # A lone caret goes with its line; else Shift with an arrow key would later
+  # start from the first line.
+  if not v.hasSelection and v.fCaret.line < count: v.fHasCaret = false
+  if not v.fHasCaret: return
   v.setSelection(moved(v.fAnchor), moved(v.fCaret))
 
 proc copyToClipboard*(v: TextView) =
@@ -192,11 +201,6 @@ method textInputRect*(v: TextView): RectF =
 # -------------------------------------------------------------------- mouse
 
 proc `textView=`*(b: FindBar, v: TextView)
-
-proc stopDrag(v: TextView) =
-  v.fPressed = false
-  v.fDragging = false
-  if v.fDragTimer != nil: v.fDragTimer.enabled = false
 
 proc unitAt(v: TextView, p: TextPos): array[2, TextPos] =
   ## The word or line around `p`.
@@ -316,8 +320,9 @@ proc paintMatch*(c: Canvas, r: RectF) =
 func hasMatches*(v: TextView): bool = v.fSearch != nil
   ## Whether there is a search, so matches may have to be painted.
 
-proc showStatus(v: TextView) =
-  ## Counts the matches for the linked bar.
+proc updateFindStatus*(v: TextView) =
+  ## Counts the matches for the linked bar. For a descendant whose text was
+  ## replaced.
   if v.fBar == nil: return
   if v.fSearch == nil:
     let bad = v.fFindText.len > 0
@@ -358,7 +363,7 @@ proc stepMatch(v: TextView, forward: bool, start: TextPos): bool =
 proc findNext*(v: TextView, forward = true): bool {.discardable.} =
   ## Selects the next or previous match of the last `find`; false without one.
   result = v.stepMatch(forward, if forward: v.selEndPos else: v.selStartPos)
-  v.showStatus()
+  v.updateFindStatus()
 
 proc find*(v: TextView, text: string, opts = SearchOptions(ignoreCase: true)): bool {.discardable.} =
   ## Marks every place where `text` occurs and selects the first one from the
@@ -373,7 +378,7 @@ proc find*(v: TextView, text: string, opts = SearchOptions(ignoreCase: true)): b
   v.invalidate()
   result = v.stepMatch(true, v.selStartPos)
   if not result: v.clearSelection()
-  v.showStatus()
+  v.updateFindStatus()
 
 func findText*(v: TextView): string = v.fFindText
 
@@ -448,8 +453,14 @@ proc verticalFrom(v: TextView, p: TextPos, dir: float32): TextPos =
   # In small steps, as the next line may have another height or a gap before it.
   for i in 1 .. 60:
     let y = (if dir < 0: r.y else: r.bottom) + dir * float32(i) * 3
-    let q = v.textPosAt(r.x, y)
-    if v.rectOfPos(q).y != r.y: return q
+    let hit = v.rectOfPos(v.textPosAt(r.x, y))
+    # Again inside that line, as a gap counts as the end of the line above it.
+    if hit.y != r.y: return v.textPosAt(r.x, hit.y + hit.h / 2)
+  # The gap is larger, such as the filler rows of a `DiffView`.
+  let line = p.line + int(dir)
+  if line >= 0 and line < v.lineTotal:
+    let next = v.rectOfPos((line, if dir < 0: v.lineText(line).len else: 0))
+    result = v.textPosAt(r.x, next.y + next.h / 2)
 
 proc extendBy(v: TextView, key: Key, word: bool): bool =
   ## Shift with a movement key; false when the key is not one.

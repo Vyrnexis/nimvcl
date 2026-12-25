@@ -521,3 +521,21 @@ suite "editmodel: grapheme clusters":
     m.setCaret(1)
     check m.deleteForward()
     check m.text == "ab"
+
+  test "clusters are the same in both directions":
+    const parts = ["a", " ", "é", "e\u0301", "\u{1F1FA}", "\u{1F1F8}", "\uFE0F", "\u0301",
+                   "\u200D", "\u{1F468}", "\u{1F3FD}", "1\uFE0F\u20E3", "漢"]
+    var n = 7
+    for round in 1 .. 4000:
+      var s = ""
+      for i in 1 .. 5:
+        n = (n * 1103515245 + 12345) and 0x7fffffff
+        s.add parts[(n shr 8) mod parts.len]
+      var fwd, back = @[0]
+      while fwd[^1] < s.len: fwd.add nextCluster(s, fwd[^1])
+      back = @[s.len]
+      while back[0] > 0: back.insert(prevCluster(s, back[0]), 0)
+      if fwd != back:
+        checkpoint $cast[seq[byte]](s) & " " & $fwd & " " & $back
+        check false
+        break
