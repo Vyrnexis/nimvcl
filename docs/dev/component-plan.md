@@ -135,6 +135,45 @@ A Defect can leave data half changed, so its box should advise saving and restar
 - **G4:** plain Nim objects and sequences with change notification, not a `TDataSet`. A short design needs your approval before code.
 - **C1:** a row index that allows several rows per line, combined with folding. Must stay fast in the huge-file tests, and cost nothing when wrap is off.
 
+## Design for data binding (14f)
+
+Waiting for approval; no code before that. The model is ordinary Nim data. There is no `TDataSet`, no connection and no table class.
+
+```nim
+type Person = object
+  name: string
+  age: int
+  active: bool
+
+let people = newDataList(@[Person(name: "Ada", age: 36, active: true)])
+form.peopleSource.data = people          # a DataSource placed on the form
+
+# in the designer, or in code:
+nameEdit.dataSource = form.peopleSource
+nameEdit.dataField = "name"
+grid.dataSource = form.peopleSource      # shows every row
+```
+
+| Part | What it is |
+|---|---|
+| `DataList[T]` | Holds a `seq[T]` of objects or ref objects and tells who listens about changes: `add`, `insert`, `delete`, `list[i] = x`, `update(i, proc)`, `changed(i)` after changing a ref object directly, `items = @[...]` |
+| `DataSource` | Non-visual component on the palette. Has the list, the current row (`index`), `first`, `prior`, `next`, `last`, `append`, `delete`, `isEmpty`. Events: `onIndexChange`, `onDataChange`, `onValidate` (may refuse a value) |
+| `dataSource`, `dataField` | Two properties of every control that has a value: the edits, `Memo`, `CheckBox`, `ComboBox`, `ListBox`, dates, sliders and so on. `Label` shows a field without changing it |
+| Grid | `StringGrid.dataSource` shows all rows, `dataFields` picks the columns (empty: all). It reads the list directly, so 100,000 rows cost nothing extra. The selected row and `index` follow each other. Cell editors and `onValidateCell` work as usual |
+| `ListView` | Same as the grid, but for showing only |
+| Lookup | `ComboBox` and `ListBox` get `itemValues` beside `items`: the list shows a name, the field stores the key |
+
+How it behaves:
+
+1. **Fields** are found by name at compile time (`fieldPairs`), not with run-time type information or a macro. Strings, integers, floats, `bool` and enums work, and `distinct` or nested types are left out. Values cross as text, with dates as `YYYY-MM-DD`.
+2. **Writing** happens when the user leaves an edit or picks something, not for each key. The application's own `onChange` and `onExit` stay free. `source.commit()` writes the edit that has the focus, for a Save button.
+3. **A value that does not fit** (such as "abc" for an `int`) or that `onValidate` refuses is not stored. The control keeps its text and shows the reason with the red frame of the validators.
+4. **No edit mode, no Post or Cancel.** To allow Cancel, bind a copy of the object and store it on OK.
+5. **No current row** (an empty list): bound controls are empty and disabled for input.
+6. **Wrong field names** are reported once, with the names that exist. In the designer nothing is bound; it only stores the two properties.
+
+Left out: filtering, sorting inside the source, master-detail and databases. A query result is just a `seq` of objects.
+
 ## Done means
 
 An item is finished when:
@@ -210,7 +249,8 @@ The work runs on subscription limits, so context size matters as much as the amo
 | 1 (0.11) | Done, desktop check passed on Linux | All packages, 11a to 11g. Debug, release and Windows: 104 tests each; NimRAD's tests and the warning check are clean; reviewed |
 | 2 (0.12) | Done, desktop check passed on Linux | All packages, 12a to 12f. Tests pass on Linux (debug, release) and Windows; NimRAD's too. The review's 16 findings are fixed |
 | 3 (0.13) | Done, desktop check passed on Linux | 13a to 13e, except ListView groups (V3). Tests pass on Linux (debug, release) and Windows; NimRAD's too. The findings of three reviews are fixed |
-| 4 to 6 (0.14 to 0.16) | Not started | |
+| 4 (0.14) | In progress | 14a, 14b, 14d and 14e are being built; the [design of 14f](#design-for-data-binding-14f) waits for approval |
+| 5 and 6 (0.15, 0.16) | Not started | |
 
 ### Decisions made in stage 1
 
