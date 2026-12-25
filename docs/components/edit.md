@@ -39,6 +39,7 @@ pass.password = true                       # shows dots
 | Event | Description |
 |---|---|
 | `onChange` | The text changed, by typing or by code |
+| `onPaste` | Before pasting; receives the original clipboard text and may change it or set `allow = false` |
 | `onKeyDown`, `onKeyPress` | Filter keys, see [events](../guide/events-and-input.md) |
 | `onEnter`, `onExit` | Focus gained or lost |
 

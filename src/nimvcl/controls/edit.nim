@@ -35,6 +35,10 @@ export editmodel.EditCharCase, editmodel.runeCount, canvas.HAlign
 type
   EditBorder* = enum ebSingle, ebNone
 
+  PasteEvent* = proc(sender: Edit, text: var string, allow: var bool)
+    ## Called before pasting into an `Edit`. `text` is the original clipboard
+    ## text before line breaks become spaces; modify it or set `allow = false`.
+
   Edit* = ref object of Control
     model: EditModel
     fPlaceholder: string
@@ -56,6 +60,7 @@ type
     lastDblAt: MonoTime
     lastDblX: float32
     onChange*: NotifyEvent
+    onPaste*: PasteEvent
 
   Shown = object
     ## What is drawn: the masked/composed text plus indexes into it.
@@ -375,10 +380,15 @@ proc cutToClipboard*(e: Edit) =
 
 proc pasteFromClipboard*(e: Edit) =
   ## Inserts the clipboard text; line breaks and tabs become spaces (the
-  ## single-line model drops other control characters).
+  ## single-line model drops other control characters). Calls `onPaste` first
+  ## with the original clipboard text.
   if e.readOnly: return
   var s = editClipboardGet()
   if s.len == 0: return
+  if e.onPaste != nil:
+    var allow = true
+    e.onPaste(e, s, allow)
+    if not allow or s.len == 0: return
   var t = newStringOfCap(s.len)
   var i = 0
   while i < s.len:

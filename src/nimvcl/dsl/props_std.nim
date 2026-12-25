@@ -567,6 +567,7 @@ registerClass(Edit, parent = Control):
     text: string
   category Events:
     onChange: NotifyEvent
+    onPaste: PasteEvent
   skipWhen password, (self.isPassword and self.passwordChar != DefaultPasswordChar)
   skipWhen passwordChar, (self.passwordChar == DefaultPasswordChar)
 

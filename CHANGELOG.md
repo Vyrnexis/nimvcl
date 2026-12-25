@@ -29,6 +29,7 @@ between minor versions.
 - `Memo`: `onSelectionChange` fires once per caret or selection change.
 - `Memo`: `followEnd` keeps the view scrolled to the end when text is appended.
 - `Edit` and `Memo`: `alignment` aligns text, caret, selection and placeholder.
+- `Edit`: `onPaste` receives the original clipboard text and can modify or refuse a paste.
 
 ### Designer
 

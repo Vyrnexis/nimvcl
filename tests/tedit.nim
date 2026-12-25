@@ -617,6 +617,25 @@ suite "edit":
     e.alignment = taRight
     check e.caretPixelX == ol
 
+  test "onPaste receives raw clipboard text and can modify or refuse":
+    let f = newShown()
+    let e = f.mkEdit("")
+    var seen = ""
+    e.onPaste = proc(sender: Edit, text: var string, allow: var bool) =
+      seen = text
+      text = text.replace("\n", " / ")
+    clip = "one\ntwo"
+    e.setFocus()
+    f.key('v'.key, {ssCtrl})
+    check seen == "one\ntwo" and e.text == "one / two"
+    e.onPaste = proc(sender: Edit, text: var string, allow: var bool) =
+      allow = false
+    clip = "blocked"
+    f.key(keyInsert, {ssShift})
+    check e.text == "one / two"
+    e.pasteFromClipboard()
+    check e.text == "one / two"
+
   test "blink timer stops while the form is hidden":
     let f = newShown()
     let e = f.mkEdit("x")
