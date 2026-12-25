@@ -385,6 +385,8 @@ registerClass(CalendarView, parent = Control):
     onChange: NotifyEvent
 
 registerClass(DateEdit, parent = Container, kids = noKids()):
+  category Behaviour:
+    allowEmpty: bool
   category Data:
     dateIso: string
   category Events:

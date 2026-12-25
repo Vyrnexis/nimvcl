@@ -34,13 +34,17 @@ between minor versions.
   `colAlignmentsText`.
 - `ComboBox.placeholder` and `maxLength`, also in the designer.
 
+### Controls
+
+- `DateEdit.allowEmpty`: the date can be left empty, with `clear` and `isEmpty`.
+
 ### Fixed
 
+- Form files and the Object Inspector keep all digits of `float64` properties.
 - A `FindBar` in replace mode, an unselected `ComboBox` with an empty item and a
   collapsed `CollapsiblePanel` load from a form file as they were saved.
 
 ## [0.10.1] - 2026-12-24
-- Form files and the Object Inspector keep all digits of `float64` properties.
 
 - Forms without their own icon, including `messageDlg`, `inputQuery` and the
   other built-in dialogs, use the main form's icon. Open windows follow when the

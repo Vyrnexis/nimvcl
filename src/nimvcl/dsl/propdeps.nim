@@ -35,6 +35,7 @@ const propDeps* = [
   ("expandedHeight", @["headerHeight", "height"]), # preserve intended height over collapsed height
   ("expanded", @["headerHeight", "expandedHeight", "height"]),
   ("imageIndex", @["images"]),
+  ("dateIso", @["allowEmpty"]),
   ("stickyScroll", @["folding"]),
   ("textRole", @["font"])]                       # the role replaces an own font colour
 

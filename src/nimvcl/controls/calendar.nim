@@ -1,7 +1,7 @@
 ## `CalendarView` and `DateEdit`: month-grid calendar and ISO date input
 ## (`YYYY-MM-DD`) with leap-year validation and keyboard navigation.
 
-import std/[strutils, math]
+import std/[strutils, math, times]
 import ./common, ./edit, ./button
 
 proc isLeapYear*(y: int): bool =
@@ -193,14 +193,19 @@ type
   DateEdit* = ref object of Container
     edit*: Edit
     button*: Button
-    fYear, fMonth, fDay: int
+    fYear, fMonth, fDay: int         # all 0 while the date is empty
+    fAllowEmpty: bool
     fSyncing: bool
     onChange*: NotifyEvent
 
 func year*(de: DateEdit): int = de.fYear
 func month*(de: DateEdit): int = de.fMonth
 func day*(de: DateEdit): int = de.fDay
-func dateIso*(de: DateEdit): string = formatIsoDate(de.fYear, de.fMonth, de.fDay)
+func isEmpty*(de: DateEdit): bool = de.fYear == 0
+  ## There is no date; `year`, `month` and `day` are 0 and `dateIso` is "".
+func allowEmpty*(de: DateEdit): bool = de.fAllowEmpty
+func dateIso*(de: DateEdit): string =
+  if de.isEmpty: "" else: formatIsoDate(de.fYear, de.fMonth, de.fDay)
 
 proc syncDateText(de: DateEdit) =
   if de.edit == nil: return
@@ -219,19 +224,44 @@ proc setDate*(de: DateEdit, y, m, d: int) =
   de.syncDateText()
   if changed and de.onChange != nil: de.onChange(de)
 
+proc setToday(de: DateEdit) =
+  let t = now()
+  de.setDate(t.year, ord(t.month), t.monthday)
+
+proc clear*(de: DateEdit) =
+  ## Makes the date empty. Does nothing unless `allowEmpty` is set.
+  if not de.fAllowEmpty: return
+  let changed = not de.isEmpty
+  de.fYear = 0
+  de.fMonth = 0
+  de.fDay = 0
+  de.syncDateText()
+  if changed and de.onChange != nil: de.onChange(de)
+
+proc `allowEmpty=`*(de: DateEdit, v: bool) =
+  ## Whether the user can delete the date (default false: an emptied field gets
+  ## its date back). Turning it off while the date is empty sets today's.
+  if v == de.fAllowEmpty: return
+  de.fAllowEmpty = v
+  if not v and de.isEmpty: de.setToday()
+
 proc `dateIso=`*(de: DateEdit, s: string) =
+  ## "" makes the date empty when `allowEmpty` is set; any other text that is
+  ## not a date changes nothing.
   let p = parseIsoDate(s)
   if p.ok: de.setDate(p.y, p.m, p.d)
+  elif de.fAllowEmpty and s.strip().len == 0: de.clear()
   else: de.syncDateText()
 
 proc commitText*(de: DateEdit) =
-  if de.edit == nil: return
-  let p = parseIsoDate(de.edit.text)
-  if p.ok: de.setDate(p.y, p.m, p.d)
-  else: de.syncDateText()
+  if de.edit != nil: de.dateIso = de.edit.text
 
 proc stepDay*(de: DateEdit, delta: int) =
+  ## Moves the date by `delta` days; an empty one becomes today.
   de.commitText()
+  if de.isEmpty:
+    de.setToday()
+    return
   let (y, m, d) = addDays(de.fYear, de.fMonth, de.fDay, delta)
   de.setDate(y, m, d)
 

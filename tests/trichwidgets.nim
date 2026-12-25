@@ -361,3 +361,32 @@ block feedbackShapesAndCharts:
   doAssert ch2.title == "Sales"
   doAssert ch2.labels == @["Q1", "Q2"]
   doAssert ch2.values == @[10'f32, 25'f32]
+
+block emptyDate:
+  let f = newForm(width = 300, height = 100)
+  defer: f.free()
+  f.name = "Dates"
+  let de = newDateEdit(f, "2026-05-14")
+  de.name = "Due"
+  var changes = 0
+  de.onChange = proc(s: Control) = inc changes
+  de.edit.text = ""
+  de.commitText()
+  de.clear()
+  doAssert de.dateIso == "2026-05-14" and not de.isEmpty and changes == 0
+  de.allowEmpty = true
+  de.edit.text = " "
+  de.commitText()
+  doAssert de.isEmpty and de.dateIso == "" and de.edit.text == "" and changes == 1
+  doAssert (de.year, de.month, de.day) == (0, 0, 0)
+  de.edit.text = "nonsense"
+  de.commitText()
+  doAssert de.isEmpty and de.edit.text == "" and changes == 1
+  let g = loadNfm(formToNfm(f))
+  defer: g.free()
+  doAssert DateEdit(g.findComponent("Due")).isEmpty
+  de.stepDay(1)                          # from nothing: today
+  doAssert not de.isEmpty and de.year >= 2026 and changes == 2
+  de.clear()
+  de.allowEmpty = false
+  doAssert not de.isEmpty

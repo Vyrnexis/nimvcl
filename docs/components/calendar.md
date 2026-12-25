@@ -47,11 +47,13 @@ a visual month picker.
 
 | Persisted property | Type | Description |
 |---|---|---|
-| `dateIso` | `string` | `YYYY-MM-DD` value (invalid input restores the previous text) |
+| `dateIso` | `string` | `YYYY-MM-DD` value (invalid input restores the previous text); "" when empty |
+| `allowEmpty` | `bool` | The date can be empty: the user deletes the text, code calls `clear()` or sets `dateIso = ""`. Default `false` |
 | `onChange` | `NotifyEvent` | Fired when the date changes |
 
-Methods: `year`, `month`, `day`, `setDate(y, m, d)`, `commitText()`,
-`stepDay(delta: int)`.
+Methods: `year`, `month`, `day` (all 0 when empty), `isEmpty`, `clear()`,
+`setDate(y, m, d)`, `commitText()`, `stepDay(delta: int)` (an empty date becomes
+today).
 
 ## Helpers
 
