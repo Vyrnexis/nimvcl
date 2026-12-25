@@ -117,6 +117,13 @@ proc `dropStyle=`*(c: ComboBox, v: ListBoxStyle) = c.fDropStyle = v
 func typeAheadTimeout*(c: ComboBox): int = c.fType.timeout
 proc `typeAheadTimeout=`*(c: ComboBox, ms: int) = c.fType.timeout = ms
 
+func placeholder*(c: ComboBox): string = c.fEdit.placeholder
+  ## Muted text shown while the field is empty (`csDropDown` only).
+proc `placeholder=`*(c: ComboBox, v: string) = c.fEdit.placeholder = v
+func maxLength*(c: ComboBox): int = c.fEdit.maxLength
+  ## The most characters the user can type (`csDropDown` only); 0 = no limit.
+proc `maxLength=`*(c: ComboBox, v: int) = c.fEdit.maxLength = v
+
 proc `dropDownCount=`*(c: ComboBox, v: int) = c.fDropCount = max(v, 1)
 proc `dropDownWidth=`*(c: ComboBox, v: float32) = c.fDropWidth = max(v, 0)
 proc `autoComplete=`*(c: ComboBox, v: bool) = c.fAutoComplete = v

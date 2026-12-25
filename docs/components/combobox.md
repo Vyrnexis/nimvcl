@@ -28,6 +28,8 @@ free.add "banana"
 | `count` | int | Number of items |
 | `sorted` | bool | Keep items ordered (case-insensitive) |
 | `autoComplete` | bool | Complete typed text from the items (`csDropDown`) |
+| `placeholder` | string | Muted text while the field is empty (`csDropDown`) |
+| `maxLength` | int | The most characters the user can type (`csDropDown`); 0 = no limit |
 | `dropDownCount` | int | Visible rows in the list (default 8) |
 | `dropDownWidth` | float32 | List width; 0 = same as the box |
 | `dropStyle`, `onDrawItem` | `ListBoxStyle`, event | `lbOwnerDraw` draws the drop-down rows with `onDrawItem` (same signature as [ListBox](listbox.md)); the face of the combo is not owner drawn |
