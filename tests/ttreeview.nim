@@ -62,6 +62,13 @@ proc rowTexts(tv: TreeView): string =
     if i > 0: result.add ","
     result.add tv.nodeAtRow(i).text
 
+type
+  PayloadObj = object of RootObj
+    gone: ptr int
+  Payload = ref PayloadObj
+proc `=destroy`(p: PayloadObj) =
+  if p.gone != nil: inc p.gone[]
+
 suite "treeview":
   setup:
     Application.init()
@@ -1459,6 +1466,23 @@ suite "treeview columns":
     tv.invalidate()
     settle f
     check cell() == n.columnText(1)
+
+  test "custom drawing: hints before the first paint, removed nodes are let go":
+    let f = newShown()
+    let tv = newTreeView(f, 0, 0, 120, 80)
+    tv.onCustomDrawItem = proc(s: Control, c: Canvas, n: TreeNode, r: RectF,
+                               st: ItemStates, def: var bool) = def = n.text[0] == 'l'
+    let n = tv.items.addChild(nil, "long enough to be clipped in this tree")
+    check tv.nodeHint(n) == n.text
+    var gone = 0
+    block:
+      let own = tv.items.addChild(nil, "own drawing")
+      own.data = Payload(gone: addr gone)
+    settle f
+    tv.visible = false
+    tv.items.clear()
+    GC_fullCollect()
+    check gone == 1
 
   test "F2 is free when the tree is read-only":
     let f = newShown()

@@ -186,8 +186,8 @@ type
     onEditing*: TreeAllowEvent
     onEdited*: TreeEditedEvent
     onChecked*: TreeNodeEvent
-    fPlainRows: HashSet[TreeNode]     ## drawn with `defaultDraw`, when there is a handler
-    fPlainCells: HashSet[(TreeNode, int)]
+    fOwnRows: HashSet[TreeNode]       ## painted by a handler without `defaultDraw`
+    fOwnCells: HashSet[(TreeNode, int)]
     onCustomDrawItem*: TreeDrawEvent
     onCustomDrawSubItem*: TreeDrawSubItemEvent   ## a cell of column 1 and up
     onColumnClick*, onColumnResize*: TreeColumnEvent
@@ -1036,10 +1036,16 @@ proc insert*(n: TreeNode, index: int, text: string): TreeNode {.discardable.} =
   if tv == nil: return nil
   tv.attach(n, index, text)
 
+proc forgetDrawn(tv: TreeView) =
+  ## The next paint fills them again. They must not keep removed nodes alive.
+  if tv.fOwnRows.len > 0: tv.fOwnRows.clear()
+  if tv.fOwnCells.len > 0: tv.fOwnCells.clear()
+
 proc detach(tv: TreeView, n: TreeNode) =
   let p = n.fParent
   let ver = tv.fVer
   var lostFocus = false
+  tv.forgetDrawn()
   # rows
   if n.fRow >= 0 and tv.fUpdating == 0:
     let cnt = 1 + tv.visibleBelow(n)
@@ -1238,6 +1244,7 @@ proc clear*(n: TreeNode) =
   let tv = n.fTree
   if tv == nil: return
   if n.fKids.len == 0: return
+  tv.forgetDrawn()
   tv.beginUpdate()
   let ver = tv.fVer
   # Drop focus / anchor / selection once, up front (not per removed node);
@@ -1580,8 +1587,8 @@ proc autoFitColumn*(tv: TreeView, index: int) =
   tv.fColumns[index].width = max(w, MinColumnWidth)
 
 proc isDrawnPlain(tv: TreeView, n: TreeNode, col: int): bool =
-  if tv.onCustomDrawItem != nil and n notin tv.fPlainRows: return false
-  col == 0 or tv.onCustomDrawSubItem == nil or (n, col) in tv.fPlainCells
+  if tv.onCustomDrawItem != nil and n in tv.fOwnRows: return false
+  col == 0 or tv.onCustomDrawSubItem == nil or (n, col) notin tv.fOwnCells
 
 proc cellHint(tv: TreeView, n: TreeNode, col: int): string =
   ## The text of a cell of column 1 and up when it does not fit. Not when custom
@@ -1643,6 +1650,7 @@ proc `images=`*(tv: TreeView, v: ImageList) =
   tv.refresh()
 method releaseResources*(tv: TreeView) =
   tv.dismissHint()
+  tv.forgetDrawn()
   tv.fSlow.free()
   tv.images = nil
   procCall releaseResources(ScrollingControl(tv))
@@ -1973,7 +1981,7 @@ proc paintCells(tv: TreeView, c: Canvas, n: TreeNode, row: RectF, st: ItemStates
     var def = true
     if tv.onCustomDrawSubItem != nil:
       tv.onCustomDrawSubItem(tv, c, n, k, cell, st, def)
-      if def: tv.fPlainCells.incl (n, k)
+      if not def: tv.fOwnCells.incl (n, k)
     if def and n.columnText(k).len > 0:
       c.textRect(n.columnText(k), tv.font,
                  rectF(cell.x + CellPad, cell.y, max(cell.w - 2 * CellPad, 0), cell.h),
@@ -2011,8 +2019,7 @@ method paint*(tv: TreeView, c: Canvas) =
   let ih = tv.itemHeight
   let focused = tv.focused
   let n = tv.fRows.len
-  if tv.fPlainRows.len > 0: tv.fPlainRows.clear()
-  if tv.fPlainCells.len > 0: tv.fPlainCells.clear()
+  tv.forgetDrawn()
   c.pushClip(vp)
   let first = max(int(floor(tv.scrollPosY / float64(ih))), 0)
   let last = min(int(ceil((tv.scrollPosY + float64(vp.h)) / float64(ih))), n)
@@ -2047,7 +2054,7 @@ method paint*(tv: TreeView, c: Canvas) =
     var def = true
     if tv.onCustomDrawItem != nil:
       tv.onCustomDrawItem(tv, c, node, row, st, def)
-      if def: tv.fPlainRows.incl node
+      if not def: tv.fOwnRows.incl node
     if not def: continue
     if tv.fColumns.len > 0:
       tv.paintCells(c, node, row, st,
