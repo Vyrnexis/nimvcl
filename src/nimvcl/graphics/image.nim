@@ -197,6 +197,20 @@ proc flattened*(img: Image, background = Color(r: 255, g: 255, b: 255, a: 255)):
   if not blitSurface(img.surface, nil, result.surface, nil):
     raise newException(ImageError, "flattened: " & $getError())
 
+func isOpaque(img: Image): bool =
+  for y in 0 ..< img.height:
+    for x in 0 ..< img.width:
+      if img.surface.pixels[y * img.surface.pitch.int + x * 4 + 3] < 255: return false
+  result = true
+
+proc saveBitmap(img: Image, io: IOStream): bool =
+  ## 24 bits per pixel without transparency: the form every program reads.
+  if not img.isOpaque: return sdl3.saveBMP_IO(img.surface, io, false)
+  let plain = convertSurface(img.surface, PIXELFORMAT_BGR24)
+  if plain == nil: return false
+  defer: destroySurface(plain)
+  result = sdl3.saveBMP_IO(plain, io, false)
+
 proc encode*(img: Image, format = ifPng, quality = 90): string =
   ## The bytes of an image file in this format, for `imageFromMemory` or to store.
   ## `quality` (1 .. 100) counts for JPEG. JPEG has no transparency: the
@@ -208,7 +222,7 @@ proc encode*(img: Image, format = ifPng, quality = 90): string =
   let ok = case format
            of ifPng: sdl3_image.savePNG_IO(source.surface, io, false)
            of ifJpeg: sdl3_image.saveJPG_IO(source.surface, io, false, clamp(quality, 1, 100).cint)
-           of ifBmp: sdl3.saveBMP_IO(source.surface, io, false)
+           of ifBmp: saveBitmap(source, io)
   let size = if ok: getIOSize(io) else: -1
   if size <= 0 or seekIO(io, 0, IO_SEEK_SET) != 0:
     raise newException(ImageError, "encode: " & $getError())

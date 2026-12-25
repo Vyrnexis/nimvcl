@@ -41,17 +41,17 @@
 
 import std/syncio
 import std/[locks, isolation, deques, monotimes, times, os]
-from std/uri import encodeUrl
 from sdl3 import setHint, HINT_APP_ID
 
 when not (defined(gcOrc) or defined(gcArc) or defined(gcAtomicArc)):
   {.error: "nimvcl: runOnUi and the file dialog callbacks hand values to the UI thread by moving them; they are only safe with --mm:orc, --mm:arc or --mm:atomicArc.".}
-import ../graphics/geometry
-import ../platform/[events, cursors, sdlutil]
+import ../graphics/[geometry, image]
+import ../platform/[events, cursors, sdlutil, clipboard]
 from ../platform/window import keyboardFocusId
 import ./theme, ./control, ./form, ./timer, ./input, ./popup, ./dragdrop
 import ../private/postgate
 export popup, dragdrop
+export clipboard.ClipboardContent, clipboard.ClipboardFormat
 
 type
   TApplication* = ref object
@@ -181,6 +181,29 @@ proc `clipboard=`*(a: TApplication, text: string) =
   ## (even where SDL does not echo the app's own copies).
   if setClipboard(text): a.checkClipboard()
 
+proc clipboardHas*(a: TApplication, format: ClipboardFormat): bool = clipboardHas(format)
+  ## Whether the clipboard holds text, a picture, HTML or files. Cheap: reads nothing.
+
+proc setClipboard*(a: TApplication, content: ClipboardContent) =
+  ## Puts the same thing on the clipboard in several forms, so each program takes
+  ## what it can use: `ClipboardContent(text: "Hi", html: "<b>Hi</b>")`.
+  if setClipboardContent(content): a.checkClipboard()
+
+proc clipboardImage*(a: TApplication): Image = getClipboardImage()
+  ## The picture on the clipboard, or nil.
+proc `clipboardImage=`*(a: TApplication, img: Image) =
+  a.setClipboard(ClipboardContent(image: img))
+
+proc clipboardHtml*(a: TApplication): string = getClipboardHtml()
+  ## Formatted text as HTML, or "". `Application.clipboard` is the plain text.
+  ## It comes from another program: treat it as untrusted.
+
+proc clipboardFiles*(a: TApplication): seq[string] = getClipboardFiles()
+  ## Paths of the files copied in a file manager.
+proc `clipboardFiles=`*(a: TApplication, paths: seq[string]) =
+  ## A file manager can then paste copies of the files.
+  a.setClipboard(ClipboardContent(files: paths))
+
 proc primarySelection*(a: TApplication): string =
   ## Primary selection text (Linux/BSD only; "" elsewhere).
   getPrimarySelection()
@@ -208,16 +231,6 @@ proc openUrl*(a: TApplication, url: string): bool {.discardable.} =
   ## application. False when that is known to have failed. The system decides
   ## what the URL starts, so check addresses that come from somebody else.
   url.len > 0 and openUrlImpl(url)
-
-func fileUrl(path: string): string =
-  ## `file:` URL of an absolute path, with `/` or `\` separators.
-  result = "file://"
-  if path.len > 0 and path[0] notin {'/', '\\'}: result.add '/'       # C:\...
-  for ch in path:
-    case ch
-    of '\\': result.add (when defined(windows): "/" else: "%5C")
-    of '/', ':': result.add ch
-    else: result.add encodeUrl($ch, usePlus = false)
 
 proc openFile*(a: TApplication, path: string): bool {.discardable.} =
   ## Opens a file or folder in its default application, like a double click in
