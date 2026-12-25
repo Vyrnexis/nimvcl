@@ -588,8 +588,11 @@ proc handleMenu(s: Sni, msg: DBusMessage, member: string, args: var DBusMessageI
     if args.argType == DbusTypeArray:
       var events: DBusMessageIter
       api.iterRecurse(addr args, addr events)
+      var count = 0
       while events.argType == DbusTypeStruct:
-        if pending.clicks.len >= MaxGroupRequestIds:
+        inc count
+        if count > MaxGroupRequestIds:
+          pending.clicks.setLen 0
           s.replyError(msg, ErrInvalidArgs, "too many events")
           return
         var ev: DBusMessageIter
