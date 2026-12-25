@@ -256,7 +256,7 @@ The work runs on subscription limits, so context size matters as much as the amo
 | 1 (0.11) | Done, desktop check passed on Linux | All packages, 11a to 11g. Debug, release and Windows: 104 tests each; NimRAD's tests and the warning check are clean; reviewed |
 | 2 (0.12) | Done, desktop check passed on Linux | All packages, 12a to 12f. Tests pass on Linux (debug, release) and Windows; NimRAD's too. The review's 16 findings are fixed |
 | 3 (0.13) | Done, desktop check passed on Linux | 13a to 13e, except ListView groups (V3). Tests pass on Linux (debug, release) and Windows; NimRAD's too. The findings of three reviews are fixed |
-| 4 (0.14) | In progress | 14a, 14b, 14d and 14e are merged and reviewed, B1 and O1 are done; 14c is being built (K2, K3, K6, E3 on top of `EditBase`), then [14f](#design-for-data-binding-14f), whose design is approved. Still to do at the end: a showcase page Data entry, `ValueListEditor` in `tools/gendocs.nim`, NimRAD's palette, icons and import entries for the new components, and the end-of-stage checks |
+| 4 (0.14) | Built, end-of-stage checks running | 14a to 14f, except ListView groups (V3). Showcase page Data entry; NimRAD's palette, icons and import entries are done |
 | 5 and 6 (0.15, 0.16) | Not started | |
 
 ### Decisions made in stage 1
@@ -292,3 +292,14 @@ The work runs on subscription limits, so context size matters as much as the amo
 - **ListView groups (V3):** not built. Group headers would change every place that maps rows to pixels, so it is a package of its own.
 - **Trying it:** the showcase, page Lists & trees; its last tab has dragging between lists and windows, and pictures on the clipboard.
 - **From the desktop check:** the line between the Object Inspector's columns is easier to grab, and NimRAD remembers the width. A picture *file* copied in a file manager is not a picture on the clipboard: `clipboardImage` is nil and `clipboardFiles` has its path. The showcase pastes both.
+
+### Decisions made in stage 4
+
+- **`EditBase`:** the common part of the edits with a button or a mask. A composite control tells its links about lost focus itself (`notifyLeft`).
+- **Dates (K4, K5):** typing is lenient (dots, month names, two-digit years), and text the user did not touch never changes the value, so hidden seconds stay. The first day of the week comes from the system; the macOS code for it is untested.
+- **MaskEdit (K6):** the VCL's mask letters. Every change reports once, and paste, cut and undo keep the mask.
+- **Suggestions:** the list closes on Enter, and Enter still reaches the default button when nothing was chosen.
+- **Data binding (14f):** as designed: every change is saved when its field is left, with no Post or Cancel. `DataRows` is the only thing `DataSource` knows about the data; `DataList` keeps objects in memory.
+- **Databases, later:** wanted, perhaps more than one kind, after research. A database becomes another `DataRows` descendant in a module of its own, so nimvcl itself gets no database dependency. Reading rows only when shown, and transactions, are to be settled then.
+- **Design mode:** a bound control keeps its own text and the grid its columns in the designer; nothing is bound there.
+- **Trying it:** the showcase, page Data entry, tabs Fields, Grids and Data binding.

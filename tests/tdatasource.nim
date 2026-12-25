@@ -1,4 +1,4 @@
-import std/unittest
+import std/[strutils, unittest]
 import nimvcl
 import nimvcl/dsl/nfm
 
@@ -351,3 +351,43 @@ suite "grid and list view":
     check lv.count == 2 and lv.itemIndex == 0 and lv.getItem(0).caption == "Alan"
     s.data = nil
     check lv.count == 0
+
+suite "form files":
+  test "the properties load, and the designer only keeps them":
+    let src = newForm(nil, 300, 200)
+    let ds = newDataSource(src)
+    ds.name = "people"
+    let e0 = newEdit(src, "sample", 0, 0, 100, 28)
+    e0.name = "nameEdit"
+    e0.dataSource = ds
+    e0.dataField = "name"
+    let g0 = newStringGrid(src, 0, 40, 200, 100)
+    g0.colCount = 3
+    g0.name = "grid"
+    g0.dataSource = ds
+    g0.dataFields = @["name", "age"]
+    let text = formToNfm(src)
+    let f = loadNfm(text)
+    let e = Edit(f.findComponent("nameEdit"))
+    let s = DataSource(f.findComponent("people"))
+    let g = StringGrid(f.findComponent("grid"))
+    check e.dataSource == s and e.dataField == "name"
+    check g.dataSource == s and g.dataFields == @["name", "age"]
+    s.data = people()
+    check e.text == "Ada" and g.cells[1, 1] == "Ada"
+    f.free()
+    let opt = newNfmOptions()
+    opt.designMode = true
+    let d = loadNfm(text, options = opt)
+    let e2 = Edit(d.findComponent("nameEdit"))
+    check e2.isEnabled and e2.dataField == "name"
+    e2.text = "sample"
+    check StringGrid(d.findComponent("grid")).colCount == 3
+    let saved = formToNfm(d)
+    check "sample" in saved
+    let d2 = loadNfm(saved, options = opt)
+    check Edit(d2.findComponent("nameEdit")).text == "sample"
+    check formToNfm(d2) == saved
+    d2.free()
+    d.free()
+    src.free()
