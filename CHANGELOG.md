@@ -91,6 +91,18 @@ between minor versions.
   and Page Up and Page Down change the month, with Ctrl the year.
 - `dateSettings` holds the date and time names and formats of the system, and
   `formatDate`, `parseDate`, `formatTime` and `parseTime` use them.
+- Data binding: a `DataSource` connects controls to a `DataList` of ordinary Nim
+  objects. Every control with a value has `dataSource` and `dataField`, a `Label`
+  shows a field, and `StringGrid` and `ListView` show all rows. Values are stored
+  when a field is left; one that does not fit stays in the control with the reason.
+  `DataRows` is the small interface behind it, for other storage such as databases.
+- `Edit`: suggestions while typing, with `suggestions`, `suggestMode`,
+  `suggestMinChars`, `maxSuggestions`, `onGetSuggestions` and `onSuggestionPicked`.
+- `SearchEdit`: a search field with a clear button that searches after a pause.
+- `ShortcutEdit`: records a key combination, also one that a menu would run.
+- `MaskEdit`: an edit with a VCL input mask, such as `(000) 000-0000`.
+- `Control.wantsKey` lets the focused control have a key before menus and actions,
+  and `Control.inputBlocked` disables a control beside its `enabled`.
 - `EditBase`: the shared base of `SpinEdit`, `FloatSpinEdit`, `DateEdit`,
   `TimeEdit`, `FileNameEdit` and `DirectoryEdit`, for edits of your own with buttons.
 - `ValueListEditor`: a table of names and values, with an editor per name.

@@ -156,7 +156,7 @@ grid.dataSource = form.peopleSource      # shows every row
 
 | Part | What it is |
 |---|---|
-| `DataList[T]` | Holds a `seq[T]` of objects or ref objects and tells who listens about changes: `add`, `insert`, `delete`, `list[i] = x`, `update(i, proc)`, `changed(i)` after changing a ref object directly, `items = @[...]` |
+| `DataList[T]` | Holds a `seq[T]` of objects or ref objects and tells who listens about changes: `add`, `insert`, `delete`, `list[i] = x`, `changeRow(i, proc)`, `rowChanged(i)` after changing a ref object directly, `objects = @[...]` |
 | `DataSource` | Non-visual component on the palette. Has the list, the current row (`index`), `first`, `prior`, `next`, `last`, `append`, `delete`, `isEmpty`. Events: `onIndexChange`, `onDataChange`, `onValidate` (may refuse a value) |
 | `dataSource`, `dataField` | Two properties of every control that has a value: the edits, `Memo`, `CheckBox`, `ComboBox`, `ListBox`, dates, sliders and so on. `Label` shows a field without changing it |
 | Grid | `StringGrid.dataSource` shows all rows, `dataFields` picks the columns (empty: all). It reads the list directly, so 100,000 rows cost nothing extra. The selected row and `index` follow each other. Cell editors and `onValidateCell` work as usual |

@@ -9,7 +9,7 @@
 ##
 ## let people = newDataList(@[Person(name: "Ada", age: 36, active: true)])
 ## people.add Person(name: "Alan", age: 41)
-## people.update(0, proc(p: var Person) = p.age = 37)
+## people.changeRow(0, proc(p: var Person) = p.age = 37)
 ## ```
 ##
 ## Fields cross as text: numbers with a point, "true" and "false", enum values by
@@ -258,11 +258,11 @@ proc newDataList*[T](items: sink seq[T] = @[]): DataList[T] =
         else: dkText)
 
 func len*[T](l: DataList[T]): int = l.fItems.len
-func items*[T](l: DataList[T]): lent seq[T] = l.fItems
-  ## All objects. Change them through the list, or call `changed` afterwards.
+func objects*[T](l: DataList[T]): lent seq[T] = l.fItems
+  ## All objects. Change them through the list, or call `rowChanged` afterwards.
 func `[]`*[T](l: DataList[T], i: int): lent T = l.fItems[i]
 
-proc `items=`*[T](l: DataList[T], v: sink seq[T]) =
+proc `objects=`*[T](l: DataList[T], v: sink seq[T]) =
   l.fItems = v
   l.notifyRows(dcReset)
 
@@ -282,11 +282,11 @@ proc delete*[T](l: DataList[T], i: int) =
   l.fItems.delete(i)
   l.notifyRows(dcDeleted, i)
 
-proc update*[T](l: DataList[T], i: int, change: proc(x: var T)) =
+proc changeRow*[T](l: DataList[T], i: int, change: proc(x: var T)) =
   ## Changes the object at `i` in place.
   try: change(l.fItems[i])
   finally: l.notifyRows(dcRow, i)
 
-proc changed*[T](l: DataList[T], i: int) =
+proc rowChanged*[T](l: DataList[T], i: int) =
   ## Call it after changing a ref object of the list directly.
   l.notifyRows(dcRow, i)

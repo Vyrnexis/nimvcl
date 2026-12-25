@@ -84,7 +84,7 @@ proc categoryOf(ci: ClassInfo): string =
      "GroupBox", "Panel", "ScrollBox", "TrackBar", "RangeSlider", "ProgressBar", "ScrollBar",
      "ColorPicker", "ColorSwatchGrid":
     "standard"
-  of "ListView", "ListColumn", "TreeView", "DrawGrid", "StringGrid",
+  of "ListView", "ListColumn", "TreeView", "DrawGrid", "StringGrid", "ValueListEditor",
      "RichView", "CodeEdit", "DiffView", "FindBar", "ObjectInspector":
     "data"
   of "Form", "PageControl", "TabControl", "TabSheet", "Splitter", "Bevel",
@@ -94,7 +94,7 @@ proc categoryOf(ci: ClassInfo): string =
   of "MainMenu", "PopupMenu", "MenuItem", "ToolBar", "ToolButton", "StatusBar",
      "StatusPanel", "ActionList", "Action":
     "menus"
-  of "Timer", "Validator", "ImageList", "ColorDialog", "FontDialog",
+  of "Timer", "Validator", "DataSource", "ImageList", "ColorDialog", "FontDialog",
      "OpenDialog", "SaveDialog", "SelectFolderDialog", "TrayIcon":
     "nonvisual"
   else:
@@ -154,6 +154,9 @@ const Descriptions = {
   "CodeEdit": "A source code editor: syntax highlighting, line numbers, folding, bracket matching, find and replace.",
   "RichView": "A read-only rich document viewer: headings, paragraphs, lists, code blocks, bold, italic and links.",
   "Timer": "Fires `onTimer` at an interval on the UI thread.",
+  "ValueListEditor": "A two-column table of names and values, with an editor kind and pick list per name.",
+  "TimeEdit": "A time field with buttons that step the part at the caret, in 12 or 24 hours.",
+  "DataSource": "Connects controls to rows of data and holds the current row.",
   "Validator": "Checks one control's value and shows any error at the control.",
   "ImageList": "A list of equally sized images that other controls refer to by index.",
   "MainMenu": "The menu bar of a form, with drop-down menus, shortcuts and check or radio items.",
@@ -184,6 +187,8 @@ proc moduleOf(name: string): string =
   of "Form": "nimvcl/core/form"
   of "Timer": "nimvcl/core/timer"
   of "Validator": "nimvcl/controls/validator"
+  of "DataSource": "nimvcl/controls/datasource"
+  of "ValueListEditor": "nimvcl/controls/valuelist"
   of "ScrollingControl": "nimvcl/controls/scrolling"
   of "Label": "nimvcl/controls/label"
   of "Button": "nimvcl/controls/button"

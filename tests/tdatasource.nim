@@ -165,16 +165,16 @@ suite "datasource":
     check s.index == 2 and name.text == "Alan"          # the same record
     check s.append() and s.index == 4 and name.text == "" and list.len == 5
     check s.delete() and s.index == 3 and list.len == 4
-    list.update(3, proc(p: var Person) = p.name = "Hop")
+    list.changeRow(3, proc(p: var Person) = p.name = "Hop")
     check name.text == "Hop"
     # what the user is typing survives a change of the row from elsewhere
     name.setFocus()
     var t = "x"
     name.doKeyPress(t)
     let typed = name.text
-    list.update(3, proc(p: var Person) = p.age = 7)
+    list.changeRow(3, proc(p: var Person) = p.age = 7)
     check name.text == typed and age.value == 7
-    list.items = @[]
+    list.objects = @[]
     check s.index == -1 and not name.isEnabled
     list.beginUpdate()
     for i in 0 .. 5: list.add Person(name: $i)
@@ -307,7 +307,7 @@ suite "grid and list view":
     check g.rowCount == 4 and g.row == 3
     g.moveColumn(0, 1)
     check g.cells[0, 0] == "name" and g.cells[1, 1] == "36"
-    list.items = @[]
+    list.objects = @[]
     check g.rowCount == 1 and s.index == -1
     list.add Person(name: "One")
     check g.rowCount == 2 and g.cells[0, 1] == "One" and g.row == 1
@@ -330,7 +330,7 @@ suite "grid and list view":
 
   test "a large list is not copied":
     var many = newSeq[Person](100_000)
-    list.items = many
+    list.objects = many
     let g = newStringGrid(f, 0, 0, 500, 300)
     g.dataSource = s
     check g.rowCount == 100_001 and g.cellLines.len <= 1

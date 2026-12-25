@@ -257,6 +257,7 @@ proc initSearchEdit*(s: SearchEdit, owner: Component = nil) =
   s.fSearchDelay = DefaultSearchDelayMs
   s.edit.placeholder = "Search"
   s.setBounds(0, 0, 200, currentTheme().controlHeight)
+  s.padding = spacing(2)                # the frame is this control's
 
   let ic = SearchIcon()
   ic.initControl(s)

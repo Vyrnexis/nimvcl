@@ -76,7 +76,7 @@ suite "showcase":
       check f.current == i
       for k, p in f.pages: check p.visible == (k == i)
       check f.nav.selected == f.navNodes[i]
-      check f.statusBar.panels[1].text == "Page " & $(i + 1) & " of 10"
+      check f.statusBar.panels[1].text == "Page " & $(i + 1) & " of " & $f.pages.len
       discard f.paintIfDirty()
       Application.paintForms()
 
@@ -90,7 +90,7 @@ suite "showcase":
     check f.current == 4
     f.showPage(0)
     check not f.prevAct.enabled
-    f.showPage(9)
+    f.showPage(f.pages.high)
     check not f.nextAct.enabled
     f.showPage(3)
     for t in 0 .. 3:

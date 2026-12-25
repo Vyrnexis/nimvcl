@@ -127,6 +127,7 @@ quick example, then tables for properties, events and methods.
 | [ToolBar](components/toolbar.md) | `ToolBar` and `ToolButton` |
 | [Dialogs](components/dialogs.md) | Message boxes, input prompt, colour and font pickers, file dialogs |
 | [Timer](components/timer.md) | Periodic `onTimer`, tick coalescing |
+| [DataSource and DataList](components/datasource.md) | Controls bound to a list of objects |
 | [Validator](components/validator.md) | Non-visual control validator |
 | [TrayIcon](components/trayicon.md) | System tray icon and menu (Linux SNI/dbusmenu + SDL3 fallback) |
 | [Notifier](components/notifier.md) | Desktop notifications over D-Bus (`org.freedesktop.Notifications`) |

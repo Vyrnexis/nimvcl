@@ -39,8 +39,7 @@ const
       "ScrollBox.contentSize"]),                    # autoContentSize
     ("every control has it; the classes that show it register it", @[
       "Control.caption", "Control.text", "Control.dataSource",
-      "Control.dataField"]),
-      "Control.caption", "Control.text", "ShortcutEdit.text"]),
+      "Control.dataField", "ShortcutEdit.text"]),
     ("follows the language until code sets it", @[
       "CodeEdit.highlighter", "CodeEdit.lineComment", "CodeEdit.indentAfter",
       "CodeEdit.foldKinds"]),
