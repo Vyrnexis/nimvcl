@@ -59,8 +59,8 @@
 import std/[monotimes, times, strutils]
 import ../graphics/context
 import ../core/[timer, form]
-import ./common, ./scrolling, ./memomodel, ./edit, ./textutil
-export memomodel.MemoPos, scrolling
+import ./common, ./scrolling, ./memomodel, ./edit, ./textutil, ./search, ./findbar
+export memomodel.MemoPos, scrolling, search.SearchOptions, search.RegexError
 
 type
   MemoScrollBars* = enum msNone, msHorizontal, msVertical, msBoth
@@ -108,6 +108,11 @@ type
     compLine, compCol: int
     lastDblAt: MonoTime
     lastDblX, lastDblY: float32
+    fFindText: string
+    fFindOpts: SearchOptions
+    fSearch: Searcher
+    fFindBar: FindBar
+    fFindStatusDirty: bool
     onChange*: NotifyEvent
     onSelectionChange*: NotifyEvent
 
@@ -122,6 +127,8 @@ const
   FullMeasureLines = 500
   TabSpaces = 4
   BreakMark = 5'f32           ## width of the selected line break
+  MatchColor = hex"#f59e0b"   ## match highlight tint (as in CodeEdit / TextView)
+  MaxCountScanLines = 50_000  ## cap for live counter scans on huge texts
 
 # ----------------------------------------------------------------- metrics
 
@@ -652,6 +659,9 @@ proc resetBlink(e: Memo) =
     e.blink.enabled = false
     e.blink.enabled = true
 
+proc updateFindStatus(e: Memo)
+proc findNext*(e: Memo, forward = true): bool {.discardable.}
+
 proc touched(e: Memo, follow = true) =
   ## Text, selection, composition or size changed.
   if e.fUpdating > 0:                  # between beginUpdate and endUpdate
@@ -662,6 +672,9 @@ proc touched(e: Memo, follow = true) =
   if follow: e.scrollCaretIntoView()
   e.updateIme()
   e.invalidate()
+  if e.fFindStatusDirty and e.fFindBar != nil:
+    e.fFindStatusDirty = false
+    e.updateFindStatus()
   if e.fChanged:
     e.fChanged = false
     e.notifyValue(done = not e.focused)
@@ -677,6 +690,7 @@ proc stopDrag(e: Memo) =
 proc modelChanged(e: Memo, first, oldN, newN: int) =
   e.fChanged = true
   e.fPristine = false
+  if e.fSearch != nil: e.fFindStatusDirty = true
   for i in first ..< min(first + oldN, e.layouts.len): e.dropLayout(i)
   if oldN != newN:
     e.layouts.spliceSeq(first, oldN, newN)
@@ -1125,9 +1139,12 @@ method doExit*(e: Memo) =
   procCall doExit(ScrollingControl(e))
   e.invalidate()
 
+proc `memo=`*(b: FindBar, m: Memo)
+
 method releaseResources*(e: Memo) =
-  ## `free` stops the memo's timers (none of them stays registered).
+  ## `free` stops the memo's timers and detaches any linked `FindBar`.
   e.stopDrag()
+  if e.fFindBar != nil: e.fFindBar.memo = nil
   for t in [e.blink, e.dragTimer, e.sweeper]:
     if t != nil: t.free()
   procCall releaseResources(ScrollingControl(e))
@@ -1328,6 +1345,9 @@ method doKeyDown*(e: Memo, key: var Key, shift: ShiftState) =
   elif ctrl and key == 'y'.key:
     e.fEol = false
     if m.redo(): e.fModified = true
+  elif key == keyF3 and not ctrl and e.fSearch != nil:
+    discard e.findNext(not shf)
+    follow = false
   else: handled = false
   if handled:
     if m.anchor != prevAnchor or m.caret != prevCaret:
@@ -1436,6 +1456,10 @@ method paint*(e: Memo, c: Canvas) =
     while line < n and e.rowTop(row) < vp.bottom:
       e.ensureLayout(line)
       let text = e.lineText(line)
+      var lineMatches: seq[tuple[a, b: int]] = @[]
+      if e.fSearch != nil and not composing:
+        for mt in e.fSearch.matchesIn(text):
+          lineMatches.add mt
       let nv = if e.fWrap: e.layouts[line].breaks.len + 1 else: 1
       if k >= nv: k = nv - 1
       while k < nv and e.rowTop(row) < vp.bottom:
@@ -1443,6 +1467,15 @@ method paint*(e: Memo, c: Canvas) =
         let y = e.rowTop(row)
         if y + rh > vp.y:
           let rx = o.x + e.rowAlignOffset(line, text, a, b)
+          if lineMatches.len > 0:
+            for mt in lineMatches:
+              let ma = max(mt.a, a)
+              let mb = min(mt.b, b)
+              if mb > ma:
+                let mx = rx + e.widthTabs(text, a, ma)
+                let mw = e.widthTabs(text, ma, mb)
+                c.fillRect(rectF(mx, y, mw, rh), MatchColor.withAlpha(70))
+                c.frameRect(rectF(mx, y, mw, rh), MatchColor.withAlpha(150), 1)
           var lo = 0
           var hi = 0
           var brk = false
@@ -1488,3 +1521,265 @@ method paint*(e: Memo, c: Canvas) =
   if foc and enabled and e.fBorder != bsNone:
     drawFocusRing(c, r, t)
   procCall paint(Control(e), c)
+
+# ------------------------------------------------------------------ find/replace
+
+func findText*(e: Memo): string =
+  ## Current search pattern ("" when no search is active).
+  e.fFindText
+
+func searchOptions*(e: Memo): SearchOptions =
+  ## Options used by the most recent `find`.
+  e.fFindOpts
+
+proc updateFindStatus(e: Memo) =
+  if e.fFindBar == nil:
+    return
+  if e.fSearch == nil:
+    let bad = e.fFindText.len > 0
+    e.fFindBar.setStatus(if bad: "Invalid pattern" else: "", bad)
+    return
+  var count = 0
+  var current = 0
+  let a = e.model.selStartPos
+  let b = e.model.selEndPos
+  let n = e.model.lineCount
+  let scanLines = min(n, MaxCountScanLines)
+  var capped = n > MaxCountScanLines
+  for line in 0 ..< scanLines:
+    let s = e.model.line(line)
+    for mt in e.fSearch.matchesIn(s):
+      inc count
+      if a == (line, mt.a) and b == (line, mt.b):
+        current = count
+      if count >= 1000 and n > MaxCountScanLines:
+        capped = true
+        break
+    if capped and count >= 1000:
+      break
+  if count == 0:
+    e.fFindBar.setStatus("No results", true)
+  elif current > 0 and not capped:
+    e.fFindBar.setStatus($current & " of " & $count)
+  elif capped:
+    e.fFindBar.setStatus($count & "+ found")
+  else:
+    e.fFindBar.setStatus($count & " found")
+
+proc stepMatch(e: Memo, forward: bool, start: MemoPos): bool =
+  let n = e.model.lineCount
+  if e.fSearch == nil or n == 0:
+    return false
+  for i in 0 .. n:
+    let line = (start.line + (if forward: i else: n - i mod n)) mod n
+    let s = e.model.line(line)
+    var hitA = -1
+    var hitB = -1
+    for mt in e.fSearch.matchesIn(s):
+      if forward:
+        if i > 0 or line != start.line or mt.a >= start.col:
+          hitA = mt.a
+          hitB = mt.b
+          break
+      elif i > 0 or line != start.line or mt.b <= start.col:
+        hitA = mt.a
+        hitB = mt.b
+    if hitA >= 0 and hitB > hitA:
+      e.fEol = false
+      e.model.select((line, hitA), (line, hitB))
+      e.touched()
+      return true
+  false
+
+proc findNext*(e: Memo, forward = true): bool {.discardable.} =
+  ## Selects the next or previous match of the last `find`, wrapping around.
+  let start = if forward: e.model.selEndPos else: e.model.selStartPos
+  result = e.stepMatch(forward, start)
+  e.fFindStatusDirty = false
+  e.updateFindStatus()
+
+proc find*(e: Memo, text: string, opts = SearchOptions(ignoreCase: true)): bool {.discardable.} =
+  ## Marks matches of `text` in view and selects the first one from the current
+  ## selection on. Passing `""` clears the search. Returns false when nothing
+  ## matched or when `opts.regex` has an invalid pattern.
+  e.fFindText = text
+  e.fFindOpts = opts
+  e.fSearch = nil
+  e.fFindStatusDirty = false
+  if text.len > 0:
+    try:
+      e.fSearch = newSearcher(text, opts)
+    except RegexError:
+      discard
+  if e.fSearch == nil:
+    e.invalidate()
+    if text.len > 0:
+      e.model.setCaret(e.model.selStartPos)
+      e.touched(follow = false)
+    e.updateFindStatus()
+    return false
+  e.invalidate()
+  result = e.stepMatch(true, e.model.selStartPos)
+  if not result:
+    e.model.setCaret(e.model.selStartPos)
+    e.touched(follow = false)
+  e.updateFindStatus()
+
+proc replaceCurrent*(e: Memo, replacement: string): bool {.discardable.} =
+  ## Replaces the currently selected match (one undo step), honouring
+  ## `readOnly`, `maxLength`, `wantReturns` and regex capture groups (`$1`).
+  ## Advances to the next match. If the selection is not a match, selects the
+  ## next match and returns false.
+  if e.readOnly or e.fSearch == nil:
+    return false
+  let a = e.model.selStartPos
+  let b = e.model.selEndPos
+  var matched = false
+  if a.line == b.line and b.col > a.col:
+    let line = e.model.line(a.line)
+    for mt in e.fSearch.matchesIn(line):
+      if mt.a == a.col and mt.b == b.col:
+        matched = true
+        break
+  if not matched:
+    discard e.findNext(true)
+    return false
+  let line = e.model.line(a.line)
+  let raw = e.fSearch.replacementForLine(line, a.col, replacement)
+  if e.fSearch.aborted:
+    return false
+  let ins = if e.fWantReturns: raw else: flattenBreaks(raw)
+  result = e.model.replaceRange(a, b, ins)
+  if result:
+    e.fModified = true
+    e.fEol = false
+    e.fDesiredX = -1
+    e.fFindStatusDirty = false
+    e.touched()
+  discard e.findNext(true)
+
+proc replaceAll*(e: Memo, pattern, replacement: string,
+                 opts = SearchOptions(ignoreCase: true)): int {.discardable.} =
+  ## Replaces every match of `pattern` with `replacement` in ONE undo step,
+  ## honouring `readOnly`, `maxLength`, `wantReturns` and regex capture groups
+  ## (`$1`). Returns the number of replaced matches.
+  if e.readOnly or pattern.len == 0:
+    return 0
+  var s: Searcher = nil
+  try:
+    s = newSearcher(pattern, opts)
+  except RegexError:
+    return 0
+  let n = e.model.lineCount
+  var hasFirst = false
+  var firstPos: MemoPos = (0, 0)
+  var lastPos: MemoPos = (0, 0)
+  var outText = ""
+  var count = 0
+  var lastLine = -1
+  var lastCol = 0
+
+  for lineIdx in 0 ..< n:
+    let line = e.model.line(lineIdx)
+    var lineCursor = 0
+    for mt in s.matchesIn(line):
+      if not hasFirst:
+        hasFirst = true
+        firstPos = (lineIdx, mt.a)
+      else:
+        if lineIdx > lastLine:
+          outText.add e.model.line(lastLine)[lastCol .. ^1]
+          outText.add '\n'
+          for mid in lastLine + 1 ..< lineIdx:
+            outText.add e.model.line(mid)
+            outText.add '\n'
+          lineCursor = 0
+        outText.add line[lineCursor ..< mt.a]
+      let raw = s.replacementForLine(line, mt.a, replacement)
+      if s.aborted:
+        return 0
+      outText.add(if e.fWantReturns: raw else: flattenBreaks(raw))
+      lastLine = lineIdx
+      lastCol = mt.b
+      lineCursor = mt.b
+      lastPos = (lineIdx, mt.b)
+      inc count
+    if s.aborted:
+      return 0
+
+  if not hasFirst or count == 0:
+    return 0
+  if e.model.replaceRange(firstPos, lastPos, outText):
+    e.fModified = true
+    e.fEol = false
+    e.fDesiredX = -1
+    e.fFindStatusDirty = false
+    e.touched(follow = false)
+    result = count
+  if e.fFindBar != nil:
+    if result == 0: e.fFindBar.setStatus("No results", true)
+    else: e.fFindBar.setStatus($result & " replaced")
+
+# ------------------------------------------------------------------ FindBar link
+
+type
+  MemoFindLink = ref object of FindTargetLink
+    bar: FindBar
+    memo: Memo
+
+proc barOpts(b: FindBar): SearchOptions =
+  SearchOptions(ignoreCase: not b.matchCase,
+                wholeWord: b.wholeWord,
+                regex: b.useRegex)
+
+proc findFromBar(l: MemoFindLink) =
+  if l.memo == nil: return
+  l.memo.find(l.bar.findText, barOpts(l.bar))
+
+method targetFindChange(l: MemoFindLink) = l.findFromBar()
+method targetOptionsChange(l: MemoFindLink) = l.findFromBar()
+method targetStep(l: MemoFindLink, forward: bool) =
+  if l.memo != nil: l.memo.findNext(forward)
+method targetReplace(l: MemoFindLink) =
+  if l.memo != nil and not l.memo.readOnly:
+    discard l.memo.replaceCurrent(l.bar.replaceText)
+method targetReplaceAll(l: MemoFindLink) =
+  if l.memo != nil and not l.memo.readOnly:
+    let n = l.memo.replaceAll(l.bar.findText, l.bar.replaceText, barOpts(l.bar))
+    if n == 0: l.bar.setStatus("No results", true)
+    else: l.bar.setStatus($n & " replaced")
+method targetClose(l: MemoFindLink) =
+  if l.memo == nil: return
+  l.bar.visible = false
+  if l.memo.canFocus: l.memo.setFocus()
+method targetVisibilityChanged(l: MemoFindLink) =
+  if l.memo == nil: return
+  if l.bar.visible: l.findFromBar()
+  else: l.memo.find("")
+method targetRelease(l: MemoFindLink) =
+  let m = l.memo
+  l.memo = nil
+  if m == nil: return
+  m.fFindBar = nil
+  m.find("")
+
+proc memo*(b: FindBar): Memo =
+  ## The `Memo` this standalone `FindBar` drives, or nil.
+  if b.targetLink != nil and b.targetLink of MemoFindLink: MemoFindLink(b.targetLink).memo
+  else: nil
+
+proc `memo=`*(b: FindBar, m: Memo) =
+  ## Links a standalone `FindBar` to `m` (nil unlinks). Setting this unlinks
+  ## any previously linked `CodeEdit` or `TextView`.
+  if b.memo == m and (m != nil or b.targetLink == nil or not (b.targetLink of MemoFindLink)): return
+  if b.targetLink != nil:
+    let old = b.targetLink
+    b.targetLink = nil
+    old.targetRelease()
+  b.setStatus("")
+  if m == nil: return
+  if m.fFindBar != nil: m.fFindBar.memo = nil
+  let link = MemoFindLink(bar: b, memo: m)
+  b.targetLink = link
+  m.fFindBar = b
+  if b.visible: link.findFromBar()

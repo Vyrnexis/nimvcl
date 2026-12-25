@@ -229,6 +229,15 @@ proc findAll*(s: Searcher, m: CodeModel, limit = 0): seq[Match] =
 proc countAll*(s: Searcher, m: CodeModel): int =
   for _ in s.matches(m): inc result
 
+proc replacementForLine*(s: Searcher, line: string, col: int, replacement: string): string =
+  ## Like `replacementFor`, operating directly on a single line string.
+  if not s.opts.regex: return replacement
+  var rm: RegexMatch
+  if s.re.findAt(line, col, rm) and rm.a == col:
+    return expandReplacement(rm, line, replacement)
+  if rm.aborted: s.fAborted = true
+  replacement
+
 proc replacementFor*(s: Searcher, m: CodeModel, mt: Match, replacement: string): string =
   ## The text that replaces `mt`: `replacement` as is for plain search; for
   ## regex search `$1`, `\1`, `$&`, `$$`, `\\`, `\n`, `\t` are expanded.

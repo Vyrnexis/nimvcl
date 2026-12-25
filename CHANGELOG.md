@@ -28,6 +28,10 @@ between minor versions.
 
 ### Application and forms
 
+- `Memo`: find and replace (`find`, `findNext`, `findText`, `replaceCurrent`,
+  `replaceAll` as one undo step with capture groups, `readOnly` and `maxLength`
+  support), match highlighting (including matches spanning wrapped rows), F3 /
+  Shift+F3 navigation, and `FindBar.memo` linking.
 - Optional `nimvcl/asyncloop` module (`useAsyncDispatch`, `stopAsyncDispatch`,
   `spawnAsync`) to run `std/asyncdispatch` sockets and timers on the UI thread
   inside the main loop and modal dialogs without spinning while idle.

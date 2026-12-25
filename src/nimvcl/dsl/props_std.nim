@@ -1129,6 +1129,7 @@ registerClass(FindBar, parent = Container, kids = noKids()):
     replaceMode: bool
     editor: CodeEdit
     textView: TextView
+    memo: Memo
   category Events:
     onStep: FindStepEvent
     onFindChange: NotifyEvent
