@@ -224,7 +224,7 @@ proc fontKey(ctx: RenderContext, spec: FontSpec, align = 0'u8): FontKey =
     m.size = size
     m.style = spec.style
     m.path = ctx.pathId(r.path)
-    m.px64 = int32(round(size * ctx.scale * 64))
+    m.px64 = max(int32(round(size * ctx.scale * 64)), 1)     # 0 cannot be opened
     m.ttfStyle = r.ttfStyle
   (m.path, m.px64, m.ttfStyle, align)
 

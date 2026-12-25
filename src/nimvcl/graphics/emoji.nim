@@ -6,7 +6,7 @@
 ## emoji font is used: Noto Color Emoji on Linux, Segoe UI Emoji on Windows, Apple
 ## Color Emoji on macOS. Without one the text font's own symbols remain.
 
-import std/[os, tables]
+import std/[os, strutils, tables]
 import sdl3 except Color, Image
 import sdl3_ttf except Color, Font
 import ./image
@@ -79,7 +79,8 @@ func isEmoji*(cluster: string): bool =
   # A variation selector asks for text (U+FE0E) or for an emoji (U+FE0F).
   for i in 1 .. cluster.len - 3:
     if cluster[i] == '\xEF' and cluster[i + 1] == '\xB8':
-      if cluster[i + 2] == '\x8F': return true
+      # after an ASCII character only in a keycap, as in "1\uFE0F\u20E3"
+      if cluster[i + 2] == '\x8F': return b >= 0x80 or cluster.endsWith("\u20E3")
       if cluster[i + 2] == '\x8E': return false
 
 proc render(path, cluster: string): Image =

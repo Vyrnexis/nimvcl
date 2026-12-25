@@ -773,7 +773,7 @@ suite "RichView selection":
 
   test "colour emoji":
     for s in ["😀", "👍🏽", "👨‍👩‍👧", "🇩🇪", "❤️", "1️⃣", "✨"]: check isEmoji(s)
-    for s in ["a", "é", "漢", "❤", "😀\uFE0E", "→", "", "\xF0\x9F"]: check not isEmoji(s)
+    for s in ["a", "é", "漢", "❤", "😀\uFE0E", "→", "", "\xF0\x9F", "a\uFE0F", "xy\uFE0F"]: check not isEmoji(s)
     let text = "hi😀 there 👍🏽👍🏽 ❤️"
     rv.document = RichDocument(blocks: @[para(text)])
     var x = -1'f32                         # whole characters in order, one place each

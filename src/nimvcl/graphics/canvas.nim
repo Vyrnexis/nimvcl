@@ -552,6 +552,7 @@ proc textRect*(c: Canvas, text: string, font: FontSpec, rect: RectF, color: Colo
   ## `wrap = true`: a paragraph wrapped at the rect width (hAlign applies to
   ## each line), vertically aligned as a block, clipped to the rect.
   if rect.isEmpty or text.len == 0 or color.a == 0: return
+  if c.mOn and c.zoom < 1e-3: return          # nothing to see, and no font is that small
   let u = c.unit
   let big = if c.mOn: c.zoomed(font) else: font
   # the rect in device px: where it is on the target, or from its own corner when

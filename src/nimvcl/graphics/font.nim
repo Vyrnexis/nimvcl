@@ -707,7 +707,8 @@ proc fontSource*(spec: FontSpec): string =
   ## `registerFontFamilyData`), "embedded" (bundled, in the binary) or "disk"
   ## (bundled file loaded from `NIMVCL_ASSETS` or the assets folder).
   let r = resolveFont(spec)
-  let fam = if spec.family.len == 0: DefaultFamily else: spec.family.toLowerAscii
+  let name = spec.family.strip()
+  let fam = if name.len == 0: DefaultFamily else: name.toLowerAscii
   if r.isSystem: "system"
   elif fam in userFamilies and fam in families: "registered"
   elif r.path.startsWith(EmbeddedPrefix): "embedded"

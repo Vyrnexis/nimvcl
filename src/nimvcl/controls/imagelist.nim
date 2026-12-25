@@ -40,8 +40,8 @@ proc newImageList*(width = 16'f32, height = 16'f32,
                    owner: Component = nil): ImageList =
   new result
   result.initComponent(owner)
-  result.fWidth = width
-  result.fHeight = height
+  result.fWidth = max(width, 1)
+  result.fHeight = max(height, 1)
 
 func version*(l: ImageList): int = l.fVersion
   ## Incremented by every change.

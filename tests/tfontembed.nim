@@ -36,6 +36,7 @@ when not defined(nimvclNoEmbedFonts):
     test "registered family wins":
       registerFontFamily("treg", "/nonexistent/x.ttf")
       check fontSource(font("treg")) == "registered"
+      check fontSource(font(" TReg ")) == "registered"
 else:
   suite "embedding disabled":
     test "falls back to disk":
