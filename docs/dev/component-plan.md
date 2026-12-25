@@ -209,7 +209,7 @@ The work runs on subscription limits, so context size matters as much as the amo
 | Planning | Done | Windows baseline is clean |
 | 1 (0.11) | Done, desktop check passed on Linux | All packages, 11a to 11g. Debug, release and Windows: 104 tests each; NimRAD's tests and the warning check are clean; reviewed |
 | 2 (0.12) | Done, desktop check passed on Linux | All packages, 12a to 12f. Tests pass on Linux (debug, release) and Windows; NimRAD's too. The review's 16 findings are fixed |
-| 3 (0.13) | In progress | 13a built |
+| 3 (0.13) | In progress | 13a and 13e built; 13b, 13c and 13d with Helium |
 | 4 to 6 (0.14 to 0.16) | Not started | |
 
 ### Decisions made in stage 1
@@ -239,3 +239,5 @@ The work runs on subscription limits, so context size matters as much as the amo
 
 - **Drag and drop (F5):** one manager in `core/dragdrop.nim` behind the input router; the events are fields of `Control`. A control without `onDragOver` is passed over and its parent asked, unlike in the VCL, because controls such as `SpinEdit` have inner controls.
 - **Other forms on Wayland:** a program does not know where its windows are, so a drop outside is completed when another form sees the mouse right after the release. There is no `onDragOver` before that.
+- **Clipboard (S4):** on Windows SDL takes only text here, so HTML, files and pictures (PNG and a plain bitmap) go through the Win32 API. Checked against `wl-copy` and `wl-paste` on Wayland and X11, and against .NET on Windows. macOS relies on SDL and is untested.
+- **Image files (A7):** PNG, JPEG and BMP. WebP needs SDL_image 3.4, which not every supported system has.

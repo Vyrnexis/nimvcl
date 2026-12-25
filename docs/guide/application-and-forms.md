@@ -31,6 +31,10 @@ Useful `Application` members:
 | `appId` | Application ID hint (`SDL_APP_ID`) for Wayland/X11 desktop integration and StatusNotifierItem |
 | `stayAliveWhenHidden` | Keep `Application.run` alive when all forms are hidden (and on main form `caHide`) until `terminate()` |
 | `clipboard` | Read or write the clipboard text |
+| `clipboardImage`, `clipboardFiles` | Read or write a picture (nil: none) or the paths of copied files |
+| `clipboardHtml` | Formatted text as HTML, or "". It comes from another program, so do not trust it |
+| `setClipboard(content)` | One thing in several forms, so each program takes what it can use: `ClipboardContent(text: "Hi", html: "<b>Hi</b>")`. Also `image` and `files` |
+| `clipboardHas(format)` | `cfText`, `cfImage`, `cfHtml` or `cfFiles`: whether Paste can be enabled |
 | `onClipboardChange: proc(text: string)` | The clipboard text changed (this app or another); not fired for empty or repeated text. Checked on clipboard updates, window focus and `clipboard=`; the first check after setting the handler reports the current text once |
 | `cursor` | The mouse cursor for the whole application (VCL `Screen.Cursor`); `crDefault` gives it back to the controls |
 | `withWaitCursor: ...` | Show the wait cursor while the indented code runs |

@@ -31,6 +31,10 @@ between minor versions.
 - Drag and drop between controls, also in different forms: `dragMode`, `beginDrag`,
   `onStartDrag`, `onDragOver`, `onDragDrop`, `onEndDrag`, `dragCursor`. Escape
   cancels, and holding near an edge scrolls. `Form.windowOrigin`.
+- The clipboard holds more than text: `Application.clipboardImage`,
+  `clipboardFiles`, `clipboardHtml` and `clipboardHas`, and `setClipboard` for one
+  thing in several forms.
+- `Image.saveToFile` and `encode` write PNG, JPEG and BMP; `copy` and `flattened`.
 - `Application.showError(message, details)` shows an error you have caught, from
   any thread. `Application.onShowError` replaces its box.
 - `Application.openUrl` and `openFile` open the user's default application.
