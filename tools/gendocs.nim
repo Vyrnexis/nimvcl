@@ -1114,6 +1114,12 @@ list.vScrollMode = sbmAuto
 list.wheelLines = 3
 list.onScroll = proc(sender: Control) = echo "scrolled"
 """)
+  result["TextView"] = (420, 200, """
+# TextView is abstract: RichView and DiffView share selecting and copying.
+let view = newRichView(form, 16, 16, 380, 160)
+view.markdown = "Select **this** and copy it."
+let text: TextView = view
+text.selectAll()""")
   result["TabBase"] = (420, 220, """
 # TabBase is abstract: PageControl and TabControl share the tab strip options.
 let pages = newPageControl(form, 16, 16, 380, 160)
@@ -1820,6 +1826,12 @@ ListBox list:
   vScrollMode = sbmAuto
   wheelLines = 3
   onScroll: echo "scrolled" """)
+  result["TextView"] = ("", """
+# TextView is abstract: RichView and DiffView share selecting and copying.
+RichView notes:
+  left = 16; top = 16; width = 380; height = 160
+  markdown = "Select **this** and copy it."
+""")
   result["TabBase"] = ("", """
 # TabBase is abstract: PageControl and TabControl share the tab strip options.
 PageControl pages:
