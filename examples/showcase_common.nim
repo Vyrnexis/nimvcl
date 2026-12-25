@@ -155,6 +155,7 @@ type
     pickFile*: proc()                 ## the Open action
     dark*: bool
     listPages*: PageControl           ## the tabs of the "Lists & trees" page
+    paintPages*: PageControl          ## the tabs of the "Painting" page
     entryPages*: PageControl          ## the tabs of the "Data entry" page
     editorPages*: PageControl         ## the tabs of the "Editor & dialogs" page
     codeEdit*: CodeEdit

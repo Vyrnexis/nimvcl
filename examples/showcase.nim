@@ -322,6 +322,10 @@ proc shots(dir: string) =
   f.ctx.editorPages.tabIndex = 1
   f.shoot(dir, "page12-tab2-light")
   f.ctx.editorPages.tabIndex = 0
+  f.showPage(6)
+  f.ctx.paintPages.tabIndex = 1
+  f.shoot(dir, "page7-tab2-light")
+  f.ctx.paintPages.tabIndex = 0
   f.showPage(10)
   for i in 1 .. 2:
     f.ctx.entryPages.tabIndex = i

@@ -161,7 +161,7 @@ like equal steps in brightness, which RGB mixing does not give you.
 let accent = oklch(0.62, 0.19, 255)            # l, c, h, alpha = 1
 let hover  = adjustLightness(accent, 0.06)     # a bit lighter
 let muted  = scaleChroma(accent, 0.4)          # closer to gray
-let blend  = mixOklch(clRed, clBlue, 0.5)      # shortest way around the hue circle
+let blend  = mixOklch(rgb(255, 0, 0), rgb(0, 0, 255), 0.5)  # shortest way around the hue circle
 ```
 
 | Name | Description |

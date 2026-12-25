@@ -321,8 +321,8 @@ remembers which parts changed and uploads only those to the GPU.
 ```nim
 let surf = newRasterSurface(512, 512, clBlack)     # width, height, fill
 for i in 0 ..< 512:
-  surf.setPixel(i, i, clRed)
-surf.fillRect(40, 40, 100, 60, clBlue)
+  surf.setPixel(i, i, rgb(255, 0, 0))
+surf.fillRect(40, 40, 100, 60, rgb(0, 0, 255))
 
 let box = newPaintBox(form, 16, 16, 512, 512)
 box.onPaint = proc(sender: Control, c: Canvas) =

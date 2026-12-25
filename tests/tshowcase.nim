@@ -96,6 +96,9 @@ suite "showcase":
     for t in 0 .. 3:
       f.ctx.listPages.tabIndex = t
       discard f.paintIfDirty()
+    f.showPage(6)
+    f.ctx.paintPages.tabIndex = 1
+    discard f.paintIfDirty()
 
   test "the theme toggles live in both directions":
     let f = newShown()
