@@ -102,6 +102,7 @@ between minor versions.
 - `TreeView`: `TreeNode.moveTo`, `customSort`, `alphaSort`, `dropTarget`, drag
   overrides (`dragOver`, `dragDrop`, `dragStartsAt`) and deferred deselect with
   `dmAutomatic` and multi-selection.
+- `TreeView`: `TreeNode.bold` and `TreeNode.textColor`.
 
 ### Designer
 

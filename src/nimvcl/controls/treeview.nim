@@ -100,7 +100,8 @@ type
     fKids: seq[TreeNode]
     fText: string
     fIdx, fRow, fLevel: int      ## row: index in the visible list, -1 = hidden
-    fExpanded, fLazy: bool
+    fExpanded, fLazy, fBold: bool
+    fTextColor: Color
     fCheck: CheckBoxState
     fImage, fSelImage: int
     data*: RootRef
@@ -186,6 +187,8 @@ func hasChildren*(n: TreeNode): bool = n.fKids.len > 0 or n.fLazy
 func checked*(n: TreeNode): CheckBoxState = n.fCheck
 func imageIndex*(n: TreeNode): int = n.fImage
 func selectedIndex*(n: TreeNode): int = n.fSelImage
+func bold*(n: TreeNode): bool = n.fBold
+func textColor*(n: TreeNode): Color = n.fTextColor
 func rowIndex*(n: TreeNode): int = n.fRow
   ## Row in the visible list; -1 when hidden by a collapsed ancestor.
 func isVisible*(n: TreeNode): bool = n.fRow >= 0
@@ -209,6 +212,10 @@ proc `imageIndex=`*(n: TreeNode, v: int) =
   n.invalidateTree()
 proc `selectedIndex=`*(n: TreeNode, v: int) =
   n.fSelImage = v
+  n.invalidateTree()
+proc `textColor=`*(n: TreeNode, v: Color) =
+  if n.fTextColor == v: return
+  n.fTextColor = v
   n.invalidateTree()
 
 # -------------------------------------------------------------- tree basics
@@ -378,6 +385,9 @@ func colOf(tv: TreeView, n: TreeNode): int =
 proc rowTop(tv: TreeView, i: int, ih: float32): float32 =
   tv.viewport.y + float32(float64(i) * float64(ih) - tv.scrollPosY)
 
+proc nodeFont(tv: TreeView, n: TreeNode): FontSpec =
+  if n.fBold: tv.font.bold else: tv.font
+
 proc geom(tv: TreeView, n: TreeNode, y: float32, ih: float32): NodeGeom =
   let vp = tv.viewport
   let x0 = vp.x - tv.scrollPos.x + LeftPad
@@ -393,7 +403,7 @@ proc geom(tv: TreeView, n: TreeNode, y: float32, ih: float32): NodeGeom =
                         tv.fImages.list.width, tv.fImages.list.height)
     x += tv.fImages.list.width + 4
   result.labelX = x
-  result.labelW = tv.textWidth(n.fText, tv.font) + 2 * LabelPad
+  result.labelW = tv.textWidth(n.fText, tv.nodeFont(n)) + 2 * LabelPad
   if tv.fImages.list != nil: result.selX = result.icon.x - 2
   else: result.selX = result.labelX
 
@@ -434,7 +444,9 @@ proc rowExtent(tv: TreeView, n: TreeNode): float32 =
   var x = LeftPad + float32(max(tv.colOf(n) + 1, 0)) * tv.fIndent
   if tv.fCheckboxes: x += CheckSize + 4
   if tv.fImages.list != nil: x += tv.fImages.list.width + 4
-  x + tv.labelWidthEstimate(n.fText) + 2 * LabelPad + 4
+  let lw = if n.fBold: tv.textWidth(n.fText, tv.nodeFont(n))
+           else: tv.labelWidthEstimate(n.fText)
+  x + lw + 2 * LabelPad + 4
 
 proc measureExtent(tv: TreeView): float32 =
   tv.prepareMeasure()
@@ -466,6 +478,21 @@ proc `text=`*(n: TreeNode, v: string) =
   n.fText = v
   if tv.rowExtent(n) > tv.fExtent: tv.growExtent n
   elif wasWidest: tv.fExtentStale = true     # may have been the widest row
+  tv.refresh()
+  tv.invalidate()
+
+proc `bold=`*(n: TreeNode, v: bool) =
+  if n.fBold == v: return
+  let tv = n.fTree
+  if tv == nil or n.fRow < 0:
+    n.fBold = v
+    if tv != nil: tv.invalidate()
+    return
+  tv.prepareMeasure()
+  let wasWidest = tv.rowExtent(n) >= tv.fExtent - 0.5
+  n.fBold = v
+  if tv.rowExtent(n) > tv.fExtent: tv.growExtent(n)
+  elif wasWidest: tv.fExtentStale = true
   tv.refresh()
   tv.invalidate()
 
@@ -1253,6 +1280,7 @@ proc beginEdit*(tv: TreeView, n: TreeNode): bool {.discardable.} =
   if not allow: return false
   tv.makeRowVisible(n.fRow)
   tv.fEditor.ensure(tv, proc(cancel: bool) = tv.endEdit(cancel))
+  tv.fEditor.edit.font = tv.nodeFont(n)
   tv.fEditNode = n
   tv.layoutEdit()
   tv.fEditor.show(n.fText)
@@ -1580,6 +1608,8 @@ method paint*(tv: TreeView, c: Canvas) =
     if tv.fShowLines: tv.drawLines(c, node, y, ih)
     let col = if isDisabled in st: t.textDisabled
               elif isSelected in st and focused: t.selectionText
+              elif node.fTextColor.a != 0:
+                legible(node.fTextColor, if isSelected in st: t.selectionInactive else: bg)
               elif isSelected in st and not tv.ownColor: tv.ink(t, t.selectionInactive)
               else: tv.ink(t, bg)
     if g.expander.w > 0:
@@ -1591,7 +1621,7 @@ method paint*(tv: TreeView, c: Canvas) =
     if g.icon.w > 0:
       let idx = if sel and node.fSelImage >= 0: node.fSelImage else: node.fImage
       tv.fImages.list.draw(c, idx, g.icon.x, g.icon.y, enabled)
-    c.textRect(node.fText, tv.font,
+    c.textRect(node.fText, tv.nodeFont(node),
                rectF(g.labelX + LabelPad, y, g.labelW - LabelPad, ih), col,
                taLeft, vaCenter)
   c.popClip()

@@ -1124,3 +1124,25 @@ suite "treeview moveTo, sorting and drag-and-drop":
     check tv.selCount == 2
     f.feed(ekMouseUp, p.x, p.y)
     check tv.selCount == 1 and tv.selected == a
+
+  test "bold and textColor update label metrics, editor font and repaint":
+    let f = newShown()
+    let tv = mkTree(f)
+    let n = tv.items.addChild(nil, "Important node")
+    f.settle()
+    discard f.paintIfDirty()
+    let w0 = tv.labelRect(n).w
+    n.bold = true
+    check n.bold and f.paintIfDirty()
+    let w1 = tv.labelRect(n).w
+    check w1 >= w0
+    n.textColor = rgb(200, 40, 40)
+    check n.textColor == rgb(200, 40, 40) and f.paintIfDirty()
+    n.textColor = rgb(200, 40, 40)
+    check not f.paintIfDirty()
+    check tv.beginEdit(n)
+    check fsBold in tv.editControl.font.style
+    tv.endEdit(cancel = true)
+    n.bold = false
+    check not n.bold and f.paintIfDirty()
+    check tv.labelRect(n).w == w0

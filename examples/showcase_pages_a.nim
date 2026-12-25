@@ -471,6 +471,7 @@ proc buildLists*(ctx: Showcase, body: Container) =
   let root = tree.items.addChild(nil, "nimvcl")
   root.imageIndex = icFolder
   root.selectedIndex = icOpen
+  root.bold = true
   proc dir(parent: TreeNode, text: string): TreeNode =
     result = parent.addChild(text)
     result.imageIndex = icFolder

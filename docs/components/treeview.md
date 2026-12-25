@@ -37,8 +37,9 @@ TreeView:
 | `color` | Color | Own background: the tree background; hover rows are a shade of it. Set it and `parentColor` turns off |
 | `font.color` | Color | Text color (VCL `Font.Color`); alpha 0 (the default) uses the theme's text color. `fontColor` is a shortcut |
 
-TreeNode: `text`, `data` (`RootRef`), `tag`, `imageIndex`, `selectedIndex`, `expanded`,
-`hasChildren`, `checked`, `parent`, `level`, `index`, `children`, `childCount`.
+TreeNode: `text`, `bold`, `textColor` (alpha 0 = theme colour), `data` (`RootRef`),
+`tag`, `imageIndex`, `selectedIndex`, `expanded`, `hasChildren`, `checked`,
+`parent`, `level`, `index`, `children`, `childCount`.
 
 ## Events
 
