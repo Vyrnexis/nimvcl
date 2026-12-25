@@ -79,7 +79,7 @@ type
     fCount: int                  # virtual item count
     fSel: IndexSet
     checks*: IndexSet            ## for `CheckListBox`: the ticked rows; they stay with their items
-    fIndex, fAnchor, fHot: int
+    fIndex, fAnchor, fHot, fDropTarget, fDeferSelectIdx: int
     fVer: int                    # bumped on every selection/focus change
     fMulti, fExtended, fSorted, fDragging, fMouseIn, fShowFocusRect: bool
     fStyle: ListBoxStyle
@@ -123,6 +123,8 @@ func extendedSelect*(lb: ListBox): bool = lb.fExtended
 func sorted*(lb: ListBox): bool = lb.fSorted
 func style*(lb: ListBox): ListBoxStyle = lb.fStyle
 func horizontalExtent*(lb: ListBox): float32 = lb.fExtent
+func dropTarget*(lb: ListBox): int = lb.fDropTarget
+  ## Row under the mouse while a drag is accepted (-1 when none).
 func showClippedHints*(lb: ListBox): bool = lb.fShowClippedHints
   ## Whether clipped item text is exposed in a tooltip on hover and keyboard focus.
 func showFocusRect*(lb: ListBox): bool = lb.fShowFocusRect
@@ -524,6 +526,7 @@ proc shiftIndices(lb: ListBox, at, delta: int) =
   if lb.fIndex >= at: lb.fIndex += delta
   if lb.fAnchor >= at: lb.fAnchor += delta
   if lb.fHot >= at: lb.fHot = -1
+  lb.fDropTarget = -1
 
 proc upperBound(lb: ListBox, s: string): int =
   var lo = 0
@@ -594,6 +597,7 @@ proc clear*(lb: ListBox) =
   lb.fIndex = -1
   lb.fAnchor = -1
   lb.fHot = -1
+  lb.fDropTarget = -1
   if had: lb.touch()
   lb.refresh()
   lb.scrollTo(0, 0)
@@ -696,6 +700,28 @@ proc `[]=`*(lb: ListBox, i: int, s: string) = lb.items[i] = s
 
 # ---------------------------------------------------------------- user input
 
+proc setDropTarget(lb: ListBox, idx: int) =
+  if idx != lb.fDropTarget:
+    lb.fDropTarget = idx
+    lb.invalidate()
+
+method dragStartsAt*(lb: ListBox, x, y: float32): bool =
+  lb.indexAt(pointF(x, y)) >= 0
+
+method dragOver*(lb: ListBox, source: Control, x, y: float32, state: DragState,
+                 accept: var bool) =
+  procCall dragOver(Control(lb), source, x, y, state, accept)
+  if state == dsDragLeave or not accept:
+    lb.setDropTarget(-1)
+  else:
+    lb.setDropTarget(lb.indexAt(pointF(x, y)))
+
+method dragDrop*(lb: ListBox, source: Control, x, y: float32) =
+  try:
+    procCall dragDrop(Control(lb), source, x, y)
+  finally:
+    lb.setDropTarget(-1)
+
 proc applyClick(lb: ListBox, i: int, shift: ShiftState) =
   if lb.fSel.clickSelect(lb.fAnchor, i, lb.fMulti, lb.fExtended, shift):
     lb.touch()
@@ -715,14 +741,20 @@ method doMouseLeave*(lb: ListBox) =
 method doMouseDown*(lb: ListBox, button: MouseButton, shift: ShiftState,
                     x, y: float32) =
   lb.dismissHint()
+  lb.fDeferSelectIdx = -1
   if button == mbLeft:
     let i = lb.indexAt(pointF(x, y))
     if i >= 0:
-      let v = lb.fVer
-      lb.applyClick(i, shift)
-      lb.fDragging = (not lb.fMulti or lb.fExtended) and ssCtrl notin shift
-      lb.makeVisible(i)
-      lb.notifyUser(v)
+      if lb.dragMode == dmAutomatic and lb.fMulti and lb.selected(i) and
+         shift * {ssShift, ssCtrl, ssDouble} == {}:
+        lb.fDeferSelectIdx = i
+        lb.fDragging = false
+      else:
+        let v = lb.fVer
+        lb.applyClick(i, shift)
+        lb.fDragging = (not lb.fMulti or lb.fExtended) and ssCtrl notin shift
+        lb.makeVisible(i)
+        lb.notifyUser(v)
   procCall doMouseDown(Control(lb), button, shift, x, y)
 
 proc dragSelect(lb: ListBox) =
@@ -773,10 +805,20 @@ method doMouseMove*(lb: ListBox, shift: ShiftState, x, y: float32) =
 
 method doMouseUp*(lb: ListBox, button: MouseButton, shift: ShiftState,
                   x, y: float32) =
-  if button == mbLeft: lb.stopDrag()
+  if button == mbLeft:
+    lb.stopDrag()
+    if lb.fDeferSelectIdx >= 0:
+      let di = lb.fDeferSelectIdx
+      lb.fDeferSelectIdx = -1
+      if lb.indexAt(pointF(x, y)) == di:
+        let v = lb.fVer
+        lb.applyClick(di, {})
+        lb.makeVisible(di)
+        lb.notifyUser(v)
   procCall doMouseUp(Control(lb), button, shift, x, y)
 
 method captureLost*(lb: ListBox) =
+  lb.fDeferSelectIdx = -1
   lb.stopDrag()
   procCall captureLost(ScrollingControl(lb))
 
@@ -853,6 +895,7 @@ method doKeyDown*(lb: ListBox, key: var Key, shift: ShiftState) =
       lb.typeAhead(ch)
 
 method doExit*(lb: ListBox) =
+  lb.fDeferSelectIdx = -1
   lb.stopDrag()
   lb.dismissHint()
   lb.invalidate()
@@ -922,7 +965,11 @@ method paint*(lb: ListBox, c: Canvas) =
                       if focused and enabled: t.selection else: t.selectionInactive)
     elif isHot in st:
       c.fillRoundRect(box, rad, lb.rowHover(t, bg))
-    if isFocused in st and lb.fMulti:
+    if i == lb.fDropTarget:
+      if isSelected notin st:
+        c.fillRoundRect(box, rad, t.accent.withAlpha(32))
+      c.strokeRoundRect(box, rad, t.accent, 2)
+    elif isFocused in st and lb.fMulti:
       c.strokeRoundRect(box, rad, t.focusRing, 1)
     if ownerDraw:
       lb.onDrawItem(lb, c, i, row, st)
@@ -950,6 +997,8 @@ proc initListBox*(lb: ListBox, owner: Component = nil) =
   lb.fIndex = -1
   lb.fAnchor = -1
   lb.fHot = -1
+  lb.fDropTarget = -1
+  lb.fDeferSelectIdx = -1
   lb.fExtended = true
   lb.fType = initTypeAhead()
   lb.fSel = initIndexSet()

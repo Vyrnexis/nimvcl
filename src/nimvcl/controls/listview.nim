@@ -147,7 +147,7 @@ type
     fOwnerData: bool
     fSel: IndexSet
     fChecks: HashSet[int]
-    fIndex, fAnchor, fHot, fEditIdx, fSlowIdx, fDownIdx: int
+    fIndex, fAnchor, fHot, fEditIdx, fSlowIdx, fDownIdx, fDropTarget, fDeferSelectIdx: int
     fVer: int
     fUpdating: int                   ## beginUpdate nesting
     fUpdDirty: bool                  ## a refresh was skipped while updating
@@ -252,6 +252,8 @@ func typeAheadTimeout*(lv: ListView): int = lv.fType.timeout
 proc `typeAheadTimeout=`*(lv: ListView, ms: int) = lv.fType.timeout = ms
 func isEditing*(lv: ListView): bool = lv.fEditIdx >= 0
 func editingIndex*(lv: ListView): int = lv.fEditIdx
+func dropTarget*(lv: ListView): int = lv.fDropTarget
+  ## Item under the mouse while a drag is accepted (-1 when none).
 func editControl*(lv: ListView): Edit = lv.fEditor.edit
 func itemsPerRow*(lv: ListView): int = lv.fPer
   ## Icon views: cells per row (valid after layout).
@@ -1059,6 +1061,7 @@ proc shiftIndices(lv: ListView, at, delta: int) =
   if lv.fEditIdx >= at: lv.fEditIdx += delta
   if lv.fDownIdx >= at: lv.fDownIdx += delta
   if lv.fSlowIdx >= at: lv.fSlowIdx += delta
+  lv.fDropTarget = -1
   lv.fHot = -1
 
 proc insertItem(lv: ListView, index: int, caption: string,
@@ -1128,6 +1131,7 @@ proc clearItems(lv: ListView) =
   lv.fEditIdx = -1
   lv.fDownIdx = -1
   lv.fSlowIdx = -1
+  lv.fDropTarget = -1
   if had: lv.touch()
   lv.refresh()
   lv.scrollTo(0, 0)
@@ -1510,6 +1514,31 @@ method doMouseLeave*(lv: ListView) =
   lv.invalidate()
   procCall doMouseLeave(Control(lv))
 
+proc setDropTarget(lv: ListView, idx: int) =
+  if idx != lv.fDropTarget:
+    lv.fDropTarget = idx
+    lv.invalidate()
+
+method dragStartsAt*(lv: ListView, x, y: float32): bool =
+  let p = pointF(x, y)
+  if lv.headerHeight > 0 and lv.headerRect.contains(p): return false
+  let (i, part) = lv.hitTestAt(p)
+  i >= 0 and part != lhCheck
+
+method dragOver*(lv: ListView, source: Control, x, y: float32, state: DragState,
+                 accept: var bool) =
+  procCall dragOver(Control(lv), source, x, y, state, accept)
+  if state == dsDragLeave or not accept:
+    lv.setDropTarget(-1)
+  else:
+    lv.setDropTarget(lv.itemAt(pointF(x, y)))
+
+method dragDrop*(lv: ListView, source: Control, x, y: float32) =
+  try:
+    procCall dragDrop(Control(lv), source, x, y)
+  finally:
+    lv.setDropTarget(-1)
+
 proc applyClick(lv: ListView, i: int, shift: ShiftState) =
   if lv.fSel.clickSelect(lv.fAnchor, i, lv.fMulti, lv.fExtended, shift):
     lv.touch()
@@ -1520,6 +1549,7 @@ method doMouseDown*(lv: ListView, button: MouseButton, shift: ShiftState,
   lv.cancelSlow()
   lv.dismissHint()
   lv.fDownIdx = -1
+  lv.fDeferSelectIdx = -1
   lv.fMouseX = x
   lv.fMouseY = y
   if button == mbRight:
@@ -1554,6 +1584,11 @@ method doMouseDown*(lv: ListView, button: MouseButton, shift: ShiftState,
         lv.fDownIdx = i
         if part == lhCheck:
           lv.toggleCheck(i)
+        elif lv.dragMode == dmAutomatic and lv.fMulti and lv.selected(i) and
+             shift * {ssShift, ssCtrl, ssDouble} == {}:
+          # Keep multi-selection until mouse-up without a drag (Windows convention).
+          lv.fDeferSelectIdx = i
+          lv.fDragging = false
         else:
           let v = lv.fVer
           let sn = lv.snap()
@@ -1678,6 +1713,15 @@ method doMouseUp*(lv: ListView, button: MouseButton, shift: ShiftState,
   if button == mbLeft:
     lv.stopDrag()
     lv.fResizeCol = -1
+    if lv.fDeferSelectIdx >= 0:
+      let di = lv.fDeferSelectIdx
+      lv.fDeferSelectIdx = -1
+      if lv.itemAt(pointF(x, y)) == di:
+        let v = lv.fVer
+        let sn = lv.snap()
+        lv.applyClick(di, {})
+        lv.makeVisible(di)
+        lv.notify(v, sn)
     if lv.fColDragging:
       let n = lv.fColumns.len
       let fromDisp = lv.colDisplayPos(lv.fColDragIdx)
@@ -1709,6 +1753,7 @@ method doMouseUp*(lv: ListView, button: MouseButton, shift: ShiftState,
   procCall doMouseUp(Control(lv), button, shift, x, y)
 
 method captureLost*(lv: ListView) =
+  lv.fDeferSelectIdx = -1
   lv.stopDrag()
   lv.cancelColDrag()
   if lv.fResizeCol >= 0:
@@ -1845,6 +1890,7 @@ method doKeyDown*(lv: ListView, key: var Key, shift: ShiftState) =
       lv.typeAhead(ch)
 
 method doExit*(lv: ListView) =
+  lv.fDeferSelectIdx = -1
   lv.stopDrag()
   lv.cancelColDrag()
   lv.dismissHint()
@@ -1986,7 +2032,11 @@ method paint*(lv: ListView, c: Canvas) =
                                 else: t.selectionInactive)
     elif isHot in st:
       c.fillRoundRect(box, rad, lv.rowHover(t, bg))
-    if isFocused in st and lv.fMulti:
+    if i == lv.fDropTarget:
+      if isSelected notin st:
+        c.fillRoundRect(box, rad, t.accent.withAlpha(32))
+      c.strokeRoundRect(box, rad, t.accent, 2)
+    elif isFocused in st and lv.fMulti:
       c.strokeRoundRect(box, rad, t.focusRing, 1)
     var def = true
     if lv.onCustomDrawItem != nil: lv.onCustomDrawItem(lv, c, item, cell, st, def)
@@ -2058,6 +2108,8 @@ proc initListView*(lv: ListView, owner: Component = nil) =
   lv.fEditIdx = -1
   lv.fSlowIdx = -1
   lv.fDownIdx = -1
+  lv.fDropTarget = -1
+  lv.fDeferSelectIdx = -1
   lv.fHdrHot = -1
   lv.fHdrDown = -1
   lv.fResizeCol = -1

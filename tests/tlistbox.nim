@@ -744,3 +744,54 @@ suite "listbox variable row heights":
     let elapsed = (getMonoTime() - t0).inMilliseconds
     check elapsed < 200
     lb.releaseResources()
+
+suite "listbox drag and drop":
+  setup:
+    Application.init()
+    Application.forceScale = 0
+  teardown:
+    for f in openForms(): f.freeWindow()
+
+  test "dragStartsAt, dropTarget, leave, refusal, raise, deferred multi-select":
+    let f = newShown()
+    let lb = mkList(f, 4, 160)
+    lb.multiSelect = true
+    lb.dragMode = dmAutomatic
+    settle f
+    check lb.dragStartsAt(10, lb.viewport.y + 10)
+    check not lb.dragStartsAt(10, lb.viewport.y + 120)
+    var acceptFlag = true
+    var seenTarget = -1
+    var shouldRaise = false
+    lb.onDragOver = proc(s, src: Control, x, y: float32, st: DragState, ok: var bool) =
+      ok = acceptFlag
+    lb.onDragDrop = proc(s, src: Control, x, y: float32) =
+      seenTarget = lb.dropTarget
+      if shouldRaise: raise newException(ValueError, "boom")
+    let py = lb.viewport.y + 2 * 20 + 5
+    var ok = true
+    lb.dragOver(lb, 10, py, dsDragEnter, ok)
+    check lb.dropTarget == 2
+    acceptFlag = false
+    lb.dragOver(lb, 10, py, dsDragMove, ok)
+    check lb.dropTarget == -1
+    acceptFlag = true
+    lb.dragOver(lb, 10, py, dsDragMove, ok)
+    check lb.dropTarget == 2
+    lb.dragOver(lb, 10, py, dsDragLeave, ok)
+    check lb.dropTarget == -1
+    lb.dragOver(lb, 10, py, dsDragEnter, ok)
+    lb.dragDrop(lb, 10, py)
+    check seenTarget == 2
+    check lb.dropTarget == -1
+    lb.dragOver(lb, 10, py, dsDragEnter, ok)
+    shouldRaise = true
+    expect(ValueError): lb.dragDrop(lb, 10, py)
+    check lb.dropTarget == -1
+    # dmAutomatic + multi-select deferred deselection
+    lb.setSelection([0, 1, 2], focus = 0)
+    f.feed(ekMouseDown, rowX, rowY(1), shift = {ssLeft})
+    check lb.selectedIndices == @[0, 1, 2]
+    f.feed(ekMouseUp, rowX, rowY(1), shift = {})
+    check lb.selectedIndices == @[1]
+    lb.releaseResources()

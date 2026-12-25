@@ -1354,3 +1354,58 @@ suite "listview clipped hints":
     check movedFrom == -1
     check lv.displayColumnOrder == @[1, 2, 0]
     lv.releaseResources()
+
+  test "drag and drop: dragStartsAt, dropTarget, leave, refusal, raise, deferred multi-select":
+    let f = newShown()
+    let lv = mkList(f, vsReport, 4, 340, 200)
+    lv.checkboxes = true
+    lv.multiSelect = true
+    lv.dragMode = dmAutomatic
+    settle f
+    let r0 = lv.itemRect(0)
+    let cr0 = lv.checkRect(0)
+    # Not on header, checkbox, or empty space
+    check not lv.dragStartsAt(30, 5)
+    check not lv.dragStartsAt(cr0.x + 2, cr0.y + 2)
+    check not lv.dragStartsAt(30, r0.y + 150)
+    check lv.dragStartsAt(lv.captionRect(0).x + 5, r0.y + 5)
+    # dragOver / dropTarget / leave / refusal
+    var acceptFlag = true
+    var seenTargetInDrop = -1
+    var raiseInDrop = false
+    lv.onDragOver = proc(s, src: Control, x, y: float32, st: DragState, ok: var bool) =
+      ok = acceptFlag
+    lv.onDragDrop = proc(s, src: Control, x, y: float32) =
+      seenTargetInDrop = lv.dropTarget
+      if raiseInDrop: raise newException(ValueError, "boom")
+    let p2 = pointF(lv.captionRect(2).x + 5, lv.itemRect(2).y + 5)
+    var ok = true
+    lv.dragOver(lv, p2.x, p2.y, dsDragEnter, ok)
+    check lv.dropTarget == 2
+    acceptFlag = false
+    lv.dragOver(lv, p2.x, p2.y, dsDragMove, ok)
+    check lv.dropTarget == -1
+    acceptFlag = true
+    lv.dragOver(lv, p2.x, p2.y, dsDragMove, ok)
+    check lv.dropTarget == 2
+    lv.dragOver(lv, p2.x, p2.y, dsDragLeave, ok)
+    check lv.dropTarget == -1
+    # dragDrop lets handler read dropTarget, then clears it
+    lv.dragOver(lv, p2.x, p2.y, dsDragEnter, ok)
+    check lv.dropTarget == 2
+    lv.dragDrop(lv, p2.x, p2.y)
+    check seenTargetInDrop == 2
+    check lv.dropTarget == -1
+    # Even if handler raises, dropTarget is cleared
+    lv.dragOver(lv, p2.x, p2.y, dsDragEnter, ok)
+    raiseInDrop = true
+    expect(ValueError): lv.dragDrop(lv, p2.x, p2.y)
+    check lv.dropTarget == -1
+    # dmAutomatic + multi-select: pressing on already selected item keeps selection until mouse-up
+    lv.setSelection([0, 1, 2], focus = 0)
+    let p1 = lv.fpos(ctr(lv.captionRect(1)))
+    f.feed(ekMouseDown, p1.x, p1.y, shift = {ssLeft})
+    check lv.selectedIndices == @[0, 1, 2]
+    f.feed(ekMouseUp, p1.x, p1.y, shift = {})
+    check lv.selectedIndices == @[1]
+    lv.releaseResources()
