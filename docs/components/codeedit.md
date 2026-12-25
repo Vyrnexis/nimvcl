@@ -68,7 +68,7 @@ UTF-8 line (the status bar of an editor shows `line + 1`).
 | `lineComment` | string | Prefix of Ctrl+/; default: the highlighter's `commentToken` (`#` for Nim) |
 | `indentAfter` | string | Characters that make Enter indent one more level (`:=([{` for Nim, `([{` otherwise) |
 | `lineEnding` | `LineEnding` | `leLF` or `leCRLF`, written by `saveToFile` |
-| `encoding` | string | Always `"UTF-8"` |
+| `encoding` | `TextEncoding` | `teUtf8`, `teUtf16LE`, `teUtf16BE`, `teWindows1252`, `teLatin1`, `teLatin9` used by `saveToFile` / `saveCopyTo`; setting it marks the text modified without changing it |
 | `ensureTrailingNewline` | bool | `saveToFile` adds a final newline when missing (default false: the file is written as read) |
 | `topLine`, `visibleRowCount` | int | First line in view, rows that fit |
 | `rowHeight`, `charWidth`, `gutterWidth` | float32 | Metrics in logical pixels |
@@ -104,7 +104,7 @@ caret first unless it lands inside the selection.
 
 | Method | Description |
 |---|---|
-| `loadFromFile(path)`, `saveToFile(path = "")` | Files; line endings, trailing newline preserved |
+| `loadFromFile(path)`, `loadFromFile(path, encoding)`, `saveToFile(path = "")`, `saveCopyTo(path)` | Files; encoding detected on load (or forced to reopen with encoding), line endings, BOM and trailing newline preserved |
 | `markSaved()` | Declare the text saved |
 | `gotoLine(line, col = 0)` | Caret there (clamped), folds expanded, line centred when it was out of view |
 | `ensureVisible(line, col = 0, center = false)` | Scroll without moving the caret |

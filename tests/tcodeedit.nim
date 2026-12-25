@@ -116,7 +116,7 @@ suite "codeedit":
     check e.text == "hello"
     e.markSaved()
     check not e.modified and modEvents >= 2
-    check e.lineCount == 1 and e.encoding == "UTF-8"
+    check e.lineCount == 1 and e.encoding == teUtf8
 
   test "modified= flags the text without a change, false is markSaved":
     let f = newShown()

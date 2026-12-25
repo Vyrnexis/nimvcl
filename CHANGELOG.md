@@ -9,6 +9,11 @@ between minor versions.
 
 ### Breaking changes
 
+- `CodeEdit.encoding` is now a writable property of type `TextEncoding`
+  (`teUtf8`, `teUtf16LE`, `teUtf16BE`, `teWindows1252`, `teLatin1`, `teLatin9`)
+  instead of a read-only `string`. Use `encodingName(ed.encoding)` for the
+  display name.
+
 - `FloatSpinEdit`: `value`, `minValue`, `maxValue` and `increment` are `float64`
   instead of `float32`, so 1234567.89 keeps its cents. Change variables declared
   as `float32`, or convert with `float32(edit.value)`.
@@ -27,6 +32,16 @@ between minor versions.
   the way; Left and Right go from link to link.
 
 ### Application and forms
+
+- `CodeEdit` / `CodeModel` text encodings (`controls/textencoding.nim`):
+  UTF-8, UTF-16 LE/BE, Windows-1252, ISO-8859-1 (Latin-1) and ISO-8859-15
+  (Latin-9). `loadFromFile(path)` detects BOM and clear UTF-16 zero-byte
+  patterns (never guessing an 8-bit encoding); `loadFromFile(path, encoding)`
+  forces one; `LoadReport.encoding` reports it. Setting `encoding` marks the
+  text modified without changing it. `saveToFile` and `saveCopyTo` write in
+  `encoding` with a BOM when `hasBom` is set, and raise `IOError` naming line
+  and column before writing or marking saved when a character cannot be
+  encoded.
 
 - `Memo`: find and replace (`find`, `findNext`, `findText`, `replaceCurrent`,
   `replaceAll` as one undo step with capture groups, `readOnly` and `maxLength`

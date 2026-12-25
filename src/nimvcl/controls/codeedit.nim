@@ -122,7 +122,7 @@ import ./[common, scrolling, edit, codemodel, highlight, nimlexer, weblexers, ma
           markdown, folding, brackets, search, codecommands, findbar, dialogs, wrapmap]
 export scrolling, findbar.FindBar, findbar.FindStepEvent
 export codemodel.CodePos, codemodel.Selection, codemodel.LineEnding, codemodel.LoadReport,
-       codemodel.CodeModel
+       codemodel.CodeModel, codemodel.TextEncoding, codemodel.encodingName
 export search.SearchOptions, search.Match, search.RegexError
 export highlight.Highlighter, highlight.TokenKind, folding.FoldKind,
        highlight.TokenStyle, highlight.SyntaxStyles, highlight.syntaxStylesFor,
@@ -1535,7 +1535,12 @@ proc `fileName=`*(e: CodeEdit, v: string) =
     if (h == nil) != (e.fHl == nil) or (h != nil and h.languageName != e.language):
       e.highlighter = h
 
-proc encoding*(e: CodeEdit): string = "UTF-8"
+proc encoding*(e: CodeEdit): TextEncoding = e.fModel.encoding
+proc `encoding=`*(e: CodeEdit, v: TextEncoding) =
+  ## Changes the encoding used by `saveToFile` / `saveCopyTo`. The text is not
+  ## changed and `modified` becomes true.
+  e.fModel.setEncoding(v)
+  e.touched(follow = false)
 proc lineEnding*(e: CodeEdit): LineEnding = e.fModel.lineEnding
 proc `lineEnding=`*(e: CodeEdit, v: LineEnding) =
   e.fModel.setLineEnding(v)
@@ -3486,13 +3491,8 @@ proc newCodeEdit*(parent: Container = nil, text = "", left = 0'f32, top = 0'f32,
   if text.len > 0: result.text = text
   placeControl(result, parent, left, top, width, height)
 
-proc loadFromFile*(e: CodeEdit, path: string): LoadReport {.discardable.} =
-  ## Reads `path` (IOError if unreadable), remembers it as `fileName` and
-  ## picks the language by extension (`autoHighlighter`). Line endings,
-  ## the trailing newline and invalid bytes are reported in the result and
-  ## preserved by `saveToFile` (except that mixed endings become the dominant
-  ## one).
-  let data = readFile(path)         # first: an unreadable file changes nothing
+proc applyLoadedData(e: CodeEdit, path, data: string, forced: bool,
+                     enc: TextEncoding): LoadReport =
   e.endHover()
   e.stopDrag()
   e.setComposition("")
@@ -3503,7 +3503,7 @@ proc loadFromFile*(e: CodeEdit, path: string): LoadReport {.discardable.} =
       if e.fHl != nil: e.fHl.detach()
       e.fHl = h
       if h != nil: h.attach(e.fModel)
-  result = e.fModel.loadText(data)
+  result = if forced: e.fModel.loadText(data, enc) else: e.fModel.loadText(data)
   e.fExtraCarets.setLen 0
   e.fMarkers.setLen 0
   e.fDecos.setLen 0
@@ -3516,16 +3516,33 @@ proc loadFromFile*(e: CodeEdit, path: string): LoadReport {.discardable.} =
   e.ensureWarm()
   e.touched(follow = false)
 
+proc loadFromFile*(e: CodeEdit, path: string): LoadReport {.discardable.} =
+  ## Reads `path` (IOError if unreadable), detects the encoding, remembers it as
+  ## `fileName` and picks the language by extension (`autoHighlighter`). Line
+  ## endings, the trailing newline, encoding and invalid bytes are reported in
+  ## the result and preserved by `saveToFile` (except that mixed endings become
+  ## the dominant one).
+  let data = readFile(path)         # first: an unreadable file changes nothing
+  e.applyLoadedData(path, data, false, teUtf8)
+
+proc loadFromFile*(e: CodeEdit, path: string, encoding: TextEncoding): LoadReport {.discardable.} =
+  ## Reads `path` (IOError if unreadable) and decodes it with `encoding`
+  ## ("reopen with encoding"), remembering it as `fileName` and picking the
+  ## language by extension (`autoHighlighter`).
+  let data = readFile(path)         # first: an unreadable file changes nothing
+  e.applyLoadedData(path, data, true, encoding)
+
 proc hasBom*(e: CodeEdit): bool = e.fModel.hasBom
-  ## The loaded file started with a UTF-8 BOM; saving writes it again.
+  ## The loaded file started with a BOM; saving writes it again.
 proc `hasBom=`*(e: CodeEdit, v: bool) = e.fModel.hasBom = v
 
 proc saveToFile*(e: CodeEdit, path = "") =
-  ## Writes the text with its line endings (UTF-8, with a BOM when the file had
-  ## one) to a temporary file
-  ## that then replaces the target (IOError on failure, nothing marked saved),
-  ## marks it saved and remembers `path` (default: `fileName`) as the file name
-  ## (through `fileName=`, so the language follows the extension).
+  ## Writes the text with its line endings and `encoding` (with a BOM when
+  ## `hasBom` is set) to a temporary file that then replaces the target (IOError
+  ## on failure or when a character cannot be represented in `encoding`, nothing
+  ## written or marked saved), marks it saved and remembers `path` (default:
+  ## `fileName`) as the file name (through `fileName=`, so the language follows
+  ## the extension).
   let p = if path.len > 0: path else: e.fFileName
   if p.len == 0: raise newException(IOError, "CodeEdit.saveToFile: no file name")
   e.fModel.saveFile(p, e.fEnsureNewline)

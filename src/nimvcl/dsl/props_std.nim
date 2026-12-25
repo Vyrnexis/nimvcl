@@ -1068,6 +1068,7 @@ registerClass(CodeEdit, parent = ScrollingControl, kids = noKids()):
     tabWidth: int
     insertSpaces: bool
     lineEnding: LineEnding
+    encoding: TextEncoding
     ensureTrailingNewline: bool
     autoHighlighter: bool
     fileName: string
