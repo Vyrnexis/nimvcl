@@ -1,7 +1,7 @@
 ## Stock controls (phase 3). Headless (offscreen SDL): events are built by hand
 ## and fed through Application.dispatch, like tform.nim.
 
-import std/unittest
+import std/[unittest, strutils]
 import nimvcl
 
 type
@@ -265,6 +265,22 @@ suite "controls":
     let l = newLabel(nil, "Hello", 0, 0)
     let s = l.preferredSize()
     check s.w == l.width and s.h == l.height
+
+  test "label: ellipsisPosition and elidePath":
+    let l = newLabel(nil, "/very/long/directory/path/file.txt", 0, 0, 120, 20)
+    check l.ellipsisPosition == epNone
+    l.ellipsisPosition = epEndEllipsis
+    check l.ellipsisPosition == epEndEllipsis
+    l.ellipsisPosition = epPathEllipsis
+    let meas = proc(s: string): float32 = float32(s.len)
+    let short = elidePath("/very/long/directory/path/file.txt", 20'f32, meas)
+    check short.endsWith("/file.txt") and "\u2026" in short and meas(short) <= 20'f32
+    let winShort = elidePath("C:\\very\\long\\folder\\report.pdf", 20'f32, meas)
+    check winShort.endsWith("\\report.pdf") and "\u2026" in winShort
+    let fit = elidePath("/a/b.txt", 20'f32, meas)
+    check fit == "/a/b.txt"
+    let noSep = elidePath("averylongfilenamewithoutslashes", 12'f32, meas)
+    check noSep.endsWith("\u2026") and meas(noSep) <= 12'f32
 
   test "label: clicking focuses focusControl":
     let f = newShown()

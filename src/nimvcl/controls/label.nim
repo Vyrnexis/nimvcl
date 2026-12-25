@@ -13,10 +13,13 @@
 import ./common
 
 type
+  EllipsisPosition* = enum epNone, epEndEllipsis, epPathEllipsis
+
   Label* = ref object of Control
     fAlignment: HAlign
     fLayout: VAlign
     fWordWrap, fTransparent: bool
+    fEllipsisPosition: EllipsisPosition
     fText: TextStyle
     fFocusControl: Control
 
@@ -39,6 +42,45 @@ proc `wordWrap=`*(l: Label, v: bool) =
   l.fWordWrap = v
   l.invalidate()
   if l.autoSize: l.requestLayout()
+
+func ellipsisPosition*(l: Label): EllipsisPosition = l.fEllipsisPosition
+proc `ellipsisPosition=`*(l: Label, v: EllipsisPosition) =
+  ## Shortens single-line text that does not fit: `epNone` (default),
+  ## `epEndEllipsis` or `epPathEllipsis` (keeps the file name).
+  if v == l.fEllipsisPosition: return
+  l.fEllipsisPosition = v
+  l.invalidate()
+
+const PathEllipsis = "\u2026"
+
+proc elidePath*(path: string, maxW: float32,
+                measureW: proc(s: string): float32): string =
+  ## Shortens `path` to fit `maxW` by keeping the file name and trimming the
+  ## directory prefix with an ellipsis. Falls back to end ellipsis when there
+  ## is no separator or the file name itself does not fit.
+  if path.len == 0 or measureW(path) <= maxW: return path
+  var sepIdx = -1
+  for i in countdown(path.high, 0):
+    if path[i] == '/' or path[i] == '\\':
+      sepIdx = i
+      break
+  if sepIdx >= 0 and sepIdx < path.high:
+    let tail = path[sepIdx .. ^1]
+    let head = path[0 ..< sepIdx]
+    var p = head.len
+    while p >= 0:
+      while p > 0 and p < head.len and (ord(head[p]) and 0xC0) == 0x80: dec p
+      let cand = head[0 ..< p] & PathEllipsis & tail
+      if measureW(cand) <= maxW: return cand
+      if p == 0: break
+      dec p
+  var n = path.len
+  while n > 0:
+    dec n
+    while n > 0 and (ord(path[n]) and 0xC0) == 0x80: dec n
+    let cand = path[0 ..< n] & PathEllipsis
+    if measureW(cand) <= maxW: return cand
+  PathEllipsis
 
 func transparent*(l: Label): bool = l.fTransparent
 proc `transparent=`*(l: Label, v: bool) =
@@ -92,8 +134,18 @@ method paint*(l: Label, c: Canvas) =
   let t = l.theme
   if not l.fTransparent: c.fillRect(l.clientRect, l.color)
   let col = l.ink(t, l.color, l.isEnabled, l.fText.resolve(t))
+  let useEllipsis = not l.fWordWrap and l.fEllipsisPosition != epNone
+  if not l.fWordWrap and l.fEllipsisPosition == epPathEllipsis and l.width > 0:
+    let raw = displayText(l.caption)
+    if c.measureText(raw, l.font).w > l.width:
+      let elided = elidePath(raw, l.width, proc(s: string): float32 =
+        c.measureText(s, l.font).w)
+      c.textRect(elided, l.font, l.clientRect, col, l.fAlignment, l.fLayout,
+                 wrap = false, ellipsis = false)
+      procCall paint(Control(l), c)
+      return
   c.drawMnemonic(l.caption, l.font, l.clientRect, col, l.altHeld, l.fAlignment,
-                 l.fLayout, wrap = l.fWordWrap)
+                 l.fLayout, wrap = l.fWordWrap, ellipsis = useEllipsis)
   procCall paint(Control(l), c)
 
 method activateMnemonic*(l: Label, ch: Rune): bool =

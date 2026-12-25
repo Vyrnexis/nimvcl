@@ -117,14 +117,14 @@ const MnemonicUnderlineGap = 2'f32   ## baseline to the mnemonic underline
 
 proc drawMnemonic*(c: Canvas, caption: string, f: FontSpec, rect: RectF,
                    col: Color, underline: bool, align = taLeft, valign = vaCenter,
-                   wrap = false) =
+                   wrap = false, ellipsis = true) =
   ## Draws `caption` without its `&` markers; the mnemonic character is
   ## underlined when `underline` (single line only, not when wrapped).
   if '&' notin caption:                  # nothing to strip or underline
-    c.textRect(caption, f, rect, col, align, valign, wrap = wrap)
+    c.textRect(caption, f, rect, col, align, valign, wrap = wrap, ellipsis = ellipsis)
     return
   let (txt, idx, _) = parseMnemonic(caption)
-  c.textRect(txt, f, rect, col, align, valign, wrap = wrap)
+  c.textRect(txt, f, rect, col, align, valign, wrap = wrap, ellipsis = ellipsis)
   if underline and not wrap and idx >= 0 and idx < txt.len:
     var n = 1
     while idx + n < txt.len and (uint8(txt[idx + n]) and 0xC0) == 0x80: inc n

@@ -256,6 +256,7 @@ registerClass(Label, parent = Control):
     alignment: HAlign
     layout: VAlign
     wordWrap: bool
+    ellipsisPosition: EllipsisPosition
     transparent: bool
     muted: bool
     textRole: ThemeColor
