@@ -91,8 +91,8 @@ suite "Memo find and replace":
     # maxLength is honoured
     m.text = "aa bb aa"
     m.maxLength = 10
-    check m.replaceAll("aa", "XXXX") == 2
-    check m.text.len <= 10
+    check m.replaceAll("aa", "XXXX") == 0       # all or nothing
+    check m.text == "aa bb aa"
     f.free()
 
   test "F3 and Shift+F3 step matches while there is a search":
@@ -187,4 +187,15 @@ suite "Memo find and replace":
     m.invalidate()
     discard f.paintIfDirty()
     Application.theme = themeLight()
+    f.free()
+
+  test "Replace All that would pass maxLength changes nothing":
+    let f = newForm(nil, 480, 320)
+    let m = newMemo(f, "aKEEPa", 0, 0, 380, 200)
+    m.maxLength = 6
+    check m.replaceAll("a", "ZZZZ") == 0
+    check m.text == "aKEEPa"
+    m.maxLength = 12
+    check m.replaceAll("a", "ZZZZ") == 2
+    check m.text == "ZZZZKEEPZZZZ"
     f.free()

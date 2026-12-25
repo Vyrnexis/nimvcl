@@ -1,6 +1,6 @@
 ## Headless tests for `nimvcl/asyncloop` (`std/asyncdispatch` integration).
 
-import std/[unittest, asyncdispatch, asyncnet, monotimes, times]
+import std/[unittest, asyncdispatch, asyncnet, strutils, monotimes, times]
 import nimvcl
 import nimvcl/asyncloop
 
@@ -176,3 +176,48 @@ suite "asyncloop":
     spawnAsync(again())
     pumpUntil(proc(): bool = done, 1500)
     check done
+
+  test "a ValueError of a callback is reported, and so is a failing wait hook":
+    var errors: seq[string] = @[]
+    let was = Application.reraiseErrors
+    Application.reraiseErrors = false
+    Application.onException = proc(e: ref Exception) = errors.add e.msg
+    callSoon(proc() {.gcsafe.} = raise newException(ValueError, "oops"))
+    Application.processMessages(0)
+    Application.addLoopHook("bad", LoopHook(maxWait: proc(t: int): int =
+      raise newException(IOError, "wait")))
+    Application.processMessages(0)
+    Application.removeLoopHook("bad")
+    Application.onException = nil
+    Application.reraiseErrors = was
+    check errors.len == 2
+    check errors[0].startsWith("oops")
+    check errors[1] == "wait"
+
+  test "a new dispatcher is watched, and a timer of 30 days does not overflow":
+    proc late() {.async.} = await sleepAsync(5)
+    spawnAsync(late())
+    pumpUntil(proc(): bool = not hasPendingOperations(), 1500)
+    let old = getGlobalDispatcher()
+    let ev0 = newAsyncEvent()
+    ev0.addEvent(proc(fd: AsyncFD): bool {.gcsafe.} = true)
+    Application.processMessages(0)              # arms the watcher on the old one
+    setGlobalDispatcher(newDispatcher())
+    discard sleepAsync(2_592_000_000.int)
+    let ev = newAsyncEvent()
+    var got = false
+    ev.addEvent(proc(fd: AsyncFD): bool {.gcsafe.} =
+      got = true
+      true)
+    Application.processMessages(0)
+    ev.trigger()
+    let start = getMonoTime()
+    while not got and getMonoTime() - start < initDuration(seconds = 4):
+      Application.processMessages(-1)
+    check got
+    check getMonoTime() - start < initDuration(seconds = 2)
+    ev.close()
+    setGlobalDispatcher(old)
+    ev0.trigger()
+    Application.processMessages(50)
+    ev0.close()

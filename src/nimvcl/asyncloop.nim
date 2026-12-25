@@ -137,7 +137,7 @@ when UsePosixWatcher:
     createThread(watcherThread, watcherProc, WatcherArgs(selFd: sfd, cmdR: cmdR))
 
   proc armWatcher() =
-    if not asyncEnabled or watcherArmed:
+    if not asyncEnabled or (watcherArmed and watcherSelFd == selectorFd()):
       return
     if not hasPendingOperations():
       return
@@ -162,7 +162,8 @@ proc asyncMaxWait(timeoutMs: int): int =
   if d.timers.len > 0:
     let diff = d.timers[0].finishAt - getMonoTime()
     let us = diff.inMicroseconds
-    let ms = if us <= 0: 0 else: max(1, int((us + 999) div 1000))
+    # SDL takes 32 bits; a longer timer just waits again
+    let ms = if us <= 0: 0 else: int(min((us + 999) div 1000, int64(high(int32))))
     if result < 0 or ms < result:
       result = ms
   when not UsePosixWatcher:
@@ -180,8 +181,6 @@ proc drainOnce() =
       armWatcher()
   try:
     asyncdispatch.poll(0)
-  except ValueError:
-    discard
   except Exception as e:
     Application.reportError(e)
 

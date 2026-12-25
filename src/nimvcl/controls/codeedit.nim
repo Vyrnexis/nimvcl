@@ -3457,7 +3457,7 @@ proc acceptCompletion(e: CodeEdit): bool =
   e.hideCompletion()
   e.replaceRange((c.line, ws), (c.line, we), ins)
   let cb = e.onCompletionAccept
-  if cb != nil: cb(e, item)
+  if cb != nil and e.parent != nil: cb(e, item)   # onChange may have freed the editor
   true
 
 proc completionAnchor(e: CodeEdit, line, ws: int): RectF =
@@ -3539,6 +3539,7 @@ proc showCompletion*(e: CodeEdit, items: openArray[CompletionItem]) =
   ## Shows completion `items` for the word before the caret. With an
   ## `onCompletion` handler this is the late answer to `showCompletion()`: it is
   ## ignored when the caret left that word or the list was dismissed meanwhile.
+  ## Of several requests for one word the handler should answer the last.
   ## Also ignored when read-only, hidden, disabled or with several carets.
   if items.len == 0 or e.readOnly or e.hasMultipleCarets or
      not e.isEnabled or not e.isShowing or not e.focused or e.composition.len > 0:
@@ -3564,7 +3565,7 @@ proc showCompletion*(e: CodeEdit) =
   let c = m.caret
   let (ws, _) = e.compWordBounds(c)
   let prefix = m.line(c.line)[ws ..< c.col]
-  inc e.fCompGen
+  e.hideCompletion()                  # an old list must not outlive the handler's edits
   let gen = e.fCompGen
   let ver = m.version
   e.fCompLine = c.line
@@ -3587,10 +3588,6 @@ proc showCompletion*(e: CodeEdit) =
     e.collectWordCompletions(c, prefix, seen, items)
   if items.len == 0:
     # the handler may answer later: the word stays noted for its items
-    if e.completionVisible:
-      e.hideCompletion()
-      e.fCompLine = c.line
-      e.fCompWordStart = ws
     return
   e.openCompletionAt(items, c.line, ws, prefix)
 
@@ -3646,6 +3643,8 @@ method doKeyDown*(e: CodeEdit, key: var Key, shift: ShiftState) =
             (not ctrl and uint32(key) > uint32(keySpace) and
              uint32(key) < 0x40000000'u32 and key != keyDelete)):
       e.hideCompletion()
+  elif key == keyEscape:
+    e.hideCompletion()                # an answer still on its way is not wanted either
   if ctrl and not shf and not alt and key == keySpace:
     if (e.onCompletion != nil or e.fWordCompletion) and
        not e.hasMultipleCarets and not e.readOnly:

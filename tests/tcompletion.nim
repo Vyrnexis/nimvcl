@@ -184,6 +184,39 @@ suite "CodeEdit completion":
     e.showCompletion(@[CompletionItem(text: "foobar")])
     check not e.completionVisible
 
+
+  test "Escape drops an answer still on its way; a request closes the old list":
+    let (f, e) = makeEditorForm()
+    defer: f.free()
+    e.onCompletion = proc(ed: CodeEdit, prefix: string, items: var seq[CompletionItem]) =
+      discard
+    e.text = "pr"
+    e.caretPos = (0, 2)
+    e.showCompletion()
+    discard sendKey(e, keyEscape)
+    e.showCompletion(@[CompletionItem(text: "print")])
+    check not e.completionVisible
+    e.showCompletion()
+    e.showCompletion(@[CompletionItem(text: "print")])
+    check e.completionVisible
+    e.onCompletion = proc(ed: CodeEdit, prefix: string, items: var seq[CompletionItem]) =
+      ed.replaceRange((0, 0), (0, 2), "unrelated")
+    e.showCompletion()
+    check not e.completionVisible
+    check e.text == "unrelated"
+
+  test "no accept event for an editor its onChange freed":
+    let (f, e) = makeEditorForm()
+    defer: f.free()
+    e.text = "pr"
+    e.caretPos = (0, 2)
+    var accepts = 0
+    e.onChange = proc(s: Control) = s.free()
+    e.onCompletionAccept = proc(ed: CodeEdit, item: CompletionItem) = inc accepts
+    e.showCompletion(@[CompletionItem(text: "print")])
+    discard sendKey(e, keyTab)
+    check accepts == 0
+
   test "Enter goes to the text when code moved the caret off the word":
     let (f, e) = makeEditorForm()
     defer: f.free()

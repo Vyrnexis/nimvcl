@@ -1,6 +1,6 @@
 ## Multi-field and password inputQuery dialogs (headless).
 
-import std/unittest
+import std/[unittest, strutils]
 import nimvcl/core/[types, control, form, application, theme]
 import nimvcl/platform/[events, window]
 import nimvcl/controls/[common, button, edit, label, dialogs]
@@ -151,3 +151,22 @@ suite "multi-field inputQuery and inputPassword":
       dlg.key(keyEscape)
     check not inputQuery("Dark", fields,
       proc(fs: seq[InputField]): string = "Bad value")
+
+  test "closing the dialog from the validation cancels it":
+    var fields = @[InputField(prompt: "X:", value: "original")]
+    whileModal:
+      let d = MultiInputDlgForm(dlg)
+      d.edits[0].text = "changed"
+      dlg.click(d.okBtn)
+    check not inputQuery("Close", fields, proc(fs: seq[InputField]): string =
+      modalForm().close()
+      "")
+    check fields[0].value == "original"
+
+  test "a very long message leaves the buttons on the screen":
+    let d = newMultiInputDlg("Long", @[InputField(prompt: "X:")],
+      proc(fs: seq[InputField]): string = repeat("bad\n", 200))
+    d.show()
+    d.okBtn.onClick(d.okBtn)
+    check d.okBtn.top < 1200           # 200 lines would be 4000
+    d.freeWindow()

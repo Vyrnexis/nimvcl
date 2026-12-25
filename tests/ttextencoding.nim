@@ -206,3 +206,20 @@ suite "CodeEdit text encodings":
     check e2.text == "é"
     e2.encoding = teUtf8
     check not e2.hasBom
+
+  test "UTF-16 that would not be recognized without its mark is saved with one":
+    let dir = tempDir("nomark")
+    defer: removeDir(dir)
+    let p = dir / "t.txt"
+    writeFile(p, "a\0b\0")
+    let e = newCodeEdit()
+    e.loadFromFile(p)
+    check e.encoding == teUtf16LE
+    e.saveToFile(p)
+    check readFile(p) == "a\0b\0"        # recognized: as it was
+    e.replaceRange((0, 0), (0, 2), "你好")
+    e.saveToFile(p)
+    let e2 = newCodeEdit()
+    e2.loadFromFile(p)
+    check e2.encoding == teUtf16LE
+    check e2.text == "你好"

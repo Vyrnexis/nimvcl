@@ -202,3 +202,16 @@ suite "Notifier component":
     check fake.closed
     check not n.isPolling
     check n.openCount == 0
+
+  test "a late callback of a replaced backend is ignored":
+    let n = newNotifier("Late")
+    let a = FakeBackend(isAvailable: true)
+    n.setBackend(a)
+    discard n.notify("a", "a")
+    let late = a.onClosed
+    n.setBackend(FakeBackend(isAvailable: true))
+    let id = n.notify("b", "b")
+    late(id, 1)
+    check n.openCount == 1
+    check n.isPolling
+    n.close()

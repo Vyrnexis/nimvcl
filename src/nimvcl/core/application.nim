@@ -625,7 +625,9 @@ proc effectiveWaitMs(a: TApplication, timeoutMs: int): int =
   let hooks = a.loopHooks
   for h in hooks:
     if h.hook.maxWait != nil:
-      let lim = h.hook.maxWait(result)
+      var lim = -1
+      try: lim = h.hook.maxWait(result)
+      except Exception as e: a.handleError(e)
       if lim >= 0 and (result < 0 or lim < result):
         result = lim
 

@@ -77,6 +77,8 @@ method poll*(b: DbusBackend) =
 
 method close*(b: DbusBackend) =
   if b.inner != nil:
+    b.inner.onAction = nil            # they hold `b`: a cycle otherwise
+    b.inner.onClosed = nil
     b.inner.close()
 
 method available*(b: DbusBackend): bool =
@@ -132,11 +134,11 @@ proc removeOpen(n: Notifier, id: uint32) =
 proc wireBackend(n: Notifier, b: NotifierBackend) =
   let self = n
   b.onAction = proc(id: uint32, actionKey: string) =
-    if self == nil or self.fClosed: return
+    if self.fClosed or self.fBackend != b: return      # late, from a replaced backend
     let cb = self.onAction
     if cb != nil: cb(id, actionKey)
   b.onClosed = proc(id: uint32, reason: uint32) =
-    if self == nil or self.fClosed: return
+    if self.fClosed or self.fBackend != b: return
     self.removeOpen(id)
     let cb = self.onClosed
     if cb != nil: cb(id, reason)

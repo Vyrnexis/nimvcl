@@ -361,7 +361,7 @@ form MultiInputDlgForm:
         errH = ceil(self.errorLbl.measure(self.errorLbl.caption, self.errorLbl.font, innerW).h)
       else:
         errH = 20'f32
-      errH = max(errH, 18'f32)
+      errH = clamp(errH, 18'f32, max(self.maxFormHeight / 3, 18'f32))
     let errExtra = if errH > 0: 10'f32 + errH else: 0'f32
     let maxFieldsH = max(self.maxFormHeight - 2 * DlgPad - errExtra - 20'f32 - BtnHeight, 60'f32)
     let needsScroll = fieldsContentH > maxFieldsH and self.edits.len > 0
@@ -439,6 +439,7 @@ form MultiInputDlgForm:
       var err = ""
       if vp != nil:
         err = vp(candidate)
+        if not d.visible or d.modalResult != mrNone: return   # it closed the dialog
       if err.len > 0:
         d.errorLbl.caption = err
         d.errorLbl.visible = true

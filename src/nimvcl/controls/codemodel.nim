@@ -972,7 +972,14 @@ proc saveCopy*(m: CodeModel, path: string, ensureTrailingNewline = false) =
       if ensureTrailingNewline and not m.trailingNewline and m.docEnd != (0, 0):
         chunk.add eol
     else:
-      if m.fBom: chunk.add bomBytes(enc)
+      var head = ""                   # what `detectEncoding` will look at
+      for i, l in m.lines:
+        if i > 0: head.appendEncoded(eol, enc)
+        head.appendEncoded(l, enc)
+        if head.len >= 4096: break
+      # UTF-16 that would not be recognized without its mark gets one
+      if m.fBom or (enc in {teUtf16LE, teUtf16BE} and detectEncoding(head) != enc):
+        chunk.add bomBytes(enc)
       let eolEnc = encodeText(eol, enc, false)
       for i, l in m.lines:
         if i > 0: chunk.add eolEnc

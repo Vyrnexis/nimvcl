@@ -1664,7 +1664,8 @@ proc replaceAll*(e: Memo, pattern, replacement: string,
                  opts = SearchOptions(ignoreCase: true)): int {.discardable.} =
   ## Replaces every match of `pattern` with `replacement` in ONE undo step,
   ## honouring `readOnly`, `maxLength`, `wantReturns` and regex capture groups
-  ## (`$1`). Returns the number of replaced matches.
+  ## (`$1`). Returns the number of replaced matches; 0, with nothing changed,
+  ## when the result would be longer than `maxLength`.
   result = 0
   if e.readOnly or pattern.len == 0:
     return 0
@@ -1712,6 +1713,12 @@ proc replaceAll*(e: Memo, pattern, replacement: string,
 
   if not hasFirst or count == 0:
     return 0
+  # `replaceRange` cuts what it inserts to `maxLength`, and here that includes
+  # the text between the matches: all or nothing
+  if e.maxLength > 0 and e.model.runeLen - runeCount(e.model.textBetween(firstPos, lastPos)) +
+      runeCount(outText) > e.maxLength:
+    if e.fFindBar != nil: e.fFindBar.setStatus("Too long", true)
+    return 0
   if e.model.replaceRange(firstPos, lastPos, outText):
     e.fModified = true
     e.fEol = false
@@ -1748,9 +1755,8 @@ method targetReplace(l: MemoFindLink) =
     discard l.memo.replaceCurrent(l.bar.replaceText)
 method targetReplaceAll(l: MemoFindLink) =
   if l.memo != nil and not l.memo.readOnly:
-    let n = l.memo.replaceAll(l.bar.findText, l.bar.replaceText, barOpts(l.bar))
-    if n == 0: l.bar.setStatus("No results", true)
-    else: l.bar.setStatus($n & " replaced")
+    l.bar.setStatus("No results", true)      # `replaceAll` says it better if it can
+    l.memo.replaceAll(l.bar.findText, l.bar.replaceText, barOpts(l.bar))
 method targetClose(l: MemoFindLink) =
   if l.memo == nil: return
   l.bar.visible = false
