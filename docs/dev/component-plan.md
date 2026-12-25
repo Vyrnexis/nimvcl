@@ -208,7 +208,8 @@ The work runs on subscription limits, so context size matters as much as the amo
 |---|---|---|
 | Planning | Done | Windows baseline is clean |
 | 1 (0.11) | Done, desktop check passed on Linux | All packages, 11a to 11g. Debug, release and Windows: 104 tests each; NimRAD's tests and the warning check are clean; reviewed |
-| 2 to 6 (0.12 to 0.16) | Not started | |
+| 2 (0.12) | Built, being reviewed and tested | All packages, 12a to 12f |
+| 3 to 6 (0.13 to 0.16) | Not started | |
 
 ### Decisions made in stage 1
 
@@ -221,3 +222,13 @@ The work runs on subscription limits, so context size matters as much as the amo
 - **Design mode:** `prepareForDesign` is a method of `Component`. A component with a timer or a native resource overrides it; NimRAD needs no change for a new one.
 - **Left as it was:** a `FloatSpinEdit` with `minValue` above `maxValue` and `value` 0 loads with another value. It did so before stage 1. `SpinEdit` avoids it by moving the other limit along.
 - **Trying it:** `examples/window_demo.nim` for errors, application and form; the showcase for the rest.
+
+### Decisions made in stage 2
+
+- **Layout (R1, R2):** blocks are in a queue and each is laid out relative to its own top, so nothing is trimmed in batches: `maxBlocks` is exact and costs nothing extra. Adding a block at 10,000 blocks takes 0.1 ms. On a new width, blocks whose lines still fit are not laid out again.
+- **Selection (F1):** `TextView`, a base class of `RichView` and `DiffView`, instead of a separate helper. A descendant overrides four methods. A position is a block and a byte index in its plain text. Find is in the same class, so `DiffView` has it too.
+- **Unread marker (R7):** one marker line that belongs to the view (`setMarker`), not a kind of block, so an application does not have to follow its index while old blocks go.
+- **Keyboard (R5):** Up and Down scroll and stop at links on the way; Left and Right go from link to link. The view takes the focus whenever it has text.
+- **Colour emoji (X1):** the experiment worked, in `RichView` only. SDL_ttf cannot scale the font's bitmaps, so `graphics/emoji.nim` scales them and `RichView` places them like images. `Edit`, `Memo` and `Label` would need the text engine to mix images into a line; they keep the plain symbols.
+- **LinkLabel (K1):** its text uses `<a href="...">`, as the VCL's does.
+- **Trying it:** the showcase, page Rich document, tab Chat log.
