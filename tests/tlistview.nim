@@ -1457,3 +1457,189 @@ suite "listview clipped hints":
     f.feed(ekMouseUp, pi2.x, pi2.y, shift = {})
     check lv.selectedIndices == @[0, 1, 2]
     lv.releaseResources()
+
+suite "listview review regressions":
+  setup:
+    Application.init()
+    Application.forceScale = 0
+  teardown:
+    for f in openForms(): f.freeWindow()
+
+  test "deleting column during reorder drag cancels cleanly":
+    let f = newShown()
+    let lv = mkList(f, vsReport, 3, 360, 200)
+    lv.allowColumnReorder = true
+    settle f
+    check lv.columns.count == 3
+    let p2 = lv.fpos(pointF(250, 12))
+    let p0 = lv.fpos(pointF(50, 12))
+    f.feed(ekMouseDown, p2.x, p2.y, shift = {ssLeft})
+    f.feed(ekMouseMove, p0.x, p0.y, shift = {ssLeft})
+    lv.columns.delete(2)
+    f.feed(ekMouseUp, p0.x, p0.y, shift = {})
+    check lv.columns.count == 2
+    lv.releaseResources()
+
+  test "allowColumnReorder = false cancels active column drag":
+    let f = newShown()
+    let lv = mkList(f, vsReport, 3, 360, 200)
+    lv.allowColumnReorder = true
+    settle f
+    let p0 = lv.fpos(pointF(50, 12))
+    let p1 = lv.fpos(pointF(200, 12))
+    f.feed(ekMouseDown, p0.x, p0.y, shift = {ssLeft})
+    f.feed(ekMouseMove, p1.x, p1.y, shift = {ssLeft})
+    lv.allowColumnReorder = false
+    f.feed(ekMouseUp, p1.x, p1.y, shift = {})
+    check lv.displayColumnOrder == @[0, 1, 2]
+    lv.releaseResources()
+
+  test "rubber band stops on clear and multiSelect = false":
+    let f = newShown()
+    let lv = mkList(f, vsReport, 5, 360, 200)
+    lv.multiSelect = true
+    lv.rowSelect = false
+    settle f
+    lv.itemIndex = 4
+    let pStart = lv.fpos(pointF(300, lv.itemRect(0).y + 4))
+    let pEnd = lv.fpos(pointF(40, lv.itemRect(2).y + 10))
+    f.feed(ekMouseDown, pStart.x, pStart.y, shift = {ssLeft})
+    f.feed(ekMouseMove, pEnd.x, pEnd.y, shift = {ssLeft})
+    lv.items.clear()
+    f.tap(keyEscape)
+    check lv.count == 0
+    check lv.itemIndex == -1
+    check lv.selCount == 0
+    # multiSelect = false stops active band
+    for i in 0 ..< 5: lv.items.add("Item " & $i)
+    settle f
+    let ps = lv.fpos(pointF(300, lv.itemRect(0).y + 4))
+    let pe = lv.fpos(pointF(40, lv.itemRect(3).y + 10))
+    f.feed(ekMouseDown, ps.x, ps.y, shift = {ssLeft})
+    f.feed(ekMouseMove, pe.x, pe.y, shift = {ssLeft})
+    lv.multiSelect = false
+    f.feed(ekMouseMove, pe.x, lv.fpos(pointF(40, lv.itemRect(4).y + 10)).y, shift = {ssLeft})
+    check lv.selCount <= 1
+    lv.releaseResources()
+
+  test "onDragOver cancelling drag clears dropTarget":
+    let f = newShown()
+    let src = mkList(f, vsReport, 3, 180, 160)
+    let dst = mkList(f, vsReport, 3, 180, 160)
+    dst.left = 220
+    dst.onDragOver = proc(s, source: Control, x, y: float32, st: DragState, ok: var bool) =
+      ok = true
+      if st == dsDragEnter:
+        endDrag(false)
+    settle f
+    src.beginDrag(true, 0)
+    let p = dst.fpos(ctr(dst.captionRect(0)))
+    f.feed(ekMouseMove, p.x, p.y, shift = {ssLeft})
+    check dragSource() == nil
+    check dst.dropTarget == -1
+    src.releaseResources()
+    dst.releaseResources()
+
+  test "column 0 clipped hint respects displayColumnOrder":
+    let f = newShown()
+    let lv = newListView(f, 0, 0, 200, 160)
+    lv.viewStyle = vsReport
+    lv.columns.add("Name", 80)
+    lv.columns.add("Size", 160)
+    lv.items.add("ABCDE", "10")
+    lv.allowColumnReorder = true
+    settle f
+    # Reorder column 0 to display position 1 (x = 80..160 -> 160..240)
+    let p0 = lv.fpos(pointF(40, 12))
+    let p1 = lv.fpos(pointF(180, 12))
+    f.feed(ekMouseDown, p0.x, p0.y, shift = {ssLeft})
+    f.feed(ekMouseMove, p1.x, p1.y, shift = {ssLeft})
+    f.feed(ekMouseUp, p1.x, p1.y, shift = {})
+    check lv.displayColumnOrder == @[1, 0]
+    check lv.cellHint(0, 0) == "ABCDE"
+    lv.scrollTo(50, 0)
+    check lv.cellHint(0, 0) == ""
+    lv.releaseResources()
+
+  test "dragScroll timer is rebound when switching between drag-select and rubber-band":
+    let f = newShown()
+    let lv = mkList(f, vsReport, 40, 320, 120)
+    lv.multiSelect = true
+    lv.rowSelect = false
+    settle f
+    # First: drag-select past bottom edge
+    let pi0 = lv.fpos(ctr(lv.captionRect(0)))
+    let below = lv.fpos(pointF(40, lv.viewport.bottom + 30))
+    f.feed(ekMouseDown, pi0.x, pi0.y, shift = {ssLeft})
+    f.feed(ekMouseMove, below.x, below.y, shift = {ssLeft})
+    Application.processMessages(120)
+    let sy1 = lv.scrollPosY
+    f.feed(ekMouseUp, below.x, below.y, shift = {})
+    check sy1 > 0
+    # Second: rubber-band past bottom edge
+    lv.scrollTo(0, 0)
+    settle f
+    let ps = lv.fpos(pointF(280, lv.itemRect(0).y + 4))
+    f.feed(ekMouseDown, ps.x, ps.y, shift = {ssLeft})
+    f.feed(ekMouseMove, below.x, below.y, shift = {ssLeft})
+    Application.processMessages(120)
+    let sy2 = lv.scrollPosY
+    f.feed(ekMouseUp, below.x, below.y, shift = {})
+    check sy2 > 0
+    lv.releaseResources()
+
+  test "deferred multi-select keeps slow-click on sole selected item and shifts on insert":
+    let f = newShown()
+    let lv = mkList(f, vsReport, 4, 300, 160)
+    lv.multiSelect = true
+    lv.dragMode = dmAutomatic
+    lv.slowClickDelay = 30
+    settle f
+    # (a) sole selected item still arms slow-click
+    lv.setFocus()
+    lv.itemIndex = 1
+    let p1 = lv.fpos(ctr(lv.captionRect(1)))
+    f.feed(ekMouseDown, p1.x, p1.y, shift = {ssLeft})
+    f.feed(ekMouseUp, p1.x, p1.y, shift = {})
+    var n = 0
+    while not lv.isEditing and n < 20:
+      Application.processMessages(15)
+      inc n
+    check lv.isEditing
+    lv.endEdit(cancel = true)
+    # (b) insert at 0 shifts deferred select index
+    lv.setSelection([0, 1], focus = 1)
+    var didInsert = false
+    lv.onMouseDown = proc(s: Control, btn: MouseButton, sh: ShiftState, x, y: float32) =
+      if not didInsert:
+        didInsert = true
+        lv.items.insert(0, "Inserted")
+    let p1b = lv.fpos(ctr(lv.captionRect(1)))
+    f.feed(ekMouseDown, p1b.x, p1b.y, shift = {ssLeft})
+    let p2 = lv.fpos(ctr(lv.captionRect(2)))
+    f.feed(ekMouseUp, p2.x, p2.y, shift = {})
+    check lv.selectedIndices == @[2]
+    lv.releaseResources()
+
+  test "rubber band Shift on 1M virtual rows stays fast":
+    let f = newShown()
+    let lv = newListView(f, 0, 0, 320, 200)
+    lv.columns.add("Name", 120)
+    lv.columns.add("Val", 120)
+    lv.ownerData = true
+    lv.itemsCount = 1_000_000
+    lv.multiSelect = true
+    lv.rowSelect = false
+    lv.onData = proc(s: Control, it: ListItem) = it.caption = "R" & $it.index
+    settle f
+    let ps = lv.fpos(pointF(280, lv.itemRect(0).y + 4))
+    f.feed(ekMouseDown, ps.x, ps.y, shift = {ssLeft, ssShift})
+    lv.scrollTo(0, 500_000'f64 * float64(lv.itemHeight))
+    let pe = lv.fpos(pointF(40, lv.viewport.y + 40))
+    let t0 = getMonoTime()
+    f.feed(ekMouseMove, pe.x, pe.y, shift = {ssLeft, ssShift})
+    let ms = (getMonoTime() - t0).inMilliseconds
+    f.feed(ekMouseUp, pe.x, pe.y, shift = {ssShift})
+    check lv.selCount > 400_000
+    check ms < 100
+    lv.releaseResources()
