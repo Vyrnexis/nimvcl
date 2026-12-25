@@ -28,6 +28,7 @@ type
     tool: string
     lastId: uint32
     open: seq[Banner]
+    replaced: seq[Process]       ## still running
 
 proc newMacNotifications*(tool = "/usr/bin/osascript"): MacNotifications =
   MacNotifications(tool: tool)
@@ -56,7 +57,7 @@ method notify*(b: MacNotifications, appName, appIcon, summary, body: string,
     # the old banner cannot be taken back, but it is no longer this one
     for i in countdown(b.open.high, 0):
       if b.open[i].id == replacesId:
-        if b.open[i].process != nil: b.open[i].process.close()
+        if b.open[i].process != nil: b.replaced.add b.open[i].process
         b.open.delete i
   let ms = if timeoutMs > 0: int64(timeoutMs) else: BannerMs
   b.open.add Banner(id: result, process: p, gone: getMonoTime() + initDuration(milliseconds = ms))
@@ -72,14 +73,22 @@ method poll*(b: MacNotifications) =
         b.open[i].process.close()
         b.open[i].process = nil
         failed = code != 0
-    if failed or now >= b.open[i].gone:
+    # not before the process has finished: somebody has to collect it
+    if failed or (b.open[i].process == nil and now >= b.open[i].gone):
       closed.add (b.open[i].id, if failed: nrUndefined else: nrExpired)
-      if b.open[i].process != nil: b.open[i].process.close()
       b.open.delete i
+  for i in countdown(b.replaced.high, 0):
+    if b.replaced[i].peekExitCode() != -1:
+      b.replaced[i].close()
+      b.replaced.delete i
   for i in countdown(closed.high, 0):             # the oldest first
     if b.onClosed != nil: b.onClosed(closed[i].id, closed[i].reason)
 
 method close*(b: MacNotifications) =
   for x in b.open:
-    if x.process != nil: x.process.close()        # it finishes on its own
+    if x.process != nil: b.replaced.add x.process
   b.open.setLen 0
+  for p in b.replaced:                  # a moment, so that no zombie stays
+    discard p.waitForExit(2000)
+    p.close()
+  b.replaced.setLen 0

@@ -231,7 +231,13 @@ suite "Windows toasts":
     check "arguments=\"0\"" notin x                       # the click on the toast itself
     check "duration=\"long\"" in toastXml("t", "", "", [], 0)
     check "duration=\"long\"" in toastXml("t", "", "", [], 20_000)
-    check toastXml("t", repeat("é", 5000), "", [], -1).len < 2000
+    let long = repeat("\"", 9000)
+    let many = newSeqWith(9, NotifyAction(id: long, label: long))
+    for body in [repeat("é", 5000), repeat("漢", 5000), long]:
+      check toastXml(repeat("漢", 500), body, "C:\\i.png", many, -1).len <= 5000
+    check fileUri("\\\\server\\my share\\i.png") == "file://server/my%20share/i.png"
+    check fileUri("\\\\?\\C:\\i.png") == "file:///C:/i.png"
+    check fileUri("\\\\?\\UNC\\server\\i.png") == "file://server/i.png"
 
 when not defined(windows):
   suite "macOS notifications":
@@ -265,6 +271,23 @@ when not defined(windows):
       check b.notify("App", "", "more", "", [], 300, 0) == 2'u32
       check b.wait(proc(): bool = closed.len == 3)
       b.close()
+
+    test "no process is left behind":
+      when defined(linux):
+        proc children(): int =
+          readFile("/proc/self/task/" & $getCurrentProcessId() & "/children").splitWhitespace.len
+        let before = children()
+        script("sleep 0.3\n")
+        let b = newMacNotifications(tool)
+        var closed = 0
+        b.onClosed = proc(id, reason: uint32) = inc closed
+        let id = b.notify("App", "", "a", "", [], 1, 0)
+        discard b.notify("App", "", "b", "", [], 1, id)
+        check children() == before + 2
+        check b.wait(proc(): bool = closed == 1 and children() == before)
+        discard b.notify("App", "", "c", "", [], 1, 0)
+        b.close()
+        check children() == before
 
     test "a script that fails, and none at all":
       script("exit 1\n")

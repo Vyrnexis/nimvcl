@@ -10,8 +10,9 @@ import ./notifybackend
 
 const
   MaxTitle = 200
-  MaxText = 800                  # Windows shows a few lines and refuses more than 5 KB
+  MaxButton = 60
   MaxButtons = 5
+  MaxXml = 5000                  # Windows refuses more than 5 KB
 
 func xmlText(s: string, limit: int): string =
   ## Valid XML 1.0 for a text or an attribute.
@@ -33,16 +34,18 @@ func xmlText(s: string, limit: int): string =
 
 func fileUri*(path: string): string =
   ## `C:\a b.png` as `file:///C:/a%20b.png`.
-  result = "file:///"
+  var path = path
+  if path.startsWith("\\\\?\\UNC\\"): path = "\\\\" & path.substr(8)
+  elif path.startsWith("\\\\?\\"): path = path.substr(4)
+  # \\server\share is file://server/share
+  result = if path.startsWith("\\\\"): "file:" else: "file:///"
   for c in path:
     if c == '\\': result.add '/'
     elif c in Letters + Digits + {'/', ':', '.', '-', '_', '~'}: result.add c
     else: result.add '%' & toHex(ord(c), 2)
 
-func toastXml*(summary, body, iconFile: string, actions: openArray[NotifyAction],
-               timeoutMs: int32): string =
-  ## A button passes its index, the toast itself -1. An action called "default" is
-  ## the click on the toast, as on Linux, and gets no button.
+func toastXml(summary, body, iconFile: string, actions: openArray[NotifyAction],
+              timeoutMs: int32, maxText: int): string =
   result = "<toast launch=\"-1\""
   var buttons = ""
   var n = 0
@@ -50,13 +53,13 @@ func toastXml*(summary, body, iconFile: string, actions: openArray[NotifyAction]
     if a.id == "default" or n == MaxButtons: continue
     inc n
     buttons.add "<action activationType=\"foreground\" content=\"" &
-      xmlText(if a.label.len > 0: a.label else: a.id, MaxTitle) & "\" arguments=\"" & $i & "\"/>"
+      xmlText(if a.label.len > 0: a.label else: a.id, MaxButton) & "\" arguments=\"" & $i & "\"/>"
   # only a toast with a button may stay until it is answered
   if timeoutMs == 0 and n > 0: result.add " scenario=\"reminder\""
   elif timeoutMs == 0 or timeoutMs > 7000: result.add " duration=\"long\""
   result.add "><visual><binding template=\"ToastGeneric\"><text>" & xmlText(summary, MaxTitle) &
     "</text>"
-  if body.len > 0: result.add "<text>" & xmlText(body, MaxText) & "</text>"
+  if body.len > 0: result.add "<text>" & xmlText(body, maxText) & "</text>"
   if iconFile.len > 0:
     result.add "<image placement=\"appLogoOverride\" src=\"" & xmlText(fileUri(iconFile), 2000) &
       "\"/>"
@@ -64,8 +67,19 @@ func toastXml*(summary, body, iconFile: string, actions: openArray[NotifyAction]
   if n > 0: result.add "<actions>" & buttons & "</actions>"
   result.add "</toast>"
 
+func toastXml*(summary, body, iconFile: string, actions: openArray[NotifyAction],
+               timeoutMs: int32): string =
+  ## A button passes its index, the toast itself -1. An action called "default" is
+  ## the click on the toast, as on Linux, and gets no button. A long text is cut:
+  ## only a few lines are visible anyway.
+  result = ""
+  for limit in [800, 400, 200, 50]:
+    result = toastXml(summary, body, iconFile, actions, timeoutMs, limit)
+    if result.len <= MaxXml: return
+
 when defined(windows):
   import std/[dynlib, locks, monotimes, times, os, widestrs]
+  from system/ansi_c import c_calloc, c_free
 
   type
     HResult = int32
@@ -148,9 +162,9 @@ when defined(windows):
       value: int32               ## the button, or why it was dismissed
 
     Mailbox = object
-      ## In shared memory: a handler may outlive the backend.
+      ## In C's memory: a handler may outlive the backend, and any thread frees it.
       lock: Lock
-      refs: int
+      refs: int32
       count: int
       mails: array[MailboxSize, Mail]
 
@@ -160,7 +174,7 @@ when defined(windows):
     Handler = object
       ## A COM object, freed by its last `Release`.
       table: ptr HandlerTable
-      refs: int
+      refs: int32
       iid: Guid
       serial: uint32
       kind: MailKind
@@ -177,10 +191,19 @@ when defined(windows):
   # keep a stack trace.
   {.push stackTrace: off, checks: off, profiler: off.}
 
+  # `allocShared` keeps books for each thread, and Nim's own atomics are plain
+  # additions with --threads:off; Windows has its threads anyway.
+  when defined(vcc):
+    proc exchangeAdd(p: ptr int32, v: int32): int32 {.importc: "_InterlockedExchangeAdd", header: "<intrin.h>".}
+    template add(p: ptr int32, v: int32): int32 = exchangeAdd(p, v) + v
+  else:
+    proc addFetch(p: ptr int32, v, order: int32): int32 {.importc: "__atomic_add_fetch", nodecl.}
+    template add(p: ptr int32, v: int32): int32 = addFetch(p, v, 4)       # acquire and release
+
   proc release(box: ptr Mailbox) =
-    if atomicDec(box.refs) == 0:
+    if add(addr box.refs, -1) == 0:
       deinitLock(box.lock)
-      deallocShared(box)
+      c_free(box)
 
   proc put(box: ptr Mailbox, m: Mail) =
     acquire(box.lock)
@@ -190,14 +213,14 @@ when defined(windows):
     release(box.lock)
 
   proc handlerAddRef(self: pointer): uint32 {.stdcall, gcsafe, raises: [].} =
-    uint32(atomicInc(cast[ptr Handler](self).refs))
+    uint32(add(addr cast[ptr Handler](self).refs, 1))
 
   proc handlerRelease(self: pointer): uint32 {.stdcall, gcsafe, raises: [].} =
     let h = cast[ptr Handler](self)
-    let left = atomicDec(h.refs)
+    let left = add(addr h.refs, -1)
     if left == 0:
       release(h.box)
-      deallocShared(h)
+      c_free(h)
     uint32(left)
 
   proc handlerQuery(self: pointer, iid: ptr Guid, res: ptr pointer): HResult {.stdcall, gcsafe, raises: [].} =
@@ -224,7 +247,7 @@ when defined(windows):
           if slot(a, ArgsGet, TextProc)(a, addr s) >= 0:
             var n = 0'u32
             let text = h.getText(s, addr n)
-            if n in 1'u32 .. 4'u32 and text[0] != uint16(ord('-')):
+            if n >= 1'u32 and n <= 4'u32 and text[0] != uint16(ord('-')):
               m.value = 0
               for i in 0 ..< int(n): m.value = m.value * 10 + int32(text[i]) - int32(ord('0'))
             discard h.deleteText(s)
@@ -278,10 +301,13 @@ when defined(windows):
                        size: uint32): int32 {.stdcall, importc, dynlib: "advapi32".}
 
   proc start(r: var Runtime): bool =
-    r.lib = loadLib("combase.dll")
-    if r.lib == nil: return false
+    ## `r.lib` is only set when everything is there.
+    # the handlers read Nim's error flag, which foreign threads then do not have
+    when compileOption("tlsEmulation"): return false
+    let lib = loadLib("combase.dll")
+    if lib == nil: return false
     template load(field: untyped, name: string) =
-      field = cast[typeof(field)](r.lib.symAddr(name))
+      field = cast[typeof(field)](lib.symAddr(name))
       if field == nil: return false
     var init: proc(kind: int32): HResult {.stdcall, gcsafe, raises: [].}
     load init, "RoInitialize"
@@ -291,6 +317,7 @@ when defined(windows):
     load r.getText, "WindowsGetStringRawBuffer"
     load r.activate, "RoActivateInstance"
     load r.factory, "RoGetActivationFactory"
+    r.lib = lib
     r.started = init(0) >= 0       # an error means it runs already, in another mode
     true
 
@@ -338,7 +365,7 @@ when defined(windows):
       if slot(manager.p, ManagerCreateNotifier, MakeProc)(manager.p, id, addr b.notifier.p) < 0:
         b.notifier.p = nil
     if b.box.p == nil:
-      b.box.p = cast[ptr Mailbox](allocShared0(sizeof(Mailbox)))
+      b.box.p = cast[ptr Mailbox](c_calloc(1, csize_t(sizeof(Mailbox))))
       b.box.p.refs = 1
       initLock(b.box.p.lock)
     b.notifier.p != nil
@@ -377,8 +404,8 @@ when defined(windows):
     if ok: result = doc.query(IidXml)
 
   proc listen(b: WinToasts, toast: Com, serial: uint32, kind: MailKind, iid: Guid, place: int) =
-    let h = cast[ptr Handler](allocShared0(sizeof(Handler)))
-    discard atomicInc(b.box.p.refs)
+    let h = cast[ptr Handler](c_calloc(1, csize_t(sizeof(Handler))))
+    discard add(addr b.box.p.refs, 1)
     h[] = Handler(table: addr handlerTable, refs: 1, iid: iid, serial: serial, kind: kind,
                   box: b.box.p, getText: b.runtime.getText, deleteText: b.runtime.deleteText)
     var token = 0'i64
@@ -455,7 +482,9 @@ when defined(windows):
       of mkFailed: discard
       b.open.delete at                   # first: a callback may notify or close
       if key.len > 0 and b.onAction != nil: b.onAction(id, key)
-      if b.onClosed != nil: b.onClosed(id, reason)
+      var again = false                  # `onAction` may have replaced it
+      for t in b.open: again = again or t.id == id
+      if not again and b.onClosed != nil: b.onClosed(id, reason)
 
   method close*(b: WinToasts) =
     ## The toasts stay on the screen, but nobody hears of them.
