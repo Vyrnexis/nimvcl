@@ -1,0 +1,255 @@
+## Pure (SDL-free) date formatting, parsing and calendar arithmetic.
+
+import std/[strutils, times]
+import ../platform/localedate
+
+proc isLeapYear*(y: int): bool =
+  (y mod 4 == 0 and y mod 100 != 0) or (y mod 400 == 0)
+
+proc daysInMonth*(y, m: int): int =
+  case clamp(m, 1, 12)
+  of 1, 3, 5, 7, 8, 10, 12: 31
+  of 4, 6, 9, 11: 30
+  of 2: (if isLeapYear(y): 29 else: 28)
+  else: 30
+
+proc dayOfWeek*(y, m, d: int): int =
+  ## 0 = Sunday .. 6 = Saturday (Sakamoto's algorithm).
+  const offsets = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4]
+  var yr = y
+  if m < 3: dec yr
+  (yr + yr div 4 - yr div 100 + yr div 400 + offsets[clamp(m, 1, 12) - 1] + d) mod 7
+
+proc formatIsoDate*(y, m, d: int): string =
+  align($y, 4, '0') & "-" & align($m, 2, '0') & "-" & align($d, 2, '0')
+
+proc parseIsoDate*(s: string): tuple[ok: bool, y, m, d: int] =
+  let parts = s.strip().split('-')
+  if parts.len != 3: return (false, 0, 0, 0)
+  try:
+    let y = parseInt(parts[0])
+    let m = parseInt(parts[1])
+    let d = parseInt(parts[2])
+    if y < 1 or y > 9999 or m < 1 or m > 12: return (false, 0, 0, 0)
+    if d < 1 or d > daysInMonth(y, m): return (false, 0, 0, 0)
+    (true, y, m, d)
+  except ValueError:
+    (false, 0, 0, 0)
+
+proc addDays*(y, m, d, delta: int): tuple[y, m, d: int] =
+  ## The date `delta` days after (or before) a valid one, held between
+  ## 0001-01-01 and 9999-12-31.
+  const MaxSpan = 4_000_000
+  var y = y
+  var m = m
+  var d = d + clamp(delta, -MaxSpan, MaxSpan)
+  while d > daysInMonth(y, m):
+    if y == 9999 and m == 12: return (9999, 12, 31)
+    d -= daysInMonth(y, m)
+    inc m
+    if m > 12:
+      m = 1
+      inc y
+  while d < 1:
+    if y == 1 and m == 1: return (1, 1, 1)
+    dec m
+    if m < 1:
+      m = 12
+      dec y
+    d += daysInMonth(y, m)
+  (y, m, d)
+
+proc compareDates*(y1, m1, d1, y2, m2, d2: int): int =
+  if y1 != y2: return cmp(y1, y2)
+  if m1 != m2: return cmp(m1, m2)
+  cmp(d1, d2)
+
+proc formatDate*(y, m, d: int, fmt: string, settings: DateSettings): string =
+  ## Formats `(y, m, d)` using tokens `d`, `dd`, `m`, `mm`, `mmm`, `mmmm`,
+  ## `yy`, `yyyy`, single-quoted literals (`'...'`, `''` for literal `'`),
+  ## and any other literal text.
+  let pattern = if fmt.len > 0: fmt else: settings.shortDateFormat
+  let cm = clamp(m, 1, 12)
+  let cd = clamp(d, 1, daysInMonth(clamp(y, 1, 9999), cm))
+  let cy = clamp(y, 1, 9999)
+  var i = 0
+  result = ""
+  while i < pattern.len:
+    let ch = pattern[i]
+    if ch == '\'':
+      inc i
+      if i < pattern.len and pattern[i] == '\'':
+        result.add '\''
+        inc i
+      else:
+        while i < pattern.len:
+          if pattern[i] == '\'':
+            if i + 1 < pattern.len and pattern[i + 1] == '\'':
+              result.add '\''
+              i += 2
+            else:
+              inc i
+              break
+          else:
+            result.add pattern[i]
+            inc i
+    elif ch == 'd' or ch == 'D':
+      var j = i
+      while j < pattern.len and (pattern[j] == 'd' or pattern[j] == 'D'): inc j
+      let n = j - i
+      if n >= 2: result.add align($cd, 2, '0')
+      else: result.add $cd
+      i = j
+    elif ch == 'm' or ch == 'M':
+      var j = i
+      while j < pattern.len and (pattern[j] == 'm' or pattern[j] == 'M'): inc j
+      let n = j - i
+      if n >= 4: result.add settings.longMonthNames[cm - 1]
+      elif n == 3: result.add settings.shortMonthNames[cm - 1]
+      elif n == 2: result.add align($cm, 2, '0')
+      else: result.add $cm
+      i = j
+    elif ch == 'y' or ch == 'Y':
+      var j = i
+      while j < pattern.len and (pattern[j] == 'y' or pattern[j] == 'Y'): inc j
+      let n = j - i
+      if n <= 2: result.add align($(cy mod 100), 2, '0')
+      else: result.add align($cy, 4, '0')
+      i = j
+    else:
+      result.add ch
+      inc i
+
+type
+  TokenKind = enum tkDay, tkMonth, tkMonthName, tkYear
+
+proc formatOrder(fmt: string): seq[TokenKind] =
+  result = @[]
+  var i = 0
+  while i < fmt.len:
+    let ch = fmt[i]
+    if ch == '\'':
+      inc i
+      while i < fmt.len:
+        if fmt[i] == '\'':
+          if i + 1 < fmt.len and fmt[i + 1] == '\'': i += 2
+          else:
+            inc i
+            break
+        else:
+          inc i
+    elif ch == 'd' or ch == 'D':
+      var j = i
+      while j < fmt.len and (fmt[j] == 'd' or fmt[j] == 'D'): inc j
+      result.add tkDay
+      i = j
+    elif ch == 'm' or ch == 'M':
+      var j = i
+      while j < fmt.len and (fmt[j] == 'm' or fmt[j] == 'M'): inc j
+      if j - i >= 3: result.add tkMonthName
+      else: result.add tkMonth
+      i = j
+    elif ch == 'y' or ch == 'Y':
+      var j = i
+      while j < fmt.len and (fmt[j] == 'y' or fmt[j] == 'Y'): inc j
+      result.add tkYear
+      i = j
+    else:
+      inc i
+
+proc matchMonthName(tok: string, settings: DateSettings): int =
+  let low = tok.toLowerAscii
+  if low.len == 0: return 0
+  for i in 0 ..< 12:
+    if settings.longMonthNames[i].toLowerAscii == low or
+       settings.shortMonthNames[i].toLowerAscii == low:
+      return i + 1
+  let eng = englishDateSettings()
+  for i in 0 ..< 12:
+    if eng.longMonthNames[i].toLowerAscii == low or
+       eng.shortMonthNames[i].toLowerAscii == low:
+      return i + 1
+  0
+
+proc expandTwoDigitYear(yy: int): int =
+  ## Maps a 2-digit year into `[now - 50, now + 49]`.
+  let refYear = now().year
+  let lo = refYear - 50
+  let century = (lo div 100) * 100
+  var candidate = century + yy
+  if candidate < lo: candidate += 100
+  if candidate >= lo + 100: candidate -= 100
+  candidate
+
+proc splitDateParts(s: string): seq[string] =
+  result = @[]
+  var cur = ""
+  for ch in s:
+    if ch in {'0'..'9'} or ch in {'a'..'z', 'A'..'Z'} or ord(ch) >= 128:
+      cur.add ch
+    else:
+      if cur.len > 0:
+        result.add cur
+        cur = ""
+  if cur.len > 0:
+    result.add cur
+
+proc isAllDigits(s: string): bool =
+  if s.len == 0: return false
+  for ch in s:
+    if ch notin {'0'..'9'}: return false
+  true
+
+proc parseDate*(s: string, fmt: string, settings: DateSettings): tuple[ok: bool, y, m, d: int] =
+  ## Parses a date string according to `fmt` (or `settings.shortDateFormat`).
+  ## Always accepts ISO `YYYY-MM-DD`, is lenient about separators and missing
+  ## leading zeros, accepts month names, and maps 2-digit years into a window
+  ## 50 years back and 49 ahead.
+  let trimmed = s.strip()
+  if trimmed.len == 0:
+    return (false, 0, 0, 0)
+  let isoParts = trimmed.split('-')
+  if isoParts.len == 3 and isoParts[0].len == 4:
+    let iso = parseIsoDate(trimmed)
+    if iso.ok:
+      return iso
+
+  let pattern = if fmt.len > 0: fmt else: settings.shortDateFormat
+  var order = formatOrder(pattern)
+  let parts = splitDateParts(trimmed)
+  if parts.len != 3:
+    return (false, 0, 0, 0)
+  if order.len != 3:
+    order = @[tkYear, tkMonth, tkDay]
+
+  var y = -1
+  var m = -1
+  var d = -1
+  for i in 0 ..< 3:
+    let tok = parts[i]
+    if isAllDigits(tok):
+      var n = 0
+      try:
+        n = parseInt(tok)
+      except ValueError:
+        return (false, 0, 0, 0)
+      case order[i]
+      of tkDay: d = n
+      of tkMonth, tkMonthName: m = n
+      of tkYear:
+        if tok.len <= 2: y = expandTwoDigitYear(n)
+        else: y = n
+    else:
+      let mn = matchMonthName(tok, settings)
+      if mn > 0 and (order[i] == tkMonthName or order[i] == tkMonth):
+        m = mn
+      elif mn > 0 and m < 0:
+        m = mn
+      else:
+        return (false, 0, 0, 0)
+
+  if y < 1 or y > 9999 or m < 1 or m > 12:
+    return (false, 0, 0, 0)
+  if d < 1 or d > daysInMonth(y, m):
+    return (false, 0, 0, 0)
+  (true, y, m, d)

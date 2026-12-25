@@ -2623,6 +2623,7 @@ proc main() =
   if getEnv("SDL_VIDEO_DRIVER").len == 0: putEnv("SDL_VIDEO_DRIVER", "offscreen")
   if getEnv("SDL_RENDER_DRIVER").len == 0: putEnv("SDL_RENDER_DRIVER", "software")
   Application.init()
+  dateSettings = englishDateSettings()
   Application.forceScale = ShotScale
   # the standard classes register themselves when `dsl/props_std` is imported
 

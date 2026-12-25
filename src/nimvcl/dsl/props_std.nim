@@ -402,13 +402,18 @@ registerClass(FloatSpinEdit, parent = Container, kids = noKids()):
     onChange: NotifyEvent
 
 registerClass(CalendarView, parent = Control):
+  category Behaviour:
+    firstDayOfWeek: FirstDayOfWeek
   category Data:
     year: int
     month: int
     day: int
     dateIso: string
+    minDate: string
+    maxDate: string
   category Events:
     onChange: NotifyEvent
+    onPick: NotifyEvent
 
 registerClass(DateEdit, parent = Container, kids = noKids()):
   category Behaviour:

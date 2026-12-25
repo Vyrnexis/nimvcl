@@ -41,7 +41,7 @@ const propDeps* = [
   ("expanded", @["headerHeight", "expandedHeight", "height"]),
   ("collapsed", @["align", "collapsible", "minSize"]), # neighbour depends on align
   ("imageIndex", @["images"]),
-  ("dateIso", @["allowEmpty"]),
+  ("dateIso", @["allowEmpty", "minDate", "maxDate"]),
   ("stickyScroll", @["folding"]),
   ("textRole", @["font"])]                       # the role replaces an own font colour
 

@@ -566,3 +566,62 @@ block editBaseValuesAndReplacedHandlers:
   doAssert cal.setValueText("2026-06-07") and cal.dateIso == "2026-06-07"
   doAssert not cal.setValueText("nope") and cal.dateIso == "2026-06-07"
   doAssert calLog.seen[^1] == "2026-06-07!"
+
+block calendarRangeAndPaging:
+  dateSettings = englishDateSettings()
+  defer: resetDateSettings()
+  let f = newForm(width = 300, height = 260)
+  defer: f.free()
+  let cal = newCalendarView(f, 2026, 5, 15, 10, 10, 240, 210)
+  cal.firstDayOfWeek = fdMonday
+  doAssert cal.firstDayOfWeek == fdMonday
+  cal.minDate = "2026-05-10"
+  cal.maxDate = "2026-05-20"
+  # Setting min past max moves max along (like SpinEdit).
+  cal.minDate = "2026-06-01"
+  doAssert cal.maxDate == "2026-06-01" and cal.dateIso == "2026-06-01"
+  # Reset to a wider range.
+  cal.minDate = "2026-04-01"
+  cal.maxDate = "2026-07-31"
+  cal.setDate(2026, 5, 15)
+  # Setting max below min moves min along.
+  cal.maxDate = "2026-03-10"
+  doAssert cal.minDate == "2026-03-10" and cal.dateIso == "2026-03-10"
+  cal.minDate = ""
+  cal.maxDate = ""
+  cal.setDate(2026, 5, 15)
+
+  var picks = 0
+  cal.onPick = proc(s: Control) = inc picks
+  var k = keyPageDown
+  cal.doKeyDown(k, {})
+  doAssert k == Key(0) and cal.dateIso == "2026-06-15"
+  k = keyPageUp
+  cal.doKeyDown(k, {})
+  doAssert k == Key(0) and cal.dateIso == "2026-05-15"
+  k = keyPageDown
+  cal.doKeyDown(k, {ssCtrl})
+  doAssert k == Key(0) and cal.dateIso == "2027-05-15"
+  k = keyPageUp
+  cal.doKeyDown(k, {ssCtrl})
+  doAssert k == Key(0) and cal.dateIso == "2026-05-15"
+  k = keyHome
+  cal.doKeyDown(k, {})
+  doAssert k == Key(0) and cal.dateIso == "2026-05-01"
+  k = keyEnd
+  cal.doKeyDown(k, {})
+  doAssert k == Key(0) and cal.dateIso == "2026-05-31"
+  k = keyEnter
+  cal.doKeyDown(k, {})
+  doAssert k == Key(0) and picks == 1
+  # Outside range stays clamped on paging.
+  cal.minDate = "2026-05-10"
+  cal.maxDate = "2026-05-20"
+  cal.setDate(2026, 5, 15)
+  cal.nextMonth()
+  doAssert cal.dateIso == "2026-05-20"
+  cal.prevMonth()
+  doAssert cal.dateIso == "2026-05-10"
+  # Hover and leave do not crash.
+  cal.doMouseMove({}, 120, 100)
+  cal.doMouseLeave()

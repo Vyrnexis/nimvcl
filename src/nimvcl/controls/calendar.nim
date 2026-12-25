@@ -2,80 +2,67 @@
 ## (`YYYY-MM-DD`) with leap-year validation and keyboard navigation.
 
 import std/[strutils, math, times]
-import ./common, ./edit, ./editbase, ./button
-
-proc isLeapYear*(y: int): bool =
-  (y mod 4 == 0 and y mod 100 != 0) or (y mod 400 == 0)
-
-proc daysInMonth*(y, m: int): int =
-  case clamp(m, 1, 12)
-  of 1, 3, 5, 7, 8, 10, 12: 31
-  of 4, 6, 9, 11: 30
-  of 2: (if isLeapYear(y): 29 else: 28)
-  else: 30
-
-proc dayOfWeek*(y, m, d: int): int =
-  ## 0 = Sunday .. 6 = Saturday (Sakamoto's algorithm).
-  const offsets = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4]
-  var yr = y
-  if m < 3: dec yr
-  (yr + yr div 4 - yr div 100 + yr div 400 + offsets[clamp(m, 1, 12) - 1] + d) mod 7
-
-proc formatIsoDate*(y, m, d: int): string =
-  align($y, 4, '0') & "-" & align($m, 2, '0') & "-" & align($d, 2, '0')
-
-proc parseIsoDate*(s: string): tuple[ok: bool, y, m, d: int] =
-  let parts = s.strip().split('-')
-  if parts.len != 3: return (false, 0, 0, 0)
-  try:
-    let y = parseInt(parts[0])
-    let m = parseInt(parts[1])
-    let d = parseInt(parts[2])
-    if y < 1 or y > 9999 or m < 1 or m > 12: return (false, 0, 0, 0)
-    if d < 1 or d > daysInMonth(y, m): return (false, 0, 0, 0)
-    (true, y, m, d)
-  except ValueError:
-    (false, 0, 0, 0)
-
-proc addDays*(y, m, d, delta: int): tuple[y, m, d: int] =
-  ## The date `delta` days after (or before) a valid one, held between
-  ## 0001-01-01 and 9999-12-31.
-  const MaxSpan = 4_000_000
-  var y = y
-  var m = m
-  var d = d + clamp(delta, -MaxSpan, MaxSpan)
-  while d > daysInMonth(y, m):
-    if y == 9999 and m == 12: return (9999, 12, 31)
-    d -= daysInMonth(y, m)
-    inc m
-    if m > 12:
-      m = 1
-      inc y
-  while d < 1:
-    if y == 1 and m == 1: return (1, 1, 1)
-    dec m
-    if m < 1:
-      m = 12
-      dec y
-    d += daysInMonth(y, m)
-  (y, m, d)
+import ../platform/localedate
+import ./common, ./edit, ./editbase, ./button, ./dateformat
+export localedate, dateformat
 
 # --------------------------------------------------------------- CalendarView
 
 type
+  FirstDayOfWeek* = enum
+    fdSystem, fdSunday, fdMonday, fdTuesday, fdWednesday, fdThursday, fdFriday, fdSaturday
+
   CalendarView* = ref object of Control
     fYear, fMonth, fDay: int
+    fFirstDay: FirstDayOfWeek
+    fMinDate, fMaxDate: string
+    fHotDay: int                     # 1..31, 0 = none
+    fHotArrow: int                   # -1 = prev, 1 = next, 0 = none
     onChange*: NotifyEvent
+    onPick*: NotifyEvent
 
 func year*(c: CalendarView): int = c.fYear
 func month*(c: CalendarView): int = c.fMonth
 func day*(c: CalendarView): int = c.fDay
 func dateIso*(c: CalendarView): string = formatIsoDate(c.fYear, c.fMonth, c.fDay)
+func firstDayOfWeek*(c: CalendarView): FirstDayOfWeek = c.fFirstDay
+func minDate*(c: CalendarView): string = c.fMinDate
+func maxDate*(c: CalendarView): string = c.fMaxDate
+
+proc effectiveFirstDow(fd: FirstDayOfWeek): int =
+  case fd
+  of fdSystem: clamp(dateSettings.firstDayOfWeek, 0, 6)
+  of fdSunday: 0
+  of fdMonday: 1
+  of fdTuesday: 2
+  of fdWednesday: 3
+  of fdThursday: 4
+  of fdFriday: 5
+  of fdSaturday: 6
+
+proc clampToRange(minIso, maxIso: string, y, m, d: int): tuple[y, m, d: int] =
+  result = (clamp(y, 1, 9999), clamp(m, 1, 12), d)
+  result.d = clamp(result.d, 1, daysInMonth(result.y, result.m))
+  if minIso.len > 0:
+    let p = parseIsoDate(minIso)
+    if p.ok and compareDates(result.y, result.m, result.d, p.y, p.m, p.d) < 0:
+      result = (p.y, p.m, p.d)
+  if maxIso.len > 0:
+    let p = parseIsoDate(maxIso)
+    if p.ok and compareDates(result.y, result.m, result.d, p.y, p.m, p.d) > 0:
+      result = (p.y, p.m, p.d)
+
+proc inDateRange(minIso, maxIso: string, y, m, d: int): bool =
+  if minIso.len > 0:
+    let p = parseIsoDate(minIso)
+    if p.ok and compareDates(y, m, d, p.y, p.m, p.d) < 0: return false
+  if maxIso.len > 0:
+    let p = parseIsoDate(maxIso)
+    if p.ok and compareDates(y, m, d, p.y, p.m, p.d) > 0: return false
+  true
 
 proc setDate*(c: CalendarView, y, m, d: int) =
-  let ny = clamp(y, 1, 9999)
-  let nm = clamp(m, 1, 12)
-  let nd = clamp(d, 1, daysInMonth(ny, nm))
+  let (ny, nm, nd) = clampToRange(c.fMinDate, c.fMaxDate, y, m, d)
   if ny == c.fYear and nm == c.fMonth and nd == c.fDay: return
   c.fYear = ny
   c.fMonth = nm
@@ -83,6 +70,10 @@ proc setDate*(c: CalendarView, y, m, d: int) =
   c.invalidate()
   c.notifyValue()
   let h = c.onChange
+  if h != nil: h(c)
+
+proc firePick(c: CalendarView) =
+  let h = c.onPick
   if h != nil: h(c)
 
 method hasValue*(c: CalendarView): bool = true
@@ -100,87 +91,219 @@ proc `dateIso=`*(c: CalendarView, s: string) =
   let p = parseIsoDate(s)
   if p.ok: c.setDate(p.y, p.m, p.d)
 
+proc `firstDayOfWeek=`*(c: CalendarView, v: FirstDayOfWeek) =
+  if v == c.fFirstDay: return
+  c.fFirstDay = v
+  c.invalidate()
+
+proc `minDate=`*(c: CalendarView, s: string) =
+  let trimmed = s.strip()
+  if trimmed.len == 0:
+    if c.fMinDate.len == 0: return
+    c.fMinDate = ""
+    c.invalidate()
+    return
+  let p = parseIsoDate(trimmed)
+  if not p.ok: return
+  let norm = formatIsoDate(p.y, p.m, p.d)
+  c.fMinDate = norm
+  if c.fMaxDate.len > 0:
+    let mp = parseIsoDate(c.fMaxDate)
+    if mp.ok and compareDates(p.y, p.m, p.d, mp.y, mp.m, mp.d) > 0:
+      c.fMaxDate = norm
+  c.setDate(c.fYear, c.fMonth, c.fDay)
+  c.invalidate()
+
+proc `maxDate=`*(c: CalendarView, s: string) =
+  let trimmed = s.strip()
+  if trimmed.len == 0:
+    if c.fMaxDate.len == 0: return
+    c.fMaxDate = ""
+    c.invalidate()
+    return
+  let p = parseIsoDate(trimmed)
+  if not p.ok: return
+  let norm = formatIsoDate(p.y, p.m, p.d)
+  c.fMaxDate = norm
+  if c.fMinDate.len > 0:
+    let mp = parseIsoDate(c.fMinDate)
+    if mp.ok and compareDates(p.y, p.m, p.d, mp.y, mp.m, mp.d) < 0:
+      c.fMinDate = norm
+  c.setDate(c.fYear, c.fMonth, c.fDay)
+  c.invalidate()
+
+proc addMonths(y, m, d, delta: int): tuple[y, m, d: int] =
+  let total = (y - 1) * 12 + (m - 1) + delta
+  if total < 0: return (1, 1, 1)
+  if total > 9998 * 12 + 11: return (9999, 12, 31)
+  let ny = total div 12 + 1
+  let nm = total mod 12 + 1
+  (ny, nm, clamp(d, 1, daysInMonth(ny, nm)))
+
 proc prevMonth*(c: CalendarView) =
-  if c.fMonth == 1:
-    if c.fYear <= 1: c.setDate(1, 1, 1)
-    else: c.setDate(c.fYear - 1, 12, c.fDay)
-  else: c.setDate(c.fYear, c.fMonth - 1, c.fDay)
+  let (y, m, d) = addMonths(c.fYear, c.fMonth, c.fDay, -1)
+  c.setDate(y, m, d)
 
 proc nextMonth*(c: CalendarView) =
-  if c.fMonth == 12:
-    if c.fYear >= 9999: c.setDate(9999, 12, 31)
-    else: c.setDate(c.fYear + 1, 1, c.fDay)
-  else: c.setDate(c.fYear, c.fMonth + 1, c.fDay)
+  let (y, m, d) = addMonths(c.fYear, c.fMonth, c.fDay, 1)
+  c.setDate(y, m, d)
 
-const
-  MonthNames = ["January", "February", "March", "April", "May", "June",
-                "July", "August", "September", "October", "November", "December"]
-  WeekdayAbbr = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]
+proc prevYear*(c: CalendarView) =
+  let (y, m, d) = addMonths(c.fYear, c.fMonth, c.fDay, -12)
+  c.setDate(y, m, d)
+
+proc nextYear*(c: CalendarView) =
+  let (y, m, d) = addMonths(c.fYear, c.fMonth, c.fDay, 12)
+  c.setDate(y, m, d)
+
+proc calendarLayout(c: CalendarView): tuple[headerH, dowH, gridTop, cellW, cellH: float32] =
+  result.headerH = 28'f32
+  result.dowH = 20'f32
+  result.gridTop = result.headerH + result.dowH + 2'f32
+  result.cellW = max(16'f32, (c.width - 8'f32) / 7'f32)
+  result.cellH = max(16'f32, (c.height - result.gridTop - 4'f32) / 6'f32)
+
+proc dayAtPoint(c: CalendarView, x, y: float32): int =
+  let lay = c.calendarLayout()
+  if y < lay.gridTop: return 0
+  let col = int(floor((x - 4'f32) / lay.cellW))
+  let row = int(floor((y - lay.gridTop) / lay.cellH))
+  if col < 0 or col >= 7 or row < 0 or row >= 6: return 0
+  let startDow = effectiveFirstDow(c.fFirstDay)
+  let offset = (dayOfWeek(c.fYear, c.fMonth, 1) - startDow + 7) mod 7
+  let d = row * 7 + col - offset + 1
+  if d >= 1 and d <= daysInMonth(c.fYear, c.fMonth): d else: 0
+
+proc arrowAtPoint(c: CalendarView, x, y: float32): int =
+  let lay = c.calendarLayout()
+  if y < 0 or y > lay.headerH: return 0
+  if x >= 0 and x < 28'f32: -1
+  elif x > c.width - 28'f32 and x <= c.width: 1
+  else: 0
 
 method paint*(c: CalendarView, canvas: Canvas) =
   let th = c.theme
   let r = c.clientRect
-  canvas.fillRect(r, if c.ownColor: c.color else: th.surface)
-  canvas.frameRect(r, if c.focused: th.focusRing else: th.border)
-  let headerH = 28'f32
-  let dowH = 20'f32
-  canvas.fillRect(rectF(1, 1, max(0'f32, r.w - 2), headerH), th.surfaceAlt)
-  let title = MonthNames[c.fMonth - 1] & " " & $c.fYear
-  canvas.drawText("<", c.effectiveFont, 10'f32, 6'f32, th.text)
-  canvas.drawText(">", c.effectiveFont, max(24'f32, r.w - 20'f32), 6'f32, th.text)
-  canvas.drawText(title, c.effectiveFont, max(28'f32, (r.w - 90'f32) / 2'f32), 6'f32, th.text)
-  let cellW = max(16'f32, (r.w - 8'f32) / 7'f32)
-  let gridTop = headerH + dowH + 2'f32
-  let cellH = max(16'f32, (r.h - gridTop - 4'f32) / 6'f32)
-  for i, w in WeekdayAbbr:
-    canvas.drawText(w, c.effectiveFont, 4'f32 + float32(i) * cellW + 4'f32, headerH + 3'f32, th.textMuted)
-  let firstDow = dayOfWeek(c.fYear, c.fMonth, 1)
+  let bg = if c.ownColor: c.color else: th.surface
+  let enabled = c.isEnabled
+  let f = c.effectiveFont
+  let ds = dateSettings
+  canvas.fillRect(r, bg)
+  canvas.frameRect(r, if c.focused and enabled: th.focusRing else: th.border)
+  let lay = c.calendarLayout()
+  canvas.fillRect(rectF(1, 1, max(0'f32, r.w - 2), lay.headerH), th.surfaceAlt)
+
+  if enabled and c.fHotArrow == -1:
+    canvas.fillRoundRect(rectF(2, 2, 24, lay.headerH - 4), 3'f32, th.hover)
+  elif enabled and c.fHotArrow == 1:
+    canvas.fillRoundRect(rectF(max(2'f32, r.w - 26), 2, 24, lay.headerH - 4), 3'f32, th.hover)
+
+  let arrowColor = if enabled: th.text else: th.textMuted
+  canvas.drawArrow(pointF(14'f32, lay.headerH / 2'f32), 4'f32, adLeft, arrowColor)
+  canvas.drawArrow(pointF(max(14'f32, r.w - 14'f32), lay.headerH / 2'f32), 4'f32, adRight, arrowColor)
+
+  let title = ds.longMonthNames[c.fMonth - 1] & " " & $c.fYear
+  canvas.textRect(title, f, rectF(28'f32, 0'f32, max(0'f32, r.w - 56'f32), lay.headerH),
+                  if enabled: th.text else: th.textMuted, taCenter, vaCenter)
+
+  let startDow = effectiveFirstDow(c.fFirstDay)
+  for i in 0 ..< 7:
+    let w = ds.shortDayNames[(startDow + i) mod 7]
+    let wr = rectF(4'f32 + float32(i) * lay.cellW, lay.headerH, lay.cellW, lay.dowH)
+    canvas.textRect(w, f, wr, th.textMuted, taCenter, vaCenter)
+
+  let t = now()
+  let (ty, tm, td) = (t.year, ord(t.month), t.monthday)
+  let offset = (dayOfWeek(c.fYear, c.fMonth, 1) - startDow + 7) mod 7
   let dim = daysInMonth(c.fYear, c.fMonth)
   for d in 1 .. dim:
-    let slot = firstDow + d - 1
+    let slot = offset + d - 1
     let col = slot mod 7
     let row = slot div 7
-    let cx = 4'f32 + float32(col) * cellW
-    let cy = gridTop + float32(row) * cellH
-    let cellRect = rectF(cx + 1, cy + 1, max(4'f32, cellW - 2), max(4'f32, cellH - 2))
+    let cx = 4'f32 + float32(col) * lay.cellW
+    let cy = lay.gridTop + float32(row) * lay.cellH
+    let cellRect = rectF(cx + 1, cy + 1, max(4'f32, lay.cellW - 2), max(4'f32, lay.cellH - 2))
+    let allowed = inDateRange(c.fMinDate, c.fMaxDate, c.fYear, c.fMonth, d)
+    let isToday = c.fYear == ty and c.fMonth == tm and d == td
     if d == c.fDay:
-      canvas.fillRoundRect(cellRect, 3'f32, th.accent)
-      canvas.drawText($d, c.effectiveFont, cx + 6'f32, cy + 3'f32, th.accentText)
+      canvas.fillRoundRect(cellRect, 3'f32, if enabled and allowed: th.accent else: th.border)
+      canvas.textRect($d, f, cellRect, if enabled and allowed: th.accentText else: th.textMuted,
+                      taCenter, vaCenter)
     else:
-      canvas.drawText($d, c.effectiveFont, cx + 6'f32, cy + 3'f32, th.text)
+      if enabled and allowed and d == c.fHotDay:
+        canvas.fillRoundRect(cellRect, 3'f32, th.hover)
+      if isToday:
+        canvas.strokeRoundRect(cellRect, 3'f32, th.accent, 1'f32)
+      let tc = if enabled and allowed: th.text else: th.textMuted
+      canvas.textRect($d, f, cellRect, tc, taCenter, vaCenter)
+
+method doMouseMove*(c: CalendarView, sh: ShiftState, x, y: float32) =
+  procCall doMouseMove(Control(c), sh, x, y)
+  let arrow = c.arrowAtPoint(x, y)
+  let day = if arrow == 0: c.dayAtPoint(x, y) else: 0
+  if arrow != c.fHotArrow or day != c.fHotDay:
+    c.fHotArrow = arrow
+    c.fHotDay = day
+    c.invalidate()
+
+method doMouseLeave*(c: CalendarView) =
+  if c.fHotArrow != 0 or c.fHotDay != 0:
+    c.fHotArrow = 0
+    c.fHotDay = 0
+    c.invalidate()
+  procCall doMouseLeave(Control(c))
 
 method doMouseDown*(c: CalendarView, b: MouseButton, sh: ShiftState, x, y: float32) =
   procCall doMouseDown(Control(c), b, sh, x, y)
   if b != mbLeft or not c.isEnabled: return
   c.setFocus()
-  let headerH = 28'f32
-  let dowH = 20'f32
-  if y <= headerH:
-    if x < 28'f32: c.prevMonth()
-    elif x > c.width - 28'f32: c.nextMonth()
+  let arrow = c.arrowAtPoint(x, y)
+  if arrow == -1:
+    c.prevMonth()
     return
-  let gridTop = headerH + dowH + 2'f32
-  if y < gridTop: return
-  let cellW = max(16'f32, (c.width - 8'f32) / 7'f32)
-  let cellH = max(16'f32, (c.height - gridTop - 4'f32) / 6'f32)
-  let col = int(floor((x - 4'f32) / cellW))
-  let row = int(floor((y - gridTop) / cellH))
-  if col < 0 or col >= 7 or row < 0 or row >= 6: return
-  let d = row * 7 + col - dayOfWeek(c.fYear, c.fMonth, 1) + 1
-  if d >= 1 and d <= daysInMonth(c.fYear, c.fMonth):
-    c.day = d
+  elif arrow == 1:
+    c.nextMonth()
+    return
+  let d = c.dayAtPoint(x, y)
+  if d > 0 and inDateRange(c.fMinDate, c.fMaxDate, c.fYear, c.fMonth, d):
+    c.setDate(c.fYear, c.fMonth, d)
+    c.firePick()
 
 method doKeyDown*(c: CalendarView, key: var Key, sh: ShiftState) =
   procCall doKeyDown(Control(c), key, sh)
-  let days =
-    if key == keyLeft: -1
-    elif key == keyRight: 1
-    elif key == keyUp: -7
-    elif key == keyDown: 7
-    else: return
-  key = Key(0)
-  let (y, m, d) = addDays(c.fYear, c.fMonth, c.fDay, days)
-  c.setDate(y, m, d)
+  if key == Key(0): return
+  if key == keyPageUp:
+    key = Key(0)
+    if ssCtrl in sh: c.prevYear() else: c.prevMonth()
+  elif key == keyPageDown:
+    key = Key(0)
+    if ssCtrl in sh: c.nextYear() else: c.nextMonth()
+  elif key == keyHome:
+    key = Key(0)
+    c.setDate(c.fYear, c.fMonth, 1)
+  elif key == keyEnd:
+    key = Key(0)
+    c.setDate(c.fYear, c.fMonth, daysInMonth(c.fYear, c.fMonth))
+  elif key == keyEnter:
+    key = Key(0)
+    if inDateRange(c.fMinDate, c.fMaxDate, c.fYear, c.fMonth, c.fDay):
+      c.firePick()
+  elif key == keyLeft:
+    key = Key(0)
+    let (y, m, d) = addDays(c.fYear, c.fMonth, c.fDay, -1)
+    c.setDate(y, m, d)
+  elif key == keyRight:
+    key = Key(0)
+    let (y, m, d) = addDays(c.fYear, c.fMonth, c.fDay, 1)
+    c.setDate(y, m, d)
+  elif key == keyUp:
+    key = Key(0)
+    let (y, m, d) = addDays(c.fYear, c.fMonth, c.fDay, -7)
+    c.setDate(y, m, d)
+  elif key == keyDown:
+    key = Key(0)
+    let (y, m, d) = addDays(c.fYear, c.fMonth, c.fDay, 7)
+    c.setDate(y, m, d)
 
 proc initCalendarView*(c: CalendarView, owner: Component = nil) =
   c.initControl(owner)
