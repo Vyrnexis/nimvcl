@@ -209,7 +209,7 @@ The work runs on subscription limits, so context size matters as much as the amo
 | Planning | Done | Windows baseline is clean |
 | 1 (0.11) | Done, desktop check passed on Linux | All packages, 11a to 11g. Debug, release and Windows: 104 tests each; NimRAD's tests and the warning check are clean; reviewed |
 | 2 (0.12) | Done, desktop check passed on Linux | All packages, 12a to 12f. Tests pass on Linux (debug, release) and Windows; NimRAD's too. The review's 16 findings are fixed |
-| 3 (0.13) | Built, waiting for the desktop check | 13a to 13e, except ListView groups (V3). Tests pass on Linux (debug, release) and Windows; NimRAD's too. The findings of three reviews are fixed |
+| 3 (0.13) | Done, desktop check passed on Linux | 13a to 13e, except ListView groups (V3). Tests pass on Linux (debug, release) and Windows; NimRAD's too. The findings of three reviews are fixed |
 | 4 to 6 (0.14 to 0.16) | Not started | |
 
 ### Decisions made in stage 1
@@ -244,3 +244,4 @@ The work runs on subscription limits, so context size matters as much as the amo
 
 - **ListView groups (V3):** not built. Group headers would change every place that maps rows to pixels, so it is a package of its own.
 - **Trying it:** the showcase, page Lists & trees; its last tab has dragging between lists and windows, and pictures on the clipboard.
+- **From the desktop check:** the line between the Object Inspector's columns is easier to grab, and NimRAD remembers the width. A picture *file* copied in a file manager is not a picture on the clipboard: `clipboardImage` is nil and `clipboardFiles` has its path. The showcase pastes both.
