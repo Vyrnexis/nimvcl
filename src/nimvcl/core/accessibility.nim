@@ -32,7 +32,7 @@ import ../graphics/geometry
 import ./control, ./form, ./input
 import ../controls/[common, button, checkbox, radiobutton, toggleswitch, label,
                     edit, memo, panel, listbox, listview, treeview, grids,
-                    pagecontrol, combobox, trackbar, progressbar, menus, toolbar,
+                    pagecontrol, combobox, trackbar, rangeslider, progressbar, menus, toolbar,
                     statusbar, scrollbar, imagectl, spinedit, segmentedcontrol, checklistbox,
                     calendar, collapsible, feedback, pathedit, shapes]
 
@@ -294,6 +294,7 @@ proc inferRole(c: Control): A11yRole =
   elif c of TabBase: arTabList
   elif c of SegmentedControl: arTabList
   elif c of TrackBar: arSlider
+  elif c of RangeSlider: arSlider
   elif c of ProgressBar: arProgressBar
   elif c of ScrollBar: arScrollBar
   elif c of MainMenu: arMenuBar
@@ -322,6 +323,7 @@ proc inferValue(c: Control): string =
   elif c of CalendarView: CalendarView(c).dateIso
   elif c of ComboBox: ComboBox(c).text
   elif c of TrackBar: $TrackBar(c).position
+  elif c of RangeSlider: RangeSlider(c).valueText
   elif c of ProgressBar: $ProgressBar(c).position
   elif c of ScrollBar: $int(ScrollBar(c).position)
   elif c of StatusBar: StatusBar(c).simpleText

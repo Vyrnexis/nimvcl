@@ -23,7 +23,7 @@ import ../graphics/[color, font, image, canvas]
 import ../core/[types, component, control, form, timer, datamodule]
 import ../controls/[common, label, linklabel, button, checkbox, radiobutton, panel, paintbox,
                     bevel, imagectl, edit, frame, scrollbar, scrolling, scrollbox,
-                    listbox, menus, progressbar, trackbar, spinedit, splitter,
+                    listbox, menus, progressbar, trackbar, rangeslider, spinedit, splitter,
                     statusbar, toolbar, pagecontrol, flowpanel, memo, combobox,
                     imagelist, treeview, listview, grids, actions, codeedit,
                     codemodel, toggleswitch, segmentedcontrol, richview,
@@ -706,6 +706,23 @@ registerClass(TrackBar, parent = Control):
   category Events:
     onChange: NotifyEvent
 
+registerClass(RangeSlider, parent = Control):
+  keepWhen width, (self.orientation != orHorizontal)      # see ScrollBar
+  keepWhen height, (self.orientation != orHorizontal)
+  category Behaviour:
+    orientation: Orientation
+    min: int
+    max: int
+    minGap: int
+    lowValue: int
+    highValue: int
+    activeThumb: ActiveThumb
+    frequency: int
+    lineSize: int
+    pageSize: int
+  category Events:
+    onChange: NotifyEvent
+
 registerClass(ProgressBar, parent = Control):
   keepWhen width, (self.orientation != orHorizontal)      # see ScrollBar
   keepWhen height, (self.orientation != orHorizontal)
@@ -1210,7 +1227,7 @@ block:
   setDefaultEvent "Form", "onCreate"
   setDefaultEvent "DataModule", "onCreate"
   for cls in ["Edit", "Memo", "ComboBox", "ListBox", "CheckBox", "RadioButton",
-              "ToggleSwitch", "SegmentedControl", "TrackBar", "ScrollBar", "SpinEdit",
+              "ToggleSwitch", "SegmentedControl", "TrackBar", "RangeSlider", "ScrollBar", "SpinEdit",
               "CheckListBox", "RadioGroup", "CheckGroup", "FileNameEdit", "DirectoryEdit",
               "FloatSpinEdit", "CalendarView", "DateEdit"]:
     setDefaultEvent cls, "onChange"

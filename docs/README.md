@@ -72,6 +72,7 @@ quick example, then tables for properties, events and methods.
 | [CalendarView and DateEdit](components/calendar.md) | Month-grid calendar and ISO date input |
 | [ComboBox](components/combobox.md) | Edit or list with a drop-down, owner-drawn rows |
 | [TrackBar](components/trackbar.md) | Slider |
+| [RangeSlider](components/rangeslider.md) | Two-thumb range slider |
 | [ScrollBar](components/scrollbar.md) | Standalone scrollbar |
 
 ### Containers and layout

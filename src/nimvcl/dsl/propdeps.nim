@@ -21,6 +21,8 @@ const propDeps* = [
   ("text", @["itemIndex"]),                      # an edit text overrides the selected row's
   ("value", @["minValue", "maxValue", "decimals"]), # values are clamped and rounded to range/precision
   ("position", @["min", "max", "pageSize"]),
+  ("lowValue", @["min", "max", "minGap"]),
+  ("highValue", @["min", "max", "minGap"]),
   ("cells", @["colCount", "rowCount"]),          # grid cells outside the grid are dropped
   ("colWidths", @["colCount", "defaultColWidth"]),
   ("rowHeights", @["rowCount", "defaultRowHeight"]),

@@ -81,7 +81,7 @@ proc categoryOf(ci: ClassInfo): string =
   case ci.name
   of "Label", "Button", "CheckBox", "RadioButton", "ToggleSwitch",
      "SegmentedControl", "Edit", "Memo", "SpinEdit", "ComboBox", "ListBox",
-     "GroupBox", "Panel", "ScrollBox", "TrackBar", "ProgressBar", "ScrollBar",
+     "GroupBox", "Panel", "ScrollBox", "TrackBar", "RangeSlider", "ProgressBar", "ScrollBar",
      "ColorPicker", "ColorSwatchGrid":
     "standard"
   of "ListView", "ListColumn", "TreeView", "DrawGrid", "StringGrid",
@@ -140,6 +140,7 @@ const Descriptions = {
   "ComboBox": "A drop-down list, optionally with an editable text field and auto-completion.",
   "ListBox": "A scrolling list of text items with single, multiple or extended selection.",
   "TrackBar": "A slider that picks an integer within a range, with optional tick marks.",
+  "RangeSlider": "A slider with two thumbs that picks an integer range.",
   "ProgressBar": "Shows the progress of a task as a filled bar, or an indeterminate marquee.",
   "ScrollBar": "A stand-alone horizontal or vertical scroll bar with a range, a page size and a position.",
   "TreeView": "A scrolling tree of nodes with check boxes, icons, in-place rename and fast handling of 100,000 nodes.",
@@ -202,6 +203,7 @@ proc moduleOf(name: string): string =
   of "ComboBox": "nimvcl/controls/combobox"
   of "ListBox": "nimvcl/controls/listbox"
   of "TrackBar": "nimvcl/controls/trackbar"
+  of "RangeSlider": "nimvcl/controls/rangeslider"
   of "ProgressBar": "nimvcl/controls/progressbar"
   of "ScrollBar": "nimvcl/controls/scrollbar"
   of "TreeView": "nimvcl/controls/treeview"
@@ -468,6 +470,11 @@ proc buildPreview(name: string, f: Form): bool =
     let b = newTrackBar(f, 16, 64, 320, 32)
     b.max = 100
     b.position = 75
+  of "RangeSlider":
+    let a = newRangeSlider(f, 16, 16, 320, 32)
+    a.min = 0
+    a.max = 100
+    a.setRange(20, 75)
   of "ProgressBar":
     let a = newProgressBar(f, 16, 24, 320, 18)
     a.max = 100
@@ -888,6 +895,14 @@ volume.frequency = 10                    # tick mark every 10
 volume.position = 40
 volume.onChange = proc(sender: Control) =
   echo "volume ", TrackBar(sender).position""")
+  result["RangeSlider"] = (360, 100, """
+let price = newRangeSlider(form, 16, 16, 240, 32)
+price.min = 0
+price.max = 100
+price.setRange(20, 80)
+price.onChange = proc(sender: Control) =
+  let rs = RangeSlider(sender)
+  echo rs.lowValue, "..", rs.highValue""")
   result["ProgressBar"] = (360, 120, """
 let bar = newProgressBar(form, 16, 16, 260, 18)
 bar.max = 100
@@ -1560,6 +1575,14 @@ TrackBar volume:
   frequency = 10                         # tick mark every 10
   position = 40
   onChange: echo "volume ", self.volume.position""")
+  result["RangeSlider"] = ("", """
+RangeSlider price:
+  left = 16; top = 16; width = 240; height = 32
+  min = 0
+  max = 100
+  lowValue = 20
+  highValue = 80
+  onChange: echo self.price.valueText""")
   result["ProgressBar"] = ("", """
 ProgressBar bar:
   left = 16; top = 16; width = 260; height = 18
