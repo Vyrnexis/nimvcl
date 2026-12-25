@@ -239,6 +239,10 @@ proc stopDrag(e: Edit) =
 
 # ------------------------------------------------------------ construction
 
+method editChanged*(e: Edit, byCode: bool) {.base.} =
+  ## Called after the edit's text changed, before `onChange`.
+  discard
+
 proc initEdit*(e: Edit, owner: Component = nil) =
   e.initControl(owner)
   e.model = newEditModel()
@@ -253,7 +257,9 @@ proc initEdit*(e: Edit, owner: Component = nil) =
     e.fSettingText = false
     e.touched()
     e.notifyValue(done = byCode)
-    if e.onChange != nil: e.onChange(e)
+    e.editChanged(byCode)
+    let h = e.onChange
+    if h != nil: h(e)
 
 proc newEdit*(parent: Container = nil, text = "", left = 0'f32, top = 0'f32,
               width = -1'f32, height = -1'f32): Edit {.discardable.} =

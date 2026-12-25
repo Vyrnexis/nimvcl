@@ -15,7 +15,7 @@ import nimvcl/platform/[sdlutil, clipboard, events, window, dbus]
 import nimvcl/core/[types, component, theme, control, layout, input, form,
                     timer, datamodule, application, host]
 import nimvcl/controls/[common, label, linklabel, button, checkbox, radiobutton, panel,
-                        paintbox, bevel, imagectl, edit, frame,
+                        paintbox, bevel, imagectl, edit, editbase, frame,
                         scrollbar, scrolling, scrollbox, listbox, menus, hint,
                         progressbar, trackbar, rangeslider, validator, spinedit, splitter, statusbar,
                         toolbar, pagecontrol, flowpanel, dialogs, colordialog,
@@ -36,7 +36,7 @@ export color, geometry, font, image, emoji, context, canvas, rastersurface, sdlu
 export types, component, theme, control, layout, input, form, timer, datamodule,
        application, host
 export common, label, linklabel, button, checkbox, radiobutton, panel, paintbox, bevel,
-       imagectl, edit, frame, scrollbar, scrolling, scrollbox, listbox, menus,
+       imagectl, edit, editbase, frame, scrollbar, scrolling, scrollbox, listbox, menus,
        hint, progressbar, trackbar, rangeslider, validator, spinedit, splitter, statusbar, toolbar,
        pagecontrol, flowpanel, dialogs, colordialog, fontdialog, memomodel, memo, combobox,
        imagelist, viewsupport, virtualization, treeview, listview, gridmodel, grids, valuelist, actions, shortcutprofiles,

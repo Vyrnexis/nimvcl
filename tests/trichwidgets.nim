@@ -69,7 +69,7 @@ block calendarAndDateEdit:
   de.stepDay(-1000)
   doAssert de.dateIso == "0001-01-01"
   k = keyDown
-  de.edit.onKeyDown(de.edit, k, {})
+  de.edit.doKeyDown(k, {})
   doAssert de.dateIso == "0001-01-01"
 
   # DateEdit keeps exact child count across two save/load cycles
@@ -491,3 +491,78 @@ block emptyDate:
   de.clear()
   de.allowEmpty = false
   doAssert not de.isEmpty
+
+type EditBaseValueLog = ref object of ValueLink
+  seen: seq[string]
+
+method valueChanged(l: EditBaseValueLog, c: Control, done: bool) =
+  l.seen.add c.valueText & (if done: "!" else: "")
+
+block editBaseValuesAndReplacedHandlers:
+  let f = newForm(width = 400, height = 200)
+  f.show()
+  defer: f.freeWindow()
+  let other = newEdit(f)
+
+  # Replacing inner edit's onExit/onKeyDown/onChange must not break EditBase controls.
+  let de = newDateEdit(f, "2026-03-10")
+  de.edit.onExit = proc(s: Control) = discard
+  de.edit.onKeyDown = proc(s: Control, k: var Key, sh: ShiftState) = discard
+  let deLog = EditBaseValueLog()
+  de.addValueLink(deLog)
+  de.setFocus()
+  de.edit.text = "2026-04-15"
+  other.setFocus()
+  doAssert de.dateIso == "2026-04-15"
+  doAssert deLog.seen.len >= 1 and deLog.seen[^1] == "2026-04-15!"
+  var k = keyUp
+  de.edit.doKeyDown(k, {})
+  doAssert k == Key(0) and de.dateIso == "2026-04-16"
+
+  let fs = newFloatSpinEdit(f, 1.5)
+  fs.edit.onExit = proc(s: Control) = discard
+  fs.edit.onKeyDown = proc(s: Control, k: var Key, sh: ShiftState) = discard
+  let fsLog = EditBaseValueLog()
+  fs.addValueLink(fsLog)
+  fs.setFocus()
+  fs.edit.text = "3.25"
+  other.setFocus()
+  doAssert fs.value == 3.25
+  doAssert fsLog.seen.len >= 1 and fsLog.seen[^1] == "3.25!"
+  k = keyUp
+  fs.edit.doKeyDown(k, {})
+  doAssert k == Key(0) and abs(fs.value - 3.35) < 0.001
+
+  let sp = newSpinEdit(f, 5)
+  let spLog = EditBaseValueLog()
+  sp.addValueLink(spLog)
+  doAssert sp.hasValue and sp.valueText == "5"
+  doAssert sp.setValueText("12") and sp.value == 12
+  doAssert not sp.setValueText("abc") and sp.value == 12
+  doAssert spLog.seen.len >= 1 and spLog.seen[^1] == "12!"
+
+  let fe = newFileNameEdit(f, "")
+  var feChanges = 0
+  fe.onChange = proc(s: Control) = inc feChanges
+  fe.edit.onChange = proc(s: Control) = discard
+  let feLog = EditBaseValueLog()
+  fe.addValueLink(feLog)
+  doAssert fe.hasValue and fe.setValueText("/tmp/a.txt") and fe.valueText == "/tmp/a.txt"
+  doAssert feChanges == 1 and feLog.seen[^1] == "/tmp/a.txt!"
+
+  let dr = newDirectoryEdit(f, "")
+  var drChanges = 0
+  dr.onChange = proc(s: Control) = inc drChanges
+  dr.edit.onChange = proc(s: Control) = discard
+  let drLog = EditBaseValueLog()
+  dr.addValueLink(drLog)
+  doAssert dr.hasValue and dr.setValueText("/tmp") and dr.valueText == "/tmp"
+  doAssert drChanges == 1 and drLog.seen[^1] == "/tmp!"
+
+  let cal = newCalendarView(f, 2026, 5, 1)
+  let calLog = EditBaseValueLog()
+  cal.addValueLink(calLog)
+  doAssert cal.hasValue and cal.valueText == "2026-05-01"
+  doAssert cal.setValueText("2026-06-07") and cal.dateIso == "2026-06-07"
+  doAssert not cal.setValueText("nope") and cal.dateIso == "2026-06-07"
+  doAssert calLog.seen[^1] == "2026-06-07!"

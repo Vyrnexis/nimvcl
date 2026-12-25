@@ -2,7 +2,7 @@
 ## (`YYYY-MM-DD`) with leap-year validation and keyboard navigation.
 
 import std/[strutils, math, times]
-import ./common, ./edit, ./button
+import ./common, ./edit, ./editbase, ./button
 
 proc isLeapYear*(y: int): bool =
   (y mod 4 == 0 and y mod 100 != 0) or (y mod 400 == 0)
@@ -81,7 +81,16 @@ proc setDate*(c: CalendarView, y, m, d: int) =
   c.fMonth = nm
   c.fDay = nd
   c.invalidate()
-  if c.onChange != nil: c.onChange(c)
+  c.notifyValue()
+  let h = c.onChange
+  if h != nil: h(c)
+
+method hasValue*(c: CalendarView): bool = true
+method valueText*(c: CalendarView): string = c.dateIso
+method setValueText*(c: CalendarView, s: string): bool =
+  let p = parseIsoDate(s)
+  result = p.ok
+  if result: c.setDate(p.y, p.m, p.d)
 
 proc `year=`*(c: CalendarView, y: int) = c.setDate(y, c.fMonth, c.fDay)
 proc `month=`*(c: CalendarView, m: int) = c.setDate(c.fYear, m, c.fDay)
@@ -190,13 +199,11 @@ proc newCalendarView*(parent: Container = nil, year = 2026, month = 1, day = 1,
 # ------------------------------------------------------------------- DateEdit
 
 type
-  DateEdit* = ref object of Container
-    edit*: Edit
+  DateEdit* = ref object of EditBase
     button*: Button
     fYear, fMonth, fDay: int         # all 0 while the date is empty
     fAllowEmpty: bool
     fSyncing: bool
-    onChange*: NotifyEvent
 
 func year*(de: DateEdit): int = de.fYear
 func month*(de: DateEdit): int = de.fMonth
@@ -222,7 +229,10 @@ proc setDate*(de: DateEdit, y, m, d: int) =
   de.fMonth = nm
   de.fDay = nd
   de.syncDateText()
-  if changed and de.onChange != nil: de.onChange(de)
+  if changed:
+    de.notifyValue()
+    let h = de.onChange
+    if h != nil: h(de)
 
 proc setToday(de: DateEdit) =
   let t = now()
@@ -236,7 +246,10 @@ proc clear*(de: DateEdit) =
   de.fMonth = 0
   de.fDay = 0
   de.syncDateText()
-  if changed and de.onChange != nil: de.onChange(de)
+  if changed:
+    de.notifyValue()
+    let h = de.onChange
+    if h != nil: h(de)
 
 proc `allowEmpty=`*(de: DateEdit, v: bool) =
   ## Whether the user can delete the date (default false: an emptied field gets
@@ -253,8 +266,24 @@ proc `dateIso=`*(de: DateEdit, s: string) =
   elif de.fAllowEmpty and s.strip().len == 0: de.clear()
   else: de.syncDateText()
 
-proc commitText*(de: DateEdit) =
+method hasValue*(de: DateEdit): bool = true
+method valueText*(de: DateEdit): string = de.dateIso
+method setValueText*(de: DateEdit, s: string): bool =
+  if s.len == 0:
+    if de.fAllowEmpty:
+      de.clear()
+      return true
+    return false
+  let p = parseIsoDate(s)
+  if p.ok:
+    de.setDate(p.y, p.m, p.d)
+    return true
+  false
+
+method commitText*(de: DateEdit) =
   if de.edit != nil: de.dateIso = de.edit.text
+
+method canStep*(de: DateEdit): bool = true
 
 proc stepDay*(de: DateEdit, delta: int) =
   ## Moves the date by `delta` days; an empty one becomes today.
@@ -265,31 +294,17 @@ proc stepDay*(de: DateEdit, delta: int) =
   let (y, m, d) = addDays(de.fYear, de.fMonth, de.fDay, delta)
   de.setDate(y, m, d)
 
-method focusTarget*(de: DateEdit): Control = de.edit
+method stepValue*(de: DateEdit, dir: int, count = 1) =
+  de.stepDay(dir * count)
 
 proc initDateEdit*(de: DateEdit, owner: Component = nil) =
-  de.initContainer(owner)
+  de.initEditBase(owner)
   de.fYear = 2026
   de.fMonth = 1
   de.fDay = 1
   de.button = newButton(de, "+", width = 26'f32)
   de.button.align = alRight
   de.button.onClick = proc(s: Control) = de.stepDay(1)
-  de.edit = newEdit(de)
-  de.edit.align = alClient
-  de.edit.onExit = proc(s: Control) = de.commitText()
-  de.edit.onKeyDown = proc(s: Control, key: var Key, sh: ShiftState) =
-    case key
-    of keyUp:
-      de.stepDay(1)
-      key = Key(0)
-    of keyDown:
-      de.stepDay(-1)
-      key = Key(0)
-    of keyEnter:
-      de.commitText()
-      de.edit.selectAll()              # Enter stays available to a default button
-    else: discard
   de.syncDateText()
 
 proc newDateEdit*(parent: Container = nil, dateIso = "2026-01-01",

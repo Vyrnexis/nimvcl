@@ -63,11 +63,11 @@ const
       "Container.lastLayoutSize", "Container.layoutInitialized",
       "Container.scrollOffset"]),
     ("a part of a composite control", @[
-      "SpinEdit.edit", "SpinEdit.buttons",
-      "FloatSpinEdit.edit", "FloatSpinEdit.upButton", "FloatSpinEdit.downButton",
-      "FileNameEdit.edit", "FileNameEdit.button",
-      "DirectoryEdit.edit", "DirectoryEdit.button",
-      "DateEdit.edit", "DateEdit.button",
+      "EditBase.edit", "SpinEdit.buttons",
+      "FloatSpinEdit.upButton", "FloatSpinEdit.downButton",
+      "FileNameEdit.button",
+      "DirectoryEdit.button",
+      "DateEdit.button",
       "ColorPicker.preview", "ColorPicker.swatches", "ColorPicker.presetsLbl",
       "ColorPicker.hexLbl", "ColorPicker.hexEdit", "ColorPicker.errorLbl",
       "ColorPicker.rLbl", "ColorPicker.rSpin", "ColorPicker.gLbl",
@@ -91,7 +91,8 @@ const
   UnregisteredClasses: seq[tuple[reason: string, names: seq[string]]] = @[
     ("a base class without properties of its own", @["ClickableControl"]),
     ("a part of a composite control", @[
-      "BarButton", "BarEdit", "SpinButtons", "DockSplit", "DockTabs"]),
+      "BarButton", "BarEdit", "SpinButtons", "EditBase", "EditBaseField",
+      "DockSplit", "DockTabs"]),
     ("made by the library", @["HintPanel", "NonVisualTile"])]
 
 loadForm Registered, "nfm/registration.nif"
