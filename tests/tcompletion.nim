@@ -1,8 +1,9 @@
 ## Headless tests for `completion.nim` and `CodeEdit` completion list (C3).
 
-import std/unittest
+import std/[unittest, strutils, monotimes, times]
 import nimvcl
 import nimvcl/core/popup
+import nimvcl/controls/completion
 
 proc sendKey(c: Control, k: Key, shift: ShiftState = {}): Key =
   result = k
@@ -131,6 +132,101 @@ suite "CodeEdit completion":
     sendText(e, "(")
     check not e.completionVisible      # non-ident closes
     check e.text == "a("               # typed normally
+
+  test "the key presses that come with typed letters keep the list open":
+    let (f, e) = makeEditorForm()
+    defer: f.free()
+    e.onCompletion = proc(ed: CodeEdit, prefix: string, items: var seq[CompletionItem]) =
+      items.add CompletionItem(text: "my_Value", kind: ckVariable)
+      items.add CompletionItem(text: "myth", kind: ckVariable)
+    e.text = "m"
+    e.caretPos = (0, 1)
+    e.showCompletion()
+    discard sendKey(e, Key(ord('y')))
+    sendText(e, "y")
+    check e.completionVisible
+    discard sendKey(e, keyLShift, {ssShift})
+    discard sendKey(e, Key(ord('-')), {ssShift})
+    sendText(e, "_")
+    check e.completionVisible
+    check sendKey(e, keyEnter) == Key(0)
+    check e.text == "my_Value"
+    check e.caretPos == (0, 8)
+    e.showCompletion()
+    check e.completionVisible
+    discard sendKey(e, keyLeft)
+    check not e.completionVisible
+
+  test "a list shown without a handler narrows too":
+    let (f, e) = makeEditorForm()
+    defer: f.free()
+    e.text = "a"
+    e.caretPos = (0, 1)
+    e.showCompletion(@[CompletionItem(text: "alpha"), CompletionItem(text: "abc")])
+    check e.completionVisible
+    let p = topPopup(f)
+    let h = p.bounds.h
+    sendText(e, "l")
+    check e.completionVisible
+    check topPopup(f).bounds.h < h
+    sendText(e, "x")
+    check not e.completionVisible
+
+  test "a late answer is dropped after a click or Escape":
+    let (f, e) = makeEditorForm()
+    defer: f.free()
+    e.onCompletion = proc(ed: CodeEdit, prefix: string, items: var seq[CompletionItem]) =
+      discard
+    e.text = "foo bar"
+    e.caretPos = (0, 3)
+    e.showCompletion()
+    e.hideCompletion()
+    e.showCompletion(@[CompletionItem(text: "foobar")])
+    check not e.completionVisible
+
+  test "Enter goes to the text when code moved the caret off the word":
+    let (f, e) = makeEditorForm()
+    defer: f.free()
+    e.text = "foo bar"
+    e.caretPos = (0, 3)
+    e.showCompletion(@[CompletionItem(text: "foobar")])
+    e.caretPos = (0, 7)
+    discard sendKey(e, keyEnter)
+    check not e.completionVisible
+    check e.text == "foo bar\n"
+
+  test "the list is as wide and high as its painted rows":
+    let (f, e) = makeEditorForm()
+    defer: f.free()
+    e.text = "W"
+    e.caretPos = (0, 1)
+    e.showCompletion(@[CompletionItem(text: "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", detail: "x")])
+    let p = topPopup(f)
+    let list = CompletionList(p.content.controls[0])
+    check list.canMeasure
+    check list.desiredSize == sizeF(p.bounds.w, p.bounds.h)
+
+  test "words: nearest first, Unicode, not the word being typed, bounded":
+    let (f, e) = makeEditorForm()
+    defer: f.free()
+    e.wordCompletion = true
+    var t = ""
+    for i in 0 ..< 1000: t.add "zfar" & $i & "\n"
+    t.add "zünde 9zno\nz"
+    e.text = t
+    e.caretPos = (1001, 1)
+    e.showCompletion()
+    check e.completionVisible
+    let list = CompletionList(topPopup(f).content.controls[0])
+    check list.items[0].text == "zünde"
+    check list.items[1].text == "zfar999"
+    check list.items.len <= 200
+    e.text = repeat("long_word ", 300_000) & "lo"
+    e.caretPos = (0, e.lineAt(0).len)
+    let t0 = getMonoTime()
+    e.showCompletion()
+    check (getMonoTime() - t0).inMilliseconds < 500
+    check e.completionVisible
 
   test "async showCompletion(items) accepted in word, ignored after caret moves":
     let (f, e) = makeEditorForm()

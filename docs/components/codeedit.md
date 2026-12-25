@@ -68,7 +68,7 @@ UTF-8 line (the status bar of an editor shows `line + 1`).
 | `lineComment` | string | Prefix of Ctrl+/; default: the highlighter's `commentToken` (`#` for Nim) |
 | `indentAfter` | string | Characters that make Enter indent one more level (`:=([{` for Nim, `([{` otherwise) |
 | `lineEnding` | `LineEnding` | `leLF` or `leCRLF`, written by `saveToFile` |
-| `encoding` | `TextEncoding` | `teUtf8`, `teUtf16LE`, `teUtf16BE`, `teWindows1252`, `teLatin1`, `teLatin9` used by `saveToFile` / `saveCopyTo`; setting it marks the text modified without changing it |
+| `encoding` | `TextEncoding` | `teUtf8`, `teUtf16LE`, `teUtf16BE`, `teWindows1252`, `teLatin1`, `teLatin9` used by `saveToFile` / `saveCopyTo`; setting it marks the text modified without changing it, and turns `hasBom` on for UTF-16 and off otherwise. Assigning `text` goes back to UTF-8 |
 | `ensureTrailingNewline` | bool | `saveToFile` adds a final newline when missing (default false: the file is written as read) |
 | `topLine`, `visibleRowCount` | int | First line in view, rows that fit |
 | `rowHeight`, `charWidth`, `gutterWidth` | float32 | Metrics in logical pixels |
@@ -128,7 +128,7 @@ caret first unless it lands inside the selection.
 | `setSyntaxStyles(styles)`, `clearSyntaxStyles()`, `hasCustomSyntaxStyles()`, `syntaxStyles()` | Override the theme's syntax highlighting palette (`SyntaxStyles`, `TokenStyle`, `syntaxStylesFor`) persistently across theme changes until cleared |
 | `checkHover()`, `endHover()`, `isHovering()`, `hoverPos()` | Programmatic hover helpers |
 | `posAtPoint(x, y)`, `pointOfPos(pos)`, `caretRect` | Hit testing in client coordinates |
-| `showCompletion()`, `showCompletion(items)`, `hideCompletion()`, `completionVisible` | Built-in completion popup (also supports asynchronous delivery) |
+| `showCompletion()`, `showCompletion(items)`, `hideCompletion()`, `completionVisible` | Built-in completion popup. A handler that has to wait for its items leaves `items` empty and calls `showCompletion(items)` later; the answer is dropped when the caret has left the word or the list was dismissed |
 | `stickyHeaders` | The header lines pinned for the current scroll position |
 | `setExtraCarets(carets)` | Replaces all secondary carets with a `seq`/array of `ExtraCaret(pos, anchor)` in one pass: positions are snapped, overlapping carets merge, and the selection is announced once (cheaper than `addCaret` per caret when restoring many). An empty list is `clearExtraCarets` |
 | `cancelChord()` | Forgets a pending Ctrl+K chord. A host that consumes the chord's second key itself calls this, or the next Ctrl+key would be taken as that second key |

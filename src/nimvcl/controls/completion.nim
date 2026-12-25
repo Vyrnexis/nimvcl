@@ -32,6 +32,7 @@ type
     fScrollTop: int
     fMaxRows: int
     fPrefix: string
+    measureWith*: Control ## measures the text while the list has no window
     onPick*: CompletionPickProc
 
 const
@@ -175,6 +176,7 @@ proc newCompletionList*(owner: Component = nil): CompletionList =
   new result
   result.initCompletionList(owner)
 
+func items*(l: CompletionList): seq[CompletionItem] = l.fAllItems
 func selected*(l: CompletionList): int = l.fSelected
 func hoverIndex*(l: CompletionList): int = l.fHover
 func scrollTop*(l: CompletionList): int = l.fScrollTop
@@ -188,25 +190,30 @@ proc `maxRows=`*(l: CompletionList, v: int) =
   l.fMaxRows = max(v, 1)
   l.invalidate()
 
+proc measurer(l: CompletionList): Control =
+  if l.canMeasure or l.measureWith == nil: Control(l) else: l.measureWith
+
 proc rowHeight*(l: CompletionList): float32 =
-  if l.canMeasure:
-    ceil(l.renderCtx.fontMetrics(l.font).lineHeight + CompRowPadY * 2)
+  let m = l.measurer
+  if m.canMeasure:
+    ceil(m.renderCtx.fontMetrics(l.font).lineHeight + CompRowPadY * 2)
   else:
     ceil(l.font.size * 1.25'f32 + CompRowPadY * 2)
 
 proc desiredSize*(l: CompletionList, minW = 220'f32, maxW = 520'f32): SizeF =
+  ## The size that shows the matches (the first 100 decide the width).
   let bw = l.theme.borderWidth
   let h = float32(l.visibleRows) * l.rowHeight + 2 * bw
   var bestW = minW
   let font = l.font
-  let approxChar = font.size * 0.62'f32
-  let scanEnd = min(l.fMatches.len, 100)
-  for i in 0 ..< scanEnd:
+  let boldF = font.bold()             # the matched part is drawn bold
+  let m = l.measurer
+  for i in 0 ..< min(l.fMatches.len, 100):
+    if bestW >= maxW: break
     let it = l.fAllItems[l.fMatches[i].index]
-    var w = 2 * bw + CompPadX * 2 + CompBadgeW + CompGap
-    w += float32(it.text.len) * approxChar
+    var w = 2 * bw + CompPadX * 2 + CompBadgeW + CompGap + m.textWidth(it.text, boldF)
     if it.detail.len > 0:
-      w += CompDetailGap + float32(it.detail.len) * approxChar
+      w += CompDetailGap + m.textWidth(it.detail, font)
     if w > bestW: bestW = w
   result = sizeF(clamp(ceil(bestW), minW, maxW), h)
 
@@ -300,8 +307,10 @@ method doMouseDown*(l: CompletionList, button: MouseButton, shift: ShiftState,
       l.fSelected = idx
       let item = l.fAllItems[l.fMatches[idx].index]
       l.invalidate()
-      let h = l.onPick
+      procCall doMouseDown(Control(l), button, shift, x, y)
+      let h = l.onPick                # last: it closes the list
       if h != nil: h(item)
+      return
   procCall doMouseDown(Control(l), button, shift, x, y)
 
 method doMouseWheel*(l: CompletionList, shift: ShiftState, dx, dy: float32,

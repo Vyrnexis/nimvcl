@@ -187,3 +187,22 @@ suite "CodeEdit text encodings":
     check readFile(p) == "keep me"
     check e.modified
     check e.fileName == savedName
+
+  test "text= is always UTF-8, and UTF-16 gets its mark":
+    let dir = tempDir("mark")
+    defer: removeDir(dir)
+    let e = newCodeEdit()
+    e.text = "a\0b\0"
+    check e.text == "a\0b\0"
+    check e.encoding == teUtf8
+    e.text = "é"
+    e.encoding = teUtf16LE
+    check e.hasBom
+    e.saveToFile(dir / "u.txt")
+    check readFile(dir / "u.txt") == "\xFF\xFE\xE9\0"
+    let e2 = newCodeEdit()
+    e2.loadFromFile(dir / "u.txt")
+    check e2.encoding == teUtf16LE
+    check e2.text == "é"
+    e2.encoding = teUtf8
+    check not e2.hasBom

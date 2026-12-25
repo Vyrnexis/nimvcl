@@ -810,8 +810,10 @@ proc loadText*(m: CodeModel, data: string): LoadReport =
 proc setEncoding*(m: CodeModel, e: TextEncoding) =
   ## Changes the encoding `saveFile` / `saveCopy` write. The text is not
   ## changed and the document counts as modified until it is saved again.
+  ## UTF-16 is written with a BOM (`hasBom`), the others without one.
   if e == m.fEncoding: return
   m.fEncoding = e
+  m.fBom = e in {teUtf16LE, teUtf16BE}
   m.fModified = true
   m.savedStep = -1
 
@@ -841,8 +843,9 @@ proc loadFile*(m: CodeModel, path: string, encoding: TextEncoding): LoadReport =
   m.loadText(readFile(path), encoding)
 
 proc setText*(m: CodeModel, s: string) =
-  ## Programmatic replacement (line endings detected like `loadText`).
-  discard m.loadText(s)
+  ## Programmatic replacement by the UTF-8 text `s` (line endings detected like
+  ## `loadText`); the encoding becomes UTF-8.
+  discard m.loadText(s, teUtf8)
 
 proc c_fflush(f: File): cint {.importc: "fflush", header: "<stdio.h>".}
 proc c_ferror(f: File): cint {.importc: "ferror", header: "<stdio.h>".}
