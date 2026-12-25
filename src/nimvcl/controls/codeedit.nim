@@ -2869,12 +2869,40 @@ proc ctrlTarget(e: CodeEdit, shift: ShiftState, x, y: float32,
   pos = (line, col)
   true
 
+proc publishPrimary(e: CodeEdit) =
+  let m = e.fModel
+  if not m.hasSelection: return
+  let s = m.selection
+  let a = s.startPos
+  let b = s.endPos
+  var total = 0
+  if a.line == b.line:
+    total = b.col - a.col
+  else:
+    total = m.lineLen(a.line) - a.col + 1
+    var l = a.line + 1
+    while l < b.line and total <= MaxPrimarySelectionBytes:
+      total += m.lineLen(l) + 1
+      inc l
+    total += b.col
+  if total <= MaxPrimarySelectionBytes:
+    editPrimarySet(m.selectedText)
+
 method doMouseDown*(e: CodeEdit, button: MouseButton, shift: ShiftState,
                     x, y: float32) =
   procCall doMouseDown(Control(e), button, shift, x, y)
   e.endHover()
   if e.composition.len > 0: return
-  if button == mbMiddle: return
+  if button == mbMiddle:
+    if e.readOnly: return
+    let s = editPrimaryGet()
+    if s.len == 0: return
+    e.clearExtraCarets()
+    e.fModel.setCaret(e.posAtPoint(x, y))
+    e.fDesiredX = -1
+    discard e.fModel.typeText(s)
+    e.touched()
+    return
   let m = e.fModel
   e.fDesiredX = -1
   let pinned = e.stickyRowAt(x, y)
@@ -3067,7 +3095,9 @@ method doMouseLeave*(e: CodeEdit) =
 method doMouseUp*(e: CodeEdit, button: MouseButton, shift: ShiftState,
                   x, y: float32) =
   procCall doMouseUp(Control(e), button, shift, x, y)
-  if button == mbLeft: e.stopDrag()
+  if button == mbLeft:
+    e.stopDrag()
+    e.publishPrimary()
 
 method captureLost*(e: CodeEdit) =
   e.stopDrag()
@@ -3113,6 +3143,7 @@ method doKeyDown*(e: CodeEdit, key: var Key, shift: ShiftState) =
     key = Key(0)
     return
   let keepV = key in [keyUp, keyDown, keyPageUp, keyPageDown]
+  let prevSel = m.selection
   var handled = true
   var follow = true
   var touchedAlready = false
@@ -3196,6 +3227,8 @@ method doKeyDown*(e: CodeEdit, key: var Key, shift: ShiftState) =
     if e.gotoLineDialog != nil: e.gotoLineDialog(e)
   else: handled = false
   if handled:
+    if m.selection != prevSel:
+      e.publishPrimary()
     key = Key(0)
     if not touchedAlready: e.touched(follow)
 

@@ -6,7 +6,7 @@ import sdl3 except Color
 import nimvcl/core/[types, control, form, application, input, timer, theme]
 import nimvcl/platform/[events, window]
 import nimvcl/graphics/[context, color]
-import nimvcl/controls/[edit, editmodel]
+import nimvcl/controls/[edit, editmodel, spinedit]
 import nimvcl/dsl/[props, props_std, nfm]
 privateAccess(Edit)
 
@@ -716,3 +716,70 @@ suite "edit":
     e.onChange = proc(s: Control) = raise newException(ValueError, "boom")
     expect ValueError: e.clear()
     check e.readOnly
+
+suite "primary selection":
+  test "Edit publishes selection, middle-clicks without touching clipboard":
+    var primary = ""
+    let oldGet = editPrimaryGet
+    let oldSet = editPrimarySet
+    editPrimaryGet = proc(): string = primary
+    editPrimarySet = proc(s: string) = primary = s
+    defer:
+      editPrimaryGet = oldGet
+      editPrimarySet = oldSet
+
+    let f = newShown()
+    let e = f.mkEdit("hello world")
+    e.setFocus()
+    f.settle()
+    clip = "normal-clip"
+    f.key(keyHome)
+    f.key(keyRight, {ssShift})
+    f.key(keyRight, {ssShift})
+    check primary == "he"
+    check clip == "normal-clip"
+
+    proc middleClick(f: Form, x, y: float32) =
+      Application.dispatch(PlatformEvent(kind: ekMouseDown, windowId: f.win.id,
+                                         x: x, y: y, button: mbMiddle, clicks: 1))
+      Application.dispatch(PlatformEvent(kind: ekMouseUp, windowId: f.win.id,
+                                         x: x, y: y, button: mbMiddle, clicks: 1))
+
+    # middle-click inserts at click and leaves normal clipboard alone
+    primary = "X\nY"
+    f.middleClick(e.left + 8, e.top + 8)
+    check e.text.contains("X Y")
+    check clip == "normal-clip"
+    # one undo removes the whole middle-click insert
+    f.ctrl('z')
+    check e.text == "hello world"
+
+    # readOnly blocks middle-click paste
+    e.readOnly = true
+    f.middleClick(e.left + 8, e.top + 8)
+    check e.text == "hello world"
+    e.readOnly = false
+
+    # password Edit never publishes to primary selection
+    primary = "untouched"
+    e.password = true
+    f.ctrl('a')
+    check primary == "untouched"
+    e.password = false
+
+    # onPaste can reject or modify middle-click paste
+    var seenPaste = ""
+    e.onPaste = proc(s: Edit, t: var string, allow: var bool) =
+      seenPaste = t
+      t = "OK"
+    primary = "raw"
+    f.middleClick(e.left + 8, e.top + 8)
+    check seenPaste == "raw" and e.text.contains("OK")
+
+    # SpinEdit filters middle-click paste through its digit filter
+    let sp = newSpinEdit(f, 0, 10, 60, 120, 28)
+    sp.edit.text = ""
+    f.settle()
+    primary = "1a2b3"
+    f.middleClick(sp.left + 8, sp.top + 8)
+    check sp.edit.text == "123"

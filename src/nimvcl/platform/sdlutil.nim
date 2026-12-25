@@ -54,3 +54,22 @@ var openUrlImpl*: proc(url: string): bool = sdlOpenUrl
 proc setClipboard*(text: string): bool =
   ## Sets the clipboard text.
   sdl3.setClipboardText(text.cstring)
+
+proc getPrimarySelection*(): string =
+  ## Primary selection text on Linux/BSD (X11, Wayland); "" elsewhere.
+  when defined(linux) or defined(freebsd) or defined(openbsd) or
+       defined(netbsd) or defined(dragonfly):
+    let p = sdl3.getPrimarySelectionText()
+    if p == nil: return ""
+    result = $p
+    sdlFree(p)
+  else:
+    result = ""
+
+proc setPrimarySelection*(text: string): bool =
+  ## Sets the primary selection text on Linux/BSD (X11, Wayland); no-op elsewhere.
+  when defined(linux) or defined(freebsd) or defined(openbsd) or
+       defined(netbsd) or defined(dragonfly):
+    result = sdl3.setPrimarySelectionText(text.cstring)
+  else:
+    result = false

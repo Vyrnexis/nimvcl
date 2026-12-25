@@ -936,6 +936,24 @@ proc flattenBreaks(s: string): string =
   ## wantReturns = false: every line break (typed, IME or pasted) becomes a space.
   s.replace("\r\n", " ").replace('\n', ' ').replace('\r', ' ')
 
+proc publishPrimary(e: Memo) =
+  let m = e.model
+  if not m.hasSelection: return
+  let a = m.selStartPos
+  let b = m.selEndPos
+  var total = 0
+  if a.line == b.line:
+    total = b.col - a.col
+  else:
+    total = m.lineLen(a.line) - a.col + 1
+    var l = a.line + 1
+    while l < b.line and total <= MaxPrimarySelectionBytes:
+      total += m.lineLen(l) + 1
+      inc l
+    total += b.col
+  if total <= MaxPrimarySelectionBytes:
+    editPrimarySet(m.selectedText)
+
 proc pasteFromClipboard*(e: Memo) =
   if e.readOnly: return
   let s = editClipboardGet()
@@ -1110,7 +1128,21 @@ method releaseResources*(e: Memo) =
 method doMouseDown*(e: Memo, button: MouseButton, shift: ShiftState,
                     x, y: float32) =
   procCall doMouseDown(Control(e), button, shift, x, y)
-  if button != mbLeft or e.composition.len > 0: return
+  if e.composition.len > 0: return
+  if button == mbMiddle:
+    if e.readOnly: return
+    let s = editPrimaryGet()
+    if s.len == 0: return
+    e.prepare()
+    e.model.setCaret(e.posAtPoint(x, y))
+    var t = s
+    if not e.fWantReturns: t = flattenBreaks(t)
+    if e.model.insert(t): e.fModified = true
+    e.fEol = false
+    e.fDesiredX = -1
+    e.touched()
+    return
+  if button != mbLeft: return
   let m = e.model
   let now = getMonoTime()
   e.fDesiredX = -1
@@ -1178,7 +1210,9 @@ method doMouseMove*(e: Memo, shift: ShiftState, x, y: float32) =
 
 method doMouseUp*(e: Memo, button: MouseButton, shift: ShiftState, x, y: float32) =
   procCall doMouseUp(Control(e), button, shift, x, y)
-  if button == mbLeft: e.stopDrag()
+  if button == mbLeft:
+    e.stopDrag()
+    e.publishPrimary()
 
 method captureLost*(e: Memo) =
   e.stopDrag()
@@ -1229,6 +1263,8 @@ method doKeyDown*(e: Memo, key: var Key, shift: ShiftState) =
   if ssAlt in shift or ssSuper in shift: return
   let keepX = key in [keyUp, keyDown, keyPageUp, keyPageDown]
   let page = max(int(e.viewport.h / max(e.rowH, 1)) - 1, 1)
+  let prevAnchor = m.anchor
+  let prevCaret = m.caret
   var handled = true
   var follow = true
   if not keepX: e.fDesiredX = -1
@@ -1287,6 +1323,8 @@ method doKeyDown*(e: Memo, key: var Key, shift: ShiftState) =
     if m.redo(): e.fModified = true
   else: handled = false
   if handled:
+    if m.anchor != prevAnchor or m.caret != prevCaret:
+      e.publishPrimary()
     key = Key(0)
     e.touched(follow)
 

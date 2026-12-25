@@ -231,8 +231,12 @@ proc spinFilter(s: SpinEdit, text: string): string =
     if ch in {'0'..'9'} or
        (ch == '-' and s.fRng.lo < 0 and i == 0 and s.edit.selStart == 0): result.add ch
 
+method pasteText*(e: SpinField, s: string) =
+  if not e.readOnly and s.len > 0:
+    discard e.insertText(e.spin.spinFilter(s))
+
 proc pasteDigits(e: SpinField) =
-  if not e.readOnly: discard e.insertText(e.spin.spinFilter(editClipboardGet()))
+  if not e.readOnly: e.pasteText(editClipboardGet())
 
 method runEditCommand*(e: SpinField, cmd: EditCommand) =
   if cmd == cmdPaste: e.pasteDigits()

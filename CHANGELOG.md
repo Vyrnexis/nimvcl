@@ -56,6 +56,9 @@ between minor versions.
 
 ### Controls
 
+- `Edit`, `Memo` and `CodeEdit`: primary selection support on Linux/BSD (X11,
+  Wayland); selecting text publishes it and a middle click inserts it at the
+  click without touching the clipboard.
 - `Edit`, `Memo` and `CodeEdit`: caret movement, Shift selection, Delete,
   Backspace and mouse hits treat grapheme clusters (combining marks, variation
   selectors, skin tones, ZWJ sequences, flags, keycaps, tag sequences) as one.

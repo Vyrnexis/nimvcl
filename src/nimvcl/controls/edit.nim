@@ -79,11 +79,15 @@ const
   TextPad = 6'f32
   TextPadNoBorder = 2'f32
   DefaultPasswordChar* = Rune(0x2022)   ## the bullet `password = true` masks with
+  MaxPrimarySelectionBytes* = 1024 * 1024  ## cap for automatic primary selection copies
 
 var
   editClipboardGet*: proc(): string = proc(): string = Application.clipboard
   editClipboardSet*: proc(s: string) = proc(s: string) = Application.clipboard = s
     ## The clipboard Edit uses; tests replace them.
+  editPrimaryGet*: proc(): string = proc(): string = Application.primarySelection
+  editPrimarySet*: proc(s: string) = proc(s: string) = Application.primarySelection = s
+    ## The primary selection Edit, Memo and CodeEdit use; tests replace them.
 
 # ----------------------------------------------------------------- helpers
 
@@ -401,26 +405,36 @@ proc cutToClipboard*(e: Edit) =
   editClipboardSet(e.model.selectedText)
   discard e.model.deleteSelection()
 
+proc publishPrimary(e: Edit) =
+  if e.isPassword or not e.model.hasSelection: return
+  if e.model.selLength > MaxPrimarySelectionBytes: return
+  editPrimarySet(e.model.selectedText)
+
+method pasteText*(e: Edit, s: string) {.base.} =
+  ## Inserts `s` as one undo step following Paste rules (`readOnly`, `onPaste`,
+  ## line breaks/tabs turned into spaces, `maxLength`, `numbersOnly`, `charCase`).
+  if e.readOnly or s.len == 0: return
+  var src = s
+  if e.onPaste != nil:
+    var allow = true
+    e.onPaste(e, src, allow)
+    if not allow or src.len == 0: return
+  var t = newStringOfCap(src.len)
+  var i = 0
+  while i < src.len:
+    if src[i] in {'\r', '\n', '\t'}:
+      if src[i] == '\r' and i + 1 < src.len and src[i + 1] == '\n': inc i
+      t.add ' '
+    else: t.add src[i]
+    inc i
+  discard e.model.insert(t)
+
 proc pasteFromClipboard*(e: Edit) =
   ## Inserts the clipboard text; line breaks and tabs become spaces (the
   ## single-line model drops other control characters). Calls `onPaste` first
   ## with the original clipboard text.
   if e.readOnly: return
-  var s = editClipboardGet()
-  if s.len == 0: return
-  if e.onPaste != nil:
-    var allow = true
-    e.onPaste(e, s, allow)
-    if not allow or s.len == 0: return
-  var t = newStringOfCap(s.len)
-  var i = 0
-  while i < s.len:
-    if s[i] in {'\r', '\n', '\t'}:
-      if s[i] == '\r' and i + 1 < s.len and s[i + 1] == '\n': inc i
-      t.add ' '
-    else: t.add s[i]
-    inc i
-  discard e.model.insert(t)
+  e.pasteText(editClipboardGet())
 
 method hasEditMenu*(e: Edit): bool = true
 
@@ -550,7 +564,16 @@ method doMouseLeave*(e: Edit) =
 method doMouseDown*(e: Edit, button: MouseButton, shift: ShiftState,
                     x, y: float32) =
   procCall doMouseDown(Control(e), button, shift, x, y)
-  if button != mbLeft or e.composition.len > 0: return
+  if e.composition.len > 0: return
+  if button == mbMiddle:
+    if e.readOnly: return
+    let s = editPrimaryGet()
+    if s.len == 0: return
+    e.model.setCaret(e.modelIndexAt(x))
+    e.pasteText(s)
+    e.touched()
+    return
+  if button != mbLeft: return
   let m = e.model
   let now = getMonoTime()
   e.keepSelPress = e.fAutoSelect and ssDouble notin shift and e.enterSelAt != MonoTime() and
@@ -614,6 +637,7 @@ method doMouseUp*(e: Edit, button: MouseButton, shift: ShiftState, x, y: float32
   if button == mbLeft:
     e.keepSelPress = false
     e.stopDrag()
+    e.publishPrimary()
 
 method captureLost*(e: Edit) =
   e.keepSelPress = false
@@ -627,6 +651,8 @@ method doKeyDown*(e: Edit, key: var Key, shift: ShiftState) =
   let ctrl = ssCtrl in shift
   let shf = ssShift in shift
   if ssAlt in shift or ssSuper in shift: return
+  let prevAnchor = m.anchor
+  let prevCaret = m.caret
   var handled = true
   if key == keyLeft:
     if ctrl: m.moveWordLeft(shf) else: m.moveLeft(shf)
@@ -651,6 +677,8 @@ method doKeyDown*(e: Edit, key: var Key, shift: ShiftState) =
   elif ctrl and key == 'y'.key: discard m.redo()
   else: handled = false
   if handled:
+    if m.anchor != prevAnchor or m.caret != prevCaret:
+      e.publishPrimary()
     key = Key(0)
     e.touched()
 

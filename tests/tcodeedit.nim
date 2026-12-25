@@ -22,12 +22,15 @@ echo foo(3)
 
 var
   clip = ""
+  primary = ""
   changes = 0
   moves: seq[CodePos]
   modEvents = 0
 
 editClipboardGet = proc(): string = clip
 editClipboardSet = proc(s: string) = clip = s
+editPrimaryGet = proc(): string = primary
+editPrimarySet = proc(s: string) = primary = s
 
 proc newShown(): Form =
   result = newForm(nil, 640, 480)
@@ -613,10 +616,19 @@ suite "codeedit":
     # below the text: the end of the last line
     f.clickAt(e.left + e.gutterWidth + 60, e.top + e.height - 6)
     check e.caretPos == (2, 5)
-    # a middle click does nothing
+    # empty primary selection: a middle click does nothing
+    primary = ""
     f.mouse(ekMouseDown, x5, y5, button = mbMiddle)
     f.mouse(ekMouseUp, x5, y5, button = mbMiddle)
     check e.caretPos == (2, 5)
+    # non-empty primary selection: inserts at click without touching clipboard
+    clip = "keep"
+    primary = "XYZ"
+    f.mouse(ekMouseDown, x5, y5, button = mbMiddle)
+    f.mouse(ekMouseUp, x5, y5, button = mbMiddle)
+    check "XYZ" in e.text and clip == "keep"
+    f.ctrl('z')
+    check "XYZ" notin e.text
 
   test "mouse: right click moves the caret unless inside the selection":
     let f = newShown()

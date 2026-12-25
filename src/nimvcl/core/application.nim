@@ -181,6 +181,14 @@ proc `clipboard=`*(a: TApplication, text: string) =
   ## (even where SDL does not echo the app's own copies).
   if setClipboard(text): a.checkClipboard()
 
+proc primarySelection*(a: TApplication): string =
+  ## Primary selection text (Linux/BSD only; "" elsewhere).
+  getPrimarySelection()
+
+proc `primarySelection=`*(a: TApplication, text: string) =
+  ## Sets the primary selection text (Linux/BSD only; no-op elsewhere).
+  discard setPrimarySelection(text)
+
 proc cursor*(a: TApplication): Cursor = forcedCursor()
 proc `cursor=`*(a: TApplication, v: Cursor) =
   ## The mouse cursor for the whole application (VCL `Screen.Cursor`), whatever
