@@ -28,7 +28,7 @@ import ../controls/[common, label, linklabel, button, checkbox, radiobutton, pan
                     imagelist, treeview, listview, grids, valuelist, actions, codeedit,
                     codemodel, toggleswitch, segmentedcontrol, richview,
                     colordialog, fontdialog, dialogs, trayicon, docking, diffview, findbar,
-                    checklistbox, pathedit, calendar, collapsible, feedback, shapes]
+                    checklistbox, pathedit, searchedit, calendar, collapsible, feedback, shapes]
 import ./props
 export props
 
@@ -668,6 +668,24 @@ registerClass(Edit, parent = Control):
     onSuggestionPicked: SuggestionPickedEvent
   skipWhen password, (self.isPassword and self.passwordChar != DefaultPasswordChar)
   skipWhen passwordChar, (self.passwordChar == DefaultPasswordChar)
+
+registerClass(SearchEdit, parent = Container, kids = noKids()):
+  category Appearance:
+    placeholder: string
+  category Behaviour:
+    readOnly: bool
+    searchDelay: int
+    suggestMinChars: int
+    suggestMode: SuggestMode
+    maxSuggestions: int
+  category Data:
+    text: string
+    suggestions: seq[string]
+  category Events:
+    onChange: NotifyEvent
+    onSearch: NotifyEvent
+    onGetSuggestions: GetSuggestionsEvent
+    onSuggestionPicked: SuggestionPickedEvent
 
 registerClass(Memo, parent = ScrollingControl):
   category Appearance:
@@ -1363,7 +1381,7 @@ block:
   for cls in ["Edit", "Memo", "ComboBox", "ListBox", "CheckBox", "RadioButton",
               "ToggleSwitch", "SegmentedControl", "TrackBar", "RangeSlider", "ScrollBar", "SpinEdit",
               "CheckListBox", "RadioGroup", "CheckGroup", "FileNameEdit", "DirectoryEdit",
-              "FloatSpinEdit", "CalendarView", "DateEdit", "TimeEdit"]:
+              "FloatSpinEdit", "CalendarView", "DateEdit", "TimeEdit", "SearchEdit"]:
     setDefaultEvent cls, "onChange"
   setDefaultEvent "PaintBox", "onPaint"
   setDefaultEvent "ColorPicker", "onChange"
