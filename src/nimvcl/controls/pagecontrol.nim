@@ -1031,6 +1031,13 @@ proc `activePage=`*(p: PageControl, s: TabSheet) =
   let i = p.sheetIndex(s)
   if i >= 0: p.tabIndex = i
 
+method revealChild*(p: PageControl, child: Control, show: bool): bool =
+  if not (child of TabSheet): return procCall revealChild(Container(p), child, show)
+  let s = TabSheet(child)
+  if s == p.activePage: return s.visible
+  result = p.showTabs and s.tabVisible and s.isEnabled
+  if result and show: p.activePage = s
+
 proc pageCount*(p: PageControl): int = p.tabCount
 
 method tabChanged*(p: PageControl, oldIndex, newIndex: int) =

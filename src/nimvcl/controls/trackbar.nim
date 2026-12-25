@@ -8,7 +8,6 @@
 ## the left (horizontal) or the top (vertical, like Windows).
 ## `onChange` fires whenever `position` changes.
 
-import std/parseutils
 import ./[common, rangevalue]
 
 type
@@ -47,7 +46,7 @@ method hasValue*(t: TrackBar): bool = true
 method valueText*(t: TrackBar): string = $t.fRng.pos
 method setValueText*(t: TrackBar, s: string): bool =
   var n = 0
-  result = s.len > 0 and parseInt(s, n) == s.len
+  result = s.parseWhole(n)
   if result: t.position = n
 
 proc `min=`*(t: TrackBar, v: int) =

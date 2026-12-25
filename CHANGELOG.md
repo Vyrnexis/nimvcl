@@ -71,6 +71,11 @@ between minor versions.
   database key) and an object (`itemData`) with each item; `addItem` adds all three.
 - `Control.valueText`, `setValueText` and `hasValue` read and set the value of any
   input control as text; a `ValueLink` follows it without using the events.
+- `RangeSlider`: a slider with two thumbs for a range, with a smallest distance
+  (`minGap`); the part between the thumbs can be dragged.
+- `Validator` checks the value of a control (required, length, number, e-mail,
+  date, pattern or your own rule in `onValidate`) and `validateAll(form)` all of
+  them. `Control.errorText` shows a problem: a red frame, and the text as a hint.
 - `LinkLabel`: static text with clickable inline `<a>` links, keyboard navigation
   and `onLinkClick`.
 - `Edit`, `Memo` and `CodeEdit`: primary selection support on Linux/BSD (X11,

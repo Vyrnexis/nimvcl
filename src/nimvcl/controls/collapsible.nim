@@ -120,6 +120,10 @@ method doMouseDown*(p: CollapsiblePanel, b: MouseButton, sh: ShiftState, x, y: f
   if b == mbLeft and p.isEnabled and y <= p.fHeaderHeight:
     p.toggle()
 
+method revealChild*(p: CollapsiblePanel, child: Control, show: bool): bool =
+  if show and child.visible: p.expanded = true
+  child.visible
+
 proc initCollapsiblePanel*(p: CollapsiblePanel, owner: Component = nil) =
   p.initContainer(owner)
   p.tabStop = true

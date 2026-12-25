@@ -13,8 +13,8 @@
 ## left to the form. `onChange` fires once per change of either value;
 ## `setRange` changes both with a single event.
 
-import std/[parseutils, strutils]
-import ./common
+import std/strutils
+import ./[common, rangevalue]
 
 type
   ActiveThumb* = enum
@@ -221,7 +221,7 @@ method setValueText*(r: RangeSlider, s: string): bool =
   let aStr = s[0 ..< sep]
   let bStr = s[sep + 2 .. ^1]
   var lo, hi = 0
-  if parseInt(aStr, lo) != aStr.len or parseInt(bStr, hi) != bStr.len:
+  if not aStr.parseWhole(lo) or not bStr.parseWhole(hi):
     return false
   r.setRange(lo, hi)
   true
@@ -266,11 +266,15 @@ func highThumbRect*(r: RangeSlider): RectF = r.thumbRectAt(r.fHigh)
 
 func axisOf(r: RangeSlider, x, y: float32): float32 = (if r.horiz: x else: y)
 
+proc moveThumb(r: RangeSlider, t: ActiveThumb, v: int) =
+  ## The user moves one thumb: it stops at the other one instead of pushing it.
+  let gap = effectiveGap(r.fMin, r.fMax, r.fMinGap)
+  if t == atLow: r.lowValue = min(v, subOffset(r.fHigh, gap))
+  else: r.highValue = max(v, addOffset(r.fLow, gap))
+
 proc moveActiveBy(r: RangeSlider, delta: int) =
-  if r.fActive == atLow:
-    r.lowValue = satAdd(r.fLow, delta, r.fMin, r.fMax)
-  else:
-    r.highValue = satAdd(r.fHigh, delta, r.fMin, r.fMax)
+  let cur = if r.fActive == atLow: r.fLow else: r.fHigh
+  r.moveThumb(r.fActive, satAdd(cur, delta, r.fMin, r.fMax))
 
 proc updateHot(r: RangeSlider, x, y: float32) =
   let p = pointF(x, y)
@@ -347,10 +351,10 @@ method doMouseDown*(r: RangeSlider, button: MouseButton, shift: ShiftState,
       r.fGrab = a - loA
     elif a <= loA:
       r.fActive = atLow
-      r.lowValue = satAdd(r.fLow, -r.fPage, r.fMin, r.fMax)
+      r.moveActiveBy(-r.fPage)
     else:
       r.fActive = atHigh
-      r.highValue = satAdd(r.fHigh, r.fPage, r.fMin, r.fMax)
+      r.moveActiveBy(r.fPage)
     r.invalidate()
   procCall doMouseDown(Control(r), button, shift, x, y)
 
@@ -373,13 +377,15 @@ method doMouseMove*(r: RangeSlider, shift: ShiftState, x, y: float32) =
           return
       case r.fDragMode
       of dmLow:
-        r.lowValue = r.axisToPos(a - r.fGrab)
+        r.moveThumb(atLow, r.axisToPos(a - r.fGrab))
       of dmHigh:
-        r.highValue = r.axisToPos(a - r.fGrab)
+        r.moveThumb(atHigh, r.axisToPos(a - r.fGrab))
       of dmRange:
-        let maxLo = subOffset(r.fMax, r.fDragSpan)
+        # a handler may have made the range smaller than the span
+        let span = min(r.fDragSpan, spanU64(r.fMin, r.fMax))
+        let maxLo = subOffset(r.fMax, span)
         let nLo = clamp(r.axisToPos(a - r.fGrab), r.fMin, maxLo)
-        let nHi = addOffset(nLo, r.fDragSpan)
+        let nHi = addOffset(nLo, span)
         r.setRange(nLo, nHi)
       of dmNone, dmDecide:
         discard
@@ -411,9 +417,9 @@ method doKeyDown*(r: RangeSlider, key: var Key, shift: ShiftState) =
   elif key == keyPageDown:
     r.moveActiveBy(r.fPage)
   elif key == keyHome:
-    if r.fActive == atLow: r.lowValue = r.fMin else: r.highValue = r.fMin
+    r.moveThumb(r.fActive, r.fMin)
   elif key == keyEnd:
-    if r.fActive == atLow: r.lowValue = r.fMax else: r.highValue = r.fMax
+    r.moveThumb(r.fActive, r.fMax)
   else:
     handled = false
   if handled: key = Key(0)

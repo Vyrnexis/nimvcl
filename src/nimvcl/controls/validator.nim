@@ -9,7 +9,7 @@
 
 import std/[math, parseutils, strutils, unicode]
 import ../core/[component, control, input]
-import ./minire
+import ./[minire, rangevalue]
 
 type
   ValidatorKind* = enum
@@ -61,11 +61,10 @@ func isValidDate(s: string): bool =
   for i in [0, 1, 2, 3, 5, 6, 8, 9]:
     if s[i] notin {'0'..'9'}: return false
   var y, m, d = 0
-  if parseInt(s[0..3], y) != 4 or parseInt(s[5..6], m) != 2 or
-     parseInt(s[8..9], d) != 2:
+  if not (s[0..3].parseWhole(y) and s[5..6].parseWhole(m) and s[8..9].parseWhole(d)):
     return false
   if m < 1 or m > 12: return false
-  d >= 1 and d <= daysInMonth(y, m)
+  y >= 1 and d >= 1 and d <= daysInMonth(y, m)
 
 func isValidEmail(s: string): bool =
   if s.len == 0: return false
@@ -110,7 +109,8 @@ proc ensureCompiled(v: Validator): bool =
   if v.fPattern.len == 0:
     return true
   try:
-    v.fCompiled = compileRegex(v.fPattern)
+    # anchored, so an alternation such as a|ab finds the match that fits
+    v.fCompiled = compileRegex("^(?:" & v.fPattern & ")$")
     result = true
   except RegexError:
     v.fCompileError = true
@@ -130,7 +130,7 @@ proc checkBuiltIn(v: Validator, text: string): string =
     return ""
   of vkInteger:
     var n = 0
-    if parseInt(text, n) != text.len:
+    if not text.parseWhole(n):
       return "Must be an integer"
     if v.fUseRange:
       let fv = float64(n)
@@ -263,13 +263,17 @@ proc `validateOn=`*(v: Validator, m: ValidateOn) = v.fValidateOn = m
 method valueChanged(l: ValidatorLink, c: Control, done: bool) =
   let v = l.owner
   if v == nil or v.fDesigning or not v.fEnabled or v.fControl != c: return
-  if not done:
-    # Once an error is shown, re-check while typing so it clears immediately.
-    if v.fValidateOn == voChange or not v.fIsValid:
-      discard v.validate()
-  else:
-    if v.fValidateOn in {voExit, voChange} or not v.fIsValid:
-      discard v.validate()
+  # An error that shows is checked again for every change, so it goes away as
+  # soon as the value is right. A value set by code shows no new error: a form
+  # that is filled or emptied would be all red.
+  if v.fValidateOn == voChange or not v.fIsValid:
+    discard v.validate()
+
+method valueLeft(l: ValidatorLink, c: Control) =
+  let v = l.owner
+  if v == nil or v.fDesigning or not v.fEnabled or v.fControl != c: return
+  if v.fValidateOn != voManual or not v.fIsValid:
+    discard v.validate()
 
 method controlFreed(l: ValidatorLink, c: Control) =
   let v = l.owner
@@ -325,9 +329,9 @@ proc collectValidators(c: Component, acc: var seq[Validator]) =
 
 proc validateAll*(root: Component): bool =
   ## Runs every enabled `Validator` owned by `root` (including nested frames
-  ## and containers), skipping hidden or disabled controls. Shows all errors
-  ## and focuses the first invalid control in tab order (without switching
-  ## pages). Returns true when all checked validators pass.
+  ## and containers), skipping controls that are disabled or that the user cannot
+  ## get to. Shows all errors and focuses the first invalid control: in tab
+  ## order when it is visible, otherwise its page is turned to. Returns true when all checked validators pass.
   if root == nil: return true
   var validators: seq[Validator] = @[]
   collectValidators(root, validators)
@@ -336,7 +340,7 @@ proc validateAll*(root: Component): bool =
   for v in validators:
     if v.fDesigning or not v.fEnabled: continue
     let c = v.fControl
-    if c == nil or not c.isVisible or not c.isEnabled: continue
+    if c == nil or not c.canReveal or not c.isEnabled: continue
     if not v.validate():
       result = false
       if c notin bad: bad.add c
@@ -347,3 +351,4 @@ proc validateAll*(root: Component): bool =
         if s == b or s == b.focusTarget or b == s.focusTarget:
           setFocus(s)
           return false
+    if bad[0].canReveal(show = true): bad[0].setFocus()

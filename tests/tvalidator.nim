@@ -257,3 +257,34 @@ suite "Validator":
     check v.validate()
     check validateAll(f)
     check e.errorText == ""
+
+  test "review cases: pages, huge numbers, alternation, values set by code":
+    let f = newForm(nil, 400, 300)
+    let pages = newPageControl(f)
+    let p1 = newTabSheet(pages, "one")
+    let p2 = newTabSheet(pages, "two")
+    let first = newEdit(p1)
+    let e = newEdit(p2)
+    let v = newValidator(f, e)
+    f.show()
+    pages.activePage = p1
+    v.required = true
+    e.text = "x"
+    e.text = ""
+    check v.isValid                       # emptied by code: no error yet
+    check not validateAll(f)              # on a page that is not shown
+    check pages.activePage == p2 and e.focused
+    p2.tabVisible = false
+    pages.activePage = p1
+    check validateAll(f)                  # the user cannot get there
+    p2.tabVisible = true
+    v.kind = vkInteger
+    e.text = "99999999999999999999999"
+    check not v.validate()
+    e.text = $low(int)
+    check v.validate()
+    v.kind = vkPattern
+    v.pattern = "a|ab"
+    e.text = "ab"
+    check v.validate()
+    discard first

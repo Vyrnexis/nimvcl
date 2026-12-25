@@ -416,7 +416,7 @@ method doEnter*(e: ComboEdit) =
 method doExit*(e: ComboEdit) =
   procCall doExit(Edit(e))
   e.combo.invalidate()
-  e.combo.notifyValue()
+  e.combo.notifyLeft()
 
 method focusTarget*(c: ComboBox): Control =
   if c.fStyle == csDropDown: c.fEdit else: c

@@ -473,7 +473,12 @@ method controlFreed*(l: ValueLink, c: Control) {.base.} =
   ## `c` is being freed; the link is already removed from it.
   discard
 
+method valueLeft*(l: ValueLink, c: Control) {.base.} =
+  ## The focus left `c`. Base: a finished change.
+  l.valueChanged(c, true)
+
 func valueLinks*(c: Control): lent seq[ValueLink] = c.fValueLinks
+  ## The links in the order they were added.
 
 proc addValueLink*(c: Control, l: ValueLink) =
   if l != nil and l notin c.fValueLinks: c.fValueLinks.add l
@@ -489,11 +494,19 @@ proc notifyValue*(c: Control, done = true) =
   for l in links:
     if l in c.fValueLinks: l.valueChanged(c, done)
 
+proc notifyLeft*(c: Control) =
+  ## The focus left the control. `doExit` calls it; a control made of others
+  ## calls it when its inner edit is left.
+  if c.fValueLinks.len == 0: return
+  let links = c.fValueLinks
+  for l in links:
+    if l in c.fValueLinks: l.valueLeft(c)
+
 method doExit*(c: Control) {.base.} =
   ## Lost keyboard focus.
   let h = c.onExit
   if h != nil: h(c)
-  c.notifyValue()                      # after `onExit`, which may correct the value
+  c.notifyLeft()                       # after `onExit`, which may correct the value
 
 method acceptsDrag*(c: Control): bool {.base.} =
   ## Whether the control may be a target. Base: when `onDragOver` is set. A
@@ -643,6 +656,20 @@ method revealControl*(c: Container, descendant: Control) {.base.} =
   ## `descendant` (somewhere below `c`) took keyboard focus; scrolling
   ## containers bring it into view. Called for every ancestor, innermost first.
   discard
+
+method revealChild*(c: Container, child: Control, show: bool): bool {.base.} =
+  ## Whether the user can get to `child` by turning a page or opening `c`; with
+  ## `show` that is done. Base: when it is visible.
+  child.fVisible and not c.fChildrenHidden
+
+proc canReveal*(c: Control, show = false): bool =
+  ## Whether `c` is visible, or would be after turning pages and opening
+  ## collapsed panels; with `show` that is done.
+  var x = c
+  while x.fParent != nil:
+    if not x.fParent.revealChild(x, show): return false
+    x = x.fParent
+  x.fVisible
 
 # ----------------------------------------------------------------- setters
 

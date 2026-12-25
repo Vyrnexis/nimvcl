@@ -88,7 +88,7 @@ suite "RangeSlider":
 
     k = keyHome
     rs.doKeyDown(k, {})
-    check rs.highValue == 0 and rs.lowValue == 0 and k == Key(0)
+    check rs.highValue == 32 and rs.lowValue == 32 and k == Key(0)
 
     k = keyTab
     rs.doKeyDown(k, {ssCtrl})
