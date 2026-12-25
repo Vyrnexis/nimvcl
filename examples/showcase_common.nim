@@ -156,6 +156,8 @@ type
     dark*: bool
     listPages*: PageControl           ## the tabs of the "Lists & trees" page
     entryPages*: PageControl          ## the tabs of the "Data entry" page
+    editorPages*: PageControl         ## the tabs of the "Editor & dialogs" page
+    codeEdit*: CodeEdit
     popupMenu*: PopupMenu             ## the context menu of the "Dialogs & menus" page
     cjk*: bool                        ## a CJK fallback font is registered
 
@@ -226,4 +228,4 @@ proc addHook*(ctx: Showcase, page: int, activate: proc(on: bool)) =
 
 const PageNames* = ["Buttons & choices", "Text input", "Ranges", "Lists & trees",
                     "Big data", "Layout", "Painting", "Dialogs & menus", "Form macro",
-                    "Rich document", "Data entry"]
+                    "Rich document", "Data entry", "Editor & dialogs"]
