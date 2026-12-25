@@ -31,7 +31,7 @@ echo memo.text            # lines joined with "\n"
 | `placeholder` | string | Hint while empty |
 | `borderStyle` | `BorderStyle` | `bsSingle` (default) or `bsNone`: no border, no focus ring and square corners, so the control can sit flush in a panel |
 | `caretPos` | `MemoPos` | `(line, col)` with a byte column |
-| `selStart`, `selLength`, `selText` | | Selection in the joined text (byte offsets) |
+| `selStart`, `selLength`, `selText` | | Selection in the joined text (byte offsets). Setting `selText` replaces the selection (one undo step, works when `readOnly`) |
 | `color` | Color | Own background: the editor background; default `theme.surface`. Set it and `parentColor` turns off |
 | `font.color` | Color | Text color (VCL `Font.Color`); alpha 0 (the default) uses the theme's text color. `fontColor` is a shortcut |
 
@@ -47,6 +47,8 @@ echo memo.text            # lines joined with "\n"
 | Method | Description |
 |---|---|
 | `selectAll()`, `select(start, length)`, `clearSelection()` | Selection |
+| `insertText(s)` | Replace the selection or insert at the caret (one undo step, works when `readOnly`) |
+| `replaceRange(first, last, s)` | Replace a `(line, col)` range (one undo step, works when `readOnly`) |
 | `undo()`, `redo()` | History |
 | `copyToClipboard()`, `cutToClipboard()`, `pasteFromClipboard()` | Clipboard |
 | `clear()` | Remove everything |

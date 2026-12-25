@@ -14,7 +14,7 @@ const
   Exceptions: seq[tuple[reason: string, names: seq[string]]] = @[
     ("what the user is doing now, not a setting", @[
       "Edit.caretPos", "Edit.selStart", "Edit.selLength",
-      "Memo.caretPos", "Memo.selStart", "Memo.selLength",
+      "Memo.caretPos", "Memo.selStart", "Memo.selLength", "Memo.selText",
       "CodeEdit.caretPos", "CodeEdit.selection", "CodeEdit.modified",
       "CodeEdit.overwrite", "CodeEdit.hasBom",
       "ListBox.topIndex", "ListView.itemIndex", "TreeView.selected",

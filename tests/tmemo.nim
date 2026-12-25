@@ -557,6 +557,43 @@ suite "memo":
     let px = rgb(int(surf.pixels[o]), int(surf.pixels[o + 1]), int(surf.pixels[o + 2]))
     check px == rgb(200, 220, 240)
 
+  test "selText=, insertText and replaceRange":
+    let f = newShown()
+    let m = f.mkMemo("hello world")
+    var ch = 0
+    m.onChange = proc(s: Control) = inc ch
+    m.select(6, 5)
+    m.selText = "nim"
+    check m.text == "hello nim" and ch == 1 and m.canUndo
+    check m.undo() and m.text == "hello world"
+    m.caretPos = (0, 5)
+    ch = 0
+    check m.insertText("!")
+    check m.text == "hello! world" and ch == 1
+    ch = 0
+    check m.replaceRange((0, 0), (0, 6), "hi")
+    check m.text == "hi world" and ch == 1
+    check m.undo() and m.text == "hello! world"
+    # Works when readOnly
+    m.readOnly = true
+    m.select(0, 6)
+    m.selText = "yo"
+    check m.text == "yo world"
+    check m.replaceRange((0, 3), (0, 8), "memo")
+    check m.text == "yo memo"
+    # Respects maxLength
+    m.maxLength = 9
+    m.caretPos = (0, 7)
+    check m.insertText("12345")
+    check m.text == "yo memo12"
+    check not m.insertText("x")
+    # Respects wantReturns = false
+    m.maxLength = 0
+    m.wantReturns = false
+    m.caretPos = (0, 9)
+    check m.insertText("\na\nb")
+    check m.text == "yo memo12 a b"
+
 suite "memo large":
   setup:
     Application.init()

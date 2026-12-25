@@ -22,6 +22,10 @@ between minor versions.
   automatic reference clearing when the menu is freed.
 - `Toast` gains `duration` (ms, default `0`) to dismiss itself after a delay,
   pausing while hovered and restarting when shown again or updated.
+### Added
+
+- `Memo`: `selText=`, `insertText(s)` and `replaceRange(first, last, s)` replace
+  text programmatically as one undo step, even when `readOnly`.
 
 ### Designer
 

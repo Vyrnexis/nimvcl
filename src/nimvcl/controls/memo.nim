@@ -706,7 +706,9 @@ proc newMemo*(parent: Container = nil, text = "", left = 0'f32, top = 0'f32,
               width = -1'f32, height = -1'f32): Memo {.discardable.} =
   new result
   result.initMemo(parent)
-  if text.len > 0: result.model.setText(text)
+  if text.len > 0:
+    result.model.setText(text)
+    result.fChanged = false
   placeControl(result, parent, left, top, width, height)
 
 # -------------------------------------------------------------- properties
@@ -807,6 +809,24 @@ proc `selLength=`*(e: Memo, v: int) =
   e.model.select(a, e.model.posAtOffset(e.model.offsetOf(a) + max(v, 0)))
   e.touched()
 proc selText*(e: Memo): string = e.model.selectedText
+proc flattenBreaks(s: string): string
+proc replaceRange*(e: Memo, first, last: MemoPos, s: string): bool {.discardable.} =
+  ## Replaces `[first, last)` with `s` as one undo step. Works when `readOnly`,
+  ## respects `maxLength` and `wantReturns`, and fires `onChange`.
+  let t = if e.fWantReturns: s else: flattenBreaks(s)
+  result = e.model.replaceRange(first, last, t)
+  if result:
+    e.fEol = false
+    e.fDesiredX = -1
+    e.touched()
+proc insertText*(e: Memo, s: string): bool {.discardable.} =
+  ## Replaces the selection (or inserts at the caret) with `s` as one undo step.
+  ## Works when `readOnly`, respects `maxLength` and `wantReturns`, and fires
+  ## `onChange`.
+  e.replaceRange(e.model.selStartPos, e.model.selEndPos, s)
+proc `selText=`*(e: Memo, v: string) =
+  ## Replaces the selection (or inserts at the caret) with `v`.
+  discard e.insertText(v)
 proc select*(e: Memo, start, length: int) =
   let a = e.model.posAtOffset(start)
   e.model.select(a, e.model.posAtOffset(start + max(length, 0)))

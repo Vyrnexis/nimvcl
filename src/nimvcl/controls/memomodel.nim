@@ -396,6 +396,20 @@ proc insert*(m: MemoModel, s: string): bool =
   m.edit(m.selStartPos, m.selEndPos, ins, kind, isWord)
   true
 
+proc replaceRange*(m: MemoModel, first, last: MemoPos, s: string): bool =
+  ## Replaces `[first, last)` with `s` as one undo step (works when read-only).
+  ## Sanitises `s` and cuts it to `maxLength`. Returns true when the text changed.
+  var a = m.snapPos(first)
+  var b = m.snapPos(last)
+  if b < a: swap(a, b)
+  var ins = sanitize(s)
+  if m.fMaxLength > 0:
+    let removedRunes = if a == b: 0 else: runeCount(m.textBetween(a, b))
+    ins = truncateRunes(ins, max(m.fMaxLength - (m.fRunes - removedRunes), 0))
+  if ins.len == 0 and a == b: return false
+  m.edit(a, b, ins, opNone)
+  true
+
 proc deleteSelection*(m: MemoModel): bool =
   if m.fReadOnly or not m.hasSelection: return false
   m.edit(m.selStartPos, m.selEndPos, "", opNone)
