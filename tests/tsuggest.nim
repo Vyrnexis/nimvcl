@@ -68,7 +68,7 @@ suite "Edit suggestions popup":
     e.text = ""
     f.typeText("a")
     check e.suggestionsOpen
-    check not e.suggestionPopup.takesFocus
+    check e.suggestionPopup.inputToOwner
     check e.suggestList.items.len == 2
     check e.suggestList.selected == -1
 

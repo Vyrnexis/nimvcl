@@ -445,6 +445,7 @@ proc updateSuggestions(e: Edit) =
   list.setBounds(0, 0, wantW, wantH)
   e.fSuggestAnchor = anchor
   let p = showPopup(f, panel, anchor, plBelow, pkMenu, takesFocus = false)
+  p.inputToOwner = true
   e.fSuggestPopup = p
   e.fSuggestList = list
   p.onClosed = proc(q: PopupWindow) =

@@ -50,7 +50,8 @@ type
     content*: Container
     ui*: UiRoot
     bounds*: RectF              ## in the owner's logical coordinates
-    takesFocus*: bool           ## whether this popup claims keyboard input
+    inputToOwner*: bool         ## keys, text and mouse input for the owner go to
+                                ## it, not to the popup, which only shows
     onClosed*: proc(p: PopupWindow)
     tag*: int
     fClosed: bool
@@ -185,7 +186,8 @@ proc showPopup*(owner: Form, content: Container, anchorRectInForm: RectF,
   ## without, any open chain of `owner` is replaced. The owner must be shown.
   ## A menu without `takesFocus` leaves the keyboard focus with the owner
   ## (Wayland's input method keeps feeding it text): use it for lists that
-  ## narrow while the user types in the owner (code completion).
+  ## narrow while the user types in the owner (code completion). Keys and text
+  ## still go to `content`, unless `inputToOwner` is set on the popup.
   if owner == nil or not owner.hasWindow or not owner.visible:
     raise newException(ValueError, "showPopup: the owner form is not shown")
   case kind
@@ -219,7 +221,7 @@ proc showPopup*(owner: Form, content: Container, anchorRectInForm: RectF,
                               (if kind == pkMenu: psMenu else: psTooltip),
                               focusable = takesFocus)
   result = PopupWindow(owner: owner, parent: parent, kind: kind, content: content,
-                       bounds: r, takesFocus: takesFocus)
+                       bounds: r)
   let ui = newUiRoot(content)        # makes `ui` the host of `content`
   ui.rootGetsMouse = true
   ui.autoSizeRoot = false
@@ -303,14 +305,13 @@ proc handlePopupEvent*(pe: PlatformEvent): bool =
   case pe.kind
   of ekMouseDown:
     closeAllPopups(f)
-    top.takesFocus
-  of ekMouseWheel: top.takesFocus
+    not top.inputToOwner
+  of ekMouseWheel: not top.inputToOwner
   of ekKeyDown, ekKeyUp, ekTextInput, ekTextEditing:
-    if top.takesFocus:
+    if top.inputToOwner: false
+    else:
       routeKey(f, pe)
       true
-    else:
-      false
   of ekWindowFocusLost:
     focusMovedAway(f)
     false
