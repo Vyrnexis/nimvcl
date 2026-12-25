@@ -832,6 +832,7 @@ registerClass(ListColumn, parent = nil, create = newColumnOf(parent),
     maxWidth: float32
     alignment: HAlign
     resizable: bool
+    stretch: bool
   category Behaviour:
     tag: int
 

@@ -61,6 +61,7 @@ ListItem: `caption`, `subItems`, `imageIndex`, `checked`, `selected`, `data`, `t
 | `selectedIndices()`, `selected(i)`, `selCount`, `setSelected(i, v)`, `selectAll()` | Read and change the selection |
 | `setSelection(indices, focus = -1)` | Replace the whole selection in one step |
 | `clearSelection()` | Select nothing |
+| `autoFitColumn(index)` | Size column `index` to its header and cells (double-clicking its right border does the same) |
 | `makeVisible(i)`, `itemAt(point)` | Scrolling and hit test |
 | `cellHint(i, col = 0)` | Complete text for item `i` (and report column `col`) when clipped and eligible for a tooltip ("" otherwise) |
 | `beginEdit(i)` / `endEdit(cancel)` | Rename |
@@ -116,8 +117,13 @@ ListItem: `caption`, `subItems`, `imageIndex`, `checked`, `selected`, `data`, `t
   painted through default draw) are skipped to protect hidden or masked text.
 * Sorting is yours: handle `onColumnClick` and call `sortByColumn`.
 * Sub-item `k` is column `k + 1`; the caption is column 0.
-* Drag the right edge of a column header to resize it. (Dragging headers to
-  reorder columns is not supported; the grids have `goColMoving`.)
+* Drag the right edge of a column header to resize it, or double-click it to
+  auto-fit (`autoFitColumn(index)`). With `ownerData` or more than 500 rows,
+  `autoFitColumn` measures only the visible rows and a bounded margin (50 rows)
+  around them. Set `ListColumn.stretch = true` to share leftover width among
+  columns (at least `minWidth`, updated on resize and when the vertical scroll
+  bar appears). (Dragging headers to reorder columns is not supported; the grids
+  have `goColMoving`.)
 
 ## At design time
 

@@ -111,6 +111,7 @@ type
     minWidth*, maxWidth*: float32   ## maxWidth 0 = unlimited
     alignment*: HAlign
     resizable*: bool
+    fStretch: bool
     tag*: int
 
   ListItem* = ref object
@@ -194,6 +195,8 @@ const
   DragScrollMs = 45
   BorderGrab = 4'f32       ## header border hot zone (each side)
   DefaultColumnWidth = 100'f32
+  MaxAutoFitRows = 500     ## beyond this, autoFitColumn samples around the viewport
+  AutoFitMargin = 50       ## extra rows measured above/below the viewport
 
 # ----------------------------------------------------------------- basics
 
@@ -230,6 +233,9 @@ func rowsPerColumn*(lv: ListView): int = lv.fRpc
 
 func caption*(c: ListColumn): string = c.fCaption
 func width*(c: ListColumn): float32 = c.fWidth
+func stretch*(c: ListColumn): bool = c.fStretch
+  ## When true, this column shares the leftover report-view width (at least
+  ## `minWidth`, capped at `maxWidth` when set).
 func index*(c: ListColumn): int =
   if c.fView == nil: -1 else: c.fView.fColumns.find(c)
 func index*(it: ListItem): int = it.fIndex
@@ -255,6 +261,13 @@ proc `width=`*(c: ListColumn, v: float32) =
   if c.maxWidth > 0: w = min(w, c.maxWidth)
   if w == c.fWidth: return
   c.fWidth = w
+  if c.fView != nil:
+    c.fView.dismissHint()
+    c.fView.refresh()
+
+proc `stretch=`*(c: ListColumn, v: bool) =
+  if v == c.fStretch: return
+  c.fStretch = v
   if c.fView != nil:
     c.fView.dismissHint()
     c.fView.refresh()
@@ -566,6 +579,50 @@ proc columnBorderAt*(lv: ListView, p: PointF): int =
 
 # ---------------------------------------------------------------- refresh
 
+proc applyStretchColumns(lv: ListView) =
+  if lv.fStyle != vsReport or lv.fColumns.len == 0: return
+  let vpW = lv.viewport.w
+  if vpW <= 0: return
+  var fixedW = 0'f32
+  var stretched: seq[int] = @[]
+  for k, col in lv.fColumns:
+    if col.fStretch: stretched.add k
+    else: fixedW += col.fWidth
+  if stretched.len == 0: return
+  var remaining = max(vpW - fixedW, 0'f32)
+  var active = stretched
+  while active.len > 0:
+    let share = remaining / float32(active.len)
+    var clamped = false
+    var nextActive: seq[int] = @[]
+    for idx in active:
+      let col = lv.fColumns[idx]
+      let lo = max(col.minWidth, 8'f32)
+      let hi = col.maxWidth
+      if share < lo:
+        col.fWidth = lo
+        remaining -= lo
+        clamped = true
+      elif hi > 0 and share > hi:
+        col.fWidth = hi
+        remaining -= hi
+        clamped = true
+      else:
+        nextActive.add idx
+    active = nextActive
+    if not clamped:
+      let finalShare = max(remaining / float32(active.len), 0'f32)
+      var used = 0'f32
+      for n, idx in active:
+        let col = lv.fColumns[idx]
+        let lo = max(col.minWidth, 8'f32)
+        var w = if n == active.len - 1: max(remaining - used, lo)
+                else: max(floor(finalShare), lo)
+        if col.maxWidth > 0: w = min(w, col.maxWidth)
+        col.fWidth = w
+        used += w
+      break
+
 proc refresh(lv: ListView) =
   if lv.fUpdating > 0:                   # one refresh at endUpdate
     lv.fUpdDirty = true
@@ -578,11 +635,13 @@ proc refresh(lv: ListView) =
   var csW, csH = 0.0
   var oldPer = -1
   var oldRpc = -1
+  var oldVpW = -1'f32
   let oldIh = lv.fLastIh
   for iter in 0 .. 2:
     lv.computeLayoutCounts()
     case lv.fStyle
     of vsReport:
+      lv.applyStretchColumns()
       csW = float64(lv.totalColumnWidth)
       csH = float64(n) * float64(ih)
     of vsIcon, vsSmallIcon:
@@ -599,9 +658,12 @@ proc refresh(lv: ListView) =
       if ih >= oldIh: lv.scrollTo(lv.scrollPosX, y)
     else:
       lv.setContentSize(csW, csH)
-    if lv.fPer == oldPer and lv.fRpc == oldRpc: break
+    let curVpW = lv.viewport.w
+    if lv.fPer == oldPer and lv.fRpc == oldRpc and
+       (lv.fStyle != vsReport or curVpW == oldVpW): break
     oldPer = lv.fPer
     oldRpc = lv.fRpc
+    oldVpW = curVpW
   lv.fLastIh = ih
   lv.invalidate()
 
@@ -1187,6 +1249,45 @@ proc move*(l: ListColumns, from0, to0: int) =
   l.lv.fColumns.insert(c, to0)
   if sc != nil: l.lv.fSortCol = l.lv.fColumns.find(sc)
   l.lv.refresh()
+proc autoFitColumn*(lv: ListView, index: int) =
+  ## Sizes column `index` to fit its header caption and cell texts, clamped to
+  ## `minWidth` (at least 20) and `maxWidth` (when > 0). Disables `stretch` on
+  ## that column so the fitted width is kept.
+  ##
+  ## With `ownerData` or more than 500 rows, only the visible rows plus a
+  ## bounded margin of 50 rows on each side are measured to keep it fast.
+  if index < 0 or index >= lv.fColumns.len: return
+  let col = lv.fColumns[index]
+  let sortExtra = if index == lv.fSortCol and lv.fSortOrder != soNone: 14'f32 else: 0'f32
+  var w = ceil(lv.textWidth(col.fCaption, lv.font.bold)) + 2 * PadX + sortExtra
+  let n = lv.count
+  if n > 0:
+    var lo = 0
+    var hi = n
+    if lv.fOwnerData or n > MaxAutoFitRows:
+      let (first, last) = lv.rowRange
+      if last > first:
+        lo = max(first - AutoFitMargin, 0)
+        hi = min(last + AutoFitMargin, n)
+      else:
+        lo = 0
+        hi = min(n, AutoFitMargin * 2)
+    var extra = 2 * PadX
+    if index == 0:
+      if lv.fCheckboxes: extra += CheckSize + 4
+      if lv.fSmall.list != nil: extra += lv.fSmall.list.width + 4
+    for i in lo ..< hi:
+      let item = lv.getItem(i)
+      if item == nil: continue
+      let text = if index == 0: item.fCaption else: item.columnText(index)
+      if text.len > 0:
+        w = max(w, ceil(lv.textWidth(text, lv.font)) + extra)
+  col.fStretch = false
+  let minW = max(col.minWidth, 20'f32)
+  w = max(w, minW)
+  if col.maxWidth > 0: w = min(w, col.maxWidth)
+  col.width = w
+
 proc clear*(l: ListColumns) =
   l.lv.dismissHint()
   l.lv.clearCustomDrawCache()
@@ -1370,9 +1471,15 @@ method doMouseDown*(lv: ListView, button: MouseButton, shift: ShiftState,
     let p = pointF(x, y)
     let hb = lv.columnBorderAt(p)
     if hb >= 0:
-      lv.fResizeCol = hb
-      lv.fResizeX0 = x
-      lv.fResizeW0 = lv.fColumns[hb].fWidth
+      if ssDouble in shift:
+        let before = lv.fColumns[hb].fWidth
+        lv.autoFitColumn(hb)
+        if lv.fColumns[hb].fWidth != before and lv.onColumnResize != nil:
+          lv.onColumnResize(lv, lv.fColumns[hb])
+      else:
+        lv.fResizeCol = hb
+        lv.fResizeX0 = x
+        lv.fResizeW0 = lv.fColumns[hb].fWidth
     elif lv.headerHeight > 0 and lv.headerRect.contains(p):
       lv.fHdrDown = lv.columnAt(p)
       lv.fHdrDownX = x
@@ -1433,7 +1540,9 @@ method doMouseMove*(lv: ListView, shift: ShiftState, x, y: float32) =
     if ssLeft in shift:
       let c = lv.fColumns[lv.fResizeCol]
       let before = c.fWidth
-      c.width = lv.fResizeW0 + (x - lv.fResizeX0)
+      let nextW = lv.fResizeW0 + (x - lv.fResizeX0)
+      if nextW != before: c.fStretch = false
+      c.width = nextW
       if c.fWidth != before and lv.onColumnResize != nil: lv.onColumnResize(lv, c)
     else:
       lv.fResizeCol = -1

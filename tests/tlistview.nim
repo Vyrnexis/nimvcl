@@ -1230,3 +1230,71 @@ suite "listview clipped hints":
     check lv.cellHint(0, 0) == ""
     check lv.cellHint(1, 0).startsWith("a very long icon caption")
     lv.releaseResources()
+
+  test "autoFitColumn and header border double-click":
+    let f = newShown()
+    let lv = mkList(f, vsReport, 0, 340, 200)
+    lv.columns[0].width = 40
+    lv.items.add("A much longer caption for fitting", "1234567890", "x")
+    lv.items.add("tiny", "1", "y")
+    settle f
+    let wBefore = lv.columns[0].width
+    lv.autoFitColumn(0)
+    check lv.columns[0].width > wBefore
+    # Double-click on border of column 1 auto-fits it and fires onColumnResize
+    lv.columns[1].width = 30
+    var resizedCol: ListColumn = nil
+    lv.onColumnResize = proc(s: Control, col: ListColumn) = resizedCol = col
+    let bx = lv.columnLeft(1) + lv.columns[1].width
+    let hy = 1 + lv.headerHeight / 2
+    let p = lv.fpos(pointF(bx, hy))
+    f.click(p.x, p.y, clicks = 2)
+    check lv.columns[1].width > 30
+    check resizedCol == lv.columns[1]
+    # Bounded measurement with ownerData
+    lv.ownerData = true
+    var seen = 0
+    lv.onData = proc(s: Control, it: ListItem) =
+      inc seen
+      it.caption = "Row " & $it.index & " sample text"
+    lv.itemsCount = 100_000
+    settle f
+    seen = 0
+    lv.autoFitColumn(0)
+    check seen < 500
+    lv.releaseResources()
+
+  test "ListColumn.stretch shares leftover width and updates with scrollbar":
+    let f = newShown()
+    let lv = mkList(f, vsReport, 2, 340, 120)
+    lv.columns[0].width = 100
+    lv.columns[1].width = 80
+    lv.columns[1].minWidth = 60
+    lv.columns[1].stretch = true
+    lv.columns[2].width = 60
+    settle f
+    let vpW0 = lv.viewport.w
+    check abs(lv.columns[1].width - (vpW0 - 160)) < 1.5'f32
+    # Resize wider: stretched column grows
+    lv.width = 460
+    settle f
+    check lv.columns[1].width > vpW0 - 160 + 100
+    # Add enough rows to show vertical scrollbar: stretched column shrinks
+    let wNoBar = lv.columns[1].width
+    for i in 2 ..< 30: lv.items.add("Row " & $i, "sub", "t")
+    settle f
+    check lv.vScrollBar.visible
+    check lv.columns[1].width < wNoBar
+    # Two stretched columns share leftover width respecting minWidth
+    lv.columns[2].minWidth = 140
+    lv.columns[2].stretch = true
+    lv.width = 300
+    settle f
+    check lv.columns[2].width >= 140
+    check lv.columns[1].width >= 60
+    # Narrower than sum of fixed + minWidth: keeps minWidth
+    lv.width = 220
+    settle f
+    check lv.columns[1].width >= 60
+    check lv.columns[2].width >= 140
+    lv.releaseResources()

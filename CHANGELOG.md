@@ -62,6 +62,8 @@ between minor versions.
 
 ### Controls
 
+- `ListView`: `autoFitColumn(index)` sizes a column to its header and cells, and double-clicking the border at the right of a header does the same (with `ownerData` or more than 500 rows it samples around the visible rows). `ListColumn.stretch` shares the leftover report-view width among stretched columns, respecting `minWidth` and updating on resize and scrollbar changes.
+
 - `LinkLabel`: static text with clickable inline `<a>` links, keyboard navigation
   and `onLinkClick`.
 - `Edit`, `Memo` and `CodeEdit`: primary selection support on Linux/BSD (X11,
