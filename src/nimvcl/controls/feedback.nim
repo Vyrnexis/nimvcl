@@ -1,7 +1,7 @@
 ## `BusyIndicator` and `Toast`: lightweight activity and status notification
 ## feedback controls.
 
-import std/math
+import std/[math, monotimes, times]
 import ../core/timer
 import ./common
 
@@ -104,6 +104,12 @@ type
     fKind: ToastKind
     fMessage: string
     fDismissible: bool
+    fDuration: int
+    fRemaining: int
+    fStartedAt: MonoTime
+    fHovered: bool
+    fDesignMode: bool
+    fTimer: Timer
     onDismiss*: NotifyEvent
 
 func kind*(t: Toast): ToastKind = t.fKind
@@ -112,11 +118,63 @@ proc `kind=`*(t: Toast, v: ToastKind) =
   t.fKind = v
   t.invalidate()
 
+func duration*(t: Toast): int = t.fDuration
+  ## Auto-dismiss delay in milliseconds (0: stays until dismissed).
+
+func isCountdownRunning*(t: Toast): bool =
+  ## Whether the auto-dismiss countdown timer is currently running.
+  t.fTimer != nil and t.fTimer.enabled
+
+proc stopTimer(t: Toast) =
+  if t.fTimer != nil: t.fTimer.enabled = false
+
+proc dismiss*(t: Toast)
+
+proc startCountdown(t: Toast, ms: int) =
+  if ms <= 0 or t.fDesignMode or not t.isShowing or t.fHovered:
+    t.stopTimer()
+    return
+  let delay = max(ms, 1)
+  if t.fTimer == nil:
+    t.fTimer = newTimer(nil, delay)
+    t.fTimer.onTimer = proc(s: Timer) =
+      s.enabled = false
+      if t.fDesignMode or not t.isShowing: return
+      t.dismiss()
+  t.fTimer.enabled = false
+  t.fTimer.interval = delay
+  t.fRemaining = delay
+  t.fStartedAt = getMonoTime()
+  t.fTimer.enabled = true
+
+proc restartCountdown(t: Toast) =
+  if t.fDuration > 0 and t.isShowing and not t.fDesignMode:
+    t.fRemaining = t.fDuration
+    if not t.fHovered:
+      t.startCountdown(t.fDuration)
+    else:
+      t.stopTimer()
+  else:
+    t.fRemaining = 0
+    t.stopTimer()
+
+proc prepareForDesign*(t: Toast) =
+  ## Keep the toast from auto-dismissing while it is in a form designer.
+  t.fDesignMode = true
+  t.stopTimer()
+
 func message*(t: Toast): string = t.fMessage
 proc `message=`*(t: Toast, v: string) =
   if v == t.fMessage: return
   t.fMessage = v
+  if t.visible: t.restartCountdown()
   t.invalidate()
+
+proc `duration=`*(t: Toast, v: int) =
+  let nv = max(v, 0)
+  if nv == t.fDuration: return
+  t.fDuration = nv
+  if t.visible: t.restartCountdown()
 
 func dismissible*(t: Toast): bool = t.fDismissible
 proc `dismissible=`*(t: Toast, v: bool) =
@@ -125,15 +183,50 @@ proc `dismissible=`*(t: Toast, v: bool) =
   t.invalidate()
 
 proc show*(t: Toast, msg: string, kind = tkInfo) =
+  let wasVisible = t.visible
   t.fMessage = msg
   t.fKind = kind
-  t.visible = true
+  if not wasVisible:
+    t.visible = true
+  if wasVisible or not t.isCountdownRunning:
+    t.restartCountdown()
   t.invalidate()
 
 proc dismiss*(t: Toast) =
   if not t.visible: return
+  t.stopTimer()
+  t.fRemaining = 0
   t.visible = false
   if t.onDismiss != nil: t.onDismiss(t)
+
+method visibilityChanged*(t: Toast) =
+  if t.isShowing and t.fDuration > 0 and not t.fDesignMode:
+    t.restartCountdown()
+  else:
+    t.stopTimer()
+    t.fRemaining = 0
+  procCall visibilityChanged(Control(t))
+
+method releaseResources*(t: Toast) =
+  if t.fTimer != nil:
+    t.fTimer.free()
+    t.fTimer = nil
+  procCall releaseResources(Control(t))
+
+method doMouseEnter*(t: Toast) =
+  t.fHovered = true
+  if t.fTimer != nil and t.fTimer.enabled:
+    let elapsed = int((getMonoTime() - t.fStartedAt).inMilliseconds)
+    t.fRemaining = max(t.fRemaining - max(elapsed, 0), 1)
+    t.stopTimer()
+  procCall doMouseEnter(Control(t))
+
+method doMouseLeave*(t: Toast) =
+  t.fHovered = false
+  if t.fDuration > 0 and t.isShowing and not t.fDesignMode:
+    let leftMs = if t.fRemaining > 0: t.fRemaining else: t.fDuration
+    t.startCountdown(leftMs)
+  procCall doMouseLeave(Control(t))
 
 func closeRect*(t: Toast): RectF =
   ## The area of the "x"; empty when the toast is not `dismissible`.

@@ -43,9 +43,15 @@ and optional close (`x`) button.
 | `kind` | `ToastKind` | `tkInfo`, `tkSuccess`, `tkWarning`, `tkError` |
 | `message` | `string` | Banner text |
 | `dismissible` | `bool` | Show and handle the `x` dismiss button (default `true`) |
-| `onDismiss` | `NotifyEvent` | Fired when `dismiss()` hides a visible toast |
+| `duration` | `int` | Auto-dismiss delay in milliseconds; `0` stays until dismissed (default `0`) |
+| `onDismiss` | `NotifyEvent` | Fired when `dismiss()` or the countdown hides a visible toast |
 
-Methods: `show(msg, kind = tkInfo)`, `dismiss()`.
+When `duration > 0`, the countdown starts when the toast is shown and restarts
+if `show()`, `message`, or `duration` changes while it is showing. Hovering
+over the toast pauses the countdown until the mouse leaves. Design mode
+(`prepareForDesign()`) disables auto-dismiss.
+
+Methods: `show(msg, kind = tkInfo)`, `dismiss()`, `prepareForDesign()`.
 
 ## Tips
 

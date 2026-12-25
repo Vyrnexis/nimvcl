@@ -259,6 +259,60 @@ block busyAnimation:
   doAssert not b2.isAnimating
   doAssert not dispatchTimer(t2)
 
+block toastAutoDismiss:
+  var lastTag = 0
+  var lastInterval = 0'u32
+  var startCount = 0
+  let savedStart = startTimerImpl
+  startTimerImpl = proc(intervalMs: uint32, tag: int): uint32 =
+    inc startCount
+    lastInterval = intervalMs
+    lastTag = tag
+    1'u32
+  defer: startTimerImpl = savedStart
+  let f = newForm(width = 300, height = 100)
+  let t = newToast(f, "Initial", tkInfo, 0, 0, 200, 36)
+  var dismissed = 0
+  t.onDismiss = proc(s: Control) = inc dismissed
+  t.visible = false
+  f.show()
+  # default duration = 0: no timer
+  t.show("Sticky", tkInfo)
+  doAssert not t.isCountdownRunning and startCount == 0
+  # duration > 0: starts countdown when shown
+  t.duration = 500
+  doAssert t.isCountdownRunning and lastInterval == 500'u32
+  let c1 = startCount
+  # changing message restarts countdown
+  t.message = "Updated"
+  doAssert startCount == c1 + 1 and t.isCountdownRunning
+  # changing duration restarts countdown
+  t.duration = 800
+  doAssert startCount == c1 + 2 and lastInterval == 800'u32
+  # hovering pauses, leaving resumes
+  t.doMouseEnter()
+  doAssert not t.isCountdownRunning
+  t.doMouseLeave()
+  doAssert t.isCountdownRunning
+  # timer expiry dismisses once
+  let fireTag = lastTag
+  doAssert dispatchTimer(fireTag)
+  doAssert not t.visible and dismissed == 1 and not t.isCountdownRunning
+  # showing again restarts countdown
+  let c2 = startCount
+  t.show("Again", tkSuccess)
+  doAssert startCount == c2 + 1 and t.isCountdownRunning
+  # design mode disables countdown
+  t.prepareForDesign()
+  doAssert not t.isCountdownRunning
+  # freeing clears timer
+  let t2 = newToast(f, "Two", tkInfo, 0, 40, 200, 36)
+  t2.duration = 400
+  doAssert t2.isCountdownRunning
+  let tag2 = lastTag
+  f.freeWindow()
+  doAssert not t2.isCountdownRunning and not dispatchTimer(tag2)
+
 block toastText:
   let f = newForm(width = 300, height = 100)
   let t = newToast(f, "a message that is much too long for the toast it is shown in", tkInfo,

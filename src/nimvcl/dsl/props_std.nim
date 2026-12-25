@@ -417,6 +417,8 @@ registerClass(Toast, parent = Control):
     kind: ToastKind
     message: string
     dismissible: bool
+  category Behaviour:
+    duration: int
   category Events:
     onDismiss: NotifyEvent
 

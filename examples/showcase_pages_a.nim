@@ -364,6 +364,14 @@ proc buildRanges*(ctx: Showcase, body: Container) =
   sb.pageSize = 40
   sb.position = 60
   let sl = newLabel(sc, "", 16, 80)
+  let showToastBtn = newButton(sc, "Show &toast", 418, 72, 112, 32)
+  showToastBtn.anchors = {akTop, akRight}
+  let toast = newToast(sc, "Saved (closes in 3 s)", tkSuccess, 16, 72, 390, 34)
+  toast.anchors = {akLeft, akTop, akRight}
+  toast.duration = 3000
+  toast.visible = false
+  showToastBtn.onClick = proc(s: Control) =
+    toast.show("Saved (closes in 3 s)", tkSuccess)
   proc ssync(s: Control) = sl.caption = "Position " & $int(sb.position) & " of 0 .. 200 (page size 40)"
   sb.onChange = ssync
   ssync(nil)
