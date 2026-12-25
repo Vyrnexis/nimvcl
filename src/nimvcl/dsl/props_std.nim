@@ -399,6 +399,7 @@ registerClass(BusyIndicator, parent = Control):
 
 registerClass(Toast, parent = Control):
   category Appearance:
+  keepWhen expandedHeight, (not self.expanded)   # the stored height is the header's
     kind: ToastKind
     message: string
     dismissible: bool
@@ -603,6 +604,9 @@ registerClass(ListBox, parent = ScrollingControl, kids = noKids()):
   category Events:
     onChange: NotifyEvent
 
+    onDrawItem: DrawItemEvent
+  # items with an empty text select it, as the text is empty too
+  keepWhen itemIndex, (self.itemIndex < 0 and self.items.indexOf("") >= 0)
 registerClass(CheckListBox, parent = ListBox, kids = noKids()):
   category Data:
     items: seq[string]         # not the ListBox setter: this one keeps the checks

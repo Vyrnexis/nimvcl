@@ -72,6 +72,7 @@ proc problemOf(ci: ClassInfo): string =
 suite "form file round trip":
   test "every class keeps its properties":
     for ci in allClasses():
+      rnd = initRand(7)       # a new property of one class must not reshuffle the others
       # these cannot stand directly in a form
       if ci.abstract or ci.name in ["Form", "DataModule", "StatusPanel", "ListColumn",
                                     "DockPanel"]: continue
@@ -81,3 +82,24 @@ suite "form file round trip":
           checkpoint ci.name & " " & problem
           fail()
           break
+
+  test "values that the restored ones used to replace":
+    let f = newForm(nil, 500, 400)
+    f.name = "F1"
+    let bar = newFindBar(f)
+    bar.name = "bar"
+    bar.constraints = SizeConstraints(minWidth: 10, maxWidth: 200)
+    bar.left = 60
+    bar.replaceMode = true
+    let combo = newComboBox(f)
+    combo.name = "combo"
+    combo.items = @["a", ""]
+    combo.itemIndex = -1
+    let panel = newCollapsiblePanel(f)
+    panel.name = "panel"
+    panel.headerHeight = 40
+    panel.expanded = false
+    let g = loadNfm(formToNfm(f))
+    check FindBar(g.findComponent("bar")).left == bar.left
+    check ComboBox(g.findComponent("combo")).itemIndex == -1
+    check CollapsiblePanel(g.findComponent("panel")).expandedHeight == 140
