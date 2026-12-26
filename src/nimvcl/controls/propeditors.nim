@@ -545,7 +545,8 @@ proc deleteColumn*(d: StringGridDlgForm) =
   d.grid.colCount = d.grid.colCount - 1
 
 proc newStringGridDlg*(colCount, rowCount, fixedCols, fixedRows: int, cells: seq[string],
-                       colWidths = "", title = "String grid"): StringGridDlgForm =
+                       colWidths = "", title = "String grid",
+                       defaultColWidth = 64'f32): StringGridDlgForm =
   ## The dialog without showing it; the grid is a working copy.
   result = newStringGridDlgForm()
   let d = result
@@ -555,6 +556,8 @@ proc newStringGridDlg*(colCount, rowCount, fixedCols, fixedRows: int, cells: seq
   d.grid.rowCount = rowCount
   d.grid.fixedCols = fixedCols
   d.grid.fixedRows = fixedRows
+  # the target's default, so entries and "" mean the same width on the way back
+  d.grid.defaultColWidth = defaultColWidth
   d.grid.colWidthsText = colWidths
   d.grid.cellLines = cells
   d.addRowBtn.onClick = proc(s: Control) = d.addRow()
@@ -1056,14 +1059,18 @@ proc editExtra*(ins: ObjectInspector, host: PropEditorHost, target: Obj, prop: s
     return
   if info.kind == pkStrings and prop == "cells" and target of StringGrid:
     let wp = ci.findProp("colWidths")
+    let dp = ci.findProp("defaultColWidth")
     let d = newStringGridDlg(intOf("colCount"), intOf("rowCount"), intOf("fixedCols"),
                              intOf("fixedRows"), v.strs,
-                             if wp != nil: wp.get(target).s else: "", title)
+                             if wp != nil: wp.get(target).s else: "", title,
+                             if dp != nil: float32(dp.get(target).f) else: 64'f32)
     if host.run(d) == mrOk:
       if ins.designer != nil: ins.designer.beginGroup()
       try:
         ins.setValue("colCount", pvInt(d.colCountOf))
         ins.setValue("rowCount", pvInt(d.rowCountOf))
+        # after colCount: the list has one entry per column
+        ins.setValue("colWidths", pvString(d.grid.colWidthsText))
         ins.setValue("cells", pvStrings(d.cellsOf))
       finally:
         if ins.designer != nil: ins.designer.endGroup()

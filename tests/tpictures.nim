@@ -762,6 +762,33 @@ suite "design-time data: editors":
     check d.cellsOf == @["h1\th3", "d\tf"]
     d.freeWindow()
 
+  test "StringGrid editor OK stores the column widths, shifted by a delete":
+    let f = newForm(nil, 400, 300)
+    let g = newStringGrid(f)
+    g.name = "g"
+    g.colCount = 4
+    g.defaultColWidth = 50
+    g.colWidthsText = "10, 20, 30, 40"
+    let ins = newObjectInspector(f)
+    let host = newPropEditorHost()
+    attachEditors(ins, host)
+    ins.inspect(g)
+    host.runModal = proc(d: Form): ModalResult =
+      let dd = StringGridDlgForm(d)
+      dd.grid.col = 1
+      dd.deleteColumn()
+      dd.addColumn()
+      mrOk
+    ins.beginEdit("cells")
+    check g.colCount == 4
+    check g.colWidthsText == "10, 30, 40, 50"
+    host.runModal = proc(d: Form): ModalResult =
+      let dd = StringGridDlgForm(d)
+      for c in 0 ..< dd.grid.colCount: dd.grid.colWidths[c] = 50
+      mrOk
+    ins.beginEdit("cells")
+    check g.colWidthsText == ""
+
   test "ListView items: caption, sub-items, image index, checked":
     let f = newForm(nil, 400, 300)
     let lv = newListView(f)
