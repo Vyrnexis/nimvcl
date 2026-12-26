@@ -157,6 +157,19 @@ suite "main menu":
     closeAllPopups(nil)
     for f in openForms(): f.freeWindow()
 
+  test "reordering or nesting the installed menu preserves shortcuts until free":
+    let x = build()
+    let p = newPanel(x.f)
+    x.f.insertControl(x.mm, 0)
+    check x.f.menu == x.mm
+    x.f.tap('o', {ssCtrl})
+    x.mm.parent = p
+    x.f.tap('o', {ssCtrl})
+    p.free()
+    check x.f.menu == nil
+    x.f.tap('o', {ssCtrl})
+    check log == @["open", "open"]
+
   test "freeing the menu unregisters its shortcuts":
     let x = build()
     x.mm.free()

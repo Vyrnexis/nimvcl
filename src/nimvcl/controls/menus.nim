@@ -98,6 +98,7 @@ type
     barLevel: bool              ## a bar-level dropdown below the overflow list (Left/Right move along the bar)
 
   MainMenu* = ref object of Control
+    installedOn: Form           ## independent of owner and temporary parent changes
     fRoot: MenuItem
     fOpen, fHot: int
     fPressed: bool              ## the left button is down since it opened a dropdown
@@ -1077,6 +1078,9 @@ proc closeMenus*(m: MainMenu) =
   if m.fDrop != nil: closePopup(m.fDrop)
 
 method releaseResources*(m: MainMenu) =
+  if m.installedOn != nil:
+    if m.installedOn.menuBar == m: m.installedOn.menuBar = nil
+    m.installedOn = nil
   m.closeMenus()
   m.images = nil
   m.fRoot.releaseLinks()
@@ -1340,7 +1344,7 @@ proc menu*(f: Form): MainMenu =
 proc handleMenuKey(f: Form, key: var Key, shift: ShiftState) =
   if ssSuper in shift: return
   let mods = shift * {ssShift, ssCtrl, ssAlt}
-  let bar = f.menu
+  let bar = if f.menu != nil and f.menu.root == f: f.menu else: nil
   let k = normalizeKey(key)
   if bar != nil and bar.isVisible:
     if k == keyF10 and mods == {}:
@@ -1386,8 +1390,11 @@ proc `menu=`*(f: Form, m: MainMenu) =
   if f.menuBar == Control(m): return
   if f.menuBar != nil and f.menuBar.parent == Container(f):
     f.removeControl f.menuBar
+  if f.menu != nil: f.menu.installedOn = nil
   f.menuBar = m
   if m == nil: return
+  if m.installedOn != nil: m.installedOn.menuBar = nil
+  m.installedOn = f
   m.align = alTop
   if m.parent != Container(f): f.insertControl m
   m.sendToBack()
