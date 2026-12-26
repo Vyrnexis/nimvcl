@@ -32,9 +32,9 @@ The headless tests default to SDL offscreen video and software rendering.
 
 The warning check covers the umbrella, inspector, form loader, form macro,
 documentation generator and NFM converter. Run `bash scripts/check_doc_examples.sh`
-to generate a temporary component site and type-check the DSL and imperative
-examples. This verifies compilation and preview generation. Visual review
-still needs a person to check the rendered components.
+to generate a temporary component site, verify links, imports and previews,
+and compile and run each DSL and imperative example for one frame. Inspect
+the light and dark previews visually for clipping and readability.
 
 The Linux integration checks require dbus-daemon, gdbus, Python dbus and
 PyGObject. Run the first command inside its own session so the test tray host

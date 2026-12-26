@@ -23,7 +23,23 @@ done
 (( ! broken ))
 
 nim c --hints:off --warnings:off --outdir:"$work" tools/gendocs.nim
-"$work/gendocs" --out:"$work/site" --examples:"$work/examples"
+# An output directory is a literal path. A glob must never touch a sibling.
+mkdir -p "$work/site/components"
+echo keep > "$work/site/components/mine.html"
+if "$work/gendocs" --out:"$work/site" > "$work/refusal.log" 2>&1; then
+  echo "gendocs accepted a foreign output directory" >&2
+  exit 1
+fi
+"$work/gendocs" --out:"$work/sit[e]" --examples:"$work/examples"
+grep -qx keep "$work/site/components/mine.html"
+mv "$work/site" "$work/foreign"
+mv "$work/sit[e]" "$work/site"
+ln -s "$work/foreign/components" "$work/site/img/link"
+if "$work/gendocs" --out:"$work/site" > "$work/refusal.log" 2>&1; then
+  echo "gendocs accepted a link in its output tree" >&2
+  exit 1
+fi
+unlink "$work/site/img/link"
 
 shopt -s nullglob
 pages=("$work"/site/components/*.html)
@@ -36,6 +52,15 @@ if (( ! ${#pages[@]} || ${#pages[@]} != ${#dsl[@]} || ${#pages[@]} != ${#imp[@]}
        "${#mods[@]} modules" >&2
   exit 1
 fi
+
+for page in "${pages[@]}"; do
+  for style in dsl imperative; do
+    grep -q "<pre data-style=\"$style\">" "$page" || {
+      echo "$page: missing visible $style example without JavaScript" >&2
+      exit 1
+    }
+  done
+done
 
 # Run the examples too: `Application.run` becomes one frame and a close.
 cat > "$work/examples/smoke_run.nim" <<'NIM'
