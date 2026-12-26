@@ -7,6 +7,7 @@
 import std/[math, os]
 import ../graphics/[image, imagecanvas, pdf]
 import ../platform/printing
+import ../private/safefile
 import ../core/[component, form]
 import ../dsl/formmacro
 import ./[common, label, button, checkbox, combobox, spinedit, pathedit, dialogs]
@@ -148,7 +149,8 @@ proc newPage*(p: Printer) =
 
 proc endDoc*(p: Printer) =
   ## Finishes the last page and prints the document, or writes `fileName`. Raises
-  ## `PrintError`; the document is over then too.
+  ## `PrintError`; the document is over then too. A file that cannot be written
+  ## completely leaves the one already there as it was.
   if not p.fPrinting: fail("Call beginDoc first")
   try: p.finishPage()
   except CatchableError as e:
@@ -156,7 +158,7 @@ proc endDoc*(p: Printer) =
     fail("Cannot finish the page: " & e.msg)
   p.dropPage()
   try:
-    if p.fileName.len > 0: writeFile(p.fileName, pdfDocument(p.fDone, p.title))
+    if p.fileName.len > 0: writeFileAtomic(p.fileName, pdfDocument(p.fDone, p.title))
     else:
       sendToPrinter(PrintJob(printer: p.printerName, title: p.title, copies: p.copies,
         media: MediaNames[p.fPaper], paperCode: PaperCodes[p.fPaper],

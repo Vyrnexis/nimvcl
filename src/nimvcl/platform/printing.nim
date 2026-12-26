@@ -164,6 +164,7 @@ when defined(windows):
 else:
   import std/[osproc, os, streams, strtabs, tempfiles, monotimes, times]
   import std/posix except Time
+  import ../private/safefile
 
   const MaxOutput = 1 shl 20      # more than any list of printers
 
@@ -218,8 +219,13 @@ else:
       try: createTempFile("nimvcl_print_", ".pdf")
       except OSError as e: raise newException(IOError, e.msg)
     defer: discard tryRemoveFile(path)          # lp has its own copy by then
-    try: f.write pdfDocument(job.pages, job.title)
-    finally: f.close()
+    var isOpen = true
+    try:
+      let data = pdfDocument(job.pages, job.title)
+      isOpen = false
+      f.writeAndClose(data, path)               # raises: a cut file is not printed
+    finally:
+      if isOpen: f.close()
     var args = @["-n", $clamp(job.copies, 1, 999)]
     if job.printer.len > 0: args.add ["-d", job.printer]
     if job.title.len > 0: args.add ["-t", job.title.multiReplace(("\n", " "), ("\r", " "), ("\0", " "))]

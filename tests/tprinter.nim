@@ -6,6 +6,7 @@ import nimvcl
 import nimvcl/graphics/pdf
 import nimvcl/platform/printing
 import nimvcl/dsl/[props_std, nfm]
+import ./filelimit
 
 let work = createTempDir("nimvcl_printer_", "")
 let red = rgb(255, 0, 0)
@@ -92,6 +93,36 @@ suite "printer":
     p.beginDoc()
     p.endDoc()
     check fileExists(p.fileName)
+
+  test "a PDF that cannot be written completely keeps the old file":
+    when defined(linux):
+      let dir = work / "full"
+      createDir dir
+      let p = newPrinter()
+      p.resolution = 72
+      p.fileName = dir / "doc.pdf"
+      writeFile(p.fileName, "old")
+      for limit in [0, 100]:                # at the flush, and part way through
+        p.beginDoc()
+        p.canvas.fillRect(rectF(0, 0, 96, 96), red)
+        var failed = false
+        withFileLimit limit:
+          try: p.endDoc()
+          except PrintError: failed = true
+        check failed and not p.printing
+        check readFile(p.fileName) == "old"
+      var left = 0
+      for _ in walkDir(dir): inc left
+      check left == 1
+      createSymlink("doc.pdf", dir / "link.pdf")
+      p.fileName = dir / "link.pdf"
+      p.beginDoc()
+      p.endDoc()
+      check symlinkExists(p.fileName) and readFile(dir / "doc.pdf").startsWith("%PDF")
+      if fileExists("/dev/full"):           # not a file: written into, not replaced
+        p.fileName = "/dev/full"
+        p.beginDoc()
+        expect PrintError: p.endDoc()
 
   test "a document dropped half way frees its page":
     proc drop() =
@@ -202,6 +233,21 @@ if [ "$1" = -e ]; then echo Office; echo Home_2; else echo "system default desti
       check systemPrinters() == @["Office"]
       tool "lpstat", "exec sleep 20\n"
       check systemPrinters().len == 0
+
+    test "a PDF that was cut off is not sent to lp":
+      when defined(linux):
+        putEnv("PATH", work / "bin" & ":" & oldPath)
+        defer: putEnv("PATH", oldPath)
+        let ran = work / "ran"
+        tool "lp", ": > " & quoteShell(ran) & "\n"
+        let p = newPrinter()
+        p.resolution = 72
+        p.beginDoc()
+        var message = ""
+        withFileLimit 0:
+          try: p.endDoc()
+          except PrintError as e: message = e.msg
+        check "cannot write" in message and not fileExists(ran)
 
     test "without CUPS":
       putEnv("PATH", work / "empty")
