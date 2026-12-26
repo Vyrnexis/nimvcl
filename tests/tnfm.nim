@@ -384,6 +384,20 @@ suite "non-visual components":
   test "the file is written again as it was":
     check formToNfm(loadNfm(nv)) == nv
 
+  test "saving never renumbers image list entries without a source":
+    let f = newForm()
+    let icons = newImageList(16, 16, f)
+    icons.name = "icons"
+    let generated = newImage(16, 16)
+    icons.add generated
+    let disk = newImage(16, 16)
+    disk.source = "images/red.png"
+    icons.add disk
+    expect PropError: discard formToNfm(f, "F")
+    generated.source = "images/blue.png"
+    let saved = formToNfm(f, "F")
+    check saved.find("blue.png") >= 0 and saved.find("blue.png") < saved.find("red.png")
+
   test "components built in code are written, once, with their design position":
     let f = newForm(nil, 300, 200)
     f.name = "F"

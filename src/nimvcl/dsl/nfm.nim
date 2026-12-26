@@ -78,8 +78,12 @@ proc toNfmValue*(info: PropInfo, v: PropValue): NfmValue =
     nfmString(v.image.source)
   of pkImages:
     var r = NfmValue(kind: nvList)
-    for img in v.imgs:
-      if img != nil and img.source.len > 0: r.items.add img.source
+    for i, img in v.imgs:
+      if img == nil or img.source.len == 0:
+        # Dropping a slot changes every following imageIndex reference.
+        raise newException(PropError, "property `" & info.name & "` image at index " &
+                           $i & " has no file path")
+      r.items.add img.source
     r
   of pkFont, pkSpacing, pkConstraints, pkCollection:
     raise newException(PropError, "property `" & info.name & "` has no text form")

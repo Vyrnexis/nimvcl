@@ -132,8 +132,10 @@ them from disk (relative to the form file, or to `NfmOptions.baseDir`); `loadFor
 embeds the file bytes in the program (`staticRead`) so a shipped binary needs no
 image files, and fails to compile when a file is missing. A file that is missing
 at run time gives a warning in `NfmOptions.warnings` and a blank image that keeps
-the path. An image made in code has no path (`img.source` is ""): it is not
-written. `loadImage(path)` records its path.
+the path. A single picture made in code with an empty `img.source` is omitted.
+For an `ImageList`, saving raises `PropError` if any entry lacks a path. This keeps
+the indices used by buttons and menus stable. Give each entry a file path before
+saving. `loadImage(path)` records its path.
 
 ### Item data
 
