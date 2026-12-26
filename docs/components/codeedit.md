@@ -53,7 +53,7 @@ UTF-8 line (the status bar of an editor shows `line + 1`).
 | `autoHighlighter` | bool | `fileName` / `loadFromFile` choose the language (default true) |
 | `caretPos` | `CodePos` | `(line, col)`; setting expands folds and scrolls |
 | `selection` | `Selection` | `sel(anchor, caret)`; `select(a, b)` is the same |
-| `selectedText`, `hasSelection` | | The primary selection (there is only one) |
+| `selectedText`, `hasSelection` | | The primary selection (see also multi-cursor methods below) |
 | `borderStyle` | `BorderStyle` | `bsSingle` (default) or `bsNone`: no border, no focus ring and square corners, so the control can sit flush in a panel |
 | `tabWidth` | int | Width of a TAB in cells (default 4) |
 | `insertSpaces` | bool | Tab and indentation insert spaces (default) or TABs |
@@ -70,7 +70,7 @@ UTF-8 line (the status bar of an editor shows `line + 1`).
 | `lineComment` | string | Prefix of Ctrl+/; default: the highlighter's `commentToken` (`#` for Nim) |
 | `indentAfter` | string | Characters that make Enter indent one more level (`:=([{` for Nim, `([{` otherwise) |
 | `lineEnding` | `LineEnding` | `leLF` or `leCRLF`, written by `saveToFile` |
-| `encoding` | `TextEncoding` | `teUtf8`, `teUtf16LE`, `teUtf16BE`, `teWindows1252`, `teLatin1`, `teLatin9` used by `saveToFile` / `saveCopyTo`; setting it marks the text modified without changing it, and turns `hasBom` on for UTF-16 and off otherwise. Assigning `text` goes back to UTF-8 |
+| `encoding` | `TextEncoding` | `teUtf8`, `teUtf16LE`, `teUtf16BE`, `teWindows1252`, `teLatin1`, `teLatin9` used by `saveToFile` / `saveCopyTo` (`encodingName(ed.encoding)` gives the display name); setting it marks the text modified without changing it, and turns `hasBom` on for UTF-16 and off otherwise. Assigning `text` goes back to UTF-8 |
 | `hasBom` | bool | The file started with a byte order mark; saving writes it again |
 | `ensureTrailingNewline` | bool | `saveToFile` adds a final newline when missing (default false: the file is written as read) |
 | `topLine`, `visibleRowCount` | int | First line in view, rows that fit |
@@ -136,6 +136,8 @@ caret first unless it lands inside the selection.
 | `posAtPoint(x, y)`, `pointOfPos(pos)`, `caretRect` | Hit testing in client coordinates |
 | `showCompletion()`, `showCompletion(items)`, `hideCompletion()`, `completionVisible` | Built-in completion popup. A handler that has to wait for its items leaves `items` empty and calls `showCompletion(items)` later; the answer is dropped when the caret has left the word or the list was dismissed |
 | `stickyHeaders` | The header lines pinned for the current scroll position |
+| `addCaret(pos, anchor)`, `extraCarets`, `extraCaretCount`, `hasMultipleCarets`, `clearExtraCarets()` | Secondary carets (multi-cursor); typing, Enter, Tab, Backspace, Delete, clipboard and arrow/Home/End/Page keys act on all carets as one undo step |
+| `selectNextOccurrence()`, `splitSelectionIntoLines()` | Multi-cursor commands (Ctrl+D and Ctrl+Shift+L) |
 | `setExtraCarets(carets)` | Replaces all secondary carets with a `seq`/array of `ExtraCaret(pos, anchor)` in one pass: positions are snapped, overlapping carets merge, and the selection is announced once (cheaper than `addCaret` per caret when restoring many). An empty list is `clearExtraCarets` |
 | `cancelChord()` | Forgets a pending Ctrl+K chord. A host that consumes the chord's second key itself calls this, or the next Ctrl+key would be taken as that second key |
 | `searchAborted` | True when the last search, count or replace met a line where the regex gave up (step budget), so the result may be incomplete. Replace All then changes nothing |
@@ -177,13 +179,17 @@ line file.
 | End, Ctrl+Home, Ctrl+End, PgUp, PgDn | As usual; Ctrl+Up / Down scroll |
 | Ctrl+A, Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z | Select all, undo, redo |
 | Ctrl+X / C / V, Ctrl+Insert, Shift+Insert, Shift+Delete | Clipboard |
-| Ctrl+D | Duplicate the line (or the selected lines) |
+| Ctrl+D | Select the word under the caret, then add the next occurrence as a secondary caret |
+| Ctrl+Shift+D | Duplicate the line (or the selected lines) |
+| Ctrl+Shift+L | Split a multi-line selection into one caret per line |
 | Ctrl+Shift+K | Delete the line(s) |
 | Alt+Up / Alt+Down | Move the line(s); a folded block moves as a whole |
 | Tab, Shift+Tab | Indent and outdent; Tab on a caret inserts up to the next tab stop |
 | Backspace | In the indentation: back to the previous tab stop |
 | Enter | Keeps the indentation; one more level after `:` `=` or an open bracket (not after `==`, `+=`, nor inside a comment or string); between `(` `)`, `[` `]`, `{` `}` it opens a three-line block |
+| Ctrl+Enter | Insert a new line below without splitting the current line |
 | Ctrl+/ | Toggle the line comment |
+| Ctrl+Space | Open the completion list (when `onCompletion` or `wordCompletion` is enabled) |
 | Ctrl+Shift+[ / ] | Fold / unfold the region around the caret |
 | Ctrl+K Ctrl+0 / Ctrl+K Ctrl+J | Fold all / unfold all |
 | Ctrl+K Ctrl+C / Ctrl+K Ctrl+U | Comment / uncomment |
@@ -191,9 +197,10 @@ line file.
 | F3, Shift+F3 | Next / previous match |
 | Ctrl+G | Go to line (`line` or `line:column`) |
 | Insert | Overwrite mode |
-| Esc | Close the find bar |
+| Esc | Close the completion list, collapse extra carets, or close the find bar |
 
-Mouse: click, Shift+click, double click (word) and triple click (line), both
+Mouse: click, Shift+click, Alt+click (add a secondary caret or remove an extra
+caret clicked), double click (word) and triple click (line), both
 extend by words or lines while dragging, drag with auto-scroll, wheel
 (Shift = horizontal). A click on the gutter selects the line (drag for more); a
 click on a fold chevron or on the "..." pill of a folded line folds or unfolds.
@@ -254,6 +261,24 @@ Passing a `color` with alpha `0` uses the default palette colour for that
 `DecorationKind`. `setDecorations(layer, @[])` or `clearDecorations(layer)`
 removes only that layer; `text =` and `loadFromFile` clear all layers.
 
+## Completion
+
+Provide completion items through `onCompletion` and/or enable `wordCompletion`
+for nearby document identifiers. Each `CompletionItem` has `text` (shown and
+matched), `insertText` (`""` inserts `text`), `detail` (muted label at the
+right), and `kind: CompletionKind` (`ckVariable`, `ckFunction`, `ckType`,
+`ckField`, `ckConstant`, `ckKeyword`, `ckModule`, `ckText`):
+
+```nim
+ed.autoComplete = true
+ed.wordCompletion = true
+ed.onCompletion = proc(e: CodeEdit, prefix: string, items: var seq[CompletionItem]) =
+  items.add CompletionItem(text: "println", insertText: "echo ",
+                           detail: "write a line", kind: ckFunction)
+ed.onCompletionAccept = proc(e: CodeEdit, item: CompletionItem) =
+  echo "inserted ", item.text
+```
+
 ## File associations
 
 With `autoHighlighter` enabled, setting `fileName` or loading a file selects
@@ -301,3 +326,5 @@ not validate files.
 * `CodeEdit` is built on `ScrollingControl`; the highlighter, fold map and
   searcher are separate modules (`highlight`, `nimlexer`, `folding`, `search`)
   that need no window and are documented in their module comments.
+
+[Back to the index](../README.md)

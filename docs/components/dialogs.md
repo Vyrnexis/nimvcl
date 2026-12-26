@@ -44,6 +44,21 @@ Types:
 
 Esc or the close button gives Cancel, else No, else the only button.
 
+For multi-field prompts, each `InputField` has `prompt`, `value` and `password`
+(`bool`). The optional `validate` callback (`proc(fields: seq[InputField]): string`)
+returns `""` to accept or an error message shown inline to keep the dialog open:
+
+```nim
+var fields = @[
+  InputField(prompt: "Host:", value: "localhost"),
+  InputField(prompt: "Password:", password: true)
+]
+if inputQuery("Connect", fields, proc(f: seq[InputField]): string =
+  if f[0].value.len == 0: "Host is required" else: ""
+):
+  echo "host: ", fields[0].value
+```
+
 ## Colour picker and dialog
 
 `ColorPicker` (`nimvcl/controls/colordialog`, re-exported by `import nimvcl`)
@@ -55,20 +70,22 @@ Space). Alpha is preserved across channel and preset edits; invalid hex input
 shows an inline error and blocks OK until fixed or cancelled.
 
 ```nim
+let swatch = newPanel(form, "", 16, 60, 120, 40)
 var accent = hex"#3b82f6"
 if pickColor(accent, "Choose Accent"):
-  panel.color = accent
+  swatch.color = accent
 
-let dlg = newColorDialog(form, accent, title = "Pick Colour", showAlpha = true)
-if dlg.execute():
-  panel.color = dlg.color
+let colorDlg = newColorDialog(form, accent, title = "Pick Colour", showAlpha = true)
+if colorDlg.execute():
+  swatch.color = colorDlg.color
 ```
 
 | Call / Type | Description |
 |---|---|
 | `pickColor(color: var Color, title, showAlpha, presets): bool` | Modal colour dialog; updates `color` once on OK; Esc / Cancel / close preserves initial value |
-| `ColorDialog` (`newColorDialog`, `execute`, `executeModal`) | Reusable component with `title`, `color`, `showAlpha`, `presets`, and `runModal` hook |
-| `ColorPicker` (`newColorPicker`) | Embeddable control with `selectedColor`, `initialColor`, `showAlpha`, `showComparison`, `presets`, `valid`, `validationError`, `validate()`, `resetColor()`, `onChange` |
+| `ColorDialog` (`newColorDialog`, `execute`, `executeModal`) | Reusable component with `title`, `color`, `showAlpha`, `presets`, `presetColors`, and `runModal` hook |
+| `ColorPicker` (`newColorPicker`) | Embeddable control with `selectedColor`, `initialColor`, `showAlpha`, `showComparison`, `presets`, `presetColors`, `valid`, `validationError`, `validate()`, `resetColor()`, `onChange` |
+| `ColorSwatchGrid` (`newColorSwatchGrid`) | Standalone keyboard-accessible grid of preset colour swatches (`presets`, `presetColors`, `columns`, `focusedIndex`, `setCurrentColor`, `swatchRect`, `swatchAt`, `pickIndex`, `onPick`) |
 | `newColorDlg(initial, title, showAlpha, presets)` | Builds `ColorDialogForm` without showing it (for headless tests) |
 
 ## Font dialog
@@ -82,15 +99,16 @@ filtering, skips non-selectable group headers during keyboard navigation, and
 preserves `FontSpec.color`.
 
 ```nim
-var f = label.font
+let sample = newLabel(form, "Sample", 16, 110)
+var f = sample.font
 if pickFont(f, "Choose Font"):
-  label.font = f
+  sample.font = f
 
-let dlg = newFontDialog(form, label.font)
-dlg.projectFamilies = @["MyBrandSans"]
-dlg.useRegisteredFamilies = false
-if dlg.execute():
-  label.font = dlg.font
+let fontDlg = newFontDialog(form, sample.font)
+fontDlg.projectFamilies = @["MyBrandSans"]
+fontDlg.useRegisteredFamilies = false
+if fontDlg.execute():
+  sample.font = fontDlg.font
 ```
 
 | Call / Type | Description |

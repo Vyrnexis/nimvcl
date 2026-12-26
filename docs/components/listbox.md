@@ -27,8 +27,11 @@ list.onChange = proc(sender: Control) =
 | `extendedSelect` | bool | With `multiSelect`: Ctrl and Shift click ranges (default true) |
 | `sorted` | bool | Keep sorted (case-insensitive) |
 | `itemHeight` | float32 | Row height |
+| `horizontalExtent` | float32 | Content width for the horizontal scrollbar (`0` = none) |
 | `style` | `ListBoxStyle` | `lbStandard` or `lbOwnerDraw` (with `onDrawItem`) |
 | `topIndex` | int | First visible row |
+| `dropTarget` | int | Row highlighted as the current drag-over target (`-1` for none) |
+| `showFocusRect` | bool | Draw the accent focus ring while focused (default true) |
 | `typeAheadTimeout` | int | Milliseconds before a typed prefix is forgotten (default 1000) |
 | `showClippedHints` | bool | Expose clipped item text in a tooltip on hover and keyboard focus (default true; skipped for `lbOwnerDraw`) |
 | `borderStyle` | `BorderStyle` | `bsSingle` (default) or `bsNone`: no border, no focus ring and square corners, so the control can sit flush in a panel |
@@ -61,10 +64,13 @@ list.onChange = proc(sender: Control) =
 ## Data of an item
 
 ```nim
-lb.addItem("Ada Lovelace", value = "17")
-lb.addItem("Alan Turing", value = "42", data = someRefObject)
-lb.selectedValue = "42"
-echo lb.selectedValue, " ", lb.itemData(lb.itemIndex) != nil
+type ItemTag = ref object of RootObj
+  id: int
+
+list.addItem("Ada Lovelace", value = "17")
+list.addItem("Alan Turing", value = "42", data = ItemTag(id: 42))
+list.selectedValue = "42"
+echo list.selectedValue, " ", list.itemData(list.itemIndex) != nil
 ```
 
 Values and objects stay with their item when the list is sorted or changed.

@@ -42,7 +42,8 @@ qty.onChange = proc(sender: Control) =
 * The text is parsed on Enter and when focus leaves. An out-of-range number is
   clamped and unparsable text reverts to the current value.
 * Holding a button repeats after 400 ms, then every 50 ms.
-* Focus lives in the inner edit. Use `label.focusControl = spin` and it
-  forwards correctly.
+* Focus lives in the inner edit (`SpinEdit` inherits [`EditBase`](path-and-float-edits.md#editbase)).
+  Use `label.focusControl = spin` and it forwards correctly. When `edit.readOnly`
+  is true, the buttons, arrow/Page keys and mouse wheel do nothing.
 
 [Back to the index](../README.md)

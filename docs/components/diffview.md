@@ -57,7 +57,7 @@ Text is selected in one half at a time, without the empty rows.
 
 ```nim
 let bar = newFindBar(form)
-bar.textView = view            # or in the designer
+bar.textView = diff            # or in the designer
 bar.findEdit.setFocus()
 ```
 

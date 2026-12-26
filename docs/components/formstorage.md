@@ -13,6 +13,7 @@ unreadable, damaged, or missing files change nothing and never raise.
 ## Quick example
 
 ```nim
+let tabs = newTabControl(form, @["General", "Advanced"], 16, 16, 260, 30)
 let storage = newFormStorage(form)
 storage.onSave = proc(s: FormStorage) =
   s["lastTab"] = $tabs.tabIndex
@@ -44,3 +45,5 @@ storage.onRestore = proc(s: FormStorage) =
 - Give each form that shares a file a `name` or a `section`.
 - Forms are saved when they are closed; `hide` saves nothing.
 - In design mode (`prepareForDesign`), `FormStorage` does nothing.
+
+[Back to the index](../README.md)

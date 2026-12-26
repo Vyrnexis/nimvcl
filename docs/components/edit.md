@@ -74,6 +74,10 @@ pass.password = true                       # shows dots
 * Indexes are byte offsets into the UTF-8 text, not character counts.
 * Edit does not handle Enter or Esc, so a default or cancel button still gets them.
 * Tab moves focus away. Edit is a tab stop by default.
+* Right-clicking opens a built-in edit menu (Undo, Redo, Cut, Copy, Paste,
+  Delete, Select All) when neither the edit nor its parents have a `popupMenu`;
+  set `handled = true` in `onContextPopup` to suppress it. On Linux/BSD,
+  selecting text publishes the primary selection and middle-clicking inserts it.
 * Use `insertText` instead of `text =` to keep undo working.
 
 [Back to the index](../README.md)

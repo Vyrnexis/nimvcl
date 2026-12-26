@@ -32,6 +32,7 @@ note.muted = true                       # follows theme switches
 | `muted` | bool | The theme's muted text color, resolved at paint time, so it follows light/dark |
 | `textRole` | `ThemeColor` | `tcText`, `tcMuted`, `tcAccent`, `tcDanger`, `tcDisabled`: a theme color by role. Replaces `font.color`. Streamed in form files (a `muted` label is written as `muted`) |
 | `focusControl` | Control | Gets the focus on Alt+mnemonic or a click |
+| `dataSource`, `dataField` | `DataSource`, string | Read-only binding to a field of the current row (see [DataSource](datasource.md)) |
 | `font` | FontSpec | e.g. `font(size = 20, style = {fsBold})` |
 
 ## Events

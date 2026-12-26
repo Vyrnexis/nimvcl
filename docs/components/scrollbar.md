@@ -18,7 +18,7 @@ bar.onChange = proc(sender: Control) =
 
 | Name | Type | Description |
 |---|---|---|
-| `kind` | `ScrollBarKind` | `sbHorizontal`, `sbVertical` (set in the constructor) |
+| `kind` | `ScrollBarKind` | `sbHorizontal`, `sbVertical` (changing it swaps `width` and `height`) |
 | `min`, `max` | float32 | The range |
 | `pageSize` | float32 | Visible part of the range; sets the thumb length |
 | `position` | float32 | Within `min .. max - pageSize` |

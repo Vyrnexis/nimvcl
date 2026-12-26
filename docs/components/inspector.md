@@ -93,11 +93,16 @@ collection rows (including while an inline colour editor is open).
 `import nimvcl/controls/propeditors` has the dialogs behind the "..." button:
 
 ```nim
+import std/os
+import nimvcl/controls/propeditors
+
+let projectDir = "."
 let host = newPropEditorHost(baseDir = projectDir, imagesDir = projectDir / "images")
-host.onChanged = proc(target: Obj, prop: string) = markModified()
+host.onChanged = proc(target: Obj, prop: string) = echo "modified ", prop
 host.onItemAdded = proc(parent, item: Obj) =       # a new collection item
-  if item of Component: Component(item).name = freshName()
-attachEditors(inspector, host)          # sets inspector.onEditExtra
+  if item of Component and Component(item).name.len == 0:
+    Component(item).name = "item"
+attachEditors(ins, host)          # sets ins.onEditExtra
 ```
 
 | Property kind | Dialog | What it does |
@@ -137,6 +142,7 @@ are the object's child nodes in the form file.
 | `knownHandlers` | `seq[string]` | Handler names offered by the event editors |
 | `splitX` | float32 | Width of the name column |
 | `showClippedHints` | bool | Expose clipped titles, names and values in a tooltip on hover and keyboard focus (default true; never reveals hidden or password `Edit` text) |
+| `target` | `Component` | Single inspected component (setting it calls `inspect`; nil when none or multiple) |
 | `targets` | `seq[Obj]` | What is inspected (read-only) |
 | `designer` | `FormDesigner` | When set, edits go through `designer.setProps`: each edit (all targets together) is one undo step of the designer. Default nil: properties are set directly |
 | `lastError` | string | Why the last edit was rejected ("" when fine); shown at the bottom of the inspector until the next edit, `inspect` or Esc |
@@ -164,6 +170,7 @@ are the object's child nodes in the form file.
 |---|---|
 | `inspect(obj)`, `inspect(objs)`, `inspect(newSeq[Obj]())` | Choose the target(s); the selected property is kept when the new target has it |
 | `refresh()` | Re-read the values after the target changed behind the inspector's back |
+| `fitNameColumn()` | Resize `splitX` to fit the longest visible property name (same as double-clicking the column divider) |
 | `selectProp(name)`, `selectedProp()` | Select a row by property name (expands its parents) |
 | `setExpanded(name, on)` | Expand or collapse a composite property or a category (`"cat:Layout"`) |
 | `beginEdit(name, openList = true)`, `openExtra(name)`, `commitEdit()`, `cancelEdit()` | Drive the inline editor or "..." picker dialog from code |
@@ -187,3 +194,5 @@ are the object's child nodes in the form file.
   `Edit` targets (including multi-selections containing one) are never exposed.
 * Dark and light themes work; the grid uses the theme's surface, selection and
   border colours.
+
+[Back to the index](../README.md)

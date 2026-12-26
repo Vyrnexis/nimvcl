@@ -25,9 +25,13 @@ lv.onSelectItem = proc(sender: Control, item: ListItem, selected: bool) =
 | `columns` | `ListColumns` | `add(caption, width)`, `[i]`, `delete`, `clear` |
 | `items` | `ListItems` | `add(caption, sub...)`, `insert`, `delete`, `clear`, `[i]`, `count` |
 | `itemIndex` | int | Focused item; -1 for none |
+| `dropTarget` | int | Item highlighted as the current drag-over target (`-1` for none) |
+| `ownerData`, `itemsCount` | bool, int | Virtual mode: supply rows on demand through `onData` |
+| `dataSource`, `dataFields` | `DataSource`, `seq[string]` | Read-only binding to a [DataSource](datasource.md) (empty `dataFields` shows all fields) |
 | `multiSelect`, `extendedSelect` | bool | Multi-select |
 | `checkboxes` | bool | A check box per item |
 | `showHeader`, `gridLines`, `rowSelect`, `hotTrack` | bool | Report look |
+| `itemHeight`, `cellWidth` | float32 | Row height and icon/list cell width |
 | `showClippedHints` | bool | Expose clipped captions and sub-items in a tooltip on hover and keyboard focus (default true; cells suppressed by custom draw are skipped) |
 | `smallImages`, `largeImages` | `ImageList` | Icons; items use `imageIndex` |
 | `sortColumn`, `sortOrder` | int, `SortOrder` | Arrow in the header (you do the sorting) |
@@ -39,6 +43,8 @@ lv.onSelectItem = proc(sender: Control, item: ListItem, selected: bool) =
 | `font.color` | Color | Text color (VCL `Font.Color`); alpha 0 (the default) uses the theme's text color. `fontColor` is a shortcut |
 
 ListItem: `caption`, `subItems`, `imageIndex`, `checked`, `selected`, `data`, `tag`, `index`.
+
+ListColumn: `caption`, `width`, `minWidth`, `maxWidth`, `alignment`, `resizable`, `stretch`, `tag`, `index`.
 
 ## Events
 

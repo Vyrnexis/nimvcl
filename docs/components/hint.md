@@ -20,6 +20,7 @@ Application.hintPause = 400                      # ms before the first hint
 | Name | Type | Description |
 |---|---|---|
 | `Control.hint` | string | The text. Empty means "use the parent's hint" |
+| `Control.errorText` | string | Validation/binding error message; shown in preference to `hint` (see [Validator](validator.md)) |
 | `Application.showHint` | bool | Turn all hints off with `false` (default true) |
 | `Application.hintPause` | int | Rest time in ms before the first hint (default 600) |
 
@@ -31,8 +32,8 @@ None.
 
 | Method | Description |
 |---|---|
-| `hintFor(control)` | The text that would show for a control |
-| `hideHint()`, `hintVisible()`, `hintText()` | Inspect or dismiss the current hint |
+| `hintFor(control)` | The text that would show for a control (`errorText` before `hint`) |
+| `hideHint()`, `dismissHint(control)`, `hintVisible()`, `hintText()` | Inspect or dismiss the current hint |
 
 ## Tips
 
@@ -47,5 +48,7 @@ None.
 * Importing `nimvcl` is enough to enable hints. Colors come from the theme
   (`tooltipBg`, `tooltipText`, `tooltipBorder`).
 * Action-linked controls get their hint from the action.
+* List, tree, grid and inspector controls also show clipped cell/item text through
+  `clippedHint` when `showClippedHints` is enabled.
 
 [Back to the index](../README.md)

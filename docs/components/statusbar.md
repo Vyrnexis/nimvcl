@@ -29,7 +29,7 @@ simple.simpleText = "Done"
 | `images` | `ImageList` | Icons for `StatusPanel.imageIndex` (not shown in `simplePanel` mode) |
 | `simplePanel` | bool | Show `simpleText` instead of the panels |
 | `simpleText` | string | The one-line text |
-| `autoHint` | bool | Display the hovered control's `hint` temporarily without overwriting panel text or `simpleText` |
+| `autoHint` | bool | Display the hovered control's `hint` or highlighted `MenuItem.hint` temporarily without overwriting panel text or `simpleText` (`currentHint` reads it) |
 | `sizeGrip` | bool | The resize grip bottom-right. Dragging it resizes the form, when that has a sizeable border and the bar is in its corner |
 | `color` | Color | Own background: the bar fill; default `theme.surfaceAlt`. Set it and `parentColor` turns off |
 | `font.color` | Color | Text color (VCL `Font.Color`); alpha 0 (the default) uses the theme's text color. `fontColor` is a shortcut |
@@ -57,7 +57,7 @@ simple.simpleText = "Done"
 
 ## At design time
 
-`panels` opens the collection editor (text, width, alignment). In code
+`panels` opens the collection editor (text, width, alignment, `imageIndex`). In code
 `deletePanel(i)` and `movePanel(from, to)` change the panel list.
 
 [Back to the index](../README.md)

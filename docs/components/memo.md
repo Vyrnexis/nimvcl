@@ -58,7 +58,7 @@ echo memo.text            # lines joined with "\n"
 | `copyToClipboard()`, `cutToClipboard()`, `pasteFromClipboard()` | Clipboard |
 | `clear()` | Remove everything |
 | `scrollCaretIntoView()` | Reveal the caret |
-| `find(text, opts)`, `findNext(forward)` | Find and select the next match; false when there is none. F3 and Shift+F3 repeat it |
+| `find(text, opts)`, `findNext(forward)`, `findText` | Find and select the next match (false when none; `findText` reads the active pattern). F3 and Shift+F3 repeat it |
 | `replaceCurrent(replacement)`, `replaceAll(pattern, replacement, opts)` | Replace the selected match, or all of them in one undo step |
 | `extentsExact` | True when the scroll range is exact (see below) |
 | `measureAll()` | Finish measuring a big text now |
@@ -88,6 +88,7 @@ echo memo.text            # lines joined with "\n"
   anchored on the same text when rows above it are measured.
 
   ```nim
+  let hugeString = "line\n"
   memo.text = hugeString
   memo.measureAll()                     # optional: exact range right now (slow for 1M lines)
   echo memo.extentsExact, " ", memo.visualRowCount

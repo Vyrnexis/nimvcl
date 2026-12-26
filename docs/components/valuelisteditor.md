@@ -26,6 +26,7 @@ vle.onStringsChange = proc(sender: Control) =
 | `keys[row]` | string | Read/write key cell of a data row |
 | `titleCaptions` | `seq[string]` | Header row captions (default `@["Key", "Value"]`) |
 | `showTitles` | bool | Show the fixed header row (default `true`) |
+| `stretchValue` | bool | Automatically fill remaining width with the value column (default `true`; turned off when the user drags its border) |
 | `keyOptions` | `KeyOptions` | `koEdit` (edit keys), `koAdd` (Down on last row / Insert adds a row), `koDelete` (Ctrl+Delete removes the row), `koUnique` (refuse empty or duplicate keys via `validateCell`) |
 | `itemEditors[key]` | `GridEditorKind` | Editor kind for the value cell of `key` (survives row moves) |
 | `itemPickLists[key]` | `seq[string]` | Pick list for `gekList` / `gekCombo` value cell of `key` (survives row moves) |
@@ -37,12 +38,19 @@ vle.onStringsChange = proc(sender: Control) =
 | `onStringsChange` | Fired when rows or values change |
 | `onGetEditorKind`, `onGetPickList`, `onEditButtonClick`, `onValidateCell` | Inherited from [`DrawGrid`](grids.md) |
 
+## Methods
+
+| Method | Description |
+|---|---|
+| `findKey(key)` | Row index of the first entry matching `key`, or `-1` if absent |
+
 ## Layout and form files
 
 The value column automatically fills the available width when the control is
 resized (`stretchValue`) until the user drags its border. Inherited grid properties that do not
 apply (`colCount`, `rowCount`, `fixedCols`, `fixedRows`, `cells`,
-`colAlignments`, `colEditors`, `colPickLists`, `sortOnHeaderClick`) are hidden
+`colAlignments`, `colEditors`, `colPickLists`, `sortOnHeaderClick`,
+`dataSource`, `dataFields`) are hidden
 and not stored in form files; `strings` is stored instead.
 
 [Back to the index](../README.md)

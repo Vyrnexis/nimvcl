@@ -2,6 +2,16 @@
 
 `MaskEdit` (VCL `TMaskEdit`) extends `Edit` with a VCL-style input mask (`editMask`). When `editMask` is empty, it behaves as a plain `Edit`.
 
+## Quick example
+
+```nim
+let phone = newMaskEdit(form, "(999) 000-0000;1;_", 16, 16, 180)
+phone.text = "5551234567"
+phone.onChange = proc(sender: Control) =
+  let m = MaskEdit(sender)
+  echo m.text, " complete=", m.isComplete
+```
+
 ## Mask syntax
 
 | Token | Meaning |
@@ -38,4 +48,6 @@
 | `blankChar` | `Rune` | `'_'` | Placeholder character for empty editable places. |
 | `maskError` | `string` | `""` | Error message when the last assigned mask was invalid. |
 
-Use `Validator` with `required = true` to check unfilled masks on exit (`valueText` is `""` when empty).
+Use `Validator` with `required = true` to check unfilled masks on exit (`valueText` is `""` when empty). `MaskEdit` inherits `Edit` (`readOnly`, `onChange`, `onPaste`, `clear()`, undo/redo); via `setValueText` (used by `DataSource`), assigning a value that does not fit the mask returns `false` and keeps the previous value.
+
+[Back to the index](../README.md)

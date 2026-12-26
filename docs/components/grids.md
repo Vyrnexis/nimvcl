@@ -41,6 +41,7 @@ big.onDrawCell = proc(sender: Control, c: Canvas, col, row: int,
 | `colCount`, `rowCount` | int | Size, including fixed cells |
 | `fixedCols`, `fixedRows` | int | Frozen header cells |
 | `defaultColWidth`, `defaultRowHeight` | float32 | Defaults (64 and 24) |
+| `minColWidth`, `minRowHeight` | float32 | Minimum sizes while dragging or auto-fitting (defaults 16 and 8) |
 | `colWidths[c]`, `rowHeights[r]` | float32 | Per-slot overrides. In a form file `colWidths = '64, 120, 64'` / `rowHeights = '24, 40'` (every slot, comma-separated; not written while all are the default) |
 | `options` | `GridOptions` | `goRangeSelect`, `goRowSelect`, `goColSizing`, `goRowSizing`, `goColMoving`, `goEditing`, `goTabs`, `goAlwaysShowEditor`, and `goThumbTracking` (accepted for VCL code; scrolling always follows the thumb) |
 | `col`, `row` | int | Current cell (never a fixed one) |
@@ -54,6 +55,7 @@ big.onDrawCell = proc(sender: Control, c: Canvas, col, row: int,
 | `colEditors[c]` | `GridEditorKind` | Editor kind per column: `gekText` (default), `gekList` (pick list only), `gekCombo` (pick or type), `gekCheckBox` (`"true"`/`"1"`/`"yes"` checked), `gekButton` (text with a `"..."` button). Form file: `colEditors = 'gekText, gekList'` (`colEditorsText` in code) |
 | `colPickLists[c]` | `seq[string]` | Drop-down items for `gekList` / `gekCombo`. Form file: `colPickLists` string list, one tab-separated line per column (`colPickListsLines` in code) |
 | `StringGrid.sortOnHeaderClick` | bool | Click a header to sort |
+| `StringGrid.dataSource`, `dataFields` | `DataSource`, `seq[string]` | Bind rows to a [DataSource](datasource.md) (empty `dataFields` shows all fields) |
 | `color` | Color | Own background: the cell area; fixed (header) cells are a shade of it. Set it and `parentColor` turns off |
 | `font.color` | Color | Text color (VCL `Font.Color`); alpha 0 (the default) uses the theme's text color. `fontColor` is a shortcut |
 
@@ -70,6 +72,7 @@ big.onDrawCell = proc(sender: Control, c: Canvas, col, row: int,
 | `onGetPickList(sender, col, row, items: var seq[string])` | Override the pick list per cell (defaults to `colPickLists[col]`) |
 | `onEditButtonClick(sender, col, row)` | The `"..."` button of a `gekButton` cell was clicked or Ctrl+Enter was pressed |
 | `onFixedCellClick(sender, col, row)` | A header cell was clicked |
+| `StringGrid.onHeaderClick(sender, col)` | The bottom header row of column `col` was clicked (runs before `sortOnHeaderClick`) |
 | `onMeasureColumn(sender, col)` | The width a double click on a column border gives (DrawGrid) |
 | `onColWidthChanged`, `onRowHeightChanged` | After a resize |
 | `onColumnMoved(sender, fromCol, toCol)` | After a column was moved (`goColMoving` or `moveColumn`) |
@@ -79,6 +82,7 @@ big.onDrawCell = proc(sender: Control, c: Canvas, col, row: int,
 | Method | Description |
 |---|---|
 | `cellRect(c, r)`, `cellAt(point)`, `makeVisible(col, row)` | Geometry and scrolling |
+| `cellHint(col, row)` | Complete text for cell `(col, row)` when clipped and eligible for a tooltip (`""` otherwise) |
 | `setSelection(l, t, r, b)`, `selectCell(c, r)`, `selectAll()` | Selection |
 | `startEdit()`, `endEdit(commit): bool`, `cancelEdit()` | In-place editor (`endEdit` returns whether the edit ended) |
 | `autoFitColumn(c)`, `setColWidth`, `setRowHeight`, `resetSizes()` | Sizes |

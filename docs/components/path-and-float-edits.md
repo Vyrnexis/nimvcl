@@ -45,8 +45,10 @@ Inherits `EditBase`. Contains public `edit: Edit` and `button: Button` (`...`).
 | `filter` | `string` | One file type per line, `Label\|ext;ext` (`Images\|png;jpg`, `All files\|*`) |
 | `saveMode` | `bool` | Use `SaveDialog` instead of `OpenDialog` |
 | `onChange` | `NotifyEvent` | Fired when the text changes |
+| `onBrowse` | `FileNameBrowseEvent` | Replaces the file dialog (`proc(sender: FileNameEdit, chosen: var string): bool`) |
+| `onValidationError` | `FileNameErrorEvent` | Fired when `filter` cannot be parsed during `browse()` (`proc(sender: FileNameEdit, message: string)`) |
 
-Other members: `browse(): bool`, `onBrowse: proc(sender: FileNameEdit, chosen: var string): bool`.
+Other members: `browse(): bool`, `lastError: string`, `parseFilterLines(filter): seq[string]`.
 
 ## DirectoryEdit
 
@@ -58,8 +60,9 @@ Inherits `EditBase`. Contains public `edit: Edit` and `button: Button` (`...`).
 | `placeholder` | `string` | Hint text when empty |
 | `dialogTitle` | `string` | Title passed to `SelectFolderDialog` |
 | `onChange` | `NotifyEvent` | Fired when the text changes |
+| `onBrowse` | `DirectoryBrowseEvent` | Replaces the folder dialog (`proc(sender: DirectoryEdit, chosen: var string): bool`) |
 
-Other members: `browse(): bool`, `onBrowse: proc(sender: DirectoryEdit, chosen: var string): bool`.
+Other members: `browse(): bool`.
 
 ## FloatSpinEdit
 
@@ -79,8 +82,21 @@ leaving the field commits typed input.
 
 Methods: `commitText()`, `step(delta: int)`.
 
+## EditBase
+
+`EditBase` (`nimvcl/controls/editbase`, re-exported by `import nimvcl`) is the
+shared base container for composite edits with buttons (`SpinEdit`,
+`FloatSpinEdit`, `DateEdit`, `TimeEdit`, `FileNameEdit`, `DirectoryEdit`,
+`SearchEdit`). It exposes `edit: Edit` and `onChange: NotifyEvent`, and keeps
+built-in commit, stepping, and filtering in overridable methods (`commitText`,
+`canStep`, `canStepPages`, `selectAllAfterStep`, `stepValue`, `editFilter`,
+`onEditChanged`, `onEditKeyDown`, `onEditEnter`, `onEditExit`) so setting event
+handlers on the inner `edit` never breaks the control's own behavior.
+
 ## Tips
 
+* When `edit.readOnly` is `true`, the browse and step buttons, Up/Down/Page keys,
+  and mouse wheel do nothing.
 * See [SpinEdit](spinedit.md) for integer input and [Dialogs](dialogs.md) for
   standalone file and folder dialogs.
 

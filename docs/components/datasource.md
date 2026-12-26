@@ -10,8 +10,13 @@ type Person = object
   age: int
   active: bool
 
-let people = newDataList(@[Person(name: "Ada", age: 36, active: true)])
+let people = newDataList(@[
+  Person(name: "Ada", age: 36, active: true),
+  Person(name: "Grace", age: 42, active: false)
+])
 let source = newDataSource(form)
+let nameEdit = newEdit(form, "", 16, 16, 200)
+let grid = newStringGrid(form, 16, 56, 360, 180)
 
 nameEdit.dataSource = source
 nameEdit.dataField = "name"
@@ -105,3 +110,5 @@ empty field; nothing is stored until the user changes it.
 table and call `notifyRows` after each change. `saveRow` is called once when a
 changed row is left, so the whole row can be written then; returning false with a
 message keeps the row current. `DataValue.isNull` tells a `NULL` from an empty text.
+
+[Back to the index](../README.md)

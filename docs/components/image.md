@@ -46,6 +46,7 @@ pic.picture = gradient
 | `newImage(width, height, fill)` | Blank image |
 | `imageFromRgba(w, h, pixels)` | From raw RGBA bytes |
 | `img.setPixel(x, y, color)`, `getPixel(x, y)` | Edit pixels |
+| `img.drawOn(proc(c: Canvas), scale = 1)` | Draw on `img` with a `Canvas` without a window (use `newImageCanvas` with `begin` / `finish` / `close` to draw several times reusing fonts) |
 | `img.touch()` | Tell the renderer the pixels changed |
 | `img.width`, `img.height` | Size in pixels |
 

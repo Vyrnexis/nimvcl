@@ -48,8 +48,10 @@ The Object Inspector's "..." button on `images` opens the image list dialog
 (`ImageListDlgForm`, see [property editors](inspector.md#property-editor-dialogs)):
 a list with thumbnails and Add (several files at once), Delete, Up and Down.
 The controls that take a list (`ToolBar.images`, `TreeView.images`,
-`ListView.smallImages` / `largeImages`, `Button.images`, `MainMenu.images`, `PopupMenu.images`,
-`ActionList.images`) have a drop-down of the ImageLists of the form; the link is
+`ListView.smallImages` / `largeImages`, `Button.images`, `ImageControl.images`,
+`StatusBar.images`, `PageControl`/`TabControl.images`, `DockPanel.images`,
+`MainMenu.images`, `PopupMenu.images`, `ActionList.images`, `TrayIcon.images`)
+have a drop-down of the ImageLists of the form; the link is
 saved as the list's name. `imageIndex` is a plain number property; the per-item
 indexes of a `ListView` or `TreeView` are edited in its
 [items editor](listview.md#at-design-time).

@@ -22,6 +22,7 @@ free.add "banana"
 | Name | Type | Description |
 |---|---|---|
 | `style` | `ComboStyle` | `csDropDown` (editable, default) or `csDropDownList` |
+| `borderStyle` | `BorderStyle` | `bsSingle` (default) or `bsNone`: no border, no focus ring and square corners |
 | `items` | `ComboItems` | `items.add`, `insert`, `delete`, `clear`, `items[i]`, `items.len`, `items.indexOf(s)`, `items = [...]`. The combo owns its strings (the drop-down `ListBox` is only a view), so this is not the ListBox's item list |
 | `itemValues` | `seq[string]` | A value behind each item, such as a database key. `itemValue(i)`, `setItemValue(i, v)`; `selectedValue` reads or selects by value |
 | `itemIndex` | int | Selected item; -1 for none (clears the text of a `csDropDown`) |
@@ -55,13 +56,18 @@ Shortcuts also exist directly on the combo: `add`, `insert`, `delete`, `clear`,
 | Method | Description |
 |---|---|
 | `dropDown()`, `closeUp()` | Open or close the list |
+| `droppedDown` | True while the drop-down list is open |
+| `edit` | The inner `Edit` used in `csDropDown` mode |
 | `dropList` | The popup's `ListBox` while open, nil when closed (a view made for each opening) |
 
 ## Data of an item
 
 ```nim
+type UserTag = ref object of RootObj
+  id: int
+
 combo.addItem("Ada Lovelace", value = "17")
-combo.addItem("Alan Turing", value = "42", data = someRefObject)
+combo.addItem("Alan Turing", value = "42", data = UserTag(id: 42))
 combo.selectedValue = "42"
 echo combo.selectedValue, " ", combo.itemData(combo.itemIndex) != nil
 ```
@@ -74,7 +80,8 @@ Assigning `items` drops them.
 * Use `onSelect` when you only care about user choices. `onChange` also fires for
   `itemIndex =` and `text =`.
 * In `csDropDown`, `itemIndex` is the item equal to the text, else -1.
-* Keys: Alt+Down or F4 opens it. In list style, typing letters selects by prefix
+* Keys: Alt+Down or F4 opens it. `onKeyDown` also receives keys typed in the
+  inner edit (`csDropDown`). In list style, typing letters selects by prefix
   (the ListBox type-ahead), also while the list is open.
 * The drop-down list is made for each opening and freed on close, so keep no
   reference to `dropList` across openings. Items changed while it is open show

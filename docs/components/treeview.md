@@ -30,13 +30,14 @@ TreeView:
 | `images` | `ImageList` | Icons for `imageIndex` |
 | `multiSelect`, `extendedSelect` | bool | Multiple selection |
 | `checkboxes`, `propagateChecks` | bool | Check boxes on nodes |
-| `showLines`, `showButtons`, `showRoot`, `rowSelect` | bool | Look |
+| `showLines`, `showButtons`, `showRoot`, `rowSelect`, `hideSelection` | bool | Look (`hideSelection` hides the selection tint while unfocused) |
 | `columns` | `TreeColumns` | Empty for a plain tree, see [Columns](#columns) |
 | `showHeader`, `gridLines` | bool | The header (default true) and lines of a tree with columns |
 | `sortColumn`, `sortOrder` | int, `SortOrder` | Where the header shows an arrow (-1: nowhere) |
 | `showClippedHints` | bool | Show the full text of a clipped label as a hint (default true) |
 | `indent`, `itemHeight` | float32 | Metrics (`itemHeight` 0 = automatic) |
 | `readOnly` | bool | Disable in-place rename |
+| `slowClickDelay` | int | Milliseconds before a second click on the selected node starts in-place rename |
 | `typeAheadTimeout` | int | Milliseconds before a typed prefix is forgotten (default 1000) |
 | `borderStyle` | `BorderStyle` | `bsSingle` (default) or `bsNone`: no border, no focus ring and square corners, so the control can sit flush in a panel |
 | `color` | Color | Own background: the tree background; hover rows are a shade of it. Set it and `parentColor` turns off |
@@ -71,6 +72,7 @@ TreeNode: `text`, `bold`, `textColor` (alpha 0 = theme colour), `data` (`RootRef
 | `beginUpdate()` / `endUpdate()` | Batch many changes |
 | `beginEdit(node)` / `endEdit(cancel)` | Rename |
 | `selectedNodes()`, `isSelected(node)` | Multi-select |
+| `nodeHint(node)` | Complete text when `node` is clipped and eligible for a tooltip (`""` otherwise) |
 | `nodeAt(point)` | Hit test |
 
 ## Columns
