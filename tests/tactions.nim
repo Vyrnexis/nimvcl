@@ -177,6 +177,9 @@ suite "actions":
     var n = 0
     let a = newAction(x.acts, "Go", proc(s: Action) = (inc n), shortcut("F6"))
     a.secondaryShortcuts = @[shortcut("Ctrl+G"), shortcut("F7")]
+    x.f.tap(keyF6, {ssSuper})
+    x.f.tap('g', {ssCtrl, ssSuper})
+    check n == 0
     x.f.tap(keyF6)
     x.f.tap('g', {ssCtrl})
     x.f.tap(keyF7)

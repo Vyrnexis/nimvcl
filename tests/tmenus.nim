@@ -335,6 +335,9 @@ suite "main menu":
 
   test "F10 opens the first menu; Esc closes; Alt alone does nothing":
     let x = build()
+    x.f.tap(keyF10, {ssSuper})
+    x.f.tap('f', {ssAlt, ssSuper})
+    check x.mm.openIndex == -1
     x.f.tap(keyF10)
     check x.mm.openIndex == 0
     x.f.tap(keyEscape)

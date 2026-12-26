@@ -481,7 +481,7 @@ proc ensureHook(l: ActionList) =
   l.fHookForm = f
   let list = l
   f.addKeyHandler(l.fKeyId, proc(key: var Key, shift: ShiftState) =
-    if key == Key(0): return
+    if key == Key(0) or ssSuper in shift: return
     let mods = shift * {ssShift, ssCtrl, ssAlt}
     let k = normalizeKey(key)
     let ac = f.activeControl

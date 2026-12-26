@@ -1338,6 +1338,7 @@ proc menu*(f: Form): MainMenu =
   if f.menuBar != nil and f.menuBar of MainMenu: MainMenu(f.menuBar) else: nil
 
 proc handleMenuKey(f: Form, key: var Key, shift: ShiftState) =
+  if ssSuper in shift: return
   let mods = shift * {ssShift, ssCtrl, ssAlt}
   let bar = f.menu
   let k = normalizeKey(key)
@@ -1356,7 +1357,6 @@ proc handleMenuKey(f: Form, key: var Key, shift: ShiftState) =
     if openContextMenu(f, target, at, keyboard = true):
       key = Key(0)
       return
-  if ssSuper in shift: return            # Super+key is never a menu shortcut
   let ac = f.activeControl
   if mods * {ssCtrl, ssAlt} == {} and uint32(k) >= 0x20 and uint32(k) <= 0x7e and
      ac != nil and ac.wantsTextInput():
