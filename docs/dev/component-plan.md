@@ -1,5 +1,7 @@
 # Component plan
 
+> This plan records the work shipped together in [nimvcl 0.11.0](../../CHANGELOG.md#0110---2026-12-26). The numbers 0.11 to 0.16 below are stage labels. See [Progress](#progress) for the outcome of each stage and the [roadmap](roadmap.md) for remaining work.
+
 The work behind the [component audit](vcl-audit.md): all 94 gaps found there, plus the items already on the [nimvcl roadmap](roadmap.md). IDs such as R1 are defined in the audit. Agreed on 25 December 2026.
 
 **Goal:** every component on the NimRAD palette does what a Delphi user expects, with its properties and events in the Object Inspector.

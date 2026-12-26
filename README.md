@@ -13,16 +13,15 @@ which is what the visual designer edits.
 The companion IDE, a Delphi 7-style RAD environment with a visual form designer
 built on nimvcl, is [NimRAD](https://github.com/Vyrnexis/NimRAD).
 
-![The nimvcl showcase: buttons, switches and segmented controls](docs/images/showcase-buttons.png)
+![Data entry with search, masks, shortcuts, a calendar and a range slider](docs/images/showcase-fields.png)
 
-<p>
-<img src="docs/images/showcase-richview.png" width="49%" alt="RichView document viewer with SegmentedControl and ToggleSwitch">
-<img src="docs/images/showcase-listview-dark.png" width="49%" alt="ListView in the dark theme">
-<img src="docs/images/showcase-bigdata.png" width="49%" alt="A virtual ListView over 100,000 rows">
-<img src="docs/images/showcase-painting.png" width="49%" alt="Custom painting on a PaintBox">
-</p>
+| Data binding | Grid editors in the dark theme |
+|---|---|
+| ![A customer table and fields bound to the current row](docs/images/showcase-binding.png) | ![Task grid and ValueListEditor](docs/images/showcase-grids-dark.png) |
+| **Code completion** | **Custom painting** |
+| ![CodeEdit showing completions for a Nim identifier](docs/images/showcase-completion.png) | ![PaintBox with gradients, shapes, text and animation](docs/images/showcase-painting.png) |
 
-Run the gallery yourself: `nim c -r examples/showcase.nim`.
+[Browse all 12 showcase pages](docs/showcase.md) or run `nim c -r examples/showcase.nim` from a checkout.
 
 ## Features
 
@@ -47,7 +46,7 @@ Run the gallery yourself: `nim c -r examples/showcase.nim`.
   ComboBox, ListBox, CheckListBox, RadioGroup, CheckGroup, ListView, TreeView,
   DrawGrid and StringGrid, TrackBar, ProgressBar, BusyIndicator, Toast,
   ScrollBar, ScrollBox, Splitter, StatusBar, ToolBar, PageControl and
-  TabControl, FlowPanel, GridPanel, PaintBox, Image, Shape, SimpleChart,
+  TabControl, FlowPanel, GridPanel, PaintBox, ImageControl, Shape, SimpleChart,
   RichView (with `parseMarkdown`), Bevel, live-linked `Frame`, and non-visual
   `DataModule`. New in 0.11.0: LinkLabel, SearchEdit, ShortcutEdit, MaskEdit,
   TimeEdit, RangeSlider, ValueListEditor, ShellTreeView, ShellListView,
@@ -56,8 +55,8 @@ Run the gallery yourself: `nim c -r examples/showcase.nim`.
 - `CodeEdit`: a source code editor with a gutter (line numbers, fold markers,
   breakpoint and bookmark icons), built-in Nim, JSON, XML, HTML, CSS and
   Markdown syntax highlighting that follows the theme, code folding, bracket
-  matching, a find and replace bar, auto-indent and a buffer that opens a
-  100 MB file in about a second.
+  matching, completion, word wrap, a minimap, and a find and replace bar.
+  [File handling](docs/components/codeedit.md) covers UTF-8, UTF-16 and legacy encodings.
   `CodeEdit` also has sticky scroll (the headers of the enclosing blocks stay
   pinned at the top), and `DiffView` shows two texts side by side with shared
   scrolling, syntax colours and highlighted word changes.
@@ -131,7 +130,8 @@ ok.onClick = proc(sender: Control) = showMessage("Hello")
 Application.run(form)
 ```
 
-`import nimvcl` brings in everything. Single modules can be imported instead
+The umbrella import includes the standard controls. For the Object Inspector,
+also import `nimvcl/controls/inspector`. Single modules can be imported instead
 (`nimvcl/controls/listbox`, ...) for faster builds; `nimvcl/prelude` is the
 small set that handler code needs (forms, dialogs, colours, timers, clipboard),
 see [Imports and the prelude](docs/guide/imports.md).
@@ -193,9 +193,9 @@ Then `nimble install nimvcl`, or work from a clone
 Start at the [documentation index](docs/README.md).
 
 The online **[Component Reference](https://vyrnexis.github.io/nimvcl/)** lists every
-registered class with live light and dark screenshots, properties, events and an
-example. It is generated from the property registry; build it locally into
-`build/docs_site` with `nimble gendocs`.
+registered class with properties, events and runnable examples in both the
+`form` DSL and imperative Nim. Visual controls have light and dark previews.
+Run `nimble gendocs` and open `build/docs_site/index.html` to browse it locally.
 
 - [Getting started](docs/getting-started.md): install, first window, tests.
 - Guide: [application and forms](docs/guide/application-and-forms.md),
@@ -210,15 +210,16 @@ example. It is generated from the property registry; build it locally into
   [the form macro](docs/forms.md),
   [form files and the property registry](docs/guide/form-files.md),
   [docking](docs/guide/docking.md), [design mode](docs/guide/designer.md).
-- Components: one page each, from [Label](docs/components/label.md) to
-  [TreeView](docs/components/treeview.md); see the
-  [component list](docs/README.md#components).
-- Every module starts with a comment that documents its behaviour.
+- [Component guides](docs/README.md#components) cover common properties,
+  keyboard behaviour and working with related controls.
+- [Filter a list by name and price](docs/getting-started.md#filter-a-list-by-name-and-price)
+  combines SearchEdit, RangeSlider and ListBox.
 
 ## Demos
 
 ```
-nim c -r examples/settings_demo.nim   # a preferences app using (nearly) every control
+nim c -r examples/settings_demo.nim   # a preferences app with multiple pages
+nim c -r examples/core_demo.nim       # custom controls, focus, timers and a modal form
 nim c -r examples/std_demo.nim        # the standard controls
 nim c -r examples/menu_demo.nim       # menus, popups, hints
 nim c -r examples/controls_demo.nim   # basic controls

@@ -1,5 +1,7 @@
 # Full review, December 2026
 
+> This page records the review before the 0.11.0 release. The [release notes](../../CHANGELOG.md#0110---2026-12-26) include subsequent fixes. See the [roadmap](roadmap.md) for current plans.
+
 A review of all of nimvcl after component stage 6, made before the port to Nimony is
 planned. Every finding was checked with a program, a test or a trace through the code.
 What was wrong is fixed, each with a test (see "Fixed" in the changelog). This page

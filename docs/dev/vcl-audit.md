@@ -1,5 +1,7 @@
 # VCL component audit
 
+> This is the comparison made before 0.11.0. Many gaps below were addressed in the [six implementation stages](component-plan.md#progress). For current behaviour, use the [component guides](../README.md#components).
+
 nimvcl 0.10.1 (`834e15f`) compared with the Delphi VCL, 25 December 2026. The work that follows from it is in the [component plan](component-plan.md).
 
 ## Summary
