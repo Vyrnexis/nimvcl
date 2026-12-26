@@ -8,6 +8,10 @@ import nimvcl/platform/printing
 import nimvcl/dsl/[props_std, nfm]
 import ./filelimit
 
+when defined(linux):
+  from std/posix import pipe, close, read
+  import nimvcl/private/safefile
+
 let work = createTempDir("nimvcl_printer_", "")
 let red = rgb(255, 0, 0)
 
@@ -93,6 +97,17 @@ suite "printer":
     p.beginDoc()
     p.endDoc()
     check fileExists(p.fileName)
+
+  when defined(linux):
+    test "a pipe behind a file descriptor link receives the output":
+      var ends: array[2, cint]
+      require pipe(ends) == 0
+      defer:
+        discard close(ends[0])
+        discard close(ends[1])
+      writeFileAtomic("/proc/self/fd/" & $ends[1], "%PDF")
+      var data = newString(4)
+      check read(ends[0], addr data[0], 4) == 4 and data == "%PDF"
 
   test "a PDF that cannot be written completely keeps the old file":
     when defined(linux):

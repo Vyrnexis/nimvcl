@@ -53,6 +53,10 @@ of size 12 is as large as in a window at normal scale. Everything in
 | `pageImages` | The finished pages as [images](image.md), for a preview |
 | `systemPrinters()`, `defaultPrinter()` | The system's printers |
 
+When saving a PDF, `endDoc` writes a temporary file in the destination directory
+and checks the final write before replacing the old file. The directory must be
+writable. A failed write leaves the previous PDF intact.
+
 Errors, such as a missing printer, raise `PrintError`. Drawing code that can fail
 should call `abort` in that case, or the next `beginDoc` raises `PrintError` too.
 

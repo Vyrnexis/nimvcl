@@ -42,8 +42,19 @@ proc writeFileAtomic*(path, data: string) =
   ## Replaces `path` with `data` in one step, from a new file next to it: the
   ## old file stays whole unless everything worked. A link stays a link, the
   ## permissions are kept, and a read-only file is not replaced. A device or
-  ## a pipe is written into. Raises `IOError`.
+  ## a pipe is written into. Replacing a regular file requires write access
+  ## to its directory. Raises `IOError`.
   var path = path
+  var f: File = nil
+  when defined(posix):
+    # /proc/self/fd links for pipes have no usable filesystem target.
+    var st = Stat()
+    let exists = stat(path.cstring, st) == 0
+    if exists and not S_ISREG(st.st_mode) and not S_ISDIR(st.st_mode):
+      if not open(f, path, fmWrite): failed("open", path)
+      f.writeAndClose(data, path)
+      return
+    if not exists and errno != ENOENT: failed("write", path)
   try:
     var hops = 0
     while symlinkExists(path) and hops < 40:    # also a link to no file yet
@@ -55,18 +66,8 @@ proc writeFileAtomic*(path, data: string) =
     raise newException(IOError, e.msg)
   let dir = path[0 ..< path.len - extractFilename(path).len]
   var tmp = ""
-  var f: File
   when defined(posix):
-    var st: Stat
-    let exists = stat(path.cstring, st) == 0
-    if exists:
-      if not S_ISREG(st.st_mode) and not S_ISDIR(st.st_mode):
-        if not open(f, path, fmWrite): failed("open", path)
-        f.writeAndClose(data, path)
-        return
-      if access(path.cstring, W_OK) != 0: failed("write", path)
-    elif errno != ENOENT:
-      failed("write", path)
+    if exists and access(path.cstring, W_OK) != 0: failed("write", path)
     var fd = cint(-1)
     for attempt in 0 ..< 100:
       inc tmpSerial
