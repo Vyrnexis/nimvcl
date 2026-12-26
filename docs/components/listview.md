@@ -91,7 +91,9 @@ ListItem: `caption`, `subItems`, `imageIndex`, `checked`, `selected`, `data`, `t
   `onSelectionChanged`: it fires once per change (also when selected items are
   deleted or `itemsCount` shrinks) and leaves `onSelectItem` free to stay nil,
   in which case nothing per item is computed. With both set, the per-item calls
-  come first, then `onSelectionChanged`, then `onChange`.
+  come first, then `onSelectionChanged`, then `onChange`. When a virtual list
+  shrinks, these handlers see the new count and selection. Removed items carry
+  only their old index, so `onData` never needs to read a deleted row.
 
   ```nim
   lv.onSelectionChanged = proc(sender: Control, added, removed: openArray[int]) =

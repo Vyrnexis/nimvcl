@@ -125,7 +125,9 @@ form.onClose = proc(sender: Form, action: var CloseAction) =
 
 Call `form.bringToFront()` from a [TrayIcon](../components/trayicon.md) or
 [Notifier](../components/notifier.md) callback to restore the window, and
-`Application.terminate()` to exit.
+`Application.terminate()` to exit. A system quit request still calls `close`
+on visible documents when the main form is hidden. A document can veto the
+request with `onCloseQuery` or `caNone`.
 
 ## Several windows
 
@@ -141,7 +143,9 @@ tools.show()
 
 `showModal` shows a form, blocks the other forms, and returns a `ModalResult`
 when the form is done. A button with a `modalResult` closes the form with that
-result when clicked.
+result when clicked. If a close handler raises, the application reports the
+exception and clears the pending result so the user can correct the problem
+and try again.
 
 ```nim
 proc askName(): string =

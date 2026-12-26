@@ -39,7 +39,8 @@ storage.onRestore = proc(s: FormStorage) =
 - Normal bounds are remembered while maximized or full screen; minimized is never saved.
 - Saved positions off every current display are moved back into view, and sizes are clamped to the display and the form's constraints.
 - On Wayland, window positioning is controlled by the compositor and is best effort.
-- Comments in the INI file are not kept when it is written, so use a file of its own rather than one people edit.
+- Saving keeps unrelated lines, comments, line endings and a UTF-8 byte order mark.
+  A UTF-16 file is left untouched. A failed write returns `false` and leaves the prior file intact.
 - Give each form that shares a file a `name` or a `section`.
 - Forms are saved when they are closed; `hide` saves nothing.
 - In design mode (`prepareForDesign`), `FormStorage` does nothing.
