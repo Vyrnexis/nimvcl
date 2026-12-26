@@ -1144,7 +1144,10 @@ proc releaseTree(c: Component) =
   ## it owns that are not controls (timers, action lists, menus).
   if c of Container:
     let kids = Container(c).fChildren   # copy: a release may remove a sibling
-    for k in kids: releaseTree(k)
+    for k in kids:
+      # The visual parent and component owner can be different forms/containers.
+      if k.owner != nil: k.owner.removeComponent(k)
+      releaseTree(k)
   # A DataModule runs its destroy handler before releasing its own children.
   if not (c of DataModule):
     let owned = c.components            # copy: a release may edit the owner

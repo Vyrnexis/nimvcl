@@ -552,6 +552,10 @@ proc handleScaleChange*(f: Form) =
   else:
     f.syncMetrics()
 
+method childBoundsChanged*(f: Form, child: Control) =
+  # Removal clears the parent before the menu releases its shortcuts.
+  if child == f.menuBar and child.parent != f: f.menuBar = nil
+
 method doResize*(f: Form) =
   procCall doResize(Container(f))
   let w = f.fUi.win

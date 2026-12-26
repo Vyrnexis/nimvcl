@@ -157,6 +157,14 @@ suite "main menu":
     closeAllPopups(nil)
     for f in openForms(): f.freeWindow()
 
+  test "freeing the menu unregisters its shortcuts":
+    let x = build()
+    x.mm.free()
+    check x.f.menuBar == nil
+    log.setLen(0)
+    x.f.tap('o', {ssCtrl})
+    check log.len == 0
+
   test "the bar is the first thing at the top and the client area starts below":
     let x = build()
     let p = newPanel(x.f, "client")

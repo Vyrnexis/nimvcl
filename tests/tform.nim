@@ -489,6 +489,19 @@ suite "application":
   teardown:
     for f in openForms(): f.freeWindow()
 
+  test "free removes descendants from independent component owners":
+    let f = newForm()
+    let panel = newPanel(f)
+    let nested = newPanel(panel)
+    let b = newButton(f)
+    b.parent = nested
+    b.name = "child"
+    let sibling = newButton(f)
+    panel.free()
+    check f.findComponent("child") == nil
+    check b.owner == nil and nested.owner == nil
+    check sibling.owner == f and sibling in f.components
+
   test "showModal returns the queued modalResult":
     let m = newShown()
     var inner: ModalResult
