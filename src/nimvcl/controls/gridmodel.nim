@@ -25,6 +25,7 @@ type
     dirty: bool                  # prefix needs a rebuild
 
 func isFiniteSize*(s: float32): bool =
+  ## True for dimensions that can safely enter the axis totals.
   classify(s) notin {fcNan, fcInf, fcNegInf}
 
 func initAxis*(count: int, defaultSize: float32): AxisSizes =

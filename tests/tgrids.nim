@@ -1233,4 +1233,3 @@ suite "sizes and header clicks":
     check g.colWidthsText == "64, 80, 64, 64, 64" and g.rowHeightsText == ""
     g.colWidths[0] = 3e30
     check g.colWidthsText.startsWith("3")           # no int overflow
-

@@ -134,7 +134,9 @@ big.onDrawCell = proc(sender: Control, c: Canvas, col, row: int,
 StringGrid's `cells` opens a dialog (`StringGridDlgForm` of
 `nimvcl/controls/propeditors`): an editable grid (type, Tab and arrows move,
 Ctrl+V pastes a block) with Add / Delete row and column; OK applies `colCount`,
-`rowCount` and the cells. In the form file `cells` is a string list, one entry
+`rowCount`, `colWidths` and the cells. Deleting a column shifts the following
+widths with their cells. Size setters ignore NaN and infinite values.
+In the form file `cells` is a string list, one entry
 per row with its cells separated by a tab (`\09`); trailing empty cells and rows
 are left out, and a tab or line break inside a cell is saved as a space:
 
