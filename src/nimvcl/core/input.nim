@@ -524,6 +524,9 @@ proc mouseDown(ui: UiRoot, p: PointF, button: MouseButton, shift: ShiftState,
   while f != nil and not canTakeFocus(f): f = Control(f.parent)
   if f != nil:
     ui.focusControl(f, reveal = false)
+  # Focus handlers can open a modal loop, which cancels capture. Starting a
+  # press after that cancellation would leave the control waiting for an up.
+  if ui.fCaptured != target or button notin ui.buttons: return true
   var sh = shift + ui.buttonShift
   let dbl = clicks == 2 and button == mbLeft
   if dbl: sh.incl ssDouble

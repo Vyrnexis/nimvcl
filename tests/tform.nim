@@ -532,6 +532,23 @@ suite "application":
         raise newException(ValueError, "boom")
     check not c.hasWindow
 
+  test "a modal opened from onExit cancels the pending mouse press":
+    let f = newShown()
+    let edit = probe(f, "edit", 10, 10, 100, 25, true)
+    discard probe(f, "button", 10, 60, 100, 30, true)
+    edit.setFocus()
+    edit.onExit = proc(s: Control) =
+      let d = newForm()
+      d.onShow = proc(c: Control) = d.modalResult = mrOk
+      discard d.showModal()
+      d.freeWindow()
+    f.click(20, 70)
+    check f.ui.captured == nil
+    check "button.down" notin trace and "button.up" notin trace and "button.click" notin trace
+    discard take()
+    f.click(20, 70)
+    check "button.down" in trace and "button.up" in trace and "button.click" in trace
+
   test "modal: other forms ignore input; closing gives mrCancel":
     let a = newShown()
     discard probe(a, "pa", 10, 10, 100, 50)
