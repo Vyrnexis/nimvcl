@@ -25,16 +25,22 @@
 ## `Component`, `Action` (`DoAction(0)` runs `onActivate`, by default
 ## `activateNode`), plus `org.freedesktop.DBus.Introspectable` / `Properties`.
 ## Each node advertises only the interfaces it answers (`advertisedInterfaces`).
+##
+## `DoAction` and `GrabFocus` answer whether the request was accepted; `pump`
+## then runs it once the answer is sent. A handler may thus open a modal form:
+## the caller does not wait for it, and a `pump` from the modal loop goes on
+## answering.
 
 import std/[os, tables]
-import ../core/accessibility
+import ../core/[accessibility, control, input]
 import ../private/utf8
 
 export accessibility, utf8.utf8Safe
 
 type
   AtspiActivateCallback* = proc(snap: A11ySnapshot, id: uint64): bool
-    ## Runs a node's default action; returns whether it ran.
+    ## Runs a node's default action; returns whether it ran (the caller on the
+    ## bus has its answer by then).
 
 const
   AtspiToolkitName* = "nimvcl"
@@ -295,6 +301,15 @@ when defined(linux):
   proc `=dup`(b: AtspiLink): AtspiLink {.error.}
 
 type
+  RequestKind = enum rkNone, rkActivate, rkFocus
+
+  Request = object
+    ## An accepted call that runs application code. It owns the snapshot the
+    ## caller saw: the handler may publish another one or close the bridge.
+    kind: RequestKind
+    id: uint64
+    snap: A11ySnapshot
+
   AtspiBridgeObj = object
     appName*: string
     onActivate*: AtspiActivateCallback
@@ -304,6 +319,9 @@ type
     busName: string               ## our unique name on the accessibility bus
     parentBus, parentPath: string ## the registry's root (from `Socket.Embed`)
     closed, connected: bool
+    request: Request
+      ## Left by the message handler for `pump`, which takes it right after that
+      ## one dispatch: there is never more than one.
     when defined(linux):
       link: AtspiLink
         ## Its `=destroy` closes the connection when the bridge is collected
@@ -326,14 +344,36 @@ proc update*(b: AtspiBridge, snap: sink A11ySnapshot) =
   if b == nil or b.closed: return
   b.snapshot = snap
 
-proc doActivate(b: AtspiBridge, id: uint64): bool =
-  # A custom `onActivate` must not reach around a modal gate either.
-  if not b.snapshot.acceptsInput(id): return false
-  let cb = b.onActivate
-  if cb != nil: cb(b.snapshot, id)
-  else: activateNode(b.snapshot, id)
-
 when defined(linux):
+  proc canActivate(b: AtspiBridge, n: A11yNode): bool =
+    ## Whether `DoAction` is accepted. A custom `onActivate` must not reach
+    ## around a modal gate either; the rest is what `activateNode` refuses.
+    if not b.snapshot.acceptsInput(n.id): return false
+    if b.onActivate != nil: return true
+    n.isActionable and (n.action != nil or
+      (n.control != nil and n.control.isEnabled and n.control.isVisible))
+
+  proc canGrabFocus(b: AtspiBridge, n: A11yNode): bool =
+    ## Whether `GrabFocus` is accepted: what `focusNode` refuses.
+    if n.control == nil or not b.snapshot.acceptsInput(n.id): return false
+    let t = n.control.focusTarget
+    t != nil and t.host != nil and canTakeFocus(t)
+
+  proc runRequest(b: AtspiBridge) =
+    ## Runs the accepted request, if any. Only outside `api.dispatch`: libdbus
+    ## holds the connection's dispatch lock there, so a nested `pump` would wait
+    ## for itself.
+    let req = move(b.request)          # a nested `pump` must not run it again
+    try:
+      case req.kind
+      of rkNone: discard
+      of rkActivate:
+        let cb = b.onActivate
+        if cb != nil: discard cb(req.snap, req.id)
+        else: discard activateNode(req.snap, req.id)
+      of rkFocus: discard focusNode(req.snap, req.id)
+    except CatchableError: discard     # an assistive tool must not end the program
+
   # ------------------------------------------------------------ marshaling
 
   proc putBasic[T](it: It, kind: cint, v: T) =
@@ -689,7 +729,10 @@ when defined(linux):
         putI32(it, int(n.bounds.w)); putI32(it, int(n.bounds.h))
       of "GetLayer": putU32(it, if n.role == arWindow: 7'u32 else: 3'u32)
       of "GetMDIZOrder": putBasic(it, DbusTypeInt16, 0'i16)
-      of "GrabFocus": putBool(it, snap.focusNode(n.id))
+      of "GrabFocus":
+        let accepted = b.canGrabFocus(n)
+        if accepted: b.request = Request(kind: rkFocus, id: n.id, snap: snap)
+        putBool(it, accepted)
       of "GetAlpha": putBasic(it, DbusTypeDouble, 1.0'f64)
       else: ok = false
     elif iface == IfaceAction:
@@ -703,11 +746,9 @@ when defined(linux):
           container(arr, DbusTypeStruct, "", s):
             putStr(s, AtspiActionName); putStr(s, ""); putStr(s, "")
       of "DoAction":
-        var done = false
-        if i == 0:
-          try: done = b.doActivate(n.id)
-          except CatchableError: done = false
-        putBool(it, done)
+        let accepted = i == 0 and b.canActivate(n)
+        if accepted: b.request = Request(kind: rkActivate, id: n.id, snap: snap)
+        putBool(it, accepted)
       else: ok = false
     else:
       ok = false
@@ -848,21 +889,25 @@ proc newAtspiBridge*(appName = "nimvcl", connect = true): AtspiBridge =
       discard result.connect(a11yBusAddress())
 
 proc pump*(b: AtspiBridge) =
-  ## Non-blocking: answers every pending query. Call it from
-  ## `Application.onIdle` or a `Timer`.
+  ## Answers every pending query without blocking, and runs the actions asked
+  ## for. Call it from `Application.onIdle` or a `Timer`; a handler run here may
+  ## pump again (a modal loop), update or close the bridge.
   when defined(linux):
     if not b.isAvailable: return
-    GC_ref(b)                  # a handler (DoAction) may drop the last reference
+    GC_ref(b)                  # a handler may drop the last reference
     defer: GC_unref(b)
-    let conn = b.link.conn
-    if api.readWrite(conn, 0.cint) == 0:     # disconnected
+    if api.readWrite(b.link.conn, 0.cint) == 0:     # disconnected
       b.connected = false
       closeConn(b.link.conn)
       return
-    var guard = 0
-    while not b.closed and b.link.conn != nil and
-          api.dispatch(conn) == DbusDispatchDataRemains and guard < 10_000:
-      inc guard
+    # A handler may close the connection: read it again each time.
+    for _ in 0 ..< 10_000:
+      if b.link.conn == nil: break
+      let more = api.dispatch(b.link.conn) == DbusDispatchDataRemains
+      if b.request.kind != rkNone:
+        api.flush(b.link.conn)               # the caller has its answer first
+        b.runRequest()
+      if not more: break
     if b.link.conn != nil: api.flush(b.link.conn)
   else:
     discard b
