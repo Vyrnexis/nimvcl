@@ -969,3 +969,86 @@ suite "docking":
     let r = ide.messages.group.boundsRect
     check r.w.classify notin {fcNan, fcInf, fcNegInf} and r.w > 0'f32
     check r.h.classify notin {fcNan, fcInf, fcNegInf} and r.h > 0'f32
+
+  test "removing a pane ends the drag of a gap":
+    let ide = buildIde()
+    let root = DockSplit(ide.site.rootNode)
+    let gap = root.children[1].boundsRect.right + 2
+    let at = root.clientToForm(pointF(gap, 100))
+    ide.f.down(at)
+    ide.f.moveTo(pointF(at.x - 20, at.y))
+    ide.inspector.close()
+    check root.children.len == 2
+    ide.f.moveTo(pointF(at.x - 40, at.y))          # was an index error
+    ide.f.up(pointF(at.x - 40, at.y))
+
+  test "a panel docked by onClose of its window's other panel stays":
+    let ide = buildIde()
+    ide.palette.makeFloating(rectF(50, 50, 300, 200))
+    ide.site.dock(ide.structure, ide.palette, dsCenter)
+    settle()
+    let win = ide.palette.formOf
+    check ide.structure.formOf == win
+    ide.site.onClose = proc(s: DockSite, p: DockPanel, allow: var bool) =
+      if p == ide.palette: ide.site.dock(ide.structure, nil, dsLeft, 0.2)
+    win.close()
+    check ide.palette.state == dpHidden and ide.structure.state == dpDocked
+
+  test "Ctrl+F4 inside a PageControl of a panel closes the panel":
+    let ide = buildIde()
+    let pages = newPageControl(nil)
+    let p = newDockPanel(ide.site, "pages", "Pages", pages)
+    ide.site.dock(p)
+    let sheet = newTabSheet(pages, "One")
+    let e = newEdit(sheet, "x")
+    pages.activePage = sheet
+    settle()
+    ide.f.activeControl = e
+    ide.f.tap(keyTab, {ssCtrl})                     # stays with the pages
+    check p.state == dpDocked
+    ide.f.tap(keyF4, {ssCtrl})
+    check p.state == dpHidden
+
+  test "a freed site takes its keys along":
+    let f = newForm(nil, 400, 300)
+    mainForm = f
+    f.show()
+    let old = newDockSite(f)
+    old.align = alClient
+    old.free()
+    let site = newDockSite(f)
+    site.align = alClient
+    let p = newDockPanel(site, "p", "P", newEdit(nil, "x"))
+    site.dock(p)
+    settle()
+    p.activate(focus = true)
+    f.tap(keyF4, {ssCtrl})
+    check p.state == dpHidden
+
+  test "only a visible site has the keys":
+    let f = newForm(nil, 600, 300)
+    mainForm = f
+    let s1 = newDockSite(f, 0, 0, 300, 300)
+    let s2 = newDockSite(f, 300, 0, 300, 300)
+    let p1 = newDockPanel(s1, "P1", "One")
+    let p2 = newDockPanel(s2, "P2", "Two")
+    s1.dock(p1)
+    s2.dock(p2)
+    f.show()
+    proc hooks(f: Form): int =
+      for i in 0 .. 200:
+        if f.ui.hasKeyHandler("dock" & $i): inc result
+    check f.hooks == 2
+    s1.visible = false
+    f.ui.focusControl(nil)
+    f.tap(keyF4, {ssCtrl})
+    check p1.state == dpDocked and p2.state == dpHidden
+    f.removeControl(s1)
+    check f.hooks == 1
+    p2.show()
+    p2.makeFloating()
+    let window = p2.floatForm
+    check window.hooks == 1
+    p2.dockBack()
+    settle()
+    check window.hooks == 0

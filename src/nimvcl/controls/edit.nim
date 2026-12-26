@@ -28,19 +28,41 @@
 
 import std/[unicode, monotimes, times, math]
 import ../graphics/[geometry, color, font, canvas, context]
-import ../core/[types, control, theme, input, timer, form, application]
-import ./editmodel, ./common
-export editmodel.EditCharCase, editmodel.runeCount
+import ../platform/window
+import ../core/[types, control, theme, input, timer, form, popup, application]
+import ./editmodel, ./common, ./suggest
+export editmodel.EditCharCase, editmodel.runeCount, canvas.HAlign
+export suggest.SuggestMode, suggest.SuggestMatch, suggest.DefaultMaxSuggestions
 
 type
   EditBorder* = enum ebSingle, ebNone
+
+  PasteEvent* = proc(sender: Edit, text: var string, allow: var bool)
+    ## Called before pasting into an `Edit`. `text` is the original clipboard
+    ## text before line breaks become spaces; modify it or set `allow = false`.
+
+  GetSuggestionsEvent* = proc(sender: Edit, text: string, items: var seq[string])
+    ## Called after typing in an `Edit` to supply suggestions. When `items`
+    ## is filled, the list is shown as given without filtering `suggestions`.
+
+  SuggestionPickedEvent* = proc(sender: Edit, index: int, text: string)
+    ## Called after the user picks a suggestion from the popup list.
+
+  SuggestPanel = ref object of Container
+    list: SuggestList
 
   Edit* = ref object of Control
     model: EditModel
     fPlaceholder: string
     fPasswordChar: Rune                ## Rune(0): not a password edit
     fBorderStyle: EditBorder
+    fAlignment: HAlign
     fAutoSelect: bool
+    fHideSelection: bool
+    fModified: bool
+    fSettingText: bool                 ## the next model change comes from `text=`
+    fQuiet: bool                       ## `showText`: nobody is told
+    fPickingSuggest: bool              ## replacing text with a picked suggestion
     fScroll: float32
     scrollDirty: bool
     caretOn: bool
@@ -54,7 +76,17 @@ type
     compCursor, compSelEnd: int        ## bytes inside `composition`
     lastDblAt: MonoTime
     lastDblX: float32
+    fSuggestions: seq[string]
+    fSuggestMinChars: int
+    fSuggestMode: SuggestMode
+    fMaxSuggestions: int
+    fSuggestPopup: PopupWindow
+    fSuggestList: SuggestList
+    fSuggestAnchor: RectF
     onChange*: NotifyEvent
+    onPaste*: PasteEvent
+    onGetSuggestions*: GetSuggestionsEvent
+    onSuggestionPicked*: SuggestionPickedEvent
 
   Shown = object
     ## What is drawn: the masked/composed text plus indexes into it.
@@ -70,11 +102,15 @@ const
   TextPad = 6'f32
   TextPadNoBorder = 2'f32
   DefaultPasswordChar* = Rune(0x2022)   ## the bullet `password = true` masks with
+  MaxPrimarySelectionBytes* = 1024 * 1024  ## cap for automatic primary selection copies
 
 var
   editClipboardGet*: proc(): string = proc(): string = Application.clipboard
   editClipboardSet*: proc(s: string) = proc(s: string) = Application.clipboard = s
     ## The clipboard Edit uses; tests replace them.
+  editPrimaryGet*: proc(): string = proc(): string = Application.primarySelection
+  editPrimarySet*: proc(s: string) = proc(s: string) = Application.primarySelection = s
+    ## The primary selection Edit, Memo and CodeEdit use; tests replace them.
 
 # ----------------------------------------------------------------- helpers
 
@@ -160,35 +196,47 @@ proc updateScroll(e: Edit) =
 
 proc indexAtX(e: Edit, s: string, x: float32): int =
   ## Byte index in `s` of the caret slot nearest to `x` (relative to the text
-  ## origin, logical px). Always on a rune boundary.
+  ## origin, logical px). Always on a grapheme cluster boundary.
   if x <= 0 or s.len == 0: return 0
   if not e.canMeasureText:
     let per = max(e.font.size * 0.55'f32, 1'f32)
     var n = 0
     var i = 0
     while i < s.len and float32(n) + 0.5 < x / per:
-      i = nextBoundary(s, i)
+      i = nextCluster(s, i)
       inc n
     return i
   let ctx = e.renderCtx
   let xd = x * ctx.scale
-  let n = snapIndex(s, ctx.fitPrefix(s, e.font, xd))
+  let n = snapCluster(s, ctx.fitPrefix(s, e.font, xd))
   if n >= s.len: return s.len
-  let n2 = nextBoundary(s, n)
+  let n2 = nextCluster(s, n)
   let w1 = ctx.measureDevice(s[0 ..< n], e.font).w
   let w2 = ctx.measureDevice(s[0 ..< n2], e.font).w
   if xd - w1 < w2 - xd: n else: n2
 
+proc lineOriginX(e: Edit, lineW: float32): float32 =
+  ## Client x where text of width `lineW` starts (scroll applied).
+  ## Lines wider than the text area behave as left aligned.
+  let ta = e.textArea
+  if e.fAlignment == taLeft or lineW >= ta.w:
+    if e.scrollDirty: e.updateScroll()
+    return ta.x - e.fScroll
+  case e.fAlignment
+  of taLeft: ta.x - e.fScroll
+  of taCenter: ta.x + floor((ta.w - lineW) / 2)
+  of taRight: ta.x + (ta.w - lineW)
+
 proc modelIndexAt(e: Edit, x: float32): int =
   ## Model byte index for a client x (composition ignored).
   let m = e.model
-  let ta = e.textArea
-  let rel = x - ta.x + e.fScroll
+  let base = if e.isPassword: m.displayText(e.fPasswordChar) else: m.text
+  let rel = x - e.lineOriginX(e.textWidth(base))
   if e.isPassword:
-    let d = e.indexAtX(m.displayText(e.fPasswordChar), rel)
+    let d = e.indexAtX(base, rel)
     m.toModelIndex(d, e.fPasswordChar)
   else:
-    e.indexAtX(m.text, rel)
+    e.indexAtX(base, rel)
 
 proc updateIme(e: Edit) =
   if e.focused:
@@ -214,35 +262,230 @@ proc stopDrag(e: Edit) =
 
 # ------------------------------------------------------------ construction
 
+method editKey*(e: Edit, key: var Key, shift: ShiftState) {.base.} =
+  ## A key without Alt, after `onKeyDown` and before the edit's own handling;
+  ## `Key(0)` keeps it. Base: nothing.
+  discard
+
+method editChanged*(e: Edit, byCode: bool) {.base.} =
+  ## Called after the edit's text changed, before links and `onChange` hear it.
+  discard
+
 proc initEdit*(e: Edit, owner: Component = nil) =
   e.initControl(owner)
   e.model = newEditModel()
   e.fBorderStyle = ebSingle
+  e.fHideSelection = true
+  e.fSuggestMinChars = 1
+  e.fMaxSuggestions = DefaultMaxSuggestions
   e.tabStop = true
   e.cursor = crIBeam
   e.setBounds(0, 0, 121, currentTheme().controlHeight)
   e.model.onChange = proc() =
+    let byCode = e.fSettingText
+    let picking = e.fPickingSuggest
+    e.fModified = not byCode            # `onChange` already sees the new state
+    e.fSettingText = false
+    e.fPickingSuggest = false
     e.touched()
-    if e.onChange != nil: e.onChange(e)
+    if e.fQuiet: return
+    e.editChanged(byCode)              # first: a descendant may correct the text
+    e.notifyValue(done = byCode or picking)
+    let h = e.onChange
+    if h != nil: h(e)
 
 proc newEdit*(parent: Container = nil, text = "", left = 0'f32, top = 0'f32,
               width = -1'f32, height = -1'f32): Edit {.discardable.} =
   ## `parent` (also the owner) gets the control appended when non-nil.
   new result
   result.initEdit(parent)
-  if text.len > 0: result.model.setText(text)
+  if text.len > 0:
+    result.fSettingText = true
+    result.model.setText(text)
+    result.fSettingText = false
   placeControl(result, parent, left, top, width, height)
 
 # -------------------------------------------------------------- properties
 
 proc text*(e: Edit): string = e.model.text
+proc closeSuggestions*(e: Edit) =
+  ## Closes the suggestions popup if open.
+  let p = e.fSuggestPopup
+  e.fSuggestPopup = nil
+  e.fSuggestList = nil
+  if p != nil and p.isOpen:
+    closePopup(p)
+
+func suggestionsOpen*(e: Edit): bool =
+  e.fSuggestPopup != nil and e.fSuggestPopup.isOpen
+
+func suggestList*(e: Edit): SuggestList = e.fSuggestList
+
+proc suggestionPopup*(e: Edit): PopupWindow = e.fSuggestPopup
+
+func suggestions*(e: Edit): seq[string] = e.fSuggestions
+proc `suggestions=`*(e: Edit, v: seq[string]) =
+  e.fSuggestions = v
+  if v.len == 0 and e.onGetSuggestions == nil:
+    e.closeSuggestions()
+
+func suggestMinChars*(e: Edit): int = e.fSuggestMinChars
+proc `suggestMinChars=`*(e: Edit, v: int) =
+  e.fSuggestMinChars = max(v, 0)
+
+func suggestMode*(e: Edit): SuggestMode = e.fSuggestMode
+proc `suggestMode=`*(e: Edit, v: SuggestMode) =
+  e.fSuggestMode = v
+
+func maxSuggestions*(e: Edit): int = e.fMaxSuggestions
+proc `maxSuggestions=`*(e: Edit, v: int) =
+  e.fMaxSuggestions = max(v, 1)
+  if e.fSuggestList != nil:
+    e.fSuggestList.maxRows = e.fMaxSuggestions
+
+proc pickSuggestion(e: Edit, listIdx: int) =
+  let list = e.fSuggestList
+  if e.model.readOnly:
+    e.closeSuggestions()
+    return
+  if list == nil or listIdx notin 0 ..< list.items.len: return
+  let m = list.items[listIdx]
+  e.closeSuggestions()
+  e.composition = ""
+  e.stopDrag()
+  let prev = e.model.text
+  if prev != m.text:
+    e.fPickingSuggest = true
+    discard e.model.replaceAll(m.text)
+    e.fPickingSuggest = false
+  else:
+    e.model.setCaret(e.model.len)
+    e.notifyValue(done = true)
+    e.touched()
+  let h = e.onSuggestionPicked
+  if h != nil: h(e, m.index, m.text)
+
+proc ownerFormOf(c: Control): Form =
+  let r = c.root
+  if r of Form: Form(r) else: nil
+
+proc updateSuggestions(e: Edit) =
+  ## Refreshes and shows/hides the suggestion popup after user typing or
+  ## deletion. Never opens when unfocused, read-only, password, or composing.
+  if not e.focused or e.model.readOnly or e.isPassword or e.composition.len > 0 or
+     not e.isVisible or not e.isEnabled:
+    e.closeSuggestions()
+    return
+  let txt = e.model.text
+  if runeCount(txt) < e.fSuggestMinChars or
+     (e.fSuggestions.len == 0 and e.onGetSuggestions == nil):
+    e.closeSuggestions()
+    return
+  var matches: seq[SuggestMatch]
+  let cb = e.onGetSuggestions
+  if cb != nil:
+    var custom: seq[string] = @[]
+    cb(e, txt, custom)
+    if not e.focused or e.model.readOnly or e.isPassword or e.composition.len > 0 or
+       not e.isVisible or not e.isEnabled:
+      e.closeSuggestions()
+      return
+    if custom.len > 0:
+      matches = wrapCallbackSuggestions(custom, txt, e.fSuggestMode)
+    else:
+      matches = filterSuggestions(e.fSuggestions, txt, e.fSuggestMode)
+  else:
+    matches = filterSuggestions(e.fSuggestions, txt, e.fSuggestMode)
+  if matches.len == 0:
+    e.closeSuggestions()
+    return
+  let f = e.ownerFormOf
+  if f == nil or not f.hasWindow or not f.visible:
+    e.closeSuggestions()
+    return
+  let anchor = e.clientToForm(e.clientRect)
+  let h = e.fSuggestList
+  let wantW = max(anchor.w, 80'f32)
+  var inPlace = e.fSuggestPopup != nil and e.fSuggestPopup.isOpen and h != nil
+  if inPlace:
+    h.maxRows = e.fMaxSuggestions
+    h.setItems(matches)
+    # Its top stays where it is: a list above the edit, or one that grows and may
+    # no longer fit below, is placed anew.
+    let old = e.fSuggestPopup.bounds
+    let wantH = h.desiredHeight
+    inPlace = wantH == old.h or (wantH < old.h and old.y >= anchor.y)
+  if inPlace:
+    let wantH = h.desiredHeight
+    e.fSuggestAnchor = anchor
+    let panel = e.fSuggestPopup.content
+    if panel != nil:
+      panel.setBounds(0, 0, wantW, wantH)
+      h.setBounds(0, 0, wantW, wantH)
+    e.fSuggestPopup.ui.invalidateAll()
+    if e.fSuggestPopup.ui.win != nil:
+      e.fSuggestPopup.ui.win.setLogicalSize(wantW, wantH)
+      e.fSuggestPopup.bounds.w = wantW
+      e.fSuggestPopup.bounds.h = wantH
+      discard e.fSuggestPopup.paintIfDirty()
+    return
+  e.closeSuggestions()
+  var list = newSuggestList()
+  list.font = e.font
+  list.maxRows = e.fMaxSuggestions
+  list.setItems(matches)
+  list.onPick = proc(idx: int, m: SuggestMatch) =
+    e.pickSuggestion(idx)
+  let panel = SuggestPanel(list: list)
+  panel.initContainer()
+  panel.insertControl(list)
+  list.align = alClient
+  let wantH = list.desiredHeight
+  panel.setBounds(0, 0, wantW, wantH)
+  list.setBounds(0, 0, wantW, wantH)
+  e.fSuggestAnchor = anchor
+  let p = showPopup(f, panel, anchor, plBelow, pkMenu, takesFocus = false)
+  p.inputToOwner = true
+  e.fSuggestPopup = p
+  e.fSuggestList = list
+  p.onClosed = proc(q: PopupWindow) =
+    if e.fSuggestPopup == q:
+      e.fSuggestPopup = nil
+      e.fSuggestList = nil
+
+proc showText*(e: Edit, v: string) =
+  ## Replaces the text without telling anyone, for descendants that tell it
+  ## themselves (`notifyValue` and `onChange`).
+  e.composition = ""
+  e.stopDrag()
+  let was = e.fQuiet
+  e.fQuiet = true
+  e.model.setText(v)
+  e.fQuiet = was
+
+proc endComposition*(e: Edit) =
+  ## The input method's text was committed or dropped.
+  if e.composition.len == 0: return
+  e.composition = ""
+  e.touched()
+
 proc `text=`*(e: Edit, v: string) =
   ## Replaces the text (caret to the end, undo history cleared). Fires
   ## `onChange` when the text differs.
+  e.closeSuggestions()
   e.composition = ""
   e.stopDrag()
+  e.fModified = false                   # also when the text stays the same
+  e.fSettingText = true
   e.model.setText(v)
+  e.fSettingText = false
   e.touched()
+
+method hasValue*(e: Edit): bool = true
+method valueText*(e: Edit): string = e.model.text
+method setValueText*(e: Edit, s: string): bool =
+  if s != e.model.text: e.text = s
+  true
 
 proc placeholder*(e: Edit): string = e.fPlaceholder
 proc `placeholder=`*(e: Edit, v: string) =
@@ -257,6 +500,7 @@ proc `passwordChar=`*(e: Edit, c: Rune) =
   ## The masking character; Rune(0) turns masking off.
   if c == e.fPasswordChar: return
   e.fPasswordChar = c
+  if e.isPassword: e.closeSuggestions()
   e.touched()
 proc `passwordChar=`*(e: Edit, c: char) = e.passwordChar = Rune(ord(c))
 proc `passwordChar=`*(e: Edit, s: string) =
@@ -275,7 +519,9 @@ proc readOnly*(e: Edit): bool = e.model.readOnly
 proc `readOnly=`*(e: Edit, v: bool) =
   if v == e.model.readOnly: return
   e.model.readOnly = v
-  if v: e.composition = ""
+  if v:
+    e.composition = ""
+    e.closeSuggestions()
   e.updateIme()
   e.invalidate()
 
@@ -286,8 +532,19 @@ proc `charCase=`*(e: Edit, v: EditCharCase) = e.model.charCase = v
 proc numbersOnly*(e: Edit): bool = e.model.numbersOnly
 proc `numbersOnly=`*(e: Edit, v: bool) = e.model.numbersOnly = v
 
+func modified*(e: Edit): bool = e.fModified
+  ## True after a user edit; false after `text=`. Settable.
+proc `modified=`*(e: Edit, v: bool) = e.fModified = v
+
 proc autoSelect*(e: Edit): bool = e.fAutoSelect
 proc `autoSelect=`*(e: Edit, v: bool) = e.fAutoSelect = v
+
+func hideSelection*(e: Edit): bool = e.fHideSelection
+proc `hideSelection=`*(e: Edit, v: bool) =
+  ## When true (default), an unfocused edit does not paint its selection.
+  if v == e.fHideSelection: return
+  e.fHideSelection = v
+  e.invalidate()
 
 proc borderStyle*(e: Edit): EditBorder = e.fBorderStyle
 proc `borderStyle=`*(e: Edit, v: EditBorder) =
@@ -295,6 +552,13 @@ proc `borderStyle=`*(e: Edit, v: EditBorder) =
   let nv = v
   if nv == e.fBorderStyle: return
   e.fBorderStyle = nv
+  e.touched()
+
+func alignment*(e: Edit): HAlign = e.fAlignment
+proc `alignment=`*(e: Edit, v: HAlign) =
+  ## Horizontal alignment of the text and placeholder (taLeft, taCenter, taRight).
+  if v == e.fAlignment: return
+  e.fAlignment = v
   e.touched()
 
 proc selStart*(e: Edit): int = e.model.selStart
@@ -309,14 +573,9 @@ proc selectAll*(e: Edit) = e.model.selectAll(); e.touched()
 proc clearSelection*(e: Edit) = e.model.setCaret(e.model.caret); e.touched()
 proc clear*(e: Edit) =
   ## Removes all text (one undo step), also when `readOnly` (as in Delphi).
-  let ro = e.model.readOnly
-  e.model.readOnly = false
-  try:
-    e.composition = ""
-    e.stopDrag()
-    e.model.clear()
-  finally:
-    e.model.readOnly = ro
+  e.composition = ""
+  e.stopDrag()
+  e.model.clear(evenReadOnly = true)
 
 proc canUndo*(e: Edit): bool = e.model.canUndo
 proc canRedo*(e: Edit): bool = e.model.canRedo
@@ -353,21 +612,62 @@ proc cutToClipboard*(e: Edit) =
   editClipboardSet(e.model.selectedText)
   discard e.model.deleteSelection()
 
-proc pasteFromClipboard*(e: Edit) =
-  ## Inserts the clipboard text; line breaks and tabs become spaces (the
-  ## single-line model drops other control characters).
-  if e.readOnly: return
-  var s = editClipboardGet()
-  if s.len == 0: return
-  var t = newStringOfCap(s.len)
+proc publishPrimary(e: Edit) =
+  if e.isPassword or not e.model.hasSelection: return
+  if e.model.selLength > MaxPrimarySelectionBytes: return
+  editPrimarySet(e.model.selectedText)
+
+method pasteText*(e: Edit, s: string) {.base.} =
+  ## Inserts `s` as one undo step following Paste rules (`readOnly`, `onPaste`,
+  ## line breaks/tabs turned into spaces, `maxLength`, `numbersOnly`, `charCase`).
+  if e.readOnly or s.len == 0: return
+  var src = s
+  if e.onPaste != nil:
+    var allow = true
+    e.onPaste(e, src, allow)
+    if not allow or src.len == 0: return
+  var t = newStringOfCap(src.len)
   var i = 0
-  while i < s.len:
-    if s[i] in {'\r', '\n', '\t'}:
-      if s[i] == '\r' and i + 1 < s.len and s[i + 1] == '\n': inc i
+  while i < src.len:
+    if src[i] in {'\r', '\n', '\t'}:
+      if src[i] == '\r' and i + 1 < src.len and src[i + 1] == '\n': inc i
       t.add ' '
-    else: t.add s[i]
+    else: t.add src[i]
     inc i
   discard e.model.insert(t)
+
+proc pasteFromClipboard*(e: Edit) =
+  ## Inserts the clipboard text; line breaks and tabs become spaces (the
+  ## single-line model drops other control characters). Calls `onPaste` first
+  ## with the original clipboard text.
+  if e.readOnly: return
+  e.pasteText(editClipboardGet())
+
+method hasEditMenu*(e: Edit): bool = true
+
+method editCommands*(e: Edit): set[EditCommand] =
+  result = {}
+  let sel = e.model.hasSelection
+  if sel and not e.isPassword: result.incl cmdCopy
+  if e.model.text.len > 0: result.incl cmdSelectAll
+  if e.readOnly: return
+  result.incl cmdPaste
+  if sel:
+    result.incl cmdDelete
+    if not e.isPassword: result.incl cmdCut
+  if e.canUndo: result.incl cmdUndo
+  if e.canRedo: result.incl cmdRedo
+
+method runEditCommand*(e: Edit, cmd: EditCommand) =
+  case cmd
+  of cmdNone: discard
+  of cmdUndo: e.undo()
+  of cmdRedo: e.redo()
+  of cmdCut: e.cutToClipboard()
+  of cmdCopy: e.copyToClipboard()
+  of cmdPaste: e.pasteFromClipboard()
+  of cmdDelete: discard e.model.deleteSelection()
+  of cmdSelectAll: e.selectAll()
 
 # --------------------------------------------------------------- state queries
 
@@ -392,7 +692,7 @@ proc caretRect*(e: Edit): RectF =
   let ta = e.textArea
   let sh = e.shown
   let lh = e.lineHeight
-  let x = ta.x - e.scrollOffset + e.caretX(sh)
+  let x = e.lineOriginX(e.textWidth(sh.text)) + e.caretX(sh)
   rectF(x, ta.y + floor((ta.h - lh) / 2), 1, lh)
 
 proc caretPixelX*(e: Edit): float32 = e.caretRect.x
@@ -415,6 +715,7 @@ method preferredSize*(e: Edit): SizeF =
 
 method doResize*(e: Edit) =
   procCall doResize(Control(e))
+  e.closeSuggestions()
   e.updateScroll()
 
 method doEnter*(e: Edit) =
@@ -440,18 +741,25 @@ method doEnter*(e: Edit) =
 
 method visibilityChanged*(e: Edit) =
   procCall visibilityChanged(Control(e))
+  if not e.isShowing: e.closeSuggestions()
   if e.blink != nil and e.focused:
     e.blink.enabled = e.isShowing
     if e.isShowing: e.resetBlink()
 
+method enabledChanged*(e: Edit) =
+  procCall enabledChanged(Control(e))
+  if not e.isEnabled: e.closeSuggestions()
+
 method releaseResources*(e: Edit) =
   ## `free` stops the edit's timers (none of them stays registered).
+  e.closeSuggestions()
   e.stopDrag()
   for t in [e.blink, e.dragTimer]:
     if t != nil: t.free()
   procCall releaseResources(Control(e))
 
 method doExit*(e: Edit) =
+  e.closeSuggestions()
   e.composition = ""
   e.stopDrag()
   e.keepSelPress = false
@@ -471,7 +779,16 @@ method doMouseLeave*(e: Edit) =
 method doMouseDown*(e: Edit, button: MouseButton, shift: ShiftState,
                     x, y: float32) =
   procCall doMouseDown(Control(e), button, shift, x, y)
-  if button != mbLeft or e.composition.len > 0: return
+  if e.composition.len > 0: return
+  if button == mbMiddle:
+    if e.readOnly: return
+    let s = editPrimaryGet()
+    if s.len == 0: return
+    e.model.setCaret(e.modelIndexAt(x))
+    e.pasteText(s)
+    e.touched()
+    return
+  if button != mbLeft: return
   let m = e.model
   let now = getMonoTime()
   e.keepSelPress = e.fAutoSelect and ssDouble notin shift and e.enterSelAt != MonoTime() and
@@ -522,8 +839,8 @@ method doMouseMove*(e: Edit, shift: ShiftState, x, y: float32) =
         if not e.dragging: return
         let ta = e.textArea
         let m = e.model
-        if e.dragX < ta.x: m.setCaret(m.prevRune(m.caret), extend = true)
-        elif e.dragX > ta.right: m.setCaret(m.nextRune(m.caret), extend = true)
+        if e.dragX < ta.x: m.setCaret(prevCluster(m.text, m.caret), extend = true)
+        elif e.dragX > ta.right: m.setCaret(nextCluster(m.text, m.caret), extend = true)
         e.touched()
     e.dragTimer.enabled = true
   elif e.dragTimer != nil:
@@ -535,6 +852,7 @@ method doMouseUp*(e: Edit, button: MouseButton, shift: ShiftState, x, y: float32
   if button == mbLeft:
     e.keepSelPress = false
     e.stopDrag()
+    e.publishPrimary()
 
 method captureLost*(e: Edit) =
   e.keepSelPress = false
@@ -548,17 +866,43 @@ method doKeyDown*(e: Edit, key: var Key, shift: ShiftState) =
   let ctrl = ssCtrl in shift
   let shf = ssShift in shift
   if ssAlt in shift or ssSuper in shift: return
+  if e.suggestionsOpen and e.fSuggestList != nil:
+    if key == keyDown and not ctrl and not shf:
+      e.fSuggestList.moveSelection(1)
+      key = Key(0)
+      return
+    elif key == keyUp and not ctrl and not shf:
+      e.fSuggestList.moveSelection(-1)
+      key = Key(0)
+      return
+    elif key == keyEscape and not ctrl and not shf:
+      e.closeSuggestions()
+      key = Key(0)
+      return
+    elif (key == keyEnter or key == keyTab) and not ctrl and not shf:
+      if e.fSuggestList.selected >= 0:
+        e.pickSuggestion(e.fSuggestList.selected)
+        key = Key(0)
+        return
+      e.closeSuggestions()
+  e.editKey(key, shift)
+  if key == Key(0): return
+  let prevAnchor = m.anchor
+  let prevCaret = m.caret
+  let prevText = m.text
   var handled = true
+  var deletedByUser = false
   if key == keyLeft:
     if ctrl: m.moveWordLeft(shf) else: m.moveLeft(shf)
   elif key == keyRight:
     if ctrl: m.moveWordRight(shf) else: m.moveRight(shf)
   elif key == keyHome: m.moveHome(shf)
   elif key == keyEnd: m.moveEnd(shf)
-  elif key == keyBackspace: discard m.deleteBackward(word = ctrl)
+  elif key == keyBackspace:
+    deletedByUser = m.deleteBackward(word = ctrl)
   elif key == keyDelete:
     if shf and not ctrl: e.cutToClipboard()
-    else: discard m.deleteForward(word = ctrl)
+    else: deletedByUser = m.deleteForward(word = ctrl)
   elif key == keyInsert:
     if ctrl and not shf: e.copyToClipboard()
     elif shf and not ctrl: e.pasteFromClipboard()
@@ -572,20 +916,29 @@ method doKeyDown*(e: Edit, key: var Key, shift: ShiftState) =
   elif ctrl and key == 'y'.key: discard m.redo()
   else: handled = false
   if handled:
+    if m.anchor != prevAnchor or m.caret != prevCaret:
+      e.publishPrimary()
     key = Key(0)
     e.touched()
+    if deletedByUser and m.text != prevText:
+      e.updateSuggestions()
 
 method doKeyPress*(e: Edit, text: var string) =
   procCall doKeyPress(Control(e), text)
   let had = e.composition.len > 0
   e.composition = ""
-  if text.len > 0 and not e.readOnly: discard e.model.insert(text)
+  var inserted = false
+  if text.len > 0 and not e.readOnly:
+    inserted = e.model.insert(text)
   if had: e.touched()
+  if inserted:
+    e.updateSuggestions()
 
 method doTextEditing*(e: Edit, text: string, cursor, selLen: int) =
   if e.readOnly: return
   e.composition = text
   if text.len > 0:
+    e.closeSuggestions()
     let n = runeCount(text)
     let c = if cursor < 0: n else: min(cursor, n)
     let s = min(c + max(selLen, 0), n)
@@ -606,6 +959,8 @@ proc underline(c: Canvas, x0, x1, baseline: float32, thick: float32, col: Color)
   c.fillRect(rectF(x0, baseline, max(x1 - x0, 0), h), col)
 
 method paint*(e: Edit, c: Canvas) =
+  if e.suggestionsOpen and e.clientToForm(e.clientRect) != e.fSuggestAnchor:
+    e.closeSuggestions()
   let t = e.theme
   let enabled = e.isEnabled
   let foc = e.focused
@@ -629,22 +984,25 @@ method paint*(e: Edit, c: Canvas) =
   let fm = c.fontMetrics(font)
   let lh = fm.lineHeight
   let ty = ta.y + floor((ta.h - lh) / 2)
-  let tx = ta.x - e.scrollOffset
   let textCol = e.ink(t, bg, enabled)
   c.pushClip(ta)
 
   let sh = e.shown
+  let tx = e.lineOriginX(e.textWidth(sh.text))
   if e.showsPlaceholder:
-    c.drawText(e.fPlaceholder, font, ta.x, ty,
+    let px = e.lineOriginX(e.textWidth(e.fPlaceholder))
+    c.drawText(e.fPlaceholder, font, px, ty,
                if enabled: legible(t.textMuted, bg) else: t.textDisabled)
   elif sh.text.len > 0:
     template xOf(i: int): float32 = tx + e.textWidth(sh.text[0 ..< i])
-    if foc and enabled and sh.selA != sh.selB:
+    if enabled and sh.selA != sh.selB and (foc or not e.fHideSelection):
       let x0 = xOf(sh.selA)
       let x1 = xOf(sh.selB)
-      c.fillRect(rectF(x0, ty, x1 - x0, lh), t.selection)
+      let selCol = if foc: t.selection else: t.selectionInactive
+      let selTxt = if foc: t.selectionText else: textCol
+      c.fillRect(rectF(x0, ty, x1 - x0, lh), selCol)
       c.drawText(sh.text[0 ..< sh.selA], font, tx, ty, textCol)
-      c.drawText(sh.text[sh.selA ..< sh.selB], font, x0, ty, t.selectionText)
+      c.drawText(sh.text[sh.selA ..< sh.selB], font, x0, ty, selTxt)
       c.drawText(sh.text[sh.selB .. ^1], font, x1, ty, textCol)
     else:
       c.drawText(sh.text, font, tx, ty, textCol)
@@ -665,3 +1023,4 @@ method paint*(e: Edit, c: Canvas) =
 
   if foc and enabled and single:
     drawFocusRing(c, r, t)
+  procCall paint(Control(e), c)

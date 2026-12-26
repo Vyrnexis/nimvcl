@@ -5,20 +5,27 @@ on:
     # main only: the github-pages environment rejects tag refs, and a tag run
     # would cancel the main run of the same commit (shared concurrency group).
     branches: [main]
+  # CI skips changes to the guides only, so their links are checked here.
+  # Nothing is published from a pull request.
+  pull_request:
+    paths:
+      - '**.md'
+      - 'docs/**'
+      - '.github/workflows/docs.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages
+  # a pull request must not cancel a publication
+  group: ${{ github.event_name == 'pull_request' && github.ref || 'pages' }}
   cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     container: archlinux:latest
     env:
       SDL_VIDEO_DRIVER: offscreen
@@ -33,15 +40,22 @@ jobs:
           compiler: false
       - name: Install dependencies
         run: nimble install -d -y
+      - name: Check the reference and the guides
+        run: bash scripts/check_doc_examples.sh
       - name: Generate the component reference
         run: nimble gendocs
       - uses: actions/upload-pages-artifact@v3
+        if: github.event_name != 'pull_request'
         with:
           path: build/docs_site
 
   deploy:
     needs: build
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

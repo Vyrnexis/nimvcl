@@ -10,7 +10,7 @@
 ## to read back as the same form.
 ##
 ## An existing `.nif` is never overwritten (that file is an error) unless
-## `--force` is given. The `.nfm` files are kept; `--delete` removes them, but
+## `--force` is given. Conflicting outputs and symbolic links are always errors. The `.nfm` files are kept; `--delete` removes them, but
 ## only when the whole run had no error (otherwise nothing is deleted). Notes
 ## about ancestors are printed. Exits non-zero on any error.
 ##
@@ -18,6 +18,7 @@
 
 import std/[os, strutils, algorithm]
 import nimvcl/dsl/nifform
+import nimvcl/private/safefile
 
 proc usage() =
   echo "usage: nfm2nif <file.nfm|dir> [...] [--force] [--delete]"
@@ -65,11 +66,13 @@ proc main(): int =
   for r in results:
     let note = if r.note.len > 0: " (" & r.note & ")" else: ""
     var err = r.error
+    if err.len == 0 and symlinkExists(r.outPath):
+      err = "refusing to overwrite symbolic link " & r.outPath
     if err.len == 0 and fileExists(r.outPath) and not force:
       err = r.outPath & " exists (use --force to overwrite it)"
     if err.len == 0:
       try:
-        writeFile(r.outPath, r.nif)
+        writeFileAtomic(r.outPath, r.nif)
         echo r.path & " -> " & r.outPath & note
         written.add r.path
       except CatchableError as e:

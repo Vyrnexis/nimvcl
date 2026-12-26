@@ -15,10 +15,15 @@
 ##
 ## Usage: `gendocs [--out:<dir>] [--examples:<dir>]`
 ##
-## * `--out:<dir>`       output directory (default `build/docs_site`)
+## It fails when a registered class lacks a description, a category, a module,
+## either example or (if it is visual) a preview, and on broken page links.
+##
+## * `--out:<dir>`       output directory (default `build/docs_site`): a new or
+##                       empty one, or one an earlier run made
 ## * `--examples:<dir>`  also write every code example, as `<Class>_dsl.nim`
 ##                       (the declarative `form` DSL) and `<Class>_imp.nim` (the
-##                       imperative version), so a script can compile-check both
+##                       imperative version), and `<Class>_mod.nim` (the module
+##                       named on the page), so a script can check them
 
 import std/[os, strutils, algorithm, tables, parseopt]
 import nimvcl
@@ -78,33 +83,52 @@ proc catIndex(id: string): int =
   0
 
 proc categoryOf(ci: ClassInfo): string =
+  ## "" for a concrete class nobody has placed yet: `classProblems` reports it.
   case ci.name
-  of "Label", "Button", "CheckBox", "RadioButton", "ToggleSwitch",
-     "SegmentedControl", "Edit", "Memo", "SpinEdit", "ComboBox", "ListBox",
-     "GroupBox", "Panel", "ScrollBox", "TrackBar", "ProgressBar", "ScrollBar",
-     "ColorPicker", "ColorSwatchGrid":
+  of "Label", "LinkLabel", "Button", "CheckBox", "RadioButton", "RadioGroup", "CheckGroup",
+     "ToggleSwitch", "SegmentedControl", "Edit", "SearchEdit", "ShortcutEdit", "MaskEdit", "Memo",
+     "SpinEdit", "FloatSpinEdit", "FileNameEdit", "DirectoryEdit", "CalendarView", "DateEdit",
+     "TimeEdit", "ComboBox", "ListBox", "GroupBox", "Panel", "ScrollBox", "TrackBar", "RangeSlider",
+     "ProgressBar", "BusyIndicator", "Toast", "ScrollBar", "ColorPicker", "ColorSwatchGrid":
     "standard"
-  of "ListView", "ListColumn", "TreeView", "DrawGrid", "StringGrid",
-     "RichView", "CodeEdit", "DiffView", "FindBar", "ObjectInspector":
+  of "CheckListBox", "ListView", "ListColumn", "TreeView", "TreeColumn", "ShellTreeView",
+     "ShellListView", "DrawGrid", "StringGrid", "ValueListEditor", "SimpleChart", "RichView",
+     "CodeEdit", "DiffView", "FindBar", "ObjectInspector":
     "data"
-  of "Form", "PageControl", "TabControl", "TabSheet", "Splitter", "Bevel",
-     "Frame", "FlowPanel", "GridPanel", "PaintBox", "ImageControl",
-     "DockSite", "DockPanel":
+  of "Form", "PageControl", "TabControl", "TabSheet", "Splitter", "Bevel", "Shape",
+     "Frame", "FlowPanel", "GridPanel", "CollapsiblePanel", "Accordion", "PaintBox",
+     "ImageControl", "DockSite", "DockPanel":
     "layout"
   of "MainMenu", "PopupMenu", "MenuItem", "ToolBar", "ToolButton", "StatusBar",
      "StatusPanel", "ActionList", "Action":
     "menus"
-  of "Timer", "ImageList", "ColorDialog", "FontDialog",
-     "OpenDialog", "SaveDialog", "SelectFolderDialog", "TrayIcon":
+  of "Component", "DataModule", "Timer", "Validator", "DataSource", "ImageList", "ColorDialog",
+     "FontDialog", "OpenDialog", "SaveDialog", "SelectFolderDialog", "TaskDialog", "PrintDialog",
+     "FormStorage", "TrayIcon", "Notifier":
     "nonvisual"
   else:
-    if ci.abstract: "base"
-    elif ci.isA(classByName("Control")): "standard"
-    else: "nonvisual"
+    if ci.abstract: "base" else: ""
 
 # ------------------------------------------------------------ class facts
 
 const Descriptions = {
+  "Accordion": "A stack of CollapsiblePanel sections that, by default, keeps only one of them open.",
+  "BusyIndicator": "A spinning ring with an optional caption for work of unknown length.",
+  "CalendarView": "A month grid to pick a date with the mouse or the keyboard, with optional limits.",
+  "CheckGroup": "A captioned group of check boxes built from a list of strings, in one or more columns.",
+  "CheckListBox": "A list box with a check box on every item.",
+  "CollapsiblePanel": "A container with a header that folds its content away and opens it again.",
+  "DataModule": "A non-visual owner for components that forms share, such as timers, image lists and dialogs.",
+  "DateEdit": "A date field that drops down a calendar, with a display format and optional limits.",
+  "DirectoryEdit": "A folder path field with a button that opens the folder dialog.",
+  "FileNameEdit": "A file path field with a button that opens the open or save dialog.",
+  "FloatSpinEdit": "A decimal number field with step buttons, a value range and a fixed number of decimals.",
+  "LinkLabel": "Static text with clickable inline links that are reported to `onLinkClick`.",
+  "RadioGroup": "A captioned group of radio buttons built from a list of strings, one of which is selected.",
+  "Shape": "A rectangle, rounded rectangle, ellipse or circle with a fill and a border.",
+  "SimpleChart": "A small bar, line or pie chart of labelled values.",
+  "TextView": "Abstract base of RichView and DiffView: selecting and copying text.",
+  "Toast": "A status banner inside a form that can be dismissed or disappears by itself.",
   "Component": "Base of everything that can be owned: it has a name and an owner, and frees what it owns.",
   "Control": "Abstract base of every visual control: position, size, alignment, colours, font, focus and the mouse and keyboard events.",
   "Container": "Abstract base of controls that hold other controls and lay them out by alignment and anchors.",
@@ -135,21 +159,35 @@ const Descriptions = {
   "PageControl": "A tabbed container with one TabSheet per page.",
   "TabSheet": "One page of a PageControl: a container with a caption shown on its tab.",
   "Edit": "A single-line text field with placeholder, password mode, length limit and case conversion.",
+  "SearchEdit": "A search field with magnifier icon, clear button and debounced onSearch event.",
+  "ShortcutEdit": "Records a keyboard shortcut before menu shortcuts, actions or mnemonics run.",
+  "MaskEdit": "A single-line text field constrained by a VCL input mask.",
   "Memo": "A multi-line text editor with undo, word wrap and scroll bars.",
   "SpinEdit": "A number field with up and down buttons and a value range.",
   "ComboBox": "A drop-down list, optionally with an editable text field and auto-completion.",
   "ListBox": "A scrolling list of text items with single, multiple or extended selection.",
   "TrackBar": "A slider that picks an integer within a range, with optional tick marks.",
+  "RangeSlider": "A slider with two thumbs that picks an integer range.",
   "ProgressBar": "Shows the progress of a task as a filled bar, or an indeterminate marquee.",
   "ScrollBar": "A stand-alone horizontal or vertical scroll bar with a range, a page size and a position.",
   "TreeView": "A scrolling tree of nodes with check boxes, icons, in-place rename and fast handling of 100,000 nodes.",
   "ListView": "Items shown as a report with columns, as a list or as icons, with check boxes and sorting arrows.",
   "ListColumn": "One column of a ListView report: caption, width, limits and alignment.",
+  "ShellTreeView": "The folders of the computer as a tree, read as they are opened.",
+  "ShellListView": "The files of a folder with size, type and date, sorted by a click on the header.",
+  "TreeColumn": "One column of a TreeView: caption, width, limits and alignment.",
   "DrawGrid": "A scrolling grid with frozen header cells that you paint yourself: suits big or computed data.",
   "StringGrid": "A DrawGrid that stores text per cell, with in-place editing and sortable columns.",
   "CodeEdit": "A source code editor: syntax highlighting, line numbers, folding, bracket matching, find and replace.",
   "RichView": "A read-only rich document viewer: headings, paragraphs, lists, code blocks, bold, italic and links.",
   "Timer": "Fires `onTimer` at an interval on the UI thread.",
+  "ValueListEditor": "A two-column table of names and values, with an editor kind and pick list per name.",
+  "TimeEdit": "A time field with buttons that step the part at the caret, in 12 or 24 hours.",
+  "DataSource": "Connects controls to rows of data and holds the current row.",
+  "Validator": "Checks one control's value and shows any error at the control.",
+  "TaskDialog": "A rich modal dialog with a main instruction, custom buttons, expandable details and a verification checkbox.",
+  "PrintDialog": "Asks for the printer, paper, copies and pages before a Printer draws them, or for a PDF file.",
+  "FormStorage": "Saves and restores a form's bounds, maximized state, splitters and custom values in an INI file.",
   "ImageList": "A list of equally sized images that other controls refer to by index.",
   "MainMenu": "The menu bar of a form, with drop-down menus, shortcuts and check or radio items.",
   "PopupMenu": "A context menu, attached to a control with `attachPopupMenu`.",
@@ -169,15 +207,28 @@ const Descriptions = {
   "OpenDialog": "A native modal file-open dialog with filter lists and optional multi-selection.",
   "SaveDialog": "A native modal file-save dialog with filter lists.",
   "SelectFolderDialog": "A native modal folder-selection dialog.",
-  "TrayIcon": "A system tray icon with shared ImageList/picture icons and a native menu (Linux StatusNotifierItem + SDL3 fallback)."
+  "TrayIcon": "A system tray icon with shared ImageList/picture icons and a native menu (Linux StatusNotifierItem + SDL3 fallback).",
+  "Notifier": "A non-visual desktop notification component: D-Bus on Linux, toasts on Windows, plain banners on macOS."
 }.toTable
 
 proc moduleOf(name: string): string =
   case name
   of "Component": "nimvcl/core/component"
+  of "DataModule": "nimvcl/core/datamodule"
+  of "LinkLabel": "nimvcl/controls/linklabel"
+  of "CheckListBox", "RadioGroup", "CheckGroup": "nimvcl/controls/checklistbox"
+  of "FileNameEdit", "DirectoryEdit", "FloatSpinEdit": "nimvcl/controls/pathedit"
+  of "CalendarView", "DateEdit", "TimeEdit": "nimvcl/controls/calendar"
+  of "CollapsiblePanel", "Accordion": "nimvcl/controls/collapsible"
+  of "BusyIndicator", "Toast": "nimvcl/controls/feedback"
+  of "Shape", "SimpleChart": "nimvcl/controls/shapes"
+  of "TextView": "nimvcl/controls/textview"
   of "Control", "Container": "nimvcl/core/control"
   of "Form": "nimvcl/core/form"
   of "Timer": "nimvcl/core/timer"
+  of "Validator": "nimvcl/controls/validator"
+  of "DataSource": "nimvcl/controls/datasource"
+  of "ValueListEditor": "nimvcl/controls/valuelist"
   of "ScrollingControl": "nimvcl/controls/scrolling"
   of "Label": "nimvcl/controls/label"
   of "Button": "nimvcl/controls/button"
@@ -197,14 +248,19 @@ proc moduleOf(name: string): string =
   of "ToolBar", "ToolButton": "nimvcl/controls/toolbar"
   of "TabBase", "TabControl", "PageControl", "TabSheet": "nimvcl/controls/pagecontrol"
   of "Edit": "nimvcl/controls/edit"
+  of "SearchEdit": "nimvcl/controls/searchedit"
+  of "ShortcutEdit": "nimvcl/controls/shortcutedit"
+  of "MaskEdit": "nimvcl/controls/maskedit"
   of "Memo": "nimvcl/controls/memo"
   of "SpinEdit": "nimvcl/controls/spinedit"
   of "ComboBox": "nimvcl/controls/combobox"
   of "ListBox": "nimvcl/controls/listbox"
   of "TrackBar": "nimvcl/controls/trackbar"
+  of "RangeSlider": "nimvcl/controls/rangeslider"
   of "ProgressBar": "nimvcl/controls/progressbar"
   of "ScrollBar": "nimvcl/controls/scrollbar"
-  of "TreeView": "nimvcl/controls/treeview"
+  of "TreeView", "TreeColumn": "nimvcl/controls/treeview"
+  of "ShellTreeView", "ShellListView": "nimvcl/controls/shellviews"
   of "ListView", "ListColumn": "nimvcl/controls/listview"
   of "DrawGrid", "StringGrid": "nimvcl/controls/grids"
   of "CodeEdit": "nimvcl/controls/codeedit"
@@ -215,12 +271,18 @@ proc moduleOf(name: string): string =
   of "ColorPicker", "ColorSwatchGrid", "ColorDialog": "nimvcl/controls/colordialog"
   of "FontDialog": "nimvcl/controls/fontdialog"
   of "FileDialogBase", "OpenDialog", "SaveDialog", "SelectFolderDialog": "nimvcl/controls/dialogs"
+  of "TaskDialog": "nimvcl/controls/taskdialog"
+  of "PrintDialog": "nimvcl/controls/printer"
+  of "FormStorage": "nimvcl/controls/formstorage"
   of "DiffView": "nimvcl/controls/diffview"
   of "FindBar": "nimvcl/controls/findbar"
   of "DockSite", "DockPanel": "nimvcl/controls/docking"
   of "ObjectInspector": "nimvcl/controls/inspector"
   of "TrayIcon": "nimvcl/controls/trayicon"
+  of "Notifier": "nimvcl/controls/notifier"
   else: ""
+
+const OutsideUmbrella = ["ObjectInspector"]   ## `import nimvcl` does not export these
 
 proc hostOf(name: string): string =
   ## The class whose screenshot shows `name`, for classes that only exist
@@ -230,12 +292,14 @@ proc hostOf(name: string): string =
   of "ToolButton": "ToolBar"
   of "StatusPanel": "StatusBar"
   of "ListColumn": "ListView"
+  of "TreeColumn": "TreeView"
   of "MenuItem": "MainMenu"
   of "DockPanel": "DockSite"
   else: ""
 
 proc isLarge(name: string): bool =
-  name in ["Form", "Memo", "ListBox", "TreeView", "ListView", "DrawGrid",
+  name in ["Form", "Accordion", "CalendarView", "CheckListBox", "CollapsiblePanel",
+           "SimpleChart", "ValueListEditor", "Memo", "ListBox", "TreeView", "ListView", "ShellTreeView", "ShellListView", "DrawGrid",
            "StringGrid", "CodeEdit", "RichView", "PageControl", "TabControl",
            "ScrollBox", "FlowPanel", "GridPanel", "GroupBox", "Panel", "Frame",
            "ColorPicker", "DiffView", "DockSite", "ObjectInspector"]
@@ -468,6 +532,11 @@ proc buildPreview(name: string, f: Form): bool =
     let b = newTrackBar(f, 16, 64, 320, 32)
     b.max = 100
     b.position = 75
+  of "RangeSlider":
+    let a = newRangeSlider(f, 16, 16, 320, 32)
+    a.min = 0
+    a.max = 100
+    a.setRange(20, 75)
   of "ProgressBar":
     let a = newProgressBar(f, 16, 24, 320, 18)
     a.max = 100
@@ -493,6 +562,11 @@ proc buildPreview(name: string, f: Form): bool =
     root.addChild("nimvcl.nimble")
     root.expand()
     src.expand()
+  of "ShellTreeView":
+    let folders = newShellTreeView(f, "src", 16, 16, 260, 190)
+    folders.path = "src/nimvcl/core"
+  of "ShellListView":
+    newShellListView(f, "src/nimvcl", 16, 16, 390, 190)
   of "ListView":
     let lv = newListView(f, 16, 16, 390, 190)
     lv.viewStyle = vsReport
@@ -579,6 +653,122 @@ proc buildPreview(name: string, f: Form): bool =
     newLabel(p2, "Build succeeded.", 12, 12)
     site.dock(p1)
     site.dock(p2, p1, dsCenter)
+  of "LinkLabel":
+    newLabel(f, "Inline links:", 16, 14)
+    newLinkLabel(f, "Read the <a href=\"docs\">documentation</a> or the " &
+                    "<a href=\"log\">changelog</a>.", 16, 42)
+    let w = newLinkLabel(f, "A longer text wraps inside the label, and its <a>links</a> " &
+                            "stay clickable.", 16, 70, 300, 44)
+    w.wordWrap = true
+  of "CheckListBox":
+    let c = newCheckListBox(f, 16, 16, 220, 188)
+    c.items = @["Documentation", "Examples", "Tests", "Benchmarks", "Translations"]
+    c.setChecked(0, true)
+    c.setChecked(2, true)
+    c.itemIndex = 1
+  of "RadioGroup":
+    let a = newRadioGroup(f, "Priority", 16, 10, 180, 100)
+    a.items = @["Low", "Normal", "High"]
+    a.itemIndex = 1
+    let b = newRadioGroup(f, "Columns: 2", 212, 10, 192, 100)
+    b.columns = 2
+    b.items = @["North", "East", "South", "West"]
+    b.itemIndex = 0
+  of "CheckGroup":
+    let a = newCheckGroup(f, "Export", 16, 10, 180, 100)
+    a.items = @["Headers", "Comments", "History"]
+    a.setChecked(0, true)
+    let b = newCheckGroup(f, "Columns: 2", 212, 10, 192, 100)
+    b.columns = 2
+    b.items = @["Mon", "Tue", "Wed", "Thu"]
+    b.setChecked(1, true)
+    b.setChecked(3, true)
+  of "FileNameEdit":
+    newFileNameEdit(f, "reports/summary.pdf", 16, 16, 340)
+    let e = newFileNameEdit(f, "", 16, 56, 340)
+    e.placeholder = "Choose a file"
+  of "DirectoryEdit":
+    newDirectoryEdit(f, "projects/nimvcl", 16, 16, 340)
+    let e = newDirectoryEdit(f, "", 16, 56, 340)
+    e.placeholder = "Choose an output folder"
+  of "FloatSpinEdit":
+    newLabel(f, "Scale:", 16, 20)
+    let a = newFloatSpinEdit(f, 1.25, 100, 16, 140)
+    a.increment = 0.25
+    newLabel(f, "Opacity:", 16, 60)
+    let b = newFloatSpinEdit(f, 0.8, 100, 56, 140)
+    b.decimals = 1
+    b.enabled = false
+  of "CalendarView":
+    newCalendarView(f, 2026, 5, 14, 16, 5, 240, 210)
+  of "DateEdit":
+    newLabel(f, "Start:", 16, 20)
+    newDateEdit(f, "2026-05-14", 80, 16, 170)
+    newLabel(f, "End:", 16, 60)
+    let e = newDateEdit(f, "2026-05-28", 80, 56, 170)
+    e.dateFormat = "dd/MM/yyyy"
+  of "TimeEdit":
+    newLabel(f, "Opens:", 16, 20)
+    newTimeEdit(f, "09:30", 80, 16, 130)
+    newLabel(f, "Closes:", 16, 60)
+    let e = newTimeEdit(f, "17:45:30", 80, 56, 130)
+    e.showSeconds = true
+  of "SearchEdit":
+    let a = newSearchEdit(f, "Search", 16, 16, 280)
+    a.text = "calendar"
+    newSearchEdit(f, "Search components", 16, 56, 280)
+  of "ShortcutEdit":
+    newLabel(f, "Save:", 16, 20)
+    newShortcutEdit(f, shortcut("Ctrl+S"), 80, 16, 200)
+    newLabel(f, "Search:", 16, 60)
+    let e = newShortcutEdit(f, noShortcut, 80, 56, 200)
+    e.placeholder = "Press a shortcut"
+  of "MaskEdit":
+    newLabel(f, "Phone:", 16, 20)
+    let a = newMaskEdit(f, "(000) 000-0000;1;_", 80, 16, 180)
+    a.text = "(555) 010-4477"
+    newLabel(f, "Date:", 16, 60)
+    newMaskEdit(f, "0000-00-00;1;_", 80, 56, 180)
+  of "ValueListEditor":
+    let v = newValueListEditor(f, 16, 16, 330, 188)
+    v.strings = @["Host=localhost", "Port=8080", "TLS=true", "Mode=fast", "Timeout=30"]
+    v.itemEditors["TLS"] = gekCheckBox
+    v.itemEditors["Mode"] = gekList
+    v.itemPickLists["Mode"] = @["fast", "safe", "debug"]
+  of "CollapsiblePanel":
+    let a = newCollapsiblePanel(f, "Connection", true, 16, 12, 320, 140)
+    newLabel(a, "Host:", 12, 44)
+    newEdit(a, "localhost", 80, 40, 220)
+    newCheckBox(a, "Use TLS", checked = true, left = 80, top = 80)
+    newCollapsiblePanel(f, "Advanced (closed)", false, 16, 164, 320, 140)
+  of "Accordion":
+    let a = newAccordion(f, 16, 12, 320, 196)
+    let general = a.addSection("General", expanded = true)
+    newCheckBox(general, "Start with the system", checked = true, left = 12, top = 40)
+    newCheckBox(general, "Check for updates", left = 12, top = 68)
+    a.addSection("Network")
+    a.addSection("Appearance")
+  of "BusyIndicator":
+    newBusyIndicator(f, "Loading...", true, 16, 16, 180, 32)
+    newBusyIndicator(f, "Idle", false, 16, 64, 180, 32)
+    newBusyIndicator(f, "", true, 220, 16, 32, 32)
+  of "Toast":
+    newToast(f, "Sync started", tkInfo, 16, 4, 320, 34)
+    newToast(f, "Project saved", tkSuccess, 16, 43, 320, 34)
+    newToast(f, "Could not connect", tkError, 16, 82, 320, 34)
+  of "Shape":
+    var x = 16'f32
+    for kind in ShapeKind:
+      let sh = newShape(f, kind, x, 24, (if kind == skCircle: 72 else: 92), 72)
+      sh.fillColor = rgb(59, 130, 246)
+      sh.strokeColor = rgb(29, 78, 216)
+      sh.strokeWidth = 2
+      sh.cornerRadius = 14
+      x += 104
+  of "SimpleChart":
+    let c = newSimpleChart(f, "Builds per day", ckBar, 16, 12, 388, 196)
+    for (day, n) in {"Mon": 12, "Tue": 18, "Wed": 9, "Thu": 22, "Fri": 15}:
+      c.addPoint(day, float32(n))
   of "ObjectInspector":
     let sample = newButton(f, "Save", -200, -200, 90, 30)
     sample.name = "SaveButton"
@@ -587,7 +777,8 @@ proc buildPreview(name: string, f: Form): bool =
   else:
     result = false
 
-proc takeShots(outDir: string, classes: seq[ClassInfo]): seq[string] =
+proc takeShots(outDir: string, classes: seq[ClassInfo],
+               problems: var seq[string]): seq[string] =
   ## Renders the light and dark screenshot of every class that has a preview;
   ## returns the names that got one.
   createDir(outDir / "img")
@@ -599,7 +790,7 @@ proc takeShots(outDir: string, classes: seq[ClassInfo]): seq[string] =
     var ok = false
     try: ok = buildPreview(ci.name, f)
     except CatchableError as e:
-      stderr.writeLine "preview of " & ci.name & " failed: " & e.msg
+      problems.add "preview of " & ci.name & " failed: " & e.msg
     if not ok:
       f.close()
       continue
@@ -610,7 +801,7 @@ proc takeShots(outDir: string, classes: seq[ClassInfo]): seq[string] =
       f.syncMetrics()
       discard f.paintIfDirty()
       if not f.screenshot(outDir / "img" / (ci.name & "-" & suffix & ".png")):
-        stderr.writeLine "screenshot of " & ci.name & " failed: " & sdlError()
+        problems.add "screenshot of " & ci.name & " failed: " & sdlError()
         both = false
     if both: result.add ci.name
     f.close()
@@ -620,9 +811,11 @@ proc takeShots(outDir: string, classes: seq[ClassInfo]): seq[string] =
 
 type Example = tuple[w, h: int, body: string]
 
+proc extraImport(name: string): string =
+  if name in OutsideUmbrella: "import " & moduleOf(name) & "\n" else: ""
+
 proc programOf(name: string, ex: Example): string =
-  "import nimvcl\n" &
-  (if name == "ObjectInspector": "import nimvcl/controls/inspector\n" else: "") & "\n" &
+  "import nimvcl\n" & extraImport(name) & "\n" &
   "let form = newForm(nil, " & $ex.w & ", " & $ex.h & ")\n" &
   "form.caption = \"" & name & "\"\n\n" &
   ex.body.strip(leading = false, trailing = true).strip(chars = {'\n'}) & "\n\n" &
@@ -888,6 +1081,14 @@ volume.frequency = 10                    # tick mark every 10
 volume.position = 40
 volume.onChange = proc(sender: Control) =
   echo "volume ", TrackBar(sender).position""")
+  result["RangeSlider"] = (360, 100, """
+let price = newRangeSlider(form, 16, 16, 240, 32)
+price.min = 0
+price.max = 100
+price.setRange(20, 80)
+price.onChange = proc(sender: Control) =
+  let rs = RangeSlider(sender)
+  echo rs.lowValue, "..", rs.highValue""")
   result["ProgressBar"] = (360, 120, """
 let bar = newProgressBar(form, 16, 16, 260, 18)
 bar.max = 100
@@ -919,6 +1120,17 @@ root.expand()
 
 tree.onChange = proc(sender: Control, node: TreeNode) =
   echo "selected ", node.text""")
+  result["ShellTreeView"] = (420, 260, """
+let folders = newShellTreeView(form, "", 16, 16, 240, 220)   # "" = the whole computer
+folders.path = "~"                    # the home folder
+
+folders.onChange = proc(sender: Control, node: TreeNode) =
+  echo "selected ", folders.path""")
+  result["ShellListView"] = (480, 260, """
+let files = newShellListView(form, "~", 16, 16, 420, 200)
+files.filter = "*.txt;*.md"
+files.onOpenFile = proc(sender: Control, path: string) =
+  Application.openFile(path)""")
   result["ListView"] = (480, 260, """
 let lv = newListView(form, 16, 16, 420, 200)
 lv.viewStyle = vsReport
@@ -938,6 +1150,14 @@ name.minWidth = 80
 let size = lv.columns.add("Size", 80)
 size.alignment = taRight
 lv.items.add("readme.md", "2 KB")""")
+  result["TreeColumn"] = (480, 260, """
+let tree = newTreeView(form, 16, 16, 420, 200)
+let name = tree.columns.add("Name", 260)   # add returns the TreeColumn
+name.minWidth = 80
+tree.columns.add("Size", 80, taRight)
+let src = tree.items.addChild(nil, "src")
+src.addChild("main.nim").subItems = @["14 KB"]
+src.expand()""")
   result["DrawGrid"] = (480, 220, """
 let big = newDrawGrid(form, 16, 16, 420, 160)
 big.colCount = 50
@@ -1086,6 +1306,12 @@ list.vScrollMode = sbmAuto
 list.wheelLines = 3
 list.onScroll = proc(sender: Control) = echo "scrolled"
 """)
+  result["TextView"] = (420, 200, """
+# TextView is abstract: RichView and DiffView share selecting and copying.
+let view = newRichView(form, 16, 16, 380, 160)
+view.markdown = "Select **this** and copy it."
+let text: TextView = view
+text.selectAll()""")
   result["TabBase"] = (420, 220, """
 # TabBase is abstract: PageControl and TabControl share the tab strip options.
 let pages = newPageControl(form, 16, 16, 380, 160)
@@ -1200,26 +1426,245 @@ menu.addItem("Show window", proc(s: MenuItem) = form.bringToFront())
 menu.addItem("Quit", proc(s: MenuItem) = Application.terminate())
 let tray = newTrayIcon(form, tooltip = "My App")
 tray.popupMenu = menu
-tray.show()
+let btn = newButton(form, "Show tray icon", 16, 16, 140, 32)
+btn.onClick = proc(sender: Control) = tray.show()
 """)
+  result["Accordion"] = (360, 220, """
+let acc = newAccordion(form, 16, 16, 320, 180)
+let general = acc.addSection("General", expanded = true)
+newCheckBox(general, "Start with the system", left = 12, top = 40)
+let network = acc.addSection("Network")     # opening one closes the others
+newLabel(network, "Proxy: none", 12, 40)
 
-proc autoExample(ci: ClassInfo): Example =
-  ## A working instantiation plus the first event, for a class without a
-  ## hand-written example.
-  let ctor = "new" & ci.nimType
-  var events: seq[PropInfo]
-  for p in ci.propsOf:
-    if p.kind == pkEvent: events.add p
-  var body: string
-  if ci.isA(classByName("Control")):
-    body = "let c = " & ctor & "(form)\nc.left = 16\nc.top = 16\n"
-  else:
-    body = "let c = " & ctor & "(form)\n"
-  for p in events:
-    if p.params.len == 1 and p.params[0].typeName == "Control" and p.returnType.len == 0:
-      body.add "c." & p.name & " = proc(sender: Control) = echo \"" & p.name & "\"\n"
-      break
-  (420, 200, body)
+network.onToggle = proc(sender: Control) =
+  echo "network open: ", CollapsiblePanel(sender).expanded""")
+  result["BusyIndicator"] = (360, 100, """
+let busy = newBusyIndicator(form, "Working...", active = true, 16, 16, 160, 28)
+
+let btn = newButton(form, "Start / stop", 200, 16, 120, 28)
+btn.onClick = proc(sender: Control) =
+  busy.active = not busy.active""")
+  result["CalendarView"] = (360, 280, """
+let picked = newLabel(form, "Pick a day", 16, 240, 240)
+
+let cal = newCalendarView(form, 2026, 5, 14, 16, 16, 240, 210)
+cal.minDate = "2026-01-01"
+cal.onChange = proc(sender: Control) =
+  picked.caption = CalendarView(sender).dateIso""")
+  result["CheckGroup"] = (360, 180, """
+let days = newCheckGroup(form, "Run on", 16, 16, 240, 110)
+days.columns = 2
+days.items = @["Mon", "Tue", "Wed", "Thu"]
+days.setChecked(0, true)
+days.onChange = proc(sender: Control) =
+  echo "checked: ", CheckGroup(sender).checkedIndices""")
+  result["CheckListBox"] = (360, 220, """
+let parts = newCheckListBox(form, 16, 16, 220, 180)
+parts.items = @["Documentation", "Examples", "Tests"]
+parts.setChecked(1, true)
+parts.onCheckChange = proc(sender: Control) =
+  echo "checked: ", CheckListBox(sender).checkedItems""")
+  result["CollapsiblePanel"] = (360, 220, """
+let panel = newCollapsiblePanel(form, "Connection", true, 16, 16, 320, 120)
+newLabel(panel, "Host:", 12, 44)
+newEdit(panel, "localhost", 80, 40, 220)
+
+panel.onToggle = proc(sender: Control) =
+  echo "open: ", CollapsiblePanel(sender).expanded""")
+  result["DataModule"] = (360, 120, """
+let clock = newLabel(form, "Waiting...", 16, 16, 240)
+
+# a DataModule owns non-visual components; freeing it frees them
+let shared = newDataModule(form)
+shared.onDestroy = proc(sender: DataModule) = echo "released"
+
+var seconds = 0
+let timer = newTimer(shared, 1000)
+timer.onTimer = proc(sender: Timer) =
+  inc seconds
+  clock.caption = "Open for " & $seconds & " s"
+timer.enabled = true""")
+  result["DataSource"] = (360, 160, """
+type Person = object
+  name: string
+  age: int
+
+let people = newDataList(@[Person(name: "Ada", age: 36),
+                           Person(name: "Alan", age: 41)])
+let source = newDataSource(form)
+
+let nameEdit = newEdit(form, "", 16, 16, 220)
+nameEdit.dataSource = source
+nameEdit.dataField = "name"
+let ageSpin = newSpinEdit(form, 0, 16, 56, 100)
+ageSpin.dataSource = source
+ageSpin.dataField = "age"
+source.data = people                     # shows the first row
+
+let prior = newButton(form, "Prior", 16, 104, 90, 30)
+prior.onClick = proc(sender: Control) = discard source.prior()
+let next = newButton(form, "Next", 116, 104, 90, 30)
+next.onClick = proc(sender: Control) = discard source.next()""")
+  result["DateEdit"] = (360, 120, """
+let due = newDateEdit(form, "2026-05-14", 16, 16, 170)
+due.minDate = "2026-01-01"
+due.dateFormat = "dd/MM/yyyy"
+due.onChange = proc(sender: Control) =
+  echo "due: ", DateEdit(sender).dateIso""")
+  result["DirectoryEdit"] = (420, 120, """
+let folder = newDirectoryEdit(form, "", 16, 16, 340)
+folder.placeholder = "Output folder"
+folder.dialogTitle = "Choose the output folder"
+folder.onChange = proc(sender: Control) =
+  echo "folder: ", DirectoryEdit(sender).directory""")
+  result["FileNameEdit"] = (420, 120, """
+let source = newFileNameEdit(form, "", 16, 16, 340)
+source.placeholder = "Source file"
+source.filter = "Nim files|nim\nAll files|*"
+source.onChange = proc(sender: Control) =
+  echo "file: ", FileNameEdit(sender).fileName""")
+  result["FloatSpinEdit"] = (360, 100, """
+let scale = newFloatSpinEdit(form, 1.0, 16, 16, 140)
+scale.minValue = 0.25
+scale.maxValue = 4.0
+scale.increment = 0.25
+scale.onChange = proc(sender: Control) =
+  echo "scale: ", FloatSpinEdit(sender).value""")
+  result["FormStorage"] = (420, 220, """
+let side = newPanel(form, "Drag the splitter")
+side.align = alLeft
+side.width = 160
+newSplitter(form, alLeft)
+let option = newCheckBox(form, "Remember me", left = 200, top = 16)
+
+# restores before the form is first shown, saves when it closes
+let storage = newFormStorage(form)
+storage.section = "FormStorageExample"
+storage.onSave = proc(s: FormStorage) =
+  s["remember"] = $option.checked
+storage.onRestore = proc(s: FormStorage) =
+  option.checked = s.get("remember") == "true"
+""")
+  result["LinkLabel"] = (420, 120, """
+let about = newLinkLabel(form,
+  "Read the <a href=\"https://github.com/Vyrnexis/nimvcl\">documentation</a>.",
+  16, 16)
+about.onLinkClick = proc(sender: Control, href: string) =
+  discard Application.openUrl(href)      # opens only when clicked""")
+  result["MaskEdit"] = (360, 100, """
+let phone = newMaskEdit(form, "(000) 000-0000;1;_", 16, 16, 180)
+phone.onChange = proc(sender: Control) =
+  let e = MaskEdit(sender)
+  if e.isComplete: echo "phone: ", e.text""")
+  result["Notifier"] = (360, 120, """
+let notifier = newNotifier(form)         # connects on the first `notify`
+notifier.onAction = proc(id: uint32, actionKey: string) =
+  if actionKey == "open": form.bringToFront()
+
+let btn = newButton(form, "Notify me", 16, 16, 120, 32)
+btn.onClick = proc(sender: Control) =
+  if notifier.notify("Export finished", "report.pdf is ready.",
+                     actions = [NotifyAction(id: "open", label: "Open")]) == 0:
+    showMessage("Notifications are not available here.")""")
+  result["PrintDialog"] = (360, 120, """
+let dialog = newPrintDialog(form)
+dialog.title = "Print the list"
+
+let btn = newButton(form, "Print...", 16, 16, 110, 32)
+btn.onClick = proc(sender: Control) =
+  let printer = newPrinter("Shopping list")
+  if not dialog.execute(printer): return
+  try:
+    printer.beginDoc()
+    let page = printer.contentRect
+    printer.canvas.drawText("Bread, milk, apples", font(size = 12),
+                            page.x, page.y, clBlack)
+    printer.endDoc()                     # prints, or writes the PDF file
+  except PrintError as e:
+    printer.abort()
+    showMessage(e.msg)""")
+  result["RadioGroup"] = (360, 180, """
+let mode = newRadioGroup(form, "Mode", 16, 16, 240, 110)
+mode.columns = 2
+mode.items = @["Fast", "Balanced", "Thorough"]
+mode.itemIndex = 1
+mode.onChange = proc(sender: Control) =
+  let g = RadioGroup(sender)
+  echo "mode: ", g.items[g.itemIndex]""")
+  result["SearchEdit"] = (360, 100, """
+let search = newSearchEdit(form, "Search fruit", 16, 16, 240)
+search.suggestions = @["apple", "apricot", "banana", "cherry"]
+search.onSearch = proc(sender: Control) =    # after a pause, or on Enter
+  echo "search: ", SearchEdit(sender).text""")
+  result["Shape"] = (360, 160, """
+let badge = newShape(form, skRoundRect, 16, 16, 120, 80)
+badge.fillColor = rgb(59, 130, 246)
+badge.strokeColor = rgb(29, 78, 216)
+badge.strokeWidth = 2
+badge.cornerRadius = 12
+badge.onClick = proc(sender: Control) =
+  badge.shape = if badge.shape == skEllipse: skRoundRect else: skEllipse""")
+  result["ShortcutEdit"] = (360, 100, """
+let keys = newShortcutEdit(form, shortcut("Ctrl+S"), 16, 16, 200)
+keys.requireModifier = true
+keys.onChange = proc(sender: Control) =
+  echo "shortcut: ", ShortcutEdit(sender).text""")
+  result["SimpleChart"] = (440, 260, """
+let chart = newSimpleChart(form, "Builds per day", ckBar, 16, 16, 400, 180)
+chart.addPoint("Mon", 12)
+chart.addPoint("Tue", 18)
+chart.addPoint("Wed", 9)
+
+let btn = newButton(form, "Bar / line", 16, 212, 110, 30)
+btn.onClick = proc(sender: Control) =
+  chart.chartKind = if chart.chartKind == ckBar: ckLine else: ckBar""")
+  result["TaskDialog"] = (360, 120, """
+let ask = newTaskDialog(form)
+ask.caption = "Unsaved changes"
+ask.title = "Save the changes to notes.txt?"
+ask.text = "They are lost if you do not save them."
+ask.mainIcon = tdiWarning
+ask.buttons = @["&Save", "Do&n't save"]
+ask.commonButtons = {mbCancel}
+
+let btn = newButton(form, "Close file...", 16, 16, 130, 32)
+btn.onClick = proc(sender: Control) =
+  if ask.execute(): echo "button ", ask.buttonIndex""")
+  result["TimeEdit"] = (360, 100, """
+let opens = newTimeEdit(form, "09:30", 16, 16, 130)
+opens.minTime = "06:00"
+opens.maxTime = "22:00"
+opens.onChange = proc(sender: Control) =
+  echo "opens at ", TimeEdit(sender).timeIso""")
+  result["Toast"] = (360, 130, """
+let toast = newToast(form, "", tkInfo, 16, 60, 320, 36)
+toast.duration = 3000                    # ms; 0 stays until dismissed
+toast.visible = false
+toast.onDismiss = proc(sender: Control) = echo "dismissed"
+
+let btn = newButton(form, "Save", 16, 16, 90, 30)
+btn.onClick = proc(sender: Control) =
+  toast.show("Project saved", tkSuccess)""")
+  result["Validator"] = (360, 160, """
+let email = newEdit(form, "", 16, 16, 240)
+email.placeholder = "Email address"
+let check = newValidator(form, email)
+check.required = true
+check.kind = vkEmail
+check.validateOn = voExit                # shows the error when focus leaves
+
+let ok = newButton(form, "OK", 16, 64, 90, 30)
+ok.isDefault = true
+ok.onClick = proc(sender: Control) =
+  if validateAll(form): showMessage("Thank you")""")
+  result["ValueListEditor"] = (420, 220, """
+let settings = newValueListEditor(form, 16, 16, 340, 180)
+settings.strings = @["Host=localhost", "Port=8080", "Mode=fast"]
+settings.keyOptions = {koEdit, koUnique}
+settings.itemEditors["Mode"] = gekList
+settings.itemPickLists["Mode"] = @["fast", "safe", "debug"]
+settings.onStringsChange = proc(sender: Control) =
+  echo settings.values["Host"], ":", settings.values["Port"]""")
 
 # The same examples as a declarative `form` (docs/forms.md). `pre` is
 # declared before the form (a `frame`, say), `body` goes inside `form MainForm:`
@@ -1560,6 +2005,14 @@ TrackBar volume:
   frequency = 10                         # tick mark every 10
   position = 40
   onChange: echo "volume ", self.volume.position""")
+  result["RangeSlider"] = ("", """
+RangeSlider price:
+  left = 16; top = 16; width = 240; height = 32
+  min = 0
+  max = 100
+  lowValue = 20
+  highValue = 80
+  onChange: echo self.price.valueText""")
   result["ProgressBar"] = ("", """
 ProgressBar bar:
   left = 16; top = 16; width = 260; height = 18
@@ -1595,6 +2048,21 @@ init:
   app.addChild("util.nim")
   root.addChild("docs")
   root.expand()""")
+  result["ShellTreeView"] = ("", """
+ShellTreeView folders:
+  left = 16; top = 16; width = 240; height = 220
+  onChange = proc(sender: Control, node: TreeNode) =
+    echo "selected ", self.folders.path
+init:
+  self.folders.path = "~"""")
+  result["ShellListView"] = ("", """
+ShellListView files:
+  left = 16; top = 16; width = 420; height = 200
+  filter = "*.txt;*.md"
+  onOpenFile = proc(sender: Control, path: string) =
+    Application.openFile(path)
+init:
+  self.files.directory = "~"""")
   result["ListView"] = ("", """
 ListView lv:
   left = 16; top = 16; width = 420; height = 200
@@ -1616,6 +2084,16 @@ init:
   let sizeCol = self.lv.columns.add("Size", 80)
   sizeCol.alignment = taRight
   self.lv.items.add("readme.md", "2 KB")""")
+  result["TreeColumn"] = ("", """
+TreeView tree:
+  left = 16; top = 16; width = 420; height = 200
+init:
+  let nameCol = self.tree.columns.add("Name", 260)   # add returns the TreeColumn
+  nameCol.minWidth = 80
+  self.tree.columns.add("Size", 80, taRight)
+  let src = self.tree.items.addChild(nil, "src")
+  src.addChild("main.nim").subItems = @["14 KB"]
+  src.expand()""")
   result["DrawGrid"] = ("", """
 DrawGrid big:
   left = 16; top = 16; width = 420; height = 160
@@ -1784,6 +2262,12 @@ ListBox list:
   vScrollMode = sbmAuto
   wheelLines = 3
   onScroll: echo "scrolled" """)
+  result["TextView"] = ("", """
+# TextView is abstract: RichView and DiffView share selecting and copying.
+RichView notes:
+  left = 16; top = 16; width = 380; height = 160
+  markdown = "Select **this** and copy it."
+""")
   result["TabBase"] = ("", """
 # TabBase is abstract: PageControl and TabControl share the tab strip options.
 PageControl pages:
@@ -1901,32 +2385,298 @@ Button btn:
     dlg.title = "Choose folder"
     if dlg.executeModal(): echo dlg.fileName""")
   result["TrayIcon"] = ("", """
+Button btn:
+  caption = "Show tray icon"
+  left = 16; top = 16; width = 140; height = 32
 init:
   let menu = newPopupMenu(self)
   menu.addItem("Show window", proc(s: MenuItem) = self.bringToFront())
   menu.addItem("Quit", proc(s: MenuItem) = Application.terminate())
   let tray = newTrayIcon(self, tooltip = "My App")
   tray.popupMenu = menu
-  tray.show()""")
+  self.btn.onClick = proc(sender: Control) = tray.show()""")
 
-proc autoDsl(ci: ClassInfo): DslExample =
-  ## A `form` equivalent of `autoExample`: a control becomes a child, anything
-  ## else is created in `init:`.
-  let ts = ci.nimType
-  var ev = ""
-  for p in ci.propsOf:
-    if p.kind == pkEvent and p.params.len == 1 and p.params[0].typeName == "Control" and
-       p.returnType.len == 0:
-      ev = p.name
-      break
-  if ci.isA(classByName("Control")):
-    var b = ts & " c:\n  left = 16; top = 16\n"
-    if ev.len > 0: b.add "  " & ev & ": echo \"" & ev & "\"\n"
-    ("", b)
-  else:
-    var b = "init:\n  let c = new" & ts & "(self)\n"
-    if ev.len > 0: b.add "  c." & ev & " = proc(sender: Control) = echo \"" & ev & "\"\n"
-    ("", b)
+  result["Accordion"] = ("", """
+Accordion acc:
+  left = 16; top = 16; width = 320; height = 180
+init:
+  let general = self.acc.addSection("General", expanded = true)
+  newCheckBox(general, "Start with the system", left = 12, top = 40)
+  let network = self.acc.addSection("Network")   # opening one closes the others
+  newLabel(network, "Proxy: none", 12, 40)
+  network.onToggle = proc(sender: Control) =
+    echo "network open: ", CollapsiblePanel(sender).expanded""")
+  result["BusyIndicator"] = ("", """
+BusyIndicator busy:
+  caption = "Working..."
+  active = true
+  left = 16; top = 16; width = 160; height = 28
+Button toggle:
+  caption = "Start / stop"
+  left = 200; top = 16; width = 120; height = 28
+  onClick: self.busy.active = not self.busy.active""")
+  result["CalendarView"] = ("", """
+Label picked:
+  caption = "Pick a day"
+  left = 16; top = 240; width = 240
+CalendarView cal:
+  left = 16; top = 16; width = 240; height = 210
+  dateIso = "2026-05-14"
+  minDate = "2026-01-01"
+  onChange: self.picked.caption = self.cal.dateIso""")
+  result["CheckGroup"] = ("", """
+CheckGroup days:
+  caption = "Run on"
+  left = 16; top = 16; width = 240; height = 110
+  columns = 2
+  items = @["Mon", "Tue", "Wed", "Thu"]
+  onChange: echo "checked: ", self.days.checkedIndices
+init:
+  self.days.setChecked(0, true)""")
+  result["CheckListBox"] = ("", """
+CheckListBox parts:
+  left = 16; top = 16; width = 220; height = 180
+  items = @["Documentation", "Examples", "Tests"]
+  onCheckChange: echo "checked: ", self.parts.checkedItems
+init:
+  self.parts.setChecked(1, true)""")
+  result["CollapsiblePanel"] = ("", """
+CollapsiblePanel panel:
+  caption = "Connection"
+  left = 16; top = 16; width = 320; height = 120
+  onToggle: echo "open: ", self.panel.expanded
+  Label hostLbl:
+    caption = "Host:"
+    left = 12; top = 44
+  Edit hostEdit:
+    text = "localhost"
+    left = 80; top = 40; width = 220""")
+  result["DataModule"] = ("", """
+Label clock:
+  caption = "Waiting..."
+  left = 16; top = 16; width = 240
+init:
+  # a DataModule owns non-visual components; freeing it frees them
+  let shared = newDataModule(self)
+  shared.onDestroy = proc(sender: DataModule) = echo "released"
+  var seconds = 0
+  let timer = newTimer(shared, 1000)
+  timer.onTimer = proc(sender: Timer) =
+    inc seconds
+    self.clock.caption = "Open for " & $seconds & " s"
+  timer.enabled = true""")
+  result["DataSource"] = ("""
+type Person = object
+  name: string
+  age: int
+""", """
+Edit nameEdit:
+  left = 16; top = 16; width = 220
+  dataField = "name"
+SpinEdit ageSpin:
+  left = 16; top = 56; width = 100
+  dataField = "age"
+Button prior:
+  caption = "Prior"
+  left = 16; top = 104; width = 90; height = 30
+Button next:
+  caption = "Next"
+  left = 116; top = 104; width = 90; height = 30
+init:
+  let source = newDataSource(self)
+  self.nameEdit.dataSource = source
+  self.ageSpin.dataSource = source
+  source.data = newDataList(@[Person(name: "Ada", age: 36),
+                              Person(name: "Alan", age: 41)])
+  self.prior.onClick = proc(sender: Control) = discard source.prior()
+  self.next.onClick = proc(sender: Control) = discard source.next()""")
+  result["DateEdit"] = ("", """
+DateEdit due:
+  left = 16; top = 16; width = 170
+  dateIso = "2026-05-14"
+  minDate = "2026-01-01"
+  dateFormat = "dd/MM/yyyy"
+  onChange: echo "due: ", self.due.dateIso""")
+  result["DirectoryEdit"] = ("", """
+DirectoryEdit folder:
+  left = 16; top = 16; width = 340
+  placeholder = "Output folder"
+  dialogTitle = "Choose the output folder"
+  onChange: echo "folder: ", self.folder.directory""")
+  result["FileNameEdit"] = ("", """
+FileNameEdit source:
+  left = 16; top = 16; width = 340
+  placeholder = "Source file"
+  filter = "Nim files|nim\nAll files|*"
+  onChange: echo "file: ", self.source.fileName""")
+  result["FloatSpinEdit"] = ("", """
+FloatSpinEdit scale:
+  left = 16; top = 16; width = 140
+  minValue = 0.25
+  maxValue = 4.0
+  increment = 0.25
+  value = 1.0
+  onChange: echo "scale: ", self.scale.value""")
+  result["FormStorage"] = ("", """
+Panel side:
+  caption = "Drag the splitter"
+  align = alLeft
+  width = 160
+Splitter split:
+  align = alLeft
+CheckBox option:
+  caption = "Remember me"
+  left = 200; top = 16
+init:
+  # restores before the form is first shown, saves when it closes
+  let storage = newFormStorage(self)
+  storage.section = "FormStorageExample"
+  storage.onSave = proc(s: FormStorage) =
+    s["remember"] = $self.option.checked
+  storage.onRestore = proc(s: FormStorage) =
+    self.option.checked = s.get("remember") == "true" """)
+  result["LinkLabel"] = ("", """
+LinkLabel about:
+  caption = "Read the <a href=\"https://github.com/Vyrnexis/nimvcl\">documentation</a>."
+  left = 16; top = 16
+  onLinkClick = proc(sender: Control, href: string) =
+    discard Application.openUrl(href)    # opens only when clicked""")
+  result["MaskEdit"] = ("", """
+MaskEdit phone:
+  editMask = "(000) 000-0000;1;_"
+  left = 16; top = 16; width = 180
+  onChange:
+    if self.phone.isComplete: echo "phone: ", self.phone.text""")
+  result["Notifier"] = ("", """
+Button btn:
+  caption = "Notify me"
+  left = 16; top = 16; width = 120; height = 32
+init:
+  let notifier = newNotifier(self)       # connects on the first `notify`
+  notifier.onAction = proc(id: uint32, actionKey: string) =
+    if actionKey == "open": self.bringToFront()
+  self.btn.onClick = proc(sender: Control) =
+    if notifier.notify("Export finished", "report.pdf is ready.",
+                       actions = [NotifyAction(id: "open", label: "Open")]) == 0:
+      showMessage("Notifications are not available here.")""")
+  result["PrintDialog"] = ("", """
+Button btn:
+  caption = "Print..."
+  left = 16; top = 16; width = 110; height = 32
+init:
+  let dialog = newPrintDialog(self)
+  dialog.title = "Print the list"
+  self.btn.onClick = proc(sender: Control) =
+    let printer = newPrinter("Shopping list")
+    if not dialog.execute(printer): return
+    try:
+      printer.beginDoc()
+      let page = printer.contentRect
+      printer.canvas.drawText("Bread, milk, apples", font(size = 12),
+                              page.x, page.y, clBlack)
+      printer.endDoc()                   # prints, or writes the PDF file
+    except PrintError as e:
+      printer.abort()
+      showMessage(e.msg)""")
+  result["RadioGroup"] = ("", """
+RadioGroup mode:
+  caption = "Mode"
+  left = 16; top = 16; width = 240; height = 110
+  columns = 2
+  items = @["Fast", "Balanced", "Thorough"]
+  itemIndex = 1
+  onChange: echo "mode: ", self.mode.items[self.mode.itemIndex]""")
+  result["SearchEdit"] = ("", """
+SearchEdit search:
+  placeholder = "Search fruit"
+  left = 16; top = 16; width = 240
+  suggestions = @["apple", "apricot", "banana", "cherry"]
+  onSearch: echo "search: ", self.search.text     # after a pause, or on Enter""")
+  result["Shape"] = ("", """
+Shape badge:
+  shape = skRoundRect
+  left = 16; top = 16; width = 120; height = 80
+  fillColor = rgb(59, 130, 246)
+  strokeColor = rgb(29, 78, 216)
+  strokeWidth = 2
+  cornerRadius = 12
+  onClick:
+    self.badge.shape = if self.badge.shape == skEllipse: skRoundRect else: skEllipse""")
+  result["ShortcutEdit"] = ("", """
+ShortcutEdit keys:
+  shortcut = shortcut("Ctrl+S")
+  left = 16; top = 16; width = 200
+  requireModifier = true
+  onChange: echo "shortcut: ", self.keys.text""")
+  result["SimpleChart"] = ("", """
+SimpleChart chart:
+  title = "Builds per day"
+  left = 16; top = 16; width = 400; height = 180
+Button kind:
+  caption = "Bar / line"
+  left = 16; top = 212; width = 110; height = 30
+  onClick:
+    self.chart.chartKind = if self.chart.chartKind == ckBar: ckLine else: ckBar
+init:
+  self.chart.addPoint("Mon", 12)
+  self.chart.addPoint("Tue", 18)
+  self.chart.addPoint("Wed", 9)""")
+  result["TaskDialog"] = ("", """
+Button btn:
+  caption = "Close file..."
+  left = 16; top = 16; width = 130; height = 32
+init:
+  let ask = newTaskDialog(self)
+  ask.caption = "Unsaved changes"
+  ask.title = "Save the changes to notes.txt?"
+  ask.text = "They are lost if you do not save them."
+  ask.mainIcon = tdiWarning
+  ask.buttons = @["&Save", "Do&n't save"]
+  ask.commonButtons = {mbCancel}
+  self.btn.onClick = proc(sender: Control) =
+    if ask.execute(): echo "button ", ask.buttonIndex""")
+  result["TimeEdit"] = ("", """
+TimeEdit opens:
+  left = 16; top = 16; width = 130
+  timeIso = "09:30"
+  minTime = "06:00"
+  maxTime = "22:00"
+  onChange: echo "opens at ", self.opens.timeIso""")
+  result["Toast"] = ("", """
+Toast toast:
+  left = 16; top = 60; width = 320; height = 36
+  duration = 3000                        # ms; 0 stays until dismissed
+  visible = false
+  onDismiss: echo "dismissed"
+Button save:
+  caption = "Save"
+  left = 16; top = 16; width = 90; height = 30
+  onClick: self.toast.show("Project saved", tkSuccess)""")
+  result["Validator"] = ("", """
+Edit email:
+  placeholder = "Email address"
+  left = 16; top = 16; width = 240
+Button ok:
+  caption = "OK"
+  left = 16; top = 64; width = 90; height = 30
+  isDefault = true
+  onClick:
+    if validateAll(self): showMessage("Thank you")
+init:
+  let check = newValidator(self, self.email)
+  check.required = true
+  check.kind = vkEmail
+  check.validateOn = voExit              # shows the error when focus leaves""")
+  result["ValueListEditor"] = ("", """
+ValueListEditor settings:
+  left = 16; top = 16; width = 340; height = 180
+  strings = @["Host=localhost", "Port=8080", "Mode=fast"]
+  keyOptions = {koEdit, koUnique}
+  onStringsChange:
+    echo self.settings.values["Host"], ":", self.settings.values["Port"]
+init:
+  self.settings.itemEditors["Mode"] = gekList
+  self.settings.itemPickLists["Mode"] = @["fast", "safe", "debug"]""")
 
 proc indentBody(s: string, n: int): string =
   ## Indent every non-blank line by `n` spaces.
@@ -1936,8 +2686,7 @@ proc indentBody(s: string, n: int): string =
 
 proc dslProgramOf(name: string, ex: Example, d: DslExample): string =
   ## The `form MainForm:` version of `programOf`.
-  result = "import nimvcl\n" &
-           (if name == "ObjectInspector": "import nimvcl/controls/inspector\n" else: "") & "\n"
+  result = "import nimvcl\n" & extraImport(name) & "\n"
   if d.pre.strip.len > 0:
     result.add d.pre.strip(leading = false, trailing = true).strip(chars = {'\n'}) & "\n\n"
   result.add "form MainForm:\n" &
@@ -2482,9 +3231,8 @@ proc section(title, content: string): string =
 proc exampleHtml(name: string, ex: Example, d: DslExample): string =
   ## The example block: a `form` DSL and an imperative listing behind a tab bar
   ## (site.js adds the buttons; without it both listings are shown).
-  let imp = "<pre data-style=\"imperative\"" & (if d.body.len > 0: " hidden" else: "") &
-    "><code class=\"language-nim\">" & escHtml(programOf(name, ex)) & "</code></pre>\n"
-  if d.body.len == 0: return imp
+  let imp = "<pre data-style=\"imperative\"><code class=\"language-nim\">" &
+    escHtml(programOf(name, ex)) & "</code></pre>\n"
   "<div class=\"example\">\n<pre data-style=\"dsl\"><code class=\"language-nim\">" &
     escHtml(dslProgramOf(name, ex, d)) & "</code></pre>\n" & imp & "</div>\n"
 
@@ -2508,8 +3256,9 @@ proc classHtml(s: Site, ci: ClassInfo, examples: Table[string, Example],
 
   # import and inheritance
   let m = moduleOf(ci.name)
-  var imp = "import nimvcl"
-  if m.len > 0: imp.add "\n# or just this class:\nimport " & m
+  let imp =
+    if ci.name in OutsideUmbrella: "import nimvcl\nimport " & m & "   # not part of `import nimvcl`"
+    else: "import nimvcl\n# or only the module that declares it:\nimport " & m
   body.add "<pre><code>" & escHtml(imp) & "</code></pre>\n"
   body.add "<div class=\"chain\" aria-label=\"Inheritance chain\"><span class=\"node root\" " &
     "title=\"every registered object is an Obj (RootRef)\">Obj</span>"
@@ -2537,9 +3286,7 @@ proc classHtml(s: Site, ci: ClassInfo, examples: Table[string, Example],
   body.add section("Preview", pv)
 
   # example
-  let ex = if ci.name in examples: examples[ci.name] else: autoExample(ci)
-  let dsl = if ci.name in dslExamples: dslExamples[ci.name] else: autoDsl(ci)
-  body.add section("Example", exampleHtml(ci.name, ex, dsl))
+  body.add section("Example", exampleHtml(ci.name, examples[ci.name], dslExamples[ci.name]))
 
   # properties
   var declared, inherited, devents, ievents: seq[PropInfo]
@@ -2582,6 +3329,90 @@ proc classHtml(s: Site, ci: ClassInfo, examples: Table[string, Example],
 
   pageHtml(s, ci.name & " - nimvcl Component Reference", "../", ci.name, "", body)
 
+# ----------------------------------------------------------- completeness
+
+proc classProblems(classes: seq[ClassInfo], examples: Table[string, Example],
+                   dslExamples: Table[string, DslExample]): seq[string] =
+  ## What a class still lacks. A newly registered class fails the build until
+  ## it is described, placed, and has both examples.
+  result = @[]
+  var names: seq[string] = @[]
+  for ci in classes:
+    names.add ci.name
+    if descOf(ci.name).len == 0: result.add ci.name & ": no description"
+    if moduleOf(ci.name).len == 0: result.add ci.name & ": no module"
+    if categoryOf(ci).len == 0: result.add ci.name & ": no category"
+    if ci.name notin examples: result.add ci.name & ": no imperative example"
+    if ci.name notin dslExamples: result.add ci.name & ": no DSL example"
+  for name in examples.keys:
+    if name notin names: result.add name & ": imperative example of an unknown class"
+  for name in dslExamples.keys:
+    if name notin names: result.add name & ": DSL example of an unknown class"
+
+proc previewProblems(s: Site): seq[string] =
+  result = @[]
+  for ci in s.classes:
+    # a PopupMenu is a Control only so that it can own items: nothing to show
+    if not ci.abstract and ci.isA(classByName("Control")) and ci.name != "PopupMenu" and
+       s.shotOwner(ci.name).len == 0:
+      result.add ci.name & ": visual class without a preview"
+
+proc linkProblems(outDir: string, classes: seq[ClassInfo]): seq[string] =
+  ## Relative `href`s and `src`s of the generated pages that lead nowhere.
+  result = @[]
+  var pages = @[outDir / "index.html"]
+  for ci in classes: pages.add outDir / "components" / (ci.name & ".html")
+  for page in pages:
+    let html = readFile(page)
+    for attr in ["href=\"", "src=\""]:
+      var i = html.find(attr)
+      while i >= 0:
+        let start = i + attr.len
+        let stop = html.find('"', start)
+        let target = html[start ..< stop].split('#')[0]
+        if target.len > 0 and "://" notin target and
+           not fileExists(page.parentDir / target):
+          result.add page.relativePath(outDir) & ": broken link " & target
+        i = html.find(attr, stop)
+
+# ------------------------------------------------------------------ output
+
+const
+  OwnMark = ".nimvcl-gendocs"
+  Footer = "generated by <code>nimble gendocs</code>"
+
+proc prepareOutDir(dir: string) =
+  ## `--out` can name anything, so nothing is removed as a whole: only the
+  ## pages and screenshots of an earlier run, and only where one left its mark.
+  if dir.len == 0: quit "--out: needs a directory"
+  for path in [dir, dir / OwnMark, dir / "index.html", dir / "site.js",
+               dir / "style.css", dir / "components", dir / "img"]:
+    if symlinkExists(path): quit "refusing to write through link " & path
+  if dirExists(dir):
+    var empty = true
+    for _ in walkDir(dir):
+      empty = false
+      break
+    let index = dir / "index.html"
+    # sites written before the mark existed are known by their footer
+    let ours = fileExists(dir / OwnMark) or
+      (fileExists(index) and Footer in readFile(index))
+    if not empty and not ours:
+      quit "refusing to write into " & dir & ": it is not empty and gendocs did not make it"
+  createDir(dir / "components")
+  createDir(dir / "img")
+  # Treat the user's path literally, even if it contains glob characters.
+  for folder in ["components", "img"]:
+    for kind, path in walkDir(dir / folder):
+      if kind in {pcLinkToFile, pcLinkToDir}: quit "refusing to write through link " & path
+  writeFile(dir / OwnMark, "")
+  for kind, page in walkDir(dir / "components"):
+    if kind == pcFile and page.endsWith(".html") and Footer in readFile(page):
+      let name = splitFile(page).name
+      removeFile(page)
+      for suffix in ["-light.png", "-dark.png"]:
+        removeFile(dir / "img" / (name & suffix))
+
 # ------------------------------------------------------------------ main
 
 proc main() =
@@ -2598,6 +3429,7 @@ proc main() =
   if getEnv("SDL_VIDEO_DRIVER").len == 0: putEnv("SDL_VIDEO_DRIVER", "offscreen")
   if getEnv("SDL_RENDER_DRIVER").len == 0: putEnv("SDL_RENDER_DRIVER", "software")
   Application.init()
+  dateSettings = englishDateSettings()
   Application.forceScale = ShotScale
   # the standard classes register themselves when `dsl/props_std` is imported
 
@@ -2606,27 +3438,35 @@ proc main() =
   for ci in site.classes:
     site.byCat[catIndex(categoryOf(ci))].add ci
 
-  removeDir(outDir)
-  createDir(outDir / "components")
-  site.shots = takeShots(outDir, site.classes)
-
   let examples = exampleTable()
   let dslExamples = dslTable()
+  var problems = classProblems(site.classes, examples, dslExamples)
+  if problems.len > 0:
+    quit "incomplete reference:\n  " & problems.join("\n  ")
+  prepareOutDir(outDir)
+  site.shots = takeShots(outDir, site.classes, problems)
+  problems.add previewProblems(site)
   writeFile(outDir / "style.css", SiteCss)
   writeFile(outDir / "site.js", SiteJs)
   writeFile(outDir / "index.html", indexHtml(site))
   for ci in site.classes:
     writeFile(outDir / "components" / (ci.name & ".html"), classHtml(site, ci, examples, dslExamples))
 
+  problems.add linkProblems(outDir, site.classes)
   if examplesDir.len > 0:
     createDir(examplesDir)
     for ci in site.classes:
-      let ex = if ci.name in examples: examples[ci.name] else: autoExample(ci)
-      let dsl = if ci.name in dslExamples: dslExamples[ci.name] else: autoDsl(ci)
-      writeFile(examplesDir / (ci.name & "_dsl.nim"), dslProgramOf(ci.name, ex, dsl))
+      let ex = examples[ci.name]
+      writeFile(examplesDir / (ci.name & "_dsl.nim"), dslProgramOf(ci.name, ex, dslExamples[ci.name]))
       writeFile(examplesDir / (ci.name & "_imp.nim"), programOf(ci.name, ex))
-
+      # the class page says this module declares the class
+      writeFile(examplesDir / (ci.name & "_mod.nim"),
+        "import " & moduleOf(ci.name) & "\n" &
+        "when not declared(" & ci.nimType & "):\n" &
+        "  {.error: \"" & moduleOf(ci.name) & " does not declare " & ci.nimType & "\".}\n")
   Application.shutdown()
+  if problems.len > 0:
+    quit "incomplete reference:\n  " & problems.join("\n  ")
   echo "nimvcl ", site.version, ": ", site.classes.len, " class pages, ",
        site.shots.len, " previews (", site.shots.len * 2, " PNGs) -> ", outDir
 

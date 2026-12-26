@@ -379,12 +379,20 @@ proc applyColor(p: ColorPicker, c: Color, updateHex = true, notify = true) =
   p.setErrorState("")
   p.syncControls(updateHex = updateHex)
   if changed and notify:
+    p.notifyValue()
     let h = p.onChange
     if h != nil: h(p)
 
 proc `selectedColor=`*(p: ColorPicker, c: Color) =
   ## Sets the current colour and synchronises all controls.
   p.applyColor(c, updateHex = true, notify = true)
+
+method hasValue*(p: ColorPicker): bool = true
+method valueText*(p: ColorPicker): string = formatColorHex(p.fSelectedColor)
+method setValueText*(p: ColorPicker, s: string): bool =
+  var c = Color()
+  result = parseColorText(s, 255, false, c)
+  if result: p.selectedColor = c
 
 proc `initialColor=`*(p: ColorPicker, c: Color) =
   ## Sets the reference colour shown in the comparison strip (and used by

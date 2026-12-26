@@ -489,6 +489,19 @@ suite "application":
   teardown:
     for f in openForms(): f.freeWindow()
 
+  test "free removes descendants from independent component owners":
+    let f = newForm()
+    let panel = newPanel(f)
+    let nested = newPanel(panel)
+    let b = newButton(f)
+    b.parent = nested
+    b.name = "child"
+    let sibling = newButton(f)
+    panel.free()
+    check f.findComponent("child") == nil
+    check b.owner == nil and nested.owner == nil
+    check sibling.owner == f and sibling in f.components
+
   test "showModal returns the queued modalResult":
     let m = newShown()
     var inner: ModalResult
@@ -519,6 +532,23 @@ suite "application":
         raise newException(ValueError, "boom")
     check not c.hasWindow
 
+  test "a modal opened from onExit cancels the pending mouse press":
+    let f = newShown()
+    let edit = probe(f, "edit", 10, 10, 100, 25, true)
+    discard probe(f, "button", 10, 60, 100, 30, true)
+    edit.setFocus()
+    edit.onExit = proc(s: Control) =
+      let d = newForm()
+      d.onShow = proc(c: Control) = d.modalResult = mrOk
+      discard d.showModal()
+      d.freeWindow()
+    f.click(20, 70)
+    check f.ui.captured == nil
+    check "button.down" notin trace and "button.up" notin trace and "button.click" notin trace
+    discard take()
+    f.click(20, 70)
+    check "button.down" in trace and "button.up" in trace and "button.click" in trace
+
   test "modal: other forms ignore input; closing gives mrCancel":
     let a = newShown()
     discard probe(a, "pa", 10, 10, 100, 50)
@@ -534,6 +564,41 @@ suite "application":
     a.click(20, 20)                      # works again once the modal is gone
     check "pa.click" in take()
     a.destroy()
+
+  test "a modal close error is reported once and leaves the dialog usable":
+    let m = newForm()
+    var attempts, reports = 0
+    m.onCloseQuery = proc(s: Form, can: var bool) =
+      inc attempts
+      if attempts == 1: raise newException(ValueError, "validation")
+    Application.onException = proc(e: ref Exception) =
+      inc reports
+      check e.msg == "validation"
+      check m.visible and m.isModal and m.modalResult == mrNone
+      queued: m.modalResult = mrYes
+    defer: Application.onException = nil
+    m.onShow = proc(s: Control) = m.modalResult = mrOk
+    check m.showModal() == mrYes
+    check attempts == 2 and reports == 1
+
+  test "a visible document can veto quit with a hidden main form":
+    let main = newShown()
+    let doc = newShown()
+    Application.mainForm = main
+    Application.stayAliveWhenHidden = true
+    defer:
+      Application.mainForm = nil
+      Application.stayAliveWhenHidden = false
+      Application.init()
+    main.hide()
+    var asked = 0
+    doc.onCloseQuery = proc(s: Form, can: var bool) =
+      inc asked
+      can = asked > 1
+    Application.dispatch(PlatformEvent(kind: ekQuit))
+    check asked == 1 and doc.visible and not Application.terminated
+    Application.dispatch(PlatformEvent(kind: ekQuit))
+    check asked == 2 and not doc.visible and Application.terminated
 
   test "modal closeQuery veto keeps the loop running":
     let m = newForm()
@@ -859,6 +924,46 @@ suite "window state":
     check not f.win.isMaximized and not f.win.isMinimized
     f.freeWindow()
 
+suite "attention, opacity, full screen":
+  test "flash needs a shown form":
+    let f = newForm(nil, 200, 100)
+    check not f.flash()
+    f.show()
+    f.flash()                  # what it answers depends on the platform
+    f.flash(on = false)
+    f.freeWindow()
+
+  test "opacity is clamped and kept for the window":
+    let f = newForm(nil, 200, 100)
+    check f.opacity == 1
+    f.opacity = 0.5
+    f.show()
+    check f.opacity == 0.5
+    f.opacity = 7
+    check f.opacity == 1
+    f.opacity = -1
+    check f.opacity == 0
+    f.freeWindow()
+
+  test "borderIcons and fullScreen before and after showing":
+    let f = newForm(nil, 200, 100)
+    check f.borderIcons == {biMinimize, biMaximize} and not f.fullScreen
+    f.borderIcons = {biMinimize}
+    f.show()
+    f.borderIcons = {}
+    f.borderStyle = bsSingle
+    check f.borderIcons == {}
+    f.fullScreen = true
+    Application.processMessages()
+    f.fullScreen = false
+    Application.processMessages()
+    check not f.fullScreen
+    f.handleFullScreen(true)              # the window manager did it
+    check f.fullScreen
+    f.handleFullScreen(false)
+    check not f.fullScreen
+    f.freeWindow()
+
 suite "file drop":
   test "batches files between drop begin and complete":
     let f = newForm(nil, 200, 100)
@@ -881,6 +986,30 @@ suite "file drop":
     f.handleDropBegin()
     f.handleDropComplete()
     check batches == @[@["/tmp/solo.txt"]]
+
+  test "dropped text comes in one piece, with its position":
+    let f = newForm(nil, 200, 100)
+    var texts: seq[string]
+    var at: PointF
+    f.onDropText = proc(s: Form, text: string) =
+      texts.add text
+      at = s.dropPos
+    f.onDropFiles = proc(s: Form, files: seq[string]) = at = s.dropPos
+    f.show()
+    let k = f.win.coordScale
+    proc drop(kind: EventKind, text = "", x = 0'f32, y = 0'f32) =
+      Application.dispatch(PlatformEvent(kind: kind, windowId: f.win.id, text: text,
+                                         x: x * k, y: y * k))
+    drop(ekDropBegin)
+    drop(ekDropText, "one", 30, 40)
+    drop(ekDropText, "two", 30, 40)
+    check texts.len == 0
+    drop(ekDropComplete)
+    check texts == @["one\ntwo"]
+    check abs(at.x - 30) < 0.1 and abs(at.y - 40) < 0.1
+    drop(ekDropFile, "/tmp/a", 5, 6)
+    check texts.len == 1 and abs(at.x - 5) < 0.1
+    f.freeWindow()
 
 suite "display clamping":
   test "oversized HiDPI window shrinks and shifts inside usable bounds with borders":

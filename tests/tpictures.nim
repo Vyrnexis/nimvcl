@@ -148,12 +148,12 @@ suite "picture dialog":
   Application.init()
 
   setup:
-    savedReraise = Application.reraiseDefects
-    Application.reraiseDefects = true     # a failed assertion in a dialog handler must fail the test
+    savedReraise = Application.reraiseErrors
+    Application.reraiseErrors = true     # a failed assertion in a dialog handler must fail the test
     removeDir ctx()
     createDir ctx() / "proj"
   teardown:
-    Application.reraiseDefects = savedReraise
+    Application.reraiseErrors = savedReraise
     removeDir ctx()
 
   test "a file inside the base folder is stored relative":
@@ -227,12 +227,12 @@ suite "editors through the inspector":
   Application.init()
 
   setup:
-    savedReraise = Application.reraiseDefects
-    Application.reraiseDefects = true     # a failed assertion in a dialog handler must fail the test
+    savedReraise = Application.reraiseErrors
+    Application.reraiseErrors = true     # a failed assertion in a dialog handler must fail the test
     removeDir ctx()
     createDir ctx() / "proj"
   teardown:
-    Application.reraiseDefects = savedReraise
+    Application.reraiseErrors = savedReraise
     removeDir ctx()
 
   test "the ... button of a picture opens the dialog; OK sets it, Cancel does not":
@@ -400,10 +400,10 @@ suite "collection editor":
   Application.init()
 
   setup:
-    savedReraise = Application.reraiseDefects
-    Application.reraiseDefects = true     # a failed assertion in a dialog handler must fail the test
+    savedReraise = Application.reraiseErrors
+    Application.reraiseErrors = true     # a failed assertion in a dialog handler must fail the test
   teardown:
-    Application.reraiseDefects = savedReraise
+    Application.reraiseErrors = savedReraise
 
   test "ListView columns: add, rename through the inspector, move, delete":
     let f = newForm(nil, 400, 300)
@@ -514,10 +514,10 @@ suite "list and tree data as text":
   Application.init()
 
   setup:
-    savedReraise = Application.reraiseDefects
-    Application.reraiseDefects = true     # a failed assertion in a dialog handler must fail the test
+    savedReraise = Application.reraiseErrors
+    Application.reraiseErrors = true     # a failed assertion in a dialog handler must fail the test
   teardown:
-    Application.reraiseDefects = savedReraise
+    Application.reraiseErrors = savedReraise
 
   test "TreeView items are an outline, ListView items tab-separated cells":
     let f = newForm(nil, 300, 300)
@@ -711,10 +711,10 @@ suite "design-time data: editors":
   Application.init()
 
   setup:
-    savedReraise = Application.reraiseDefects
-    Application.reraiseDefects = true     # a failed assertion in a dialog handler must fail the test
+    savedReraise = Application.reraiseErrors
+    Application.reraiseErrors = true     # a failed assertion in a dialog handler must fail the test
   teardown:
-    Application.reraiseDefects = savedReraise
+    Application.reraiseErrors = savedReraise
 
   test "StringGrid cells: the dialog edits a copy, OK applies counts and cells":
     let f = newForm(nil, 400, 300)
@@ -761,6 +761,33 @@ suite "design-time data: editors":
     check d.rowCountOf == 2 and d.colCountOf == 2
     check d.cellsOf == @["h1\th3", "d\tf"]
     d.freeWindow()
+
+  test "StringGrid editor OK stores the column widths, shifted by a delete":
+    let f = newForm(nil, 400, 300)
+    let g = newStringGrid(f)
+    g.name = "g"
+    g.colCount = 4
+    g.defaultColWidth = 50
+    g.colWidthsText = "10, 20, 30, 40"
+    let ins = newObjectInspector(f)
+    let host = newPropEditorHost()
+    attachEditors(ins, host)
+    ins.inspect(g)
+    host.runModal = proc(d: Form): ModalResult =
+      let dd = StringGridDlgForm(d)
+      dd.grid.col = 1
+      dd.deleteColumn()
+      dd.addColumn()
+      mrOk
+    ins.beginEdit("cells")
+    check g.colCount == 4
+    check g.colWidthsText == "10, 30, 40, 50"
+    host.runModal = proc(d: Form): ModalResult =
+      let dd = StringGridDlgForm(d)
+      for c in 0 ..< dd.grid.colCount: dd.grid.colWidths[c] = 50
+      mrOk
+    ins.beginEdit("cells")
+    check g.colWidthsText == ""
 
   test "ListView items: caption, sub-items, image index, checked":
     let f = newForm(nil, 400, 300)

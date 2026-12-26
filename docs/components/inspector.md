@@ -44,12 +44,13 @@ from .nif".
   `"Grp"` when very tight).
 * One row per property: `name | value`. A value that differs from the default of
   a fresh object of the same class is drawn **bold**. Composite properties and
-  sets have a chevron: `font` expands into `family`, `size`, `style`; `margins`,
+  sets have a chevron: `font` expands into `family`, `size`, `style`, `color`; `margins`,
   `padding` and `constraints` into their four parts; `anchors` into one check box
   per element. The `font.family` value is an editable drop-down grouped as Bundled,
   Project (`onGetFontFamilies`, by default the registered families) and System
   (marked as possibly missing on other machines); a free name can be typed.
-* The divider between the columns can be dragged.
+* The divider between the columns can be dragged. A double click on it makes the
+  name column fit the longest name shown (`fitNameColumn` in code).
 
 ## Editing
 
@@ -94,7 +95,8 @@ collection rows (including while an inline colour editor is open).
 ```nim
 let host = newPropEditorHost(baseDir = projectDir, imagesDir = projectDir / "images")
 host.onChanged = proc(target: Obj, prop: string) = markModified()
-host.onItemAdded = proc(parent, item: Obj) = item.name = freshName()   # a new collection item
+host.onItemAdded = proc(parent, item: Obj) =       # a new collection item
+  if item of Component: Component(item).name = freshName()
 attachEditors(inspector, host)          # sets inspector.onEditExtra
 ```
 
@@ -122,8 +124,8 @@ directly; `host.runModal` (default `showModal`) is what `attachEditors` uses to
 run them, so a test replaces it to drive a dialog without showing anything.
 Collections are registered with `addCollection(classInfo, name, childClass,
 CollectionOps(...))` (`props_std` does it for `ListView.columns`,
-`StatusBar.panels`, `PageControl.pages`, `ToolBar.buttons`, and `items` of
-`MainMenu`, `PopupMenu` and `MenuItem`); the property is never stored, the items
+`TreeView.columns`, `StatusBar.panels`, `PageControl.pages`, `ToolBar.buttons`,
+`ActionList.actions`, and `items` of `MainMenu`, `PopupMenu` and `MenuItem`); the property is never stored, the items
 are the object's child nodes in the form file.
 
 ## Properties

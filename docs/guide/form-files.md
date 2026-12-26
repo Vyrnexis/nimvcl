@@ -132,14 +132,16 @@ them from disk (relative to the form file, or to `NfmOptions.baseDir`); `loadFor
 embeds the file bytes in the program (`staticRead`) so a shipped binary needs no
 image files, and fails to compile when a file is missing. A file that is missing
 at run time gives a warning in `NfmOptions.warnings` and a blank image that keeps
-the path. An image made in code has no path (`img.source` is ""): it is not
-written. `loadImage(path)` records its path.
+the path. A single picture made in code with an empty `img.source` is omitted.
+For an `ImageList`, saving raises `PropError` if any entry lacks a path. This keeps
+the indices used by buttons and menus stable. Give each entry a file path before
+saving. `loadImage(path)` records its path.
 
 ### Item data
 
 `ListView.items` is one string per row, the cells separated by a tab
 character (`\09`); `TreeView.items` is an outline, one node per entry, indented by two
-spaces per level; `StringGrid.cells` is one string per row, the cells separated
+spaces per level, with a tab before each sub-item; `StringGrid.cells` is one string per row, the cells separated
 by tabs. Per-item data are parallel string lists, written after `items`:
 
 | Property | Class | Content |
@@ -666,6 +668,8 @@ and a designer use. `nimvcl/dsl/props_std` registers every stock control
 | `pkObject` | any `ref` to a registered object | `obj`, `objName` |
 | `pkImage` | `Image` | `image` |
 | `pkStrings` | `seq[string]` | `strs` |
+| `pkImages` | `seq[Image]` | `imgs` |
+| `pkCollection` | columns, panels, menu items | `i` (how many; the items are child objects) |
 | `pkEvent` | proc types (`NotifyEvent`, ...) | `handler` (the handler's name) |
 
 Categories (`PropCategory`): `pcLayout`, `pcAppearance`, `pcBehaviour`,
@@ -699,7 +703,7 @@ so an IDE can build a handler stub from `params` without its own table. Every
 |---|---|
 | `classByName(name)`, `allClasses()`, `classOf(obj)` | lookup; `classOf` answers the nearest registered class of a user subclass |
 | `propsOf(ci)`, `findProp(ci, name)` | the properties (inherited first); `findProp` accepts `font.size`, `anchors.akLeft` |
-| `ci.defaultEvent`, `defaultEventOf(obj)` | the event a double click on the object in a designer creates a handler for (`onClick` for controls, `onChange` for Edit, Memo, ComboBox, ListBox, CheckBox, RadioButton, TrackBar, ScrollBar and SpinEdit, `onTimer` for Timer, `onCreate` for Form); a class that sets none inherits its parent's |
+| `ci.defaultEvent`, `defaultEventOf(obj)` | the event a double click on the object in a designer creates a handler for (`onClick` for controls, `onChange` for Edit and most controls with a value, `onTimer` for Timer, `onCreate` for Form); a class that sets none inherits its parent's |
 | `getProp(obj, name)`, `setProp(obj, name, value)` | `PropValue` access; `PropError` for an unknown name or a value of the wrong kind |
 | `isDefault(obj, name)`, `defaultOf(ci, prop)` | defaults are measured on a fresh instance of the object's class |
 | `kidsOf(obj)`, `createObject(ci, owner, parent)` | the owned children (controls, menu items, columns, panels) and creation |
@@ -799,7 +803,10 @@ converted in the same run (otherwise the ancestor stays as it is, a note says so
 and it is refused when loaded; a form whose ancestor in the run fails to convert
 fails too). It checks that each result reads back to the same tree and exits
 non-zero when a file fails to convert. An existing `.nif` is never overwritten
-(that file is an error) unless `--force` is given. The `.nfm` files are kept;
+unless `--force` is given. The tool rejects symbolic link destinations and
+conflicting outputs such as `a.nfm` and `a.NFM` even with `--force`. It checks
+each write before replacing the destination. The destination directory must be
+writable for the temporary file. The `.nfm` files are kept and
 `--delete` removes them, but only when the run had no error at all, otherwise
 nothing is deleted. NimRAD does the same with Project > Convert Forms
 to NIF.... Then change the file names in the `loadForm` and `loadNfmFile` calls

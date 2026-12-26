@@ -384,6 +384,20 @@ suite "non-visual components":
   test "the file is written again as it was":
     check formToNfm(loadNfm(nv)) == nv
 
+  test "saving never renumbers image list entries without a source":
+    let f = newForm()
+    let icons = newImageList(16, 16, f)
+    icons.name = "icons"
+    let generated = newImage(16, 16)
+    icons.add generated
+    let disk = newImage(16, 16)
+    disk.source = "images/red.png"
+    icons.add disk
+    expect PropError: discard formToNfm(f, "F")
+    generated.source = "images/blue.png"
+    let saved = formToNfm(f, "F")
+    check saved.find("blue.png") >= 0 and saved.find("blue.png") < saved.find("red.png")
+
   test "components built in code are written, once, with their design position":
     let f = newForm(nil, 300, 200)
     f.name = "F"
@@ -688,6 +702,20 @@ suite "tools/nfm2nif":
     check "nothing deleted" in o
     check fileExists(forms / "base.nfm") and fileExists(forms / "derived.nfm")
     check readFile(forms / "base.nif") == "mine"
+    when defined(linux):
+      let other = forms / "base.NFM"
+      copyFile forms / "base.nfm", other
+      let cmd = quoteShell(tool) & " " & quoteShell(forms) & " --force --delete 2>&1"
+      (o, code) = execCmdEx(cmd)
+      check code == 1 and "conflicting output" in o and "nothing deleted" in o
+      check fileExists(forms / "base.nfm") and fileExists(other)
+      check readFile(forms / "base.nif") == "mine"
+      removeFile other
+      # The child's file size limit makes buffered writes fail on flush.
+      (o, code) = execCmdEx("trap '' XFSZ; ulimit -f 0; " & cmd)
+      check code == 1 and "nothing deleted" in o
+      check fileExists(forms / "base.nfm") and fileExists(forms / "derived.nfm")
+      check readFile(forms / "base.nif") == "mine"
     # --force overwrites; --delete removes the .nfm files
     (o, code) = execCmdEx(quoteShell(tool) & " " & quoteShell(forms) & " --force --delete")
     check code == 0

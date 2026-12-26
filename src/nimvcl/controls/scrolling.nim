@@ -240,6 +240,16 @@ method doMouseWheel*(c: ScrollingControl, shift: ShiftState, dx, dy: float32,
     c.applyPos(nx, ny)
     handled = true
 
+method dragScroll*(c: ScrollingControl, x, y: float32): bool =
+  let v = c.viewport
+  if not v.contains(pointF(x, y)): return false
+  let edge = min(24'f32, min(v.w, v.h) / 4)
+  let step = c.scrollLineSize
+  let was = (c.fPosX, c.fPosY)
+  c.scrollBy((if x < v.x + edge: -float64(step.w) elif x > v.right - edge: float64(step.w) else: 0),
+             (if y < v.y + edge: -float64(step.h) elif y > v.bottom - edge: float64(step.h) else: 0))
+  result = (c.fPosX, c.fPosY) != was
+
 proc initScrollingControl*(c: ScrollingControl, owner: Component = nil,
                            scrollsChildren = false) =
   c.initContainer(owner)

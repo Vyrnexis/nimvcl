@@ -9,7 +9,8 @@
 ##   blocks, inline code chips, bold, italic and clickable links).
 
 import std/strutils
-import ./[codemodel, highlight, richview]
+import ./[codemodel, highlight, richdoc]
+export richdoc
 
 type
   MarkdownHighlighter* = ref object of Highlighter
@@ -123,11 +124,9 @@ proc emphasisEnd(scan: var InlineScan, s: string, start: int, delim: string): in
   else:
     result = findClosing(s, start, delim, scan.underscores[delim.len])
 
-proc codeSpanEnd(scan: var InlineScan, s: string, start: int): int =
+proc codeSpanEnd(scan: var InlineScan, s: string, start, n: int): int =
   ## The first backtick of the run that closes the code span whose text begins
-  ## at `start`: a run exactly as long as the opening one; -1 without one.
-  var n = 0
-  while start - n > 0 and s[start - n - 1] == '`': inc n
+  ## at `start` after `n` backticks: a run just as long; -1 without one.
   if n < scan.noTicks.len and scan.noTicks[n]: return -1
   var i = s.find('`', start)
   while i >= 0:
@@ -170,7 +169,7 @@ proc lexInline(h: MarkdownHighlighter, line: string, startPos: int,
       continue
     if c == '`':
       let start = line.runEnd(i)
-      let close = scan.codeSpanEnd(line, start)
+      let close = scan.codeSpanEnd(line, start, start - i)
       let stop = if close < 0: start else: close + (start - i)
       h.emit(tokens, i, stop, if close < 0: baseKind else: tkString)
       i = stop
@@ -274,7 +273,7 @@ proc parseInlineRuns*(text: string, baseStyles: set[RichRunStyle] = {}): seq[Ric
       continue
     if c == '`':
       let start = text.runEnd(i)
-      let close = scan.codeSpanEnd(text, start)
+      let close = scan.codeSpanEnd(text, start, start - i)
       if close < 0:
         plain.add text[i ..< start]
         i = start

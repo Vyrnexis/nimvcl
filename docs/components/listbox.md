@@ -20,8 +20,9 @@ list.onChange = proc(sender: Control) =
 | Name | Type | Description |
 |---|---|---|
 | `items` | list | `add`, `insert(i, s)`, `delete(i)`, `clear`, `items[i]`, `len`, `indexOf(s)` |
+| `itemValues` | `seq[string]` | A value behind each item, such as a database key. `itemValue(i)`, `setItemValue(i, v)`; `selectedValue` reads or selects by value |
 | `itemIndex` | int | Focused row; -1 for none. In single mode this is the selection |
-| `count` | int | Number of items; settable in virtual mode |
+| `count` | int | Number of items; settable in virtual mode (also in the designer, where rows appear once the program assigns `onData`) |
 | `multiSelect` | bool | Several rows selectable |
 | `extendedSelect` | bool | With `multiSelect`: Ctrl and Shift click ranges (default true) |
 | `sorted` | bool | Keep sorted (case-insensitive) |
@@ -39,8 +40,10 @@ list.onChange = proc(sender: Control) =
 | Event | Description |
 |---|---|
 | `onChange` | Selection changed |
+| `onSelect` | The **user** changed the selection (after `onChange`) |
 | `onDblClick` | Row double-clicked |
 | `onData(sender, index): string` | Virtual mode: supply item text |
+| `onMeasureItem(sender, index, height: var float32)` | Variable row heights (cached once per row in a prefix sum; call `remeasureItems()` to ask again) |
 | `onDrawItem` | Owner draw an item |
 
 ## Methods
@@ -51,8 +54,21 @@ list.onChange = proc(sender: Control) =
 | `setSelected(i, v)`, `selectAll()`, `clearSelection()` | Change it |
 | `setSelection(indices, focus = -1)` | Replace the whole selection in one step: one `onChange`; `focus` (default: the first index) becomes the focused row and is scrolled into view; out-of-range indices are ignored |
 | `makeVisible(i)` | Scroll a row into view |
+| `remeasureItems()` | Discard cached `onMeasureItem` heights and measure all rows again |
 | `itemHint(i)` | Complete item text when row `i` is clipped and eligible for a tooltip ("" otherwise) |
 | `indexAt(point)`, `itemRect(i)` | Hit testing |
+
+## Data of an item
+
+```nim
+lb.addItem("Ada Lovelace", value = "17")
+lb.addItem("Alan Turing", value = "42", data = someRefObject)
+lb.selectedValue = "42"
+echo lb.selectedValue, " ", lb.itemData(lb.itemIndex) != nil
+```
+
+Values and objects stay with their item when the list is sorted or changed.
+Assigning `items` drops them.
 
 ## Tips
 

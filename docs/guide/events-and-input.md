@@ -10,6 +10,7 @@ closure. There are no `published` properties or method pointers; use closures.
 | `NotifyEvent` | `proc(sender: Control)` | `onClick`, `onDblClick`, `onChange`, `onEnter`, `onExit`, `onResize`, `onMouseEnter`, `onMouseLeave` |
 | `MouseEvent` | `proc(sender, button: MouseButton, shift: ShiftState, x, y: float32)` | `onMouseDown`, `onMouseUp` |
 | `MouseMoveEvent` | `proc(sender, shift, x, y)` | `onMouseMove` |
+| `ContextPopupEvent` | `proc(sender, pos: PointF, handled: var bool)` | `onContextPopup`: a [context menu](../components/menus.md) is asked for |
 | `MouseWheelEvent` | `proc(sender, shift, dx, dy: float32, handled: var bool)` | `onMouseWheel` |
 | `KeyEvent` | `proc(sender, key: var Key, shift: ShiftState)` | `onKeyDown`, `onKeyUp` |
 | `KeyPressEvent` | `proc(sender, text: var string)` | `onKeyPress` |

@@ -33,6 +33,11 @@ type
 
   MouseButton* = enum mbLeft, mbRight, mbMiddle, mbX1, mbX2
 
+  EditCommand* = enum
+    ## The standard editing commands of a text control (its context menu, and
+    ## `Action.editCommand`).
+    cmdNone, cmdUndo, cmdRedo, cmdCut, cmdCopy, cmdPaste, cmdDelete, cmdSelectAll
+
   ShiftKey* = enum
     ssShift, ssCtrl, ssAlt, ssSuper, ssLeft, ssRight, ssMiddle, ssDouble
   ShiftState* = set[ShiftKey]
@@ -139,7 +144,8 @@ const NamedKeys = [
   (keyEscape, "Escape"), (keySpace, "Space"), (keyDelete, "Delete"),
   (keyInsert, "Insert"), (keyHome, "Home"), (keyPageUp, "PageUp"),
   (keyEnd, "End"), (keyPageDown, "PageDown"), (keyRight, "Right"),
-  (keyLeft, "Left"), (keyDown, "Down"), (keyUp, "Up")]
+  (keyLeft, "Left"), (keyDown, "Down"), (keyUp, "Up"),
+  (keyApplication, "Application")]
 
 func `$`*(k: Key): string =
   ## "Enter", "F5", "a", or "Key(0x01234567)" (8 hex digits) for anything else.

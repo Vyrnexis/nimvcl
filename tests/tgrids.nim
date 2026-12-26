@@ -294,6 +294,10 @@ suite "grids":
     f.feed(ekMouseUp, x1, y1)
     check g.selection == (1, 1, 3, 3)
     check changes > 3
+    # an automatic drag takes data cells, not the header or its borders
+    check g.dragStartsAt(g.cellRect(1, 1).x + 5, g.cellRect(1, 1).y + 5)
+    check not g.dragStartsAt(g.cellRect(1, 0).x + 20, g.cellRect(1, 0).y + 5)
+    check not g.dragStartsAt(g.cellRect(1, 0).right - 1, g.cellRect(1, 0).y + 5)
     # no goRangeSelect: Shift does nothing
     g.options = g.options - {goRangeSelect}
     f.tap(keyRight, {ssShift})
@@ -1106,3 +1110,126 @@ suite "StringGrid design-time text forms":
     check h.rowHeightsText == "24, 24, 40, 24, 24"
     h.rowHeightsText = "x, 30"                 # an unreadable entry: the default
     check h.rowHeights[0] == 24 and h.rowHeights[1] == 30 and h.rowHeightsText == "24, 30, 24, 24, 24"
+
+suite "grids clipped hints":
+  setup:
+    Application.init()
+    Application.forceScale = 0
+    Application.showHint = true
+    Application.hintPause = 60
+  teardown:
+    Application.theme = themeLight()
+    for f in openForms(): f.freeWindow()
+
+  test "StringGrid cellHint and clippedHint report clipped cells and respect showClippedHints":
+    let f = newShown()
+    let g = mkString(f, cols = 3, rows = 3)
+    g.colWidths[1] = 50
+    let longText = "A very long cell text that definitely overflows the column width"
+    g.cells[1, 1] = longText
+    g.cells[1, 2] = "ok"
+    g.cells[2, 0] = "A very long header caption text"
+    f.settle()
+    check g.showClippedHints == true
+    check g.cellHint(1, 1) == longText
+    check g.cellHint(1, 2) == ""
+    check g.cellHint(2, 0) == "A very long header caption text"
+    # clippedHint on hover
+    let cr = g.cellRect(1, 1)
+    let h = g.clippedHint(pointF(cr.x + 10, cr.y + 10), keyboard = false)
+    check h.text == longText
+    # clippedHint on keyboard focus
+    g.selectCell(1, 1)
+    let hk = g.clippedHint(pointF(0, 0), keyboard = true)
+    check hk.text == longText
+    # Disabled via showClippedHints = false
+    g.showClippedHints = false
+    check g.cellHint(1, 1) == ""
+    check g.clippedHint(pointF(cr.x + 10, cr.y + 10), keyboard = false).text == ""
+    # DrawGrid with onDrawCell suppresses automatic hint
+    g.showClippedHints = true
+    g.onDrawCell = proc(s: Control, c: Canvas, col, row: int, r: RectF, st: GridDrawStates) =
+      discard
+    check g.cellHint(1, 1) == ""
+
+  test "cellHint and clippedHint clip scrolling cells against scrollArea":
+    let f = newShown()
+    let g = mkString(f, cols = 8, rows = 4)
+    g.fixedCols = 1
+    g.fixedRows = 1
+    g.defaultColWidth = 80
+    g.cells[1, 1] = "Hello"
+    g.selectCell(1, 1)
+    f.settle()
+    check g.cellHint(1, 1) == ""
+    # Partially hidden under fixedCols
+    g.scrollTo(40, 0)
+    check g.scrollPosX == 40
+    check g.cellHint(1, 1) == "Hello"
+    # Completely hidden behind fixedCols
+    g.scrollTo(90, 0)
+    check g.scrollPosX == 90
+    let hk = g.clippedHint(pointF(0, 0), keyboard = true)
+    check hk.anchor.isEmpty
+
+suite "sizes and header clicks":
+  test "sizes that are no numbers are the default":
+    let f = newShown()
+    let g = newStringGrid(f)
+    g.colWidthsText = "inf, 80, nan, 1e30, -5"
+    check g.colWidths[0] == g.defaultColWidth and g.colWidths[1] == 80
+    check g.colWidths[2] == g.defaultColWidth and g.colWidths[3] == g.defaultColWidth
+    g.rowHeightsText = "inf"
+    check g.contentSize.w < 10_000 and g.contentSize.h < 10_000
+
+  test "a header that went away during the click is not reported":
+    let f = newShown()
+    let g = newDrawGrid(f, 0, 0, 400, 200)
+    g.options = g.options + {goColMoving}
+    g.colCount = 4
+    var clicked = -1
+    g.onFixedCellClick = proc(s: Control, col, row: int) = clicked = col
+    g.doMouseDown(mbLeft, {}, 210, 10)
+    g.doMouseUp(mbLeft, {}, 210, 10)
+    check clicked == 3
+    clicked = -1
+    g.doMouseDown(mbLeft, {}, 210, 10)
+    g.colCount = 2
+    g.doMouseUp(mbLeft, {}, 210, 10)
+    check clicked == -1
+
+  test "non-finite sizes are ignored on every path":
+    let bad = [NaN.float32, Inf.float32, NegInf.float32]
+    var a = initAxis(4, NaN.float32)
+    check a.total == 0
+    a = initAxis(4, 10)
+    a.setSize(1, 20)
+    for v in bad:
+      a.setSize(1, v)
+      a.setSize(2, v)
+      a.setDefaultSize(v)
+    check a.total == 50 and a.overrideCount == 1 and a.defaultSize == 10
+    check a.indexAt(NaN) == -1
+
+    let f = newShown()
+    let g = newDrawGrid(f, 0, 0, 400, 200)
+    g.colWidths[1] = 80
+    let size = g.contentSize
+    var changes = 0
+    g.onColWidthChanged = proc(s: Control, i: int) = inc changes
+    g.onRowHeightChanged = proc(s: Control, i: int) = inc changes
+    for v in bad:
+      g.colWidths[1] = v
+      g.rowHeights[1] = v
+      g.setColWidth(2, v)
+      g.setRowHeight(2, v)
+      g.defaultColWidth = v
+      g.defaultRowHeight = v
+      g.onMeasureColumn = proc(s: Control, col: int): float32 = v
+      g.minColWidth = v
+      g.autoFitColumn(3)
+    # none of it moved anything, auto-fit with a bad measure and minimum included
+    check changes == 0 and g.contentSize == size
+    check g.colWidthsText == "64, 80, 64, 64, 64" and g.rowHeightsText == ""
+    g.colWidths[0] = 3e30
+    check g.colWidthsText.startsWith("3")           # no int overflow

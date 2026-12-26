@@ -1,11 +1,12 @@
 ## Regression tests for the code-review findings in core/, graphics/, platform/
 ## and the spinedit/scrollbar/splitter/trackbar/flowpanel controls. Headless.
 
-import std/[unittest, strutils, importutils]
+import std/[sequtils, unittest, strutils, importutils]
 import sdl3 except Color, Cursor
 import nimvcl
 import nimvcl/core/popup
-import nimvcl/platform/[dialogs, timers]
+import nimvcl/platform/[dialogs, timers, sdlutil]
+from nimvcl/platform/window import keyboardFocusId
 import nimvcl/controls/[spinedit, flowpanel, rowview]
 privateAccess(SpinEdit)
 privateAccess(ScrollBar)
@@ -85,6 +86,7 @@ template queued(body: untyped) =
       body)
 
 proc onUiString(s: string) = discard
+proc onUiNothing() {.nimcall.} = discard
 
 suite "handlers that clear themselves (finding 1)":
   setup:
@@ -163,7 +165,7 @@ suite "queue robustness (finding 2)":
   teardown:
     Application.onException = nil
 
-  test "a raising job does not drop the rest (default: re-raise)":
+  test "a raising job does not drop the rest (reraiseErrors)":
     Application.onException = nil
     var ran: seq[int]
     queued: (ran.add 1; raise newException(ValueError, "boom"))
@@ -183,18 +185,19 @@ suite "queue robustness (finding 2)":
     Application.processMessages()
     check ran == @[1, 2] and errors == 1
 
-  test "a Defect in a job is logged and the loop goes on (N1)":
+  test "without reraiseErrors the loop goes on after an error or a Defect (N1)":
     Application.onException = nil
+    Application.reraiseErrors = false
+    defer: Application.reraiseErrors = true
     var ran: seq[int]
     queued: (ran.add 1; raise newException(IndexDefect, "defect boom"))
-    queued: ran.add 2
+    queued: (ran.add 2; raise newException(ValueError, "boom"))
+    queued: ran.add 3
     Application.processMessages()
-    check ran == @[1, 2]
+    check ran == @[1, 2, 3]
 
-  test "reraiseDefects restores the old behaviour (N1)":
+  test "reraiseErrors re-raises Defects too (N1)":
     Application.onException = nil
-    Application.reraiseDefects = true
-    defer: Application.reraiseDefects = false
     queued: raise newException(IndexDefect, "defect boom")
     expect IndexDefect: Application.processMessages()
 
@@ -311,6 +314,118 @@ suite "modal state and loop guards (findings 3, 4)":
     Application.run(f)
     check errors >= 1
     Application.removeIdleHook("t")
+
+suite "errors shown to the user":
+  var shown: seq[string]
+  setup:
+    Application.init()
+    Application.reraiseErrors = false
+    shown.setLen(0)
+    Application.onShowError = proc(message, details: string) =
+      shown.add(if details.len > 0: message & "|" & details else: message)
+  teardown:
+    Application.reraiseErrors = true
+    Application.onShowError = nil
+    Application.onIdle = nil
+    for f in openForms(): f.freeWindow()
+
+  test "an exception shows its message, a Defect advises to save":
+    queued: raise newException(ValueError, "no such file")
+    queued: raise newException(IndexDefect, "index 3")
+    queued: raise newException(IOError, "")
+    Application.processMessages()
+    check shown.len == 3
+    check shown[0] == "no such file" and shown[2] == "IOError"
+    check "IndexDefect: index 3" in shown[1] and "restart" in shown[1]
+
+  test "one box at a time, and never for an error of the box itself":
+    Application.onShowError = proc(message, details: string) =
+      shown.add message
+      Application.showError("nested")
+      queued: raise newException(ValueError, "while shown")
+      Application.processMessages()       # what a box with its own loop does
+      raise newException(ValueError, "the box failed")
+    queued: Application.showError("first")
+    Application.processMessages()
+    check shown == @["first"]
+
+  test "the same error again within a second is only logged":
+    for i in 0 .. 3:
+      queued: raise newException(ValueError, "again")
+    queued: raise newException(ValueError, "another")
+    Application.processMessages()
+    check shown == @["again", "another"]
+    # an error the program reports itself is always shown
+    Application.showError("saved nothing")
+    Application.showError("saved nothing")
+    check shown.len == 4
+
+  test "a paint that keeps failing is shown once, until one succeeds":
+    let f = newForm(nil, 200, 100)
+    let b = Boom()
+    b.initControl(f)
+    b.setBounds(0, 0, 50, 50)
+    f.insertControl b
+    f.show()
+    for i in 0 .. 3:
+      queued: raise newException(ValueError, "between " & $i)   # not a repeat in a row
+      Application.processMessages()
+    check shown.count("paint boom") == 1
+    b.visible = false
+    Application.processMessages()
+    b.visible = true
+    Application.processMessages()
+    check shown.count("paint boom") == 2
+
+  test "an idle handler that keeps failing is shown once, until it succeeds":
+    var fail = true
+    Application.onIdle = proc() =
+      if fail: raise newException(ValueError, "idle boom")
+    for i in 0 .. 3:
+      queued: raise newException(ValueError, "between " & $i)
+      Application.processMessages()
+    check shown.count("idle boom") == 1
+    fail = false
+    Application.processMessages()
+    fail = true
+    Application.processMessages()
+    check shown.count("idle boom") == 2
+
+  test "popups close and a press ends before the box":
+    let f = newForm(nil, 200, 100)
+    f.show()
+    let b = newButton(f, "Go", 0, 0, 80, 30)
+    f.feed(ekMouseDown, 10, 10)
+    check b.isPressed
+    let content = newContainer()
+    content.setBounds(0, 0, 50, 30)
+    let p = showPopup(f, content, rectF(10, 10, 40, 20))
+    Application.showError("stop")
+    check not p.isOpen and not b.isPressed and f.ui.captured == nil
+
+  test "without a display and during shutdown it is only logged":
+    Application.onShowError = nil
+    Application.showError("no display", "logged")          # returns
+    Application.onShowError = proc(message, details: string) = shown.add message
+    let f = newForm(nil, 200, 100)
+    f.onHide = proc(s: Control) = Application.showError("hiding")
+    f.show()
+    f.hide()
+    check shown == @["hiding"]
+    f.show()
+    Application.shutdown()
+    check shown == @["hiding"]                  # not the one from closing `f`
+    Application.showError("again")               # a new form may be shown now
+    check shown == @["hiding", "again"]
+
+  test "from another thread the box comes later on the UI thread":
+    var t: Thread[void]
+    createThread(t, proc() {.thread.} =
+      {.cast(gcsafe).}: Application.showError("from a worker", "details"))
+    joinThread(t)
+    check shown.len == 0
+    Application.processMessages()
+    check shown == @["from a worker|details"]
 
 suite "font, layout (findings 5, 10, 18)":
   setup:
@@ -826,8 +941,88 @@ suite "misc (findings 13, 14, 15, 19, 20)":
     startTimerImpl = startPlatformTimer
     for f in openForms(): f.freeWindow()
 
+  test "an onIdle that fails in a nested loop is reported":
+    let was = Application.reraiseErrors
+    let handler = Application.onException       # another test's
+    Application.reraiseErrors = false
+    Application.onException = nil
+    var shown: seq[string]
+    Application.onShowError = proc(message, details: string) = shown.add message
+    var depth = 0
+    Application.onIdle = proc() =
+      inc depth
+      if depth == 1: Application.processMessages()
+      elif depth == 2: raise newException(ValueError, "nested idle")
+    defer:
+      Application.onIdle = nil
+      Application.onShowError = nil
+      Application.onException = handler
+      Application.reraiseErrors = was
+    Application.processMessages()
+    check shown.len == 1
+
+  test "Application.cursor and withWaitCursor":
+    check Application.cursor == crDefault
+    expect ValueError:
+      Application.withWaitCursor:
+        check Application.cursor == crWait
+        raise newException(ValueError, "x")
+    check Application.cursor == crDefault
+    Application.cursor = crCross
+    Application.withWaitCursor: check Application.cursor == crWait
+    check Application.cursor == crCross
+    Application.cursor = crDefault
+
+  test "onActivate and onDeactivate of the application":
+    Application.processMessages()
+    var log: seq[string]
+    Application.onActivate = proc() = log.add "on"
+    Application.onDeactivate = proc() = log.add "off"
+    defer:
+      Application.onActivate = nil
+      Application.onDeactivate = nil
+    let a = newForm(nil, 200, 100)
+    let b = newForm(nil, 200, 100)
+    a.show()
+    b.show()
+    Application.processMessages()
+    log.setLen 0
+    let was = Application.active
+    a.windowActivated(true)
+    Application.processMessages()
+    check Application.active and log == (if was: newSeq[string]() else: @["on"])
+    log.setLen 0
+    a.windowActivated(false)            # on to another window of ours
+    b.windowActivated(true)
+    Application.processMessages()
+    check log.len == 0
+    b.windowActivated(false)
+    if keyboardFocusId() == 0:          # else the video driver gave one the focus
+      Application.processMessages()
+      check log == @["off"] and not Application.active
+
+  test "openUrl and openFile":
+    let real = openUrlImpl
+    var got: seq[string]
+    openUrlImpl = proc(url: string): bool =
+      got.add url
+      true
+    defer: openUrlImpl = real
+    check Application.openUrl("https://nim-lang.org/?a=1&b=2")
+    check not Application.openUrl("")
+    let dir = getTempDir() / "nimvcl open"
+    createDir dir
+    let name = dir / "a#b ü.txt"
+    writeFile(name, "")
+    defer: removeDir dir
+    check Application.openFile(name)
+    check not Application.openFile(dir / "missing")
+    check got[0] == "https://nim-lang.org/?a=1&b=2" and got.len == 2
+    check got[1].startsWith("file:///") and got[1].endsWith("/nimvcl%20open/a%23b%20%C3%BC.txt")
+
   test "a raising dialog callback does not escape":
-    let done: FileDialogDone = proc(token: int, ok: bool, files: seq[string]) {.nimcall, gcsafe.} =
+    let done: FileDialogDone = proc(token: int, ok: bool, files: seq[string],
+                                 filter = -1) {.nimcall, gcsafe.} =
       raise newException(ValueError, "done boom")
     deliver(done, 1, true, @["a"])       # must not raise
 
@@ -1101,3 +1296,124 @@ suite "timer events from the SDL timer thread":
     check tryPushTimerEvent(424243)
     var pe: PlatformEvent
     while pollPlatformEvent(pe): discard
+
+type RaisingDesigner = ref object of DesignHook
+method designCancel(d: RaisingDesigner) = raise newException(ValueError, "cancel")
+
+type Detacher = ref object of Control
+  victim: Control
+method releaseResources(c: Detacher) =
+  if c.victim != nil: c.victim.parent = nil
+
+suite "handlers that raise in the input path":
+  setup:
+    Application.init()
+    let f = newForm(nil, 300, 200)
+    f.show()
+
+  teardown:
+    f.freeWindow()
+
+  test "a click whose handler raises ends the press":
+    let a = newButton(f, "A", 10, 10, 80, 30)
+    let b = newButton(f, "B", 100, 10, 80, 30)
+    var clicks = 0
+    a.onClick = proc(s: Control) = raise newException(ValueError, "boom")
+    b.onClick = proc(s: Control) = inc clicks
+    f.feed(ekMouseDown, 30, 20)
+    expect ValueError: f.feed(ekMouseUp, 30, 20)
+    check f.ui.captured == nil
+    f.feed(ekMouseDown, 120, 20)
+    f.feed(ekMouseUp, 120, 20)
+    check clicks == 1
+
+  test "hiding a control lets go of it whatever its handlers do":
+    let b = newButton(f, "B", 10, 10, 80, 30)
+    b.onMouseLeave = proc(s: Control) = raise newException(ValueError, "leave")
+    b.onExit = proc(s: Control) = raise newException(IOError, "exit")
+    f.feed(ekMouseMove, 30, 20)
+    f.feed(ekMouseDown, 30, 20)
+    check f.ui.captured == b and f.ui.focusedControl == b
+    expect ValueError: b.visible = false          # the first of the two
+    check f.ui.captured == nil and f.ui.focusedControl == nil
+    check not f.ui.leftButtonDown
+
+  test "cancelInteraction ends the press when a designer raises":
+    f.ui.addDesigner(RaisingDesigner(scope: f))
+    f.feed(ekMouseDown, 30, 20)
+    check f.ui.leftButtonDown
+    expect ValueError: f.ui.cancelInteraction()
+    check not f.ui.leftButtonDown
+
+  test "a mnemonic skips collapsed and blocked controls":
+    let cp = newCollapsiblePanel(f, "Section", true, 0, 0, 200, 90)
+    let hidden = newButton(cp, "&Help", 10, 40, 80, 30)
+    let blocked = newButton(f, "&Hold", 10, 100, 80, 30)
+    let good = newButton(f, "&Home", 100, 100, 80, 30)
+    var log = ""
+    hidden.onClick = proc(s: Control) = log.add "hidden "
+    blocked.onClick = proc(s: Control) = log.add "blocked "
+    good.onClick = proc(s: Control) = log.add "good "
+    cp.expanded = false
+    blocked.inputBlocked = true
+    f.feed(ekKeyDown, shift = {ssAlt}, key = key('h'))
+    check log == "good "
+    check f.controlAtPoint(pointF(20, 110)) == nil
+    check f.controlAtPoint(pointF(20, 110), includeDisabled = true) == blocked
+
+  test "free copes with a control that removes a sibling":
+    let p = newPanel(f)
+    let d = Detacher()
+    d.initControl()
+    p.insertControl(d)
+    d.victim = newButton(p, "x")
+    discard newButton(p, "y")
+    p.free()
+    check p notin f.children
+
+  test "a popup cannot extend the chain of another form":
+    let g = newForm(nil, 200, 100)
+    g.show()
+    let one = newPanel(nil, "", 0, 0, 50, 50)
+    let two = newPanel(nil, "", 0, 0, 50, 50)
+    let p = showPopup(f, one, rectF(0, 0, 10, 10))
+    expect ValueError: discard showPopup(g, two, rectF(0, 0, 10, 10), parent = p)
+    closeAllPopups(nil)
+    g.freeWindow()
+
+  test "very long waits are cut to what SDL takes":
+    let t = newTimer(f, high(int))
+    t.enabled = true
+    check t.enabled
+    Application.queue(onUiNothing)                 # wakes the wait below
+    Application.processMessages(high(int))
+
+  test "an idle hook removed by an earlier one does not run":
+    var ran = 0
+    Application.addIdleHook("test-a", proc() = Application.removeIdleHook("test-b"))
+    Application.addIdleHook("test-b", proc() = inc ran)
+    Application.processMessages()
+    Application.removeIdleHook("test-a")
+    check ran == 0
+
+  test "names of keys":
+    check $keyApplication == "Application"
+
+  test "a raising onMouseLeave or onClick leaves no old cursor or hover":
+    let a = newButton(f, "a", 0, 0, 50, 50)
+    let b = newButton(f, "b", 100, 0, 50, 50)
+    a.cursor = crHand
+    f.show()
+    discard f.paintIfDirty()
+    discard f.ui.handle(PlatformEvent(kind: ekMouseMove, x: 10, y: 10))
+    check f.ui.hovered == a
+    a.onMouseLeave = proc(s: Control) = raise newException(ValueError, "leave")
+    expect ValueError: f.removeControl(a)
+    check f.ui.hovered == nil
+    b.onMouseUp = proc(s: Control, bt: MouseButton, sh: ShiftState, x, y: float32) =
+      raise newException(ValueError, "up")
+    discard f.ui.handle(PlatformEvent(kind: ekMouseDown, x: 110, y: 10, button: mbLeft, clicks: 1))
+    expect ValueError:
+      discard f.ui.handle(PlatformEvent(kind: ekMouseUp, x: 110, y: 10, button: mbLeft))
+    discard f.paintIfDirty()
+    check f.ui.hovered == b

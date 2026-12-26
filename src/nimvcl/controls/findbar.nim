@@ -236,7 +236,7 @@ proc `replaceMode=`*(b: FindBar, v: bool) =
   b.invalidate()
 
 proc setStatus*(b: FindBar, text: string, bad = false) =
-  ## The counter ("3 of 12", "No results"); `bad` colours it and the field red.
+  ## The counter ("3 of 12", "No results"); `bad` colours it red.
   if text == b.fStatus and bad == b.fBad: return
   b.fStatus = text
   b.fBad = bad

@@ -42,8 +42,10 @@
 ## selection. `multiSelect`: click selects one, Ctrl+click toggles, Shift+click /
 ## Shift+arrows select the range of indices from the anchor, Ctrl+arrows move
 ## the focus only, Ctrl+Space toggles (plain Space too without
-## `extendedSelect`), Ctrl+A selects all, dragging selects
-## (a rubber band is not implemented). `selected(i)`, `setSelected`,
+## `extendedSelect`), Ctrl+A selects all, dragging on items selects rows,
+## and dragging from empty space (or right of the caption when `rowSelect` is
+## false) draws a translucent rubber band (Ctrl toggles, Shift adds, Escape
+## restores, scrolls at the edges). `selected(i)`, `setSelected`,
 ## `selCount`, `selectedIndices`, `selectAll`, `clearSelection`.
 ## `onSelectItem(sender, item, selected)` fires per item whose selection
 ## changed (only when assigned), `onChange` once per change of the focus /
@@ -92,16 +94,17 @@
 ## selection / hover background; set `defaultDraw = false` to replace the
 ## default content. `hotTrack` underlines the caption under the mouse.
 
-import std/[sets, algorithm, strutils]
+import std/[sets, strutils]
+from std/algorithm import sort, sorted
+import ../core/dragdrop
 import ../graphics/context
 import ./common, ./scrolling, ./edit, ./imagelist, ./viewsupport, ./indexset,
-       ./rowview, ./hint
+       ./rowview, ./hint, ./datasource
 export scrolling, imagelist, viewsupport.CheckBoxState, viewsupport.ItemState,
-       viewsupport.ItemStates
+       viewsupport.ItemStates, viewsupport.SortOrder
 
 type
   ListViewStyle* = enum vsIcon, vsSmallIcon, vsList, vsReport
-  SortOrder* = enum soNone, soAscending, soDescending
   ListHit* = enum lhNone, lhItem, lhCheck, lhIcon, lhLabel
 
   ListColumn* = ref object of RootObj
@@ -111,6 +114,7 @@ type
     minWidth*, maxWidth*: float32   ## maxWidth 0 = unlimited
     alignment*: HAlign
     resizable*: bool
+    fStretch: bool
     tag*: int
 
   ListItem* = ref object
@@ -128,6 +132,7 @@ type
   ListSelectEvent* = proc(sender: Control, item: ListItem, selected: bool)
   ListSelectionEvent* = proc(sender: Control, added, removed: openArray[int])
   ListColumnEvent* = proc(sender: Control, column: ListColumn)
+  ListColumnMovedEvent* = proc(sender: Control, fromIndex, toIndex: int)
   ListItemDblClickEvent* = proc(sender: Control, index, column: int)
   ListAllowEvent* = proc(sender: Control, item: ListItem, allow: var bool)
   ListEditedEvent* = proc(sender: Control, item: ListItem, text: var string)
@@ -145,7 +150,8 @@ type
     fOwnerData: bool
     fSel: IndexSet
     fChecks: HashSet[int]
-    fIndex, fAnchor, fHot, fEditIdx, fSlowIdx, fDownIdx: int
+    fToldIndex: int                   ## `fIndex` when the events were last fired
+    fIndex, fAnchor, fHot, fEditIdx, fSlowIdx, fDownIdx, fDropTarget, fDeferSelectIdx: int
     fVer: int
     fUpdating: int                   ## beginUpdate nesting
     fUpdDirty: bool                  ## a refresh was skipped while updating
@@ -163,6 +169,14 @@ type
     fHdrHot, fHdrDown, fResizeCol: int
     fResizeX0, fResizeW0: float32
     fHdrDownX: float32
+    fAllowColReorder, fColDragging: bool
+    fColDragIdx, fColDropDisp: int
+    fColOrder: seq[int]              ## display position -> logical column index (empty = identity)
+    fBandPending, fBandActive: bool
+    fBandStart, fBandCur: PointF     ## rubber-band corners in content coordinates
+    fBandShift: ShiftState
+    fBandOrigSel: IndexSet
+    fBandOrigIndex, fBandOrigAnchor: int
     fEditor: InPlaceEditor
     fSlow: SlowClick
     fDragScroll: DragScroll
@@ -170,6 +184,11 @@ type
     fShowClippedHints: bool
     fCustomDefaultRows: HashSet[int]
     fCustomDefaultCells: HashSet[(int, int)]
+    fClient: ListClient              ## nil: not bound to a data source
+    fDataFields: seq[string]
+    fFieldIdx: seq[int]              ## field of each column
+    fShowsData: bool                 ## the items are rows of the source
+    fDataSync: bool                   ## the list follows its source
     slowClickDelay*: int
     onChange*: NotifyEvent
     onSelectItem*: ListSelectEvent
@@ -178,11 +197,16 @@ type
     onItemDblClick*: ListItemDblClickEvent
     onColumnClick*: ListColumnEvent
     onColumnResize*: ListColumnEvent
+    onColumnMoved*: ListColumnMovedEvent
     onData*: ListItemEvent
     onEditing*: ListAllowEvent
     onEdited*: ListEditedEvent
     onCustomDrawItem*: ListDrawItemEvent
     onCustomDrawSubItem*: ListDrawSubItemEvent
+
+  ListClient = ref object of DataClient
+    view: ListView
+    source: DataSource
 
   ListItems* = object
     lv: ListView
@@ -192,8 +216,9 @@ type
 const
   PadX = 6'f32
   DragScrollMs = 45
-  BorderGrab = 4'f32       ## header border hot zone (each side)
   DefaultColumnWidth = 100'f32
+  MaxAutoFitRows = 500     ## beyond this, autoFitColumn samples around the viewport
+  AutoFitMargin = 50       ## extra rows measured above/below the viewport
 
 # ----------------------------------------------------------------- basics
 
@@ -218,10 +243,40 @@ func largeImages*(lv: ListView): ImageList = lv.fLarge.list
 func cellWidth*(lv: ListView): float32 = lv.fCellW
 func sortColumn*(lv: ListView): int = lv.fSortCol
 func sortOrder*(lv: ListView): SortOrder = lv.fSortOrder
+func allowColumnReorder*(lv: ListView): bool = lv.fAllowColReorder
+  ## Whether dragging a report header reorders columns visually (display order).
+  ## Logical column indices, `sortColumn`, and `subItems` keep their meaning.
+proc cancelColDrag(lv: ListView)
+proc stopBand(lv: ListView, restore = false)
+proc cancelGestures(lv: ListView)
+
+proc `allowColumnReorder=`*(lv: ListView, v: bool) =
+  lv.fAllowColReorder = v
+  if not v: lv.cancelColDrag()
+func displayColumnOrder*(lv: ListView): seq[int] =
+  ## Logical column index at each visual display position.
+  let n = lv.fColumns.len
+  if lv.fColOrder.len == n: lv.fColOrder
+  else:
+    var s = newSeq[int](n)
+    for i in 0 ..< n: s[i] = i
+    s
+func displayCol(lv: ListView, disp: int): int =
+  if lv.fColOrder.len == lv.fColumns.len: lv.fColOrder[disp] else: disp
+func colDisplayPos(lv: ListView, col: int): int =
+  if col notin 0 ..< lv.fColumns.len: return -1
+  if lv.fColOrder.len == lv.fColumns.len: lv.fColOrder.find(col) else: col
+proc ensureColOrder(lv: ListView) =
+  let n = lv.fColumns.len
+  if lv.fColOrder.len != n:
+    lv.fColOrder = newSeq[int](n)
+    for i in 0 ..< n: lv.fColOrder[i] = i
 func typeAheadTimeout*(lv: ListView): int = lv.fType.timeout
 proc `typeAheadTimeout=`*(lv: ListView, ms: int) = lv.fType.timeout = ms
 func isEditing*(lv: ListView): bool = lv.fEditIdx >= 0
 func editingIndex*(lv: ListView): int = lv.fEditIdx
+func dropTarget*(lv: ListView): int = lv.fDropTarget
+  ## Item under the mouse while a drag is accepted (-1 when none).
 func editControl*(lv: ListView): Edit = lv.fEditor.edit
 func itemsPerRow*(lv: ListView): int = lv.fPer
   ## Icon views: cells per row (valid after layout).
@@ -230,6 +285,9 @@ func rowsPerColumn*(lv: ListView): int = lv.fRpc
 
 func caption*(c: ListColumn): string = c.fCaption
 func width*(c: ListColumn): float32 = c.fWidth
+func stretch*(c: ListColumn): bool = c.fStretch
+  ## When true, this column shares the leftover report-view width (at least
+  ## `minWidth`, capped at `maxWidth` when set).
 func index*(c: ListColumn): int =
   if c.fView == nil: -1 else: c.fView.fColumns.find(c)
 func index*(it: ListItem): int = it.fIndex
@@ -255,6 +313,13 @@ proc `width=`*(c: ListColumn, v: float32) =
   if c.maxWidth > 0: w = min(w, c.maxWidth)
   if w == c.fWidth: return
   c.fWidth = w
+  if c.fView != nil:
+    c.fView.dismissHint()
+    c.fView.refresh()
+
+proc `stretch=`*(c: ListColumn, v: bool) =
+  if v == c.fStretch: return
+  c.fStretch = v
   if c.fView != nil:
     c.fView.dismissHint()
     c.fView.refresh()
@@ -336,13 +401,29 @@ method scrollLineSize*(lv: ListView): SizeF =
 
 # ------------------------------------------------------------ item access
 
+func hasData(lv: ListView): bool =
+  lv.fClient != nil and lv.fClient.source != nil and lv.fClient.source.isActive
+
+method fillItem*(lv: ListView, item: ListItem) {.base.} =
+  ## Virtual mode: the texts and the image of row `item.index` are needed. Base:
+  ## fires `onData`.
+  if lv.onData != nil: lv.onData(lv, item)
+
+method doColumnClick*(lv: ListView, column: ListColumn) {.base.} =
+  ## The header of `column` was clicked. Base: fires `onColumnClick`.
+  if lv.onColumnClick != nil: lv.onColumnClick(lv, column)
+
 proc getItem*(lv: ListView, i: int): ListItem =
   ## Item `i` (nil when out of range). Virtual mode: a scratch item filled by
   ## `onData` (one call per `getItem`).
   if i < 0 or i >= lv.count: return nil
   if lv.fOwnerData:
     result = ListItem(fView: lv, fIndex: i, imageIndex: -1, fScratch: true)
-    if lv.onData != nil: lv.onData(lv, result)
+    if lv.hasData and i < lv.fClient.source.count:
+      for k, f in lv.fFieldIdx:
+        let text = lv.fClient.source.data.getField(i, f).text
+        if k == 0: result.fCaption = text else: result.subItems.add text
+    lv.fillItem(result)
   else:
     result = lv.fItems[i]
 
@@ -411,9 +492,17 @@ proc itemRect*(lv: ListView, i: int): RectF =
         c.w, c.h)
 
 proc columnLeft*(lv: ListView, col: int): float32 =
-  ## Left edge of column `col` in client coordinates (as scrolled).
+  ## Left edge of logical column `col` in client coordinates (as scrolled and
+  ## ordered by display position).
   result = lv.viewport.x - lv.scrollPos.x
-  for k in 0 ..< min(col, lv.fColumns.len): result += lv.fColumns[k].fWidth
+  let n = lv.fColumns.len
+  if col < 0 or col >= n:
+    for d in 0 ..< n: result += lv.fColumns[lv.displayCol(d)].fWidth
+    return
+  for d in 0 ..< n:
+    let k = lv.displayCol(d)
+    if k == col: break
+    result += lv.fColumns[k].fWidth
 
 proc captionRectIn(lv: ListView, i: int, cell: RectF): RectF =
   ## Caption area inside the item rect `cell`.
@@ -435,7 +524,11 @@ proc captionRectIn(lv: ListView, i: int, cell: RectF): RectF =
 
 proc captionRect*(lv: ListView, i: int): RectF =
   ## The caption area of item `i` in client coordinates.
-  lv.captionRectIn(i, lv.itemRect(i))
+  var cell = lv.itemRect(i)
+  if lv.fStyle == vsReport and lv.fColumns.len > 0:
+    cell.x = lv.columnLeft(0)
+    cell.w = lv.fColumns[0].fWidth
+  lv.captionRectIn(i, cell)
 
 proc iconRect*(lv: ListView, i: int): RectF =
   ## Where the icon of item `i` is drawn (empty when there is no image list).
@@ -447,7 +540,8 @@ proc iconRect*(lv: ListView, i: int): RectF =
     rectF(cell.x + floor((cell.w - s.w) / 2), cell.y + 6, s.w, s.h)
   else:
     if lv.fSmall.list == nil: return rectF(0, 0, 0, 0)
-    var x = cell.x + (if lv.fStyle == vsReport: PadX else: 4)
+    let baseX = if lv.fStyle == vsReport and lv.fColumns.len > 0: lv.columnLeft(0) else: cell.x
+    var x = baseX + (if lv.fStyle == vsReport: PadX else: 4)
     if lv.fCheckboxes: x += CheckSize + 4
     rectF(x, cell.y + floor((cell.h - lv.fSmall.list.height) / 2),
           lv.fSmall.list.width, lv.fSmall.list.height)
@@ -459,7 +553,8 @@ proc checkRect*(lv: ListView, i: int): RectF =
   if lv.fStyle == vsIcon:
     rectF(cell.x + 4, cell.y + 4, CheckSize, CheckSize)
   else:
-    rectF(cell.x + (if lv.fStyle == vsReport: PadX else: 4),
+    let baseX = if lv.fStyle == vsReport and lv.fColumns.len > 0: lv.columnLeft(0) else: cell.x
+    rectF(baseX + (if lv.fStyle == vsReport: PadX else: 4),
           cell.y + floor((cell.h - CheckSize) / 2), CheckSize, CheckSize)
 
 proc rowRange(lv: ListView): (int, int) =
@@ -482,6 +577,8 @@ proc rowRange(lv: ListView): (int, int) =
     (max(int(floor(lv.scrollPosX / float64(cw))), 0) * rpc,
      min(int(ceil((lv.scrollPosX + float64(vp.w)) / float64(cw))) * rpc, n))
 
+proc reportColumnAtX(lv: ListView, px: float32): int
+
 proc itemAt*(lv: ListView, p: PointF): int =
   ## Item under `p` (client coordinates); -1 where there is none.
   let vp = lv.viewport
@@ -492,8 +589,8 @@ proc itemAt*(lv: ListView, p: PointF): int =
   case lv.fStyle
   of vsReport:
     i = int(floor(cy / float64(lv.itemHeight)))
-    if not lv.fRowSelect and lv.fColumns.len > 0 and
-       cx >= float64(lv.fColumns[0].fWidth): return -1
+    if not lv.fRowSelect and lv.fColumns.len > 0:
+      if lv.reportColumnAtX(p.x) != 0: return -1
   of vsIcon, vsSmallIcon:
     let col = int(floor(cx / float64(lv.cellW)))
     let per = max(lv.fPer, 1)
@@ -543,28 +640,85 @@ proc headerRect(lv: ListView): RectF =
   rectF(1, 1, max(lv.width - 2, 0), hh)
 
 proc columnAt*(lv: ListView, p: PointF): int =
-  ## Header cell under `p` (client coordinates); -1 when not on a column.
+  ## Logical header column under `p` (client coordinates); -1 when not on a column.
   let hh = lv.headerHeight
   if hh <= 0 or not lv.headerRect.contains(p): return -1
   if p.x < lv.viewport.x or p.x >= lv.viewport.right: return -1
   var x = lv.viewport.x - lv.scrollPos.x
-  for k, c in lv.fColumns:
-    if p.x >= x and p.x < x + c.fWidth: return k
-    x += c.fWidth
+  for d in 0 ..< lv.fColumns.len:
+    let k = lv.displayCol(d)
+    let w = lv.fColumns[k].fWidth
+    if p.x >= x and p.x < x + w: return k
+    x += w
   -1
 
 proc columnBorderAt*(lv: ListView, p: PointF): int =
-  ## The column whose right border is under `p` in the header; -1 for none.
+  ## The logical column whose right border is under `p` in the header; -1 for none.
   let hh = lv.headerHeight
   if hh <= 0 or not lv.headerRect.contains(p): return -1
   var x = lv.viewport.x - lv.scrollPos.x
-  for k, c in lv.fColumns:
+  for d in 0 ..< lv.fColumns.len:
+    let k = lv.displayCol(d)
+    let c = lv.fColumns[k]
     x += c.fWidth
     if abs(p.x - x) <= BorderGrab and p.x >= lv.viewport.x and
        p.x <= lv.viewport.right and c.resizable: return k
   -1
 
+proc colDropSlotAt(lv: ListView, px: float32): int =
+  var x = lv.viewport.x - lv.scrollPos.x
+  let n = lv.fColumns.len
+  for d in 0 ..< n:
+    let w = lv.fColumns[lv.displayCol(d)].fWidth
+    if px < x + w * 0.5'f32: return d
+    x += w
+  n
+
 # ---------------------------------------------------------------- refresh
+
+proc applyStretchColumns(lv: ListView) =
+  if lv.fStyle != vsReport or lv.fColumns.len == 0: return
+  let vpW = lv.viewport.w
+  if vpW <= 0: return
+  var fixedW = 0'f32
+  var stretched: seq[int] = @[]
+  for k, col in lv.fColumns:
+    if col.fStretch: stretched.add k
+    else: fixedW += col.fWidth
+  if stretched.len == 0: return
+  var remaining = max(vpW - fixedW, 0'f32)
+  var active = stretched
+  while active.len > 0:
+    let share = remaining / float32(active.len)
+    var clamped = false
+    var nextActive: seq[int] = @[]
+    for idx in active:
+      let col = lv.fColumns[idx]
+      let lo = max(col.minWidth, 8'f32)
+      let hi = col.maxWidth
+      if share < lo:
+        col.fWidth = lo
+        remaining -= lo
+        clamped = true
+      elif hi > 0 and share > hi:
+        col.fWidth = hi
+        remaining -= hi
+        clamped = true
+      else:
+        nextActive.add idx
+    active = nextActive
+    if not clamped:
+      let finalShare = max(remaining / float32(active.len), 0'f32)
+      var used = 0'f32
+      for n, idx in active:
+        let col = lv.fColumns[idx]
+        let lo = max(col.minWidth, 8'f32)
+        var w = if n == active.len - 1: max(remaining - used, lo)
+                else: max(floor(finalShare), lo)
+        if col.maxWidth > 0: w = min(w, col.maxWidth)
+        col.fWidth = w
+        used += w
+      break
 
 proc refresh(lv: ListView) =
   if lv.fUpdating > 0:                   # one refresh at endUpdate
@@ -578,11 +732,13 @@ proc refresh(lv: ListView) =
   var csW, csH = 0.0
   var oldPer = -1
   var oldRpc = -1
+  var oldVpW = -1'f32
   let oldIh = lv.fLastIh
   for iter in 0 .. 2:
     lv.computeLayoutCounts()
     case lv.fStyle
     of vsReport:
+      lv.applyStretchColumns()
       csW = float64(lv.totalColumnWidth)
       csH = float64(n) * float64(ih)
     of vsIcon, vsSmallIcon:
@@ -599,9 +755,12 @@ proc refresh(lv: ListView) =
       if ih >= oldIh: lv.scrollTo(lv.scrollPosX, y)
     else:
       lv.setContentSize(csW, csH)
-    if lv.fPer == oldPer and lv.fRpc == oldRpc: break
+    let curVpW = lv.viewport.w
+    if lv.fPer == oldPer and lv.fRpc == oldRpc and
+       (lv.fStyle != vsReport or curVpW == oldVpW): break
     oldPer = lv.fPer
     oldRpc = lv.fRpc
+    oldVpW = curVpW
   lv.fLastIh = ih
   lv.invalidate()
 
@@ -629,7 +788,6 @@ proc endUpdate*(lv: ListView) =
 
 func isUpdating*(lv: ListView): bool = lv.fUpdating > 0
 
-proc reportColumnAtX(lv: ListView, px: float32): int
 proc columnText*(it: ListItem, col: int): string
 
 proc isLineClipped(lv: ListView, text: string, startX, availRight: float32): bool =
@@ -653,10 +811,16 @@ proc isCellAllowed(lv: ListView, i, col: int): bool =
   true
 
 proc cellTextRect(lv: ListView, i, col: int, cell: RectF): RectF =
-  if lv.fStyle == vsReport and lv.fColumns.len > 0 and col > 0:
-    let x = lv.columnLeft(col)
-    let w = lv.fColumns[col].fWidth
-    rectF(x + PadX, cell.y, max(w - 2 * PadX, 0), cell.h)
+  if lv.fStyle == vsReport and lv.fColumns.len > 0:
+    if col > 0:
+      let x = lv.columnLeft(col)
+      let w = lv.fColumns[col].fWidth
+      rectF(x + PadX, cell.y, max(w - 2 * PadX, 0), cell.h)
+    else:
+      var c0 = cell
+      c0.x = lv.columnLeft(0)
+      c0.w = lv.fColumns[0].fWidth
+      lv.captionRectIn(i, c0)
   else:
     lv.captionRectIn(i, cell)
 
@@ -751,23 +915,46 @@ proc snap(lv: ListView): SelSnap =
     SelSnap(active: true, old: lv.fSel)
   else: SelSnap()
 
+proc `itemIndex=`*(lv: ListView, i: int)
+
+proc selectSilently(lv: ListView, i: int)
+
+proc moveSource(lv: ListView): bool =
+  ## The user went to another row: so does the data source, or both stay. True
+  ## when they stayed.
+  result = false
+  if not lv.hasData or lv.fDataSync or lv.fIndex < 0: return
+  let s = lv.fClient.source
+  let before = s.index
+  lv.fDataSync = true
+  try:
+    s.moveTo(lv.fIndex)
+    if lv.hasData and s.index != lv.fIndex:
+      lv.selectSilently(s.index)
+      result = s.index == before and lv.fIndex == lv.fToldIndex
+  finally: lv.fDataSync = false
+
 proc notify(lv: ListView, ver: int, sn: SelSnap) =
   ## Fires the selection events once when the state changed since `ver`.
   if lv.fVer == ver: return
+  let stayed = lv.moveSource()
+  lv.fToldIndex = lv.fIndex
   lv.invalidate()
+  var gone, came: seq[int] = @[]
   if sn.active and (lv.onSelectItem != nil or lv.onSelectionChanged != nil):
-    var gone, came: seq[int]
     for i in sn.old.minus(lv.fSel): gone.add i
     for i in lv.fSel.minus(sn.old): came.add i
     if lv.onSelectItem != nil:
       for i in gone:
-        let it = lv.getItem(i)
+        if lv.onSelectItem == nil: break
+        let it = if lv.fOwnerData and i >= lv.count: lv.bareItem(i) else: lv.getItem(i)
         if it != nil: lv.onSelectItem(lv, it, false)
       for i in came:
         let it = lv.getItem(i)
         if it != nil: lv.onSelectItem(lv, it, true)
     if lv.onSelectionChanged != nil and (gone.len > 0 or came.len > 0):
       lv.onSelectionChanged(lv, came, gone)
+  if stayed and gone.len == 0 and came.len == 0 and (sn.active or not lv.fMulti): return
   if lv.onChange != nil: lv.onChange(lv)
 
 proc selectOnly(lv: ListView, i: int) =
@@ -818,15 +1005,18 @@ proc selectedIndices*(lv: ListView): seq[int] =
   result = @[]
   for i in lv.fSel: result.add i
 
-proc `itemIndex=`*(lv: ListView, i: int) =
-  ## Selects exactly item `i` (-1: nothing) and scrolls it into view.
-  let v = lv.fVer
-  let sn = lv.snap()
+proc selectSilently(lv: ListView, i: int) =
   let n = if i < 0 or i >= lv.count: -1 else: i
   lv.selectOnly(n)
   lv.setFocusRow(n)
   lv.fAnchor = n
   lv.makeVisible(n)
+
+proc `itemIndex=`*(lv: ListView, i: int) =
+  ## Selects exactly item `i` (-1: nothing) and scrolls it into view.
+  let v = lv.fVer
+  let sn = lv.snap()
+  lv.selectSilently(i)
   lv.notify(v, sn)
 
 proc setSelection*(lv: ListView, indices: openArray[int], focus = -1) =
@@ -891,6 +1081,7 @@ proc `multiSelect=`*(lv: ListView, v: bool) =
   if v == lv.fMulti: return
   let ver = lv.fVer
   let sn = lv.snap()
+  if not v: lv.stopBand(restore = false)
   lv.fMulti = v
   if not v:
     # single mode: the focused item is the selection (else the first selected)
@@ -942,6 +1133,8 @@ proc shiftIndices(lv: ListView, at, delta: int) =
   if lv.fEditIdx >= at: lv.fEditIdx += delta
   if lv.fDownIdx >= at: lv.fDownIdx += delta
   if lv.fSlowIdx >= at: lv.fSlowIdx += delta
+  if lv.fDeferSelectIdx >= at: lv.fDeferSelectIdx += delta
+  lv.fDropTarget = -1
   lv.fHot = -1
 
 proc insertItem(lv: ListView, index: int, caption: string,
@@ -963,6 +1156,7 @@ proc deleteItem(lv: ListView, i: int) =
   if lv.fOwnerData or i < 0 or i >= lv.fItems.len: return
   lv.dismissHint()
   lv.clearCustomDrawCache()
+  lv.stopBand(restore = false)
   if lv.fEditIdx >= 0: lv.endEdit(cancel = true)   # no edit on a vanishing item
   let v = lv.fVer
   let wasSel = i in lv.fSel
@@ -971,6 +1165,7 @@ proc deleteItem(lv: ListView, i: int) =
   let wasAnchor = lv.fAnchor == i
   if lv.fDownIdx == i: lv.fDownIdx = -1
   if lv.fSlowIdx == i: lv.fSlowIdx = -1
+  if lv.fDeferSelectIdx == i: lv.fDeferSelectIdx = -1
   let removed = lv.fItems[i]
   lv.fSel.excl i
   lv.shiftIndices(i + 1, -1)
@@ -991,6 +1186,7 @@ proc deleteItem(lv: ListView, i: int) =
 proc clearItems(lv: ListView) =
   lv.dismissHint()
   lv.clearCustomDrawCache()
+  lv.cancelGestures()
   if lv.fEditIdx >= 0: lv.endEdit(cancel = true)
   let v = lv.fVer
   let had = lv.fSel.len > 0 or lv.fIndex >= 0
@@ -1011,6 +1207,7 @@ proc clearItems(lv: ListView) =
   lv.fEditIdx = -1
   lv.fDownIdx = -1
   lv.fSlowIdx = -1
+  lv.fDropTarget = -1
   if had: lv.touch()
   lv.refresh()
   lv.scrollTo(0, 0)
@@ -1051,29 +1248,24 @@ proc `ownerData=`*(lv: ListView, v: bool) =
   lv.refresh()
 
 proc `itemsCount=`*(lv: ListView, n: int) =
-  ## Virtual mode: the number of items.
+  ## Virtual mode: the number of items. Deselection handlers see the new
+  ## count and selection. Removed items carry only their former index.
   lv.dismissHint()
   lv.clearCustomDrawCache()
   let newCount = max(n, 0)
   if not lv.fOwnerData:
     lv.fCount = newCount
   else:
-    let v = lv.fVer
-    var changed = false
-    var kept = lv.fSel
-    kept.truncate(newCount)
-    var drop: seq[int]
-    for j in lv.fSel.minus(kept): drop.add j
+    lv.stopBand(restore = false)
     if lv.fEditIdx >= newCount: lv.endEdit(cancel = true)
-    for j in drop:                       # items that no longer exist: told first
-      if lv.onSelectItem != nil: lv.onSelectItem(lv, lv.bareItem(j), false)
-    if drop.len > 0:
-      lv.fSel = kept
-      changed = true
-    if drop.len > 0 and lv.onSelectionChanged != nil:
-      lv.onSelectionChanged(lv, [], drop)
+    if lv.fDeferSelectIdx >= newCount: lv.fDeferSelectIdx = -1
+    let v = lv.fVer
+    let sn = lv.snap()
+    let oldLen = lv.fSel.len
+    lv.fSel.truncate(newCount)
+    var changed = oldLen != lv.fSel.len
     lv.fCount = newCount
-    drop.setLen(0)
+    var drop: seq[int]
     for j in lv.fChecks:
       if j >= lv.fCount: drop.add j
     for j in drop: lv.fChecks.excl j
@@ -1084,7 +1276,7 @@ proc `itemsCount=`*(lv: ListView, n: int) =
     if changed: lv.touch()
     lv.refresh()
     lv.scrollBy(0, 0)
-    lv.notify(v, SelSnap())
+    lv.notify(v, sn)
 
 proc sortItems*(lv: ListView, cmp: proc(a, b: ListItem): int) =
   ## Stable sort of the (non-virtual) items; selection, focus and anchor stay
@@ -1093,6 +1285,7 @@ proc sortItems*(lv: ListView, cmp: proc(a, b: ListItem): int) =
   if lv.fOwnerData or lv.fItems.len < 2: return
   lv.dismissHint()
   lv.clearCustomDrawCache()
+  lv.stopBand(restore = false)
   let old = lv.fItems
   var order = newSeq[int](old.len)
   for i in 0 ..< order.len: order[i] = i
@@ -1110,6 +1303,7 @@ proc sortItems*(lv: ListView, cmp: proc(a, b: ListItem): int) =
   if lv.fEditIdx >= 0: lv.fEditIdx = pos[lv.fEditIdx]
   if lv.fDownIdx >= 0: lv.fDownIdx = pos[lv.fDownIdx]
   if lv.fSlowIdx >= 0: lv.fSlowIdx = pos[lv.fSlowIdx]
+  if lv.fDeferSelectIdx >= 0: lv.fDeferSelectIdx = pos[lv.fDeferSelectIdx]
   lv.fHot = -1
   lv.invalidate()
   if lv.fIndex >= 0: lv.makeVisible(lv.fIndex)
@@ -1152,13 +1346,23 @@ proc add*(l: ListColumns, caption = "", width = DefaultColumnWidth,
   l.lv.dismissHint()
   l.lv.clearCustomDrawCache()
   l.lv.fColumns.add result
+  if l.lv.fColOrder.len > 0: l.lv.fColOrder.add l.lv.fColumns.len - 1
   l.lv.refresh()
 proc delete*(l: ListColumns, i: int) =
   if i in 0 ..< l.lv.fColumns.len:
     l.lv.dismissHint()
     l.lv.clearCustomDrawCache()
+    l.lv.cancelColDrag()
+    l.lv.fResizeCol = -1
+    l.lv.fHdrHot = -1
     l.lv.fColumns[i].fView = nil
     l.lv.fColumns.delete(i)
+    if l.lv.fColOrder.len > 0:
+      var next: seq[int] = @[]
+      for k in l.lv.fColOrder:
+        if k == i: continue
+        next.add(if k > i: k - 1 else: k)
+      l.lv.fColOrder = next
     if l.lv.fSortCol == i: l.lv.fSortCol = -1
     elif l.lv.fSortCol > i: dec l.lv.fSortCol
     l.lv.refresh()
@@ -1171,6 +1375,9 @@ proc move*(l: ListColumns, from0, to0: int) =
   if from0 notin 0 ..< n or to0 notin 0 ..< n or from0 == to0: return
   l.lv.dismissHint()
   l.lv.clearCustomDrawCache()
+  l.lv.cancelColDrag()
+  l.lv.fResizeCol = -1
+  l.lv.fHdrHot = -1
   if not l.lv.fOwnerData:
     for it in l.lv.fItems:
       var cells = newSeq[string](n)
@@ -1186,12 +1393,56 @@ proc move*(l: ListColumns, from0, to0: int) =
   l.lv.fColumns.delete(from0)
   l.lv.fColumns.insert(c, to0)
   if sc != nil: l.lv.fSortCol = l.lv.fColumns.find(sc)
+  l.lv.fColOrder.setLen(0)
   l.lv.refresh()
+proc autoFitColumn*(lv: ListView, index: int) =
+  ## Sizes column `index` to fit its header caption and cell texts, clamped to
+  ## `minWidth` (at least 20) and `maxWidth` (when > 0). Disables `stretch` on
+  ## that column so the fitted width is kept.
+  ##
+  ## With `ownerData` or more than 500 rows, only the visible rows plus a
+  ## bounded margin of 50 rows on each side are measured to keep it fast.
+  if index < 0 or index >= lv.fColumns.len: return
+  let col = lv.fColumns[index]
+  let sortExtra = if index == lv.fSortCol and lv.fSortOrder != soNone: 14'f32 else: 0'f32
+  var w = ceil(lv.textWidth(col.fCaption, lv.font.bold)) + 2 * PadX + sortExtra
+  let n = lv.count
+  if n > 0:
+    var lo = 0
+    var hi = n
+    if lv.fOwnerData or n > MaxAutoFitRows:
+      let (first, last) = lv.rowRange
+      if last > first:
+        lo = max(first - AutoFitMargin, 0)
+        hi = min(last + AutoFitMargin, n)
+      else:
+        lo = 0
+        hi = min(n, AutoFitMargin * 2)
+    var extra = 2 * PadX
+    if index == 0:
+      if lv.fCheckboxes: extra += CheckSize + 4
+      if lv.fSmall.list != nil: extra += lv.fSmall.list.width + 4
+    for i in lo ..< hi:
+      let item = lv.getItem(i)
+      if item == nil: continue
+      let text = if index == 0: item.fCaption else: item.columnText(index)
+      if text.len > 0:
+        w = max(w, ceil(lv.textWidth(text, lv.font)) + extra)
+  col.fStretch = false
+  let minW = max(col.minWidth, 20'f32)
+  w = max(w, minW)
+  if col.maxWidth > 0: w = min(w, col.maxWidth)
+  col.width = w
+
 proc clear*(l: ListColumns) =
   l.lv.dismissHint()
   l.lv.clearCustomDrawCache()
+  l.lv.cancelColDrag()
+  l.lv.fResizeCol = -1
+  l.lv.fHdrHot = -1
   for c in l.lv.fColumns: c.fView = nil
   l.lv.fColumns.setLen(0)
+  l.lv.fColOrder.setLen(0)
   l.lv.fSortCol = -1
   l.lv.refresh()
 iterator items*(l: ListColumns): ListColumn =
@@ -1202,6 +1453,7 @@ iterator items*(l: ListColumns): ListColumn =
 proc `viewStyle=`*(lv: ListView, v: ListViewStyle) =
   lv.dismissHint()
   lv.clearCustomDrawCache()
+  lv.cancelGestures()
   if lv.fEditIdx >= 0: lv.endEdit(cancel = true)
   lv.fStyle = v
   case v
@@ -1230,6 +1482,9 @@ proc `largeImages=`*(lv: ListView, v: ImageList) =
   lv.refresh()
 method releaseResources*(lv: ListView) =
   lv.dismissHint()
+  if lv.fClient != nil:
+    lv.fClient.source.removeClient(lv.fClient)
+    lv.fClient = nil
   lv.fSlow.free()
   lv.fDragScroll.free()
   lv.smallImages = nil
@@ -1345,6 +1600,126 @@ method doMouseLeave*(lv: ListView) =
   lv.invalidate()
   procCall doMouseLeave(Control(lv))
 
+proc setDropTarget(lv: ListView, idx: int) =
+  if idx != lv.fDropTarget:
+    lv.fDropTarget = idx
+    lv.invalidate()
+
+method dragStartsAt*(lv: ListView, x, y: float32): bool =
+  let p = pointF(x, y)
+  if lv.headerHeight > 0 and lv.headerRect.contains(p): return false
+  let (i, part) = lv.hitTestAt(p)
+  i >= 0 and part != lhCheck
+
+method dragOver*(lv: ListView, source: Control, x, y: float32, state: DragState,
+                 accept: var bool) =
+  let wasDragging = dragSource() == source
+  procCall dragOver(Control(lv), source, x, y, state, accept)
+  if state == dsDragLeave or not accept or not lv.isVisible or
+     (wasDragging and dragSource() != source):
+    lv.setDropTarget(-1)
+  else:
+    lv.setDropTarget(lv.itemAt(pointF(x, y)))
+
+method dragDrop*(lv: ListView, source: Control, x, y: float32) =
+  try:
+    procCall dragDrop(Control(lv), source, x, y)
+  finally:
+    lv.setDropTarget(-1)
+
+proc stopBand(lv: ListView, restore = false) =
+  if not lv.fBandPending and not lv.fBandActive: return
+  let wasActive = lv.fBandActive
+  lv.fBandPending = false
+  lv.fBandActive = false
+  lv.fDragScroll.stop()
+  if restore and wasActive:
+    let v = lv.fVer
+    let sn = lv.snap()
+    if lv.fSel != lv.fBandOrigSel:
+      lv.fSel = lv.fBandOrigSel
+      lv.touch()
+    lv.setFocusRow(lv.fBandOrigIndex)
+    lv.fAnchor = lv.fBandOrigAnchor
+    lv.notify(v, sn)
+  if wasActive: lv.invalidate()
+
+proc bandRectContent(lv: ListView): RectF =
+  let x0 = min(lv.fBandStart.x, lv.fBandCur.x)
+  let y0 = min(lv.fBandStart.y, lv.fBandCur.y)
+  let x1 = max(lv.fBandStart.x, lv.fBandCur.x)
+  let y1 = max(lv.fBandStart.y, lv.fBandCur.y)
+  rectF(x0, y0, x1 - x0, y1 - y0)
+
+proc updateBandSelection(lv: ListView) =
+  let n = lv.count
+  let b = lv.bandRectContent()
+  var touched = initIndexSet()
+  if n > 0:
+    case lv.fStyle
+    of vsReport:
+      let ih = float64(lv.itemHeight)
+      let rowA = max(int(floor(float64(b.y) / ih)), 0)
+      let rowB = min(int(ceil(float64(b.bottom) / ih)) - 1, n - 1)
+      var hOverlap = true
+      if not lv.fRowSelect and lv.fColumns.len > 0:
+        var col0Left = 0'f32
+        for d in 0 ..< lv.fColumns.len:
+          let k = lv.displayCol(d)
+          if k == 0: break
+          col0Left += lv.fColumns[k].fWidth
+        let col0Right = col0Left + lv.fColumns[0].fWidth
+        hOverlap = b.right >= col0Left and b.x <= col0Right
+      if hOverlap and rowA <= rowB:
+        touched.inclRange(rowA, rowB)
+    of vsIcon, vsSmallIcon:
+      let cw = float64(lv.cellW)
+      let ch = float64(lv.cellH)
+      let per = max(lv.fPer, 1)
+      let rows = (n + per - 1) div per
+      let r0 = max(int(floor(float64(b.y) / ch)), 0)
+      let r1 = min(int(ceil(float64(b.bottom) / ch)), rows)
+      let c0 = max(int(floor(float64(b.x) / cw)), 0)
+      let c1 = min(int(ceil(float64(b.right) / cw)), per)
+      if c0 == 0 and c1 == per and r0 < r1:
+        let hi = min(r1 * per - 1, n - 1)
+        if r0 * per <= hi: touched.inclRange(r0 * per, hi)
+      else:
+        for rr in r0 ..< r1:
+          let lo = rr * per + c0
+          let hi = min(rr * per + c1 - 1, n - 1)
+          if lo <= hi: touched.inclRange(lo, hi)
+    of vsList:
+      let cw = float64(lv.cellW)
+      let ch = float64(lv.cellH)
+      let rpc = max(lv.fRpc, 1)
+      let cols = (n + rpc - 1) div rpc
+      let c0 = max(int(floor(float64(b.x) / cw)), 0)
+      let c1 = min(int(ceil(float64(b.right) / cw)), cols)
+      let r0 = max(int(floor(float64(b.y) / ch)), 0)
+      let r1 = min(int(ceil(float64(b.bottom) / ch)), rpc)
+      if r0 == 0 and r1 == rpc and c0 < c1:
+        let hi = min(c1 * rpc - 1, n - 1)
+        if c0 * rpc <= hi: touched.inclRange(c0 * rpc, hi)
+      else:
+        for cc in c0 ..< c1:
+          let lo = cc * rpc + r0
+          let hi = min(cc * rpc + r1 - 1, n - 1)
+          if lo <= hi: touched.inclRange(lo, hi)
+  var nextSel: IndexSet
+  if ssCtrl in lv.fBandShift:
+    nextSel = lv.fBandOrigSel.symDiff(touched)
+  elif ssShift in lv.fBandShift:
+    nextSel = lv.fBandOrigSel.union(touched)
+  else:
+    nextSel = touched
+  let v = lv.fVer
+  let sn = lv.snap()
+  if nextSel != lv.fSel:
+    lv.fSel = nextSel
+    lv.touch()
+  lv.notify(v, sn)
+
 proc applyClick(lv: ListView, i: int, shift: ShiftState) =
   if lv.fSel.clickSelect(lv.fAnchor, i, lv.fMulti, lv.fExtended, shift):
     lv.touch()
@@ -1355,6 +1730,7 @@ method doMouseDown*(lv: ListView, button: MouseButton, shift: ShiftState,
   lv.cancelSlow()
   lv.dismissHint()
   lv.fDownIdx = -1
+  lv.fDeferSelectIdx = -1
   lv.fMouseX = x
   lv.fMouseY = y
   if button == mbRight:
@@ -1370,9 +1746,15 @@ method doMouseDown*(lv: ListView, button: MouseButton, shift: ShiftState,
     let p = pointF(x, y)
     let hb = lv.columnBorderAt(p)
     if hb >= 0:
-      lv.fResizeCol = hb
-      lv.fResizeX0 = x
-      lv.fResizeW0 = lv.fColumns[hb].fWidth
+      if ssDouble in shift:
+        let before = lv.fColumns[hb].fWidth
+        lv.autoFitColumn(hb)
+        if lv.fColumns[hb].fWidth != before and lv.onColumnResize != nil:
+          lv.onColumnResize(lv, lv.fColumns[hb])
+      else:
+        lv.fResizeCol = hb
+        lv.fResizeX0 = x
+        lv.fResizeW0 = lv.fColumns[hb].fWidth
     elif lv.headerHeight > 0 and lv.headerRect.contains(p):
       lv.fHdrDown = lv.columnAt(p)
       lv.fHdrDownX = x
@@ -1383,6 +1765,12 @@ method doMouseDown*(lv: ListView, button: MouseButton, shift: ShiftState,
         lv.fDownIdx = i
         if part == lhCheck:
           lv.toggleCheck(i)
+        elif lv.dragMode == dmAutomatic and lv.fMulti and lv.selected(i) and
+             (not lv.fExtended or lv.fSel.len > 1) and
+             shift * {ssShift, ssCtrl, ssDouble} == {}:
+          # Keep multi-selection until mouse-up without a drag (Windows convention).
+          lv.fDeferSelectIdx = i
+          lv.fDragging = false
         else:
           let v = lv.fVer
           let sn = lv.snap()
@@ -1395,11 +1783,42 @@ method doMouseDown*(lv: ListView, button: MouseButton, shift: ShiftState,
           lv.makeVisible(i)
           lv.notify(v, sn)
           if wasOnly and not lv.fReadOnly: lv.armSlow(i)
+      elif lv.fMulti and lv.viewport.contains(p):
+        let cp = pointF(float32(float64(x - lv.viewport.x) + lv.scrollPosX),
+                        float32(float64(y - lv.viewport.y) + lv.scrollPosY))
+        lv.fBandPending = true
+        lv.fBandActive = false
+        lv.fBandStart = cp
+        lv.fBandCur = cp
+        lv.fBandShift = shift
+        lv.fBandOrigSel = lv.fSel
+        lv.fBandOrigIndex = lv.fIndex
+        lv.fBandOrigAnchor = lv.fAnchor
   procCall doMouseDown(Control(lv), button, shift, x, y)
 
 proc stopDrag(lv: ListView) =
   lv.fDragging = false
   lv.fDragScroll.stop()
+
+proc cancelColDrag(lv: ListView) =
+  if lv.fColDragging or lv.fHdrDown >= 0:
+    lv.fColDragging = false
+    lv.fColDragIdx = -1
+    lv.fColDropDisp = -1
+    lv.fHdrDown = -1
+    lv.fDragScroll.stop()
+    lv.invalidate()
+
+proc cancelGestures(lv: ListView) =
+  lv.fDeferSelectIdx = -1
+  lv.stopDrag()
+  lv.stopBand(restore = false)
+  lv.cancelColDrag()
+  if lv.fResizeCol >= 0:
+    lv.fResizeCol = -1
+    lv.cursor = crDefault
+    lv.invalidate()
+  lv.cancelSlow()
 
 proc dragExtend(lv: ListView) =
   ## Extends the drag selection to the item under (or nearest to) the pointer.
@@ -1433,10 +1852,41 @@ method doMouseMove*(lv: ListView, shift: ShiftState, x, y: float32) =
     if ssLeft in shift:
       let c = lv.fColumns[lv.fResizeCol]
       let before = c.fWidth
-      c.width = lv.fResizeW0 + (x - lv.fResizeX0)
+      let nextW = lv.fResizeW0 + (x - lv.fResizeX0)
+      if nextW != before: c.fStretch = false
+      c.width = nextW
       if c.fWidth != before and lv.onColumnResize != nil: lv.onColumnResize(lv, c)
     else:
       lv.fResizeCol = -1
+  elif lv.fHdrDown >= 0 and lv.fAllowColReorder and lv.fColumns.len > 1 and
+       lv.headerHeight > 0:
+    if ssLeft notin shift:
+      lv.cancelColDrag()
+    elif not lv.fColDragging:
+      if abs(x - lv.fHdrDownX) >= 5'f32:
+        lv.fColDragging = true
+        lv.fColDragIdx = lv.fHdrDown
+        lv.fColDropDisp = lv.colDropSlotAt(x)
+        lv.invalidate()
+    else:
+      let vp = lv.viewport
+      let slot = lv.colDropSlotAt(x)
+      if slot != lv.fColDropDisp:
+        lv.fColDropDisp = slot
+        lv.invalidate()
+      if x < vp.x + 16 or x > vp.right - 16:
+        lv.fDragScroll.start(DragScrollMs, proc(): bool =
+          if not lv.fColDragging: return false
+          let vp = lv.viewport
+          if lv.fMouseX < vp.x + 16: lv.scrollBy(-18, 0)
+          elif lv.fMouseX > vp.right - 16: lv.scrollBy(18, 0)
+          let ns = lv.colDropSlotAt(lv.fMouseX)
+          if ns != lv.fColDropDisp:
+            lv.fColDropDisp = ns
+            lv.invalidate()
+          true)
+      else:
+        lv.fDragScroll.stop()
   elif lv.fDragging and ssLeft in shift and lv.count > 0:
     lv.dragExtend()
     let vp = lv.viewport
@@ -1450,13 +1900,45 @@ method doMouseMove*(lv: ListView, shift: ShiftState, x, y: float32) =
       lv.fDragScroll.stop()
   elif lv.fDragging and ssLeft notin shift:
     lv.stopDrag()
+  elif (lv.fBandPending or lv.fBandActive) and ssLeft in shift:
+    let vp = lv.viewport
+    let cp = pointF(float32(float64(x - vp.x) + lv.scrollPosX),
+                    float32(float64(y - vp.y) + lv.scrollPosY))
+    if lv.fBandPending and max(abs(cp.x - lv.fBandStart.x), abs(cp.y - lv.fBandStart.y)) >= 4'f32:
+      lv.fBandPending = false
+      lv.fBandActive = true
+    if lv.fBandActive:
+      lv.fBandCur = cp
+      lv.updateBandSelection()
+      if lv.fBandActive and (x < vp.x or x >= vp.right or y < vp.y or y >= vp.bottom):
+        lv.fDragScroll.start(DragScrollMs, proc(): bool =
+          if not lv.fBandActive: return false
+          let vp = lv.viewport
+          let stepY = if lv.fStyle == vsReport: lv.itemHeight else: lv.cellH
+          var dx = 0'f32
+          var dy = 0'f32
+          if lv.fMouseX < vp.x: dx = -24
+          elif lv.fMouseX >= vp.right: dx = 24
+          if lv.fMouseY < vp.y: dy = -stepY
+          elif lv.fMouseY >= vp.bottom: dy = stepY
+          if dx != 0 or dy != 0: lv.scrollBy(dx, dy)
+          lv.fBandCur = pointF(float32(float64(lv.fMouseX - vp.x) + lv.scrollPosX),
+                               float32(float64(lv.fMouseY - vp.y) + lv.scrollPosY))
+          lv.updateBandSelection()
+          lv.invalidate()
+          true)
+      else:
+        lv.fDragScroll.stop()
+      lv.invalidate()
+  elif lv.fBandPending or lv.fBandActive:
+    lv.stopBand(restore = false)
   # header hover / cursor
   if lv.headerHeight > 0:
-    let hot = if lv.fResizeCol >= 0: -1 else: lv.columnAt(p)
+    let hot = if lv.fResizeCol >= 0 or lv.fColDragging: -1 else: lv.columnAt(p)
     if hot != lv.fHdrHot:
       lv.fHdrHot = hot
       lv.invalidate()
-    let onBorder = lv.fResizeCol >= 0 or lv.columnBorderAt(p) >= 0
+    let onBorder = lv.fResizeCol >= 0 or (not lv.fColDragging and lv.columnBorderAt(p) >= 0)
     let want = if onBorder: crSizeWE else: crDefault
     if lv.cursor != want: lv.cursor = want
   lv.hotUpdate()
@@ -1466,31 +1948,58 @@ method doMouseUp*(lv: ListView, button: MouseButton, shift: ShiftState,
                   x, y: float32) =
   if button == mbLeft:
     lv.stopDrag()
+    lv.stopBand(restore = false)
     lv.fResizeCol = -1
-    if lv.fHdrDown >= 0:
+    if lv.fDeferSelectIdx >= 0:
+      let di = lv.fDeferSelectIdx
+      lv.fDeferSelectIdx = -1
+      if lv.itemAt(pointF(x, y)) == di:
+        let v = lv.fVer
+        let sn = lv.snap()
+        lv.applyClick(di, {})
+        lv.makeVisible(di)
+        lv.notify(v, sn)
+    if lv.fColDragging:
+      let n = lv.fColumns.len
+      let fromDisp = lv.colDisplayPos(lv.fColDragIdx)
+      var toDisp = lv.fColDropDisp
+      if toDisp > fromDisp: dec toDisp
+      toDisp = min(max(toDisp, 0), max(n - 1, 0))
+      lv.fColDragging = false
+      lv.fColDragIdx = -1
+      lv.fColDropDisp = -1
+      lv.fHdrDown = -1
+      if fromDisp >= 0 and toDisp != fromDisp and n > 1:
+        lv.ensureColOrder()
+        let moved = lv.fColOrder[fromDisp]
+        lv.fColOrder.delete(fromDisp)
+        lv.fColOrder.insert(moved, toDisp)
+        lv.dismissHint()
+        lv.clearCustomDrawCache()
+        lv.invalidate()
+        if lv.onColumnMoved != nil: lv.onColumnMoved(lv, fromDisp, toDisp)
+      else:
+        lv.invalidate()
+    elif lv.fHdrDown >= 0:
       let down = lv.fHdrDown
       lv.fHdrDown = -1
       lv.invalidate()
-      if lv.columnAt(pointF(x, y)) == down and down < lv.fColumns.len and
-         lv.onColumnClick != nil:
-        lv.onColumnClick(lv, lv.fColumns[down])
+      if lv.columnAt(pointF(x, y)) == down and down < lv.fColumns.len:
+        lv.doColumnClick(lv.fColumns[down])
   procCall doMouseUp(Control(lv), button, shift, x, y)
 
 method captureLost*(lv: ListView) =
-  lv.stopDrag()
-  if lv.fResizeCol >= 0 or lv.fHdrDown >= 0:
-    lv.fResizeCol = -1
-    lv.fHdrDown = -1
-    lv.cursor = crDefault
-    lv.invalidate()
+  lv.cancelGestures()
   procCall captureLost(ScrollingControl(lv))
 
 proc reportColumnAtX(lv: ListView, px: float32): int =
   if lv.fStyle != vsReport: return -1
   var x = lv.viewport.x - lv.scrollPos.x
-  for k, c in lv.fColumns:
-    if px >= x and px < x + c.fWidth: return k
-    x += c.fWidth
+  for d in 0 ..< lv.fColumns.len:
+    let k = lv.displayCol(d)
+    let w = lv.fColumns[k].fWidth
+    if px >= x and px < x + w: return k
+    x += w
   -1
 
 method doDblClick*(lv: ListView) =
@@ -1572,6 +2081,14 @@ proc navTarget(lv: ListView, key: Key, cur: int): int =
 method doKeyDown*(lv: ListView, key: var Key, shift: ShiftState) =
   procCall doKeyDown(Control(lv), key, shift)
   if key == Key(0) or not lv.isEnabled or lv.fEditIdx >= 0: return
+  if key == keyEscape and lv.fColDragging:
+    key = Key(0)
+    lv.cancelColDrag()
+    return
+  if key == keyEscape and lv.fBandActive:
+    key = Key(0)
+    lv.stopBand(restore = true)
+    return
   lv.cancelSlow()
   if shift * {ssAlt} != {}: return
   let n = lv.count
@@ -1584,7 +2101,7 @@ method doKeyDown*(lv: ListView, key: var Key, shift: ShiftState) =
     lv.scrollBy(if key == keyLeft: -24 else: 24, 0)
     key = Key(0)
     return
-  if key == keyF2 and lv.fIndex >= 0:
+  if key == keyF2 and lv.fIndex >= 0 and not lv.fReadOnly:
     key = Key(0)
     lv.beginEdit(lv.fIndex)
   elif key == keySpace and lv.fIndex >= 0 and (lv.fCheckboxes or
@@ -1607,11 +2124,8 @@ method doKeyDown*(lv: ListView, key: var Key, shift: ShiftState) =
       lv.typeAhead(ch)
 
 method doExit*(lv: ListView) =
-  lv.stopDrag()
+  lv.cancelGestures()
   lv.dismissHint()
-  lv.fResizeCol = -1
-  lv.fHdrDown = -1
-  lv.cancelSlow()
   lv.invalidate()
   procCall doExit(Control(lv))
 
@@ -1660,27 +2174,28 @@ proc paintHeader(lv: ListView, c: Canvas) =
   c.pushClip(hr)
   let bg = lv.fieldFill(t, true)
   let hbg = lv.headerFill(t, bg)
-  let hink = lv.ink(t, hbg)
   c.fillRect(hr, hbg)
   var x = vp.x - lv.scrollPos.x
-  let bold = lv.font.bold
-  for k, col in lv.fColumns:
+  var dropX = -1'f32
+  for d in 0 ..< lv.fColumns.len:
+    if lv.fColDragging and d == lv.fColDropDisp: dropX = x
+    let k = lv.displayCol(d)
+    let col = lv.fColumns[k]
     let cell = rectF(x, hr.y, col.fWidth, hr.h)
     x += col.fWidth
     if cell.right < vp.x or cell.x > vp.right: continue
-    c.pushClip(rectF(max(cell.x, vp.x), cell.y, min(cell.right, vp.right) - max(cell.x, vp.x), cell.h))
-    if lv.fHdrDown == k and lv.columnAt(pointF(lv.fMouseX, lv.fMouseY)) == k:
-      c.fillRect(cell, if lv.ownColor: shade(hbg, 0.14'f32) else: t.pressed)
-    elif lv.fHdrHot == k and lv.fHdrDown < 0:
-      c.fillRect(cell, if lv.ownColor: shade(hbg, 0.08'f32) else: t.hover)
-    var tr = rectF(cell.x + PadX, cell.y, max(cell.w - 2 * PadX, 0), cell.h)
-    if k == lv.fSortCol and lv.fSortOrder != soNone: tr.w = max(tr.w - 14, 0)
-    c.textRect(col.fCaption, bold, tr, hink, col.alignment, vaCenter)
-    if k == lv.fSortCol and lv.fSortOrder != soNone:
-      drawArrow(c, pointF(cell.right - 11, cell.y + cell.h / 2), 3.5,
-                if lv.fSortOrder == soAscending: adUp else: adDown, legible(t.textMuted, hbg))
+    c.pushClip(rectF(vp.x, cell.y, vp.w, cell.h))
+    let down = if lv.fColDragging: lv.fColDragIdx == k
+               else: lv.fHdrDown == k and lv.columnAt(pointF(lv.fMouseX, lv.fMouseY)) == k
+    c.drawHeaderCell(lv, cell, col.fCaption, col.alignment, hbg,
+                     if down: hcPressed
+                     elif lv.fHdrHot == k and lv.fHdrDown < 0: hcHot
+                     else: hcNormal,
+                     if k == lv.fSortCol: lv.fSortOrder else: soNone)
     c.popClip()
-    c.fillRect(rectF(cell.right - 1, cell.y + 4, 1, cell.h - 8), t.border)
+  if lv.fColDragging and lv.fColDropDisp == lv.fColumns.len: dropX = x
+  if lv.fColDragging and dropX >= vp.x - 1 and dropX <= vp.right + 1:
+    c.fillRect(rectF(dropX - 1, hr.y + 2, 2, max(hr.h - 4, 0)), t.accent)
   c.popClip()
   c.fillRect(rectF(hr.x, hr.bottom - 1, hr.w, 1), t.border)
 
@@ -1729,6 +2244,7 @@ method paint*(lv: ListView, c: Canvas) =
     var box = rectF(cell.x + 2, cell.y + 1, cell.w - 4, cell.h - 2)
     if lv.fStyle == vsReport:
       if lv.fColumns.len > 0 and not lv.fRowSelect:
+        box.x = lv.columnLeft(0) + 2
         box.w = lv.fColumns[0].fWidth - 4
     elif lv.fStyle == vsIcon:
       box = rectF(cell.x + 3, cell.y + 2, cell.w - 6, cell.h - 4)
@@ -1739,7 +2255,11 @@ method paint*(lv: ListView, c: Canvas) =
                                 else: t.selectionInactive)
     elif isHot in st:
       c.fillRoundRect(box, rad, lv.rowHover(t, bg))
-    if isFocused in st and lv.fMulti:
+    if i == lv.fDropTarget:
+      if isSelected notin st:
+        c.fillRoundRect(box, rad, t.accent.withAlpha(32))
+      c.strokeRoundRect(box, rad, t.accent, 2)
+    elif isFocused in st and lv.fMulti:
       c.strokeRoundRect(box, rad, t.focusRing, 1)
     var def = true
     if lv.onCustomDrawItem != nil: lv.onCustomDrawItem(lv, c, item, cell, st, def)
@@ -1755,7 +2275,9 @@ method paint*(lv: ListView, c: Canvas) =
       lv.drawCaptionAndIcon(c, item, i, cell, st, focused, col, taLeft)
       continue
     var x = cell.x
-    for k, column in lv.fColumns:
+    for d in 0 ..< lv.fColumns.len:
+      let k = lv.displayCol(d)
+      let column = lv.fColumns[k]
       let cr = rectF(x, cell.y, column.fWidth, cell.h)
       x += column.fWidth
       if cr.right < vp.x: continue
@@ -1766,7 +2288,8 @@ method paint*(lv: ListView, c: Canvas) =
       if not defCell: continue
       if trackCustomSub: lv.fCustomDefaultCells.incl (i, k)
       if k == 0:
-        lv.drawCaptionAndIcon(c, item, i, cell, st, focused, col, column.alignment)
+        let shiftCell = rectF(cr.x, cell.y, cr.w, cell.h)
+        lv.drawCaptionAndIcon(c, item, i, shiftCell, st, focused, col, column.alignment)
       else:
         let tr = rectF(cr.x + PadX, cr.y, max(cr.w - 2 * PadX, 0), cr.h)
         let sc = if isDisabled in st: t.textDisabled
@@ -1777,9 +2300,16 @@ method paint*(lv: ListView, c: Canvas) =
     let gc = t.border.withAlpha(150)
     for y in gridRows: c.fillRect(rectF(vp.x, y, vp.w, 1), gc)
     var x = vp.x - lv.scrollPos.x
-    for column in lv.fColumns:
-      x += column.fWidth
+    for d in 0 ..< lv.fColumns.len:
+      x += lv.fColumns[lv.displayCol(d)].fWidth
       if x >= vp.x and x <= vp.right: c.fillRect(rectF(x - 1, vp.y, 1, vp.h), gc)
+  if lv.fBandActive:
+    let b = lv.bandRectContent()
+    let bx = vp.x + float32(float64(b.x) - lv.scrollPosX)
+    let by = vp.y + float32(float64(b.y) - lv.scrollPosY)
+    let br = rectF(bx, by, b.w, b.h)
+    c.fillRect(br, t.accent.withAlpha(45))
+    c.frameRect(br, t.accent.withAlpha(200), 1)
   c.popClip()
   if lv.fStyle == vsReport and lv.headerHeight > 0: lv.paintHeader(c)
   let ring = focused
@@ -1797,6 +2327,114 @@ proc `borderStyle=`*(x: ListView, v: BorderStyle) =
   x.fBorder = v
   x.invalidate()
 
+# --------------------------------------------------------------- data source
+
+proc followIndex(lv: ListView) =
+  if lv.fDataSync or lv.fIndex == lv.fClient.source.index: return
+  lv.fDataSync = true
+  try: lv.itemIndex = lv.fClient.source.index
+  finally: lv.fDataSync = false
+
+proc bindData(lv: ListView) =
+  if not lv.hasData: return
+  let s = lv.fClient.source
+  let names = s.data.fieldNames()
+  lv.fShowsData = true
+  lv.fFieldIdx.setLen(0)
+  if lv.fDataFields.len == 0:
+    for i in 0 ..< names.len: lv.fFieldIdx.add i
+  else:
+    for name in lv.fDataFields:
+      let f = s.fieldIndex(name)
+      if f >= 0: lv.fFieldIdx.add f
+  if lv.fColumns.len == 0:
+    for f in lv.fFieldIdx: lv.columns.add names[f]
+  lv.ownerData = true
+  let was = lv.fDataSync
+  lv.fDataSync = true
+  try: lv.itemsCount = s.count
+  finally: lv.fDataSync = was
+  lv.refreshData()
+  lv.followIndex()
+
+proc dropData(lv: ListView) =
+  ## The rows that were shown are gone.
+  lv.fFieldIdx.setLen(0)
+  if not lv.fShowsData: return
+  lv.fShowsData = false
+  lv.itemsCount = 0
+
+proc shiftRows(lv: ListView, row: int, inserted: bool) =
+  ## The other rows of a multiple selection, and the checks, stay with their data.
+  ## A selected row that is gone is told first, as in `itemsCount=`.
+  let first = if inserted: row else: row + 1
+  let delta = if inserted: 1 else: -1
+  if not inserted:
+    if row in lv.fSel:
+      if lv.onSelectItem != nil: lv.onSelectItem(lv, lv.bareItem(row), false)
+      lv.fSel.excl row
+      lv.touch()
+      if lv.onSelectionChanged != nil: lv.onSelectionChanged(lv, [], [row])
+    lv.fChecks.excl row
+    if lv.fIndex == row: lv.fIndex = -1            # `followIndex` sets it again
+    if lv.fAnchor == row: lv.fAnchor = -1
+    if lv.fEditIdx == row: lv.endEdit(cancel = true)
+  lv.shiftIndices(first, delta)
+  var checks = initHashSet[int]()
+  for i in lv.fChecks: checks.incl(if i >= first: i + delta else: i)
+  lv.fChecks = checks
+
+method dataChanged(c: ListClient, change: DataChange, row: int) =
+  let lv = c.view
+  if not lv.hasData: lv.dropData()
+  elif change == dcRow: lv.refreshData()
+  else:
+    var ver = lv.fVer
+    var lost = false
+    if change in {dcInserted, dcDeleted}:
+      lv.shiftRows(row, change == dcInserted)
+      if not lv.hasData: return                    # a handler took the source away
+      lost = lv.fVer != ver
+      # the other selected rows stay selected when the focused one is gone
+      if lv.fMulti and lv.fIndex < 0 and lv.fSel.len > 0: lv.fIndex = lv.fClient.source.index
+      lv.fToldIndex = lv.fIndex
+      ver = lv.fVer
+    lv.bindData()
+    if lv.fEditIdx >= 0: lv.layoutEdit()
+    if lost and lv.fVer == ver:                    # nobody has told yet
+      lv.invalidate()
+      if lv.onChange != nil: lv.onChange(lv)
+
+method indexChanged(c: ListClient) =
+  if c.view.hasData: c.view.followIndex()
+
+method sourceFreed(c: ListClient) =
+  c.view.fClient = nil
+  c.source = nil
+  c.view.dropData()
+
+func dataSource*(lv: ListView): DataSource =
+  if lv.fClient == nil: nil else: lv.fClient.source
+proc `dataSource=`*(lv: ListView, s: DataSource) =
+  ## Shows the rows of `s` without changing them. The focused row and `s.index`
+  ## follow each other. `onData` still runs, for example for an image.
+  if s == lv.dataSource: return
+  if lv.fClient != nil: lv.fClient.source.removeClient(lv.fClient)
+  lv.fClient = nil
+  if s != nil:
+    lv.fClient = ListClient(view: lv, source: s)
+    s.addClient(lv.fClient)
+  if not lv.hasData: lv.dropData()
+  lv.bindData()
+
+func dataFields*(lv: ListView): seq[string] = lv.fDataFields
+proc `dataFields=`*(lv: ListView, names: seq[string]) =
+  ## The field of each column; empty (default): all fields. A list without
+  ## columns gets one per field.
+  if names == lv.fDataFields: return
+  lv.fDataFields = names
+  lv.bindData()
+
 proc initListView*(lv: ListView, owner: Component = nil) =
   lv.initScrollingControl(owner)
   lv.fBorder = bsSingle
@@ -1808,9 +2446,13 @@ proc initListView*(lv: ListView, owner: Component = nil) =
   lv.fEditIdx = -1
   lv.fSlowIdx = -1
   lv.fDownIdx = -1
+  lv.fDropTarget = -1
+  lv.fDeferSelectIdx = -1
   lv.fHdrHot = -1
   lv.fHdrDown = -1
   lv.fResizeCol = -1
+  lv.fColDragIdx = -1
+  lv.fColDropDisp = -1
   lv.fSortCol = -1
   lv.fExtended = true
   lv.fShowHeader = true

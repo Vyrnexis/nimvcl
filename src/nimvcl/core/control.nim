@@ -62,7 +62,7 @@ type
     fAutoSize: bool
     # state
     fVisible, fEnabled: bool
-    fCaption, fHint: string
+    fCaption, fHint, fErrorText: string
     fCursor: Cursor
     fFont: FontSpec
     fParentFont: bool
@@ -82,11 +82,26 @@ type
     onClick*, onDblClick*, onMouseEnter*, onMouseLeave*: NotifyEvent
     onEnter*, onExit*, onResize*: NotifyEvent
     onMouseDown*, onMouseUp*: MouseEvent
+    onContextPopup*: ContextPopupEvent
     onMouseMove*: MouseMoveEvent
     onMouseWheel*: MouseWheelEvent
     onKeyDown*, onKeyUp*: KeyEvent
     onKeyPress*: KeyPressEvent
     onPaint*: PaintEvent
+    # drag and drop between controls, see core/dragdrop.nim
+    dragMode*: DragMode
+    dragCursor*: Cursor         ## shown over a control that accepts; `crDefault`: `crSizeAll`
+    onStartDrag*: NotifyEvent
+    onDragOver*: DragOverEvent
+    onDragDrop*: DragDropEvent
+    onEndDrag*: EndDragEvent
+    fValueLinks: seq[ValueLink]
+    fInputBlocked: bool
+
+  ValueLink* = ref object of RootObj
+    ## Follows the value of a control without using its events, which belong to
+    ## the application: the base of data binding and of validators.
+    last*: bool        ## hears about a change after the links without it
 
   Container* = ref object of Control
     ## A control that holds children (TWinControl). Children are positioned by
@@ -113,9 +128,27 @@ type
   MouseMoveEvent* = proc(sender: Control, shift: ShiftState, x, y: float32)
   MouseWheelEvent* = proc(sender: Control, shift: ShiftState, dx, dy: float32,
                           handled: var bool)
+  ContextPopupEvent* = proc(sender: Control, pos: PointF, handled: var bool)
+    ## A context menu is asked for: right button released, Shift+F10 or the
+    ## Menu key. `pos` is in the sender's client coordinates, or (-1, -1) from
+    ## the keyboard. `handled = true` stops the control's own menu and those of
+    ## its parents.
   KeyEvent* = proc(sender: Control, key: var Key, shift: ShiftState)
   KeyPressEvent* = proc(sender: Control, text: var string)
   PaintEvent* = proc(sender: Control, canvas: Canvas)
+
+  DragMode* = enum
+    dmManual        ## a drag starts with `beginDrag`
+    dmAutomatic     ## pressing and moving the left button drags the control
+  DragState* = enum dsDragEnter, dsDragLeave, dsDragMove
+  DragOverEvent* = proc(sender, source: Control, x, y: float32, state: DragState,
+                        accept: var bool)
+    ## `source` is dragged over `sender`; `x`, `y` are in the sender's client
+    ## coordinates. `accept` is true at first; set it to false to refuse.
+  DragDropEvent* = proc(sender, source: Control, x, y: float32)
+    ## `source` was dropped on `sender`.
+  EndDragEvent* = proc(sender, target: Control, x, y: float32)
+    ## The drag of `sender` ended; `target` is nil when nothing took the drop.
 
   RootHost* = ref object of RootObj
     ## What a tree's root reports to (implemented by Form in phase 2b). All
@@ -223,7 +256,7 @@ func isEnabled*(c: Control): bool =
   ## `enabled` of the control and all its ancestors.
   var x = c
   while x != nil:
-    if not x.fEnabled: return false
+    if not x.fEnabled or x.fInputBlocked: return false
     x = x.fParent
   true
 
@@ -340,7 +373,6 @@ proc invalidateInParent(c: Control, r: RectF) =
   else: c.invalidate()
 
 proc markLayout(c: Container) =
-  if c.layouting: return
   c.needsLayout = true
   var p = c.fParent
   while p != nil:
@@ -416,10 +448,107 @@ method doEnter*(c: Control) {.base.} =
   ## Gained keyboard focus.
   let h = c.onEnter
   if h != nil: h(c)
+# The value of a control as text, for data binding and validators.
+
+method hasValue*(c: Control): bool {.base.} =
+  ## Whether the control holds a value the user can enter or choose.
+  false
+
+method valueText*(c: Control): string {.base.} =
+  ## The value as text: "true" and "false", numbers with a point, dates as
+  ## `YYYY-MM-DD`, for a list the text of the selected item.
+  ""
+
+method setValueText*(c: Control, s: string): bool {.base.} =
+  ## Sets the value from such a text. False, and nothing changes, when `s` is
+  ## not a value of this control.
+  false
+
+method clearValue*(c: Control) {.base.} =
+  ## Shows no value, or the nearest there is: 0 or unchecked.
+  if not c.setValueText("") and not c.setValueText("0"):
+    discard c.setValueText("false")
+
+method commitValue*(c: Control) {.base.} =
+  ## Takes over what the user is typing, as when the focus leaves. Base: nothing.
+  discard
+
+method valueChanged*(l: ValueLink, c: Control, done: bool) {.base.} =
+  ## The value of `c` changed, by the user or by code. `done` is false while
+  ## the user is still typing; a call with `done` follows when they leave the
+  ## control, also when nothing changed.
+  discard
+
+method controlFreed*(l: ValueLink, c: Control) {.base.} =
+  ## `c` is being freed; the link is already removed from it.
+  discard
+
+method valueLeft*(l: ValueLink, c: Control) {.base.} =
+  ## The focus left `c`. Base: a finished change.
+  l.valueChanged(c, true)
+
+func valueLinks*(c: Control): lent seq[ValueLink] = c.fValueLinks
+  ## The links in the order they were added.
+
+proc addValueLink*(c: Control, l: ValueLink) =
+  ## A link with `last` set stays behind the others.
+  if l == nil or l in c.fValueLinks: return
+  var i = c.fValueLinks.len
+  if not l.last:
+    while i > 0 and c.fValueLinks[i - 1].last: dec i
+  c.fValueLinks.insert(l, i)
+
+proc removeValueLink*(c: Control, l: ValueLink) =
+  let i = c.fValueLinks.find(l)
+  if i >= 0: c.fValueLinks.delete(i)
+
+proc notifyValue*(c: Control, done = true) =
+  ## A control calls it for every change of its value, before `onChange`.
+  if c.fValueLinks.len == 0: return
+  let links = c.fValueLinks            # copy: a link may remove itself
+  for l in links:
+    if l in c.fValueLinks: l.valueChanged(c, done)
+
+proc notifyLeft*(c: Control) =
+  ## The focus left the control. `doExit` calls it; a control made of others
+  ## calls it when its inner edit is left.
+  if c.fValueLinks.len == 0: return
+  let links = c.fValueLinks
+  for l in links:
+    if l in c.fValueLinks: l.valueLeft(c)
+
 method doExit*(c: Control) {.base.} =
   ## Lost keyboard focus.
   let h = c.onExit
   if h != nil: h(c)
+  c.notifyLeft()                       # after `onExit`, which may correct the value
+
+method acceptsDrag*(c: Control): bool {.base.} =
+  ## Whether the control may be a target. Base: when `onDragOver` is set. A
+  ## control that overrides `dragOver` and `dragDrop` returns true.
+  c.onDragOver != nil
+
+method dragOver*(c, source: Control, x, y: float32, state: DragState,
+                 accept: var bool) {.base.} =
+  ## Something is dragged over the control. Only called when
+  ## `acceptsDrag`. A list or tree overrides it to mark the item under the mouse.
+  let h = c.onDragOver
+  if h != nil: h(c, source, x, y, state, accept)
+
+method dragDrop*(c, source: Control, x, y: float32) {.base.} =
+  ## Something was dropped on the control. No `dsDragLeave` comes before it.
+  let h = c.onDragDrop
+  if h != nil: h(c, source, x, y)
+
+method dragStartsAt*(c: Control, x, y: float32): bool {.base.} =
+  ## Whether a press here may start a drag with `dmAutomatic`. A list says no
+  ## for its header and its empty part. Base: true.
+  true
+
+method dragScroll*(c: Control, x, y: float32): bool {.base.} =
+  ## Called again and again while something is held over the control: scrolls
+  ## when the point is near an edge. True when it scrolled.
+  false
 
 method captureLost*(c: Control) {.base.} =
   ## Mouse capture was taken away without a mouse-up (the window lost focus or
@@ -473,6 +602,25 @@ method wantsTextInput*(c: Control): bool {.base.} =
   ## Whether the control edits text: the platform starts SDL text input
   ## (soft keyboard / IME) while it has focus. Base: false.
   false
+
+method wantsKey*(c: Control, key: Key, shift: ShiftState): bool {.base.} =
+  ## Whether the focused control wants this key before form `keyPreview`,
+  ## Tab traversal, menu shortcuts, actions or mnemonics. Base: false.
+  false
+
+method hasEditMenu*(c: Control): bool {.base.} =
+  ## Whether a right click shows the standard Undo / Cut / Copy / Paste menu when
+  ## neither the control nor its parents have a `popupMenu`. Base: false.
+  false
+
+method editCommands*(c: Control): set[EditCommand] {.base.} =
+  ## The editing commands that would do something now. `cmdPaste` only means that
+  ## the control can be changed: the clipboard is not looked at. Base: none.
+  {}
+
+method runEditCommand*(c: Control, cmd: EditCommand) {.base.} =
+  ## Runs an editing command. Base: does nothing.
+  discard
 
 method textInputRect*(c: Control): RectF {.base.} =
   ## IME candidate area in the control's client coordinates. Base: client rect.
@@ -528,6 +676,20 @@ method revealControl*(c: Container, descendant: Control) {.base.} =
   ## `descendant` (somewhere below `c`) took keyboard focus; scrolling
   ## containers bring it into view. Called for every ancestor, innermost first.
   discard
+
+method revealChild*(c: Container, child: Control, show: bool): bool {.base.} =
+  ## Whether the user can get to `child` by turning a page or opening `c`; with
+  ## `show` that is done. Base: when it is visible.
+  child.fVisible and not c.fChildrenHidden
+
+proc canReveal*(c: Control, show = false): bool =
+  ## Whether `c` is visible, or would be after turning pages and opening
+  ## collapsed panels; with `show` that is done.
+  var x = c
+  while x.fParent != nil:
+    if not x.fParent.revealChild(x, show): return false
+    x = x.fParent
+  x.fVisible
 
 # ----------------------------------------------------------------- setters
 
@@ -726,15 +888,16 @@ proc `padding=`*(c: Container, v: Spacing) =
   markLayout(c)
   c.invalidate()
 
-method constraintsChanged*(c: Control) {.base.} = discard
+method constraintsChanged*(c: Control) {.base.} =
+  ## Called after `constraints=` changed the value (a Form pushes the limits
+  ## to its window). Base: nothing.
+  discard
 method parentChanged*(c: Control) {.base.} =
   ## `c` was inserted into a container (`insertControl`). Base: nothing.
   discard
 method enabledChanged*(c: Control) {.base.} =
-  ## `enabled` of `c` itself was toggled. Base: nothing.
+  ## `enabled` or `inputBlocked` of `c` itself was toggled. Base: nothing.
   discard
-  ## Called after `constraints=` changed the value (a Form pushes the limits
-  ## to its window).
 
 proc `constraints=`*(c: Control, v: SizeConstraints) =
   if v == c.fConstraints: return
@@ -793,6 +956,17 @@ proc `enabled=`*(c: Control, v: bool) =
   c.enabledChanged()
   c.invalidate()
 
+func inputBlocked*(c: Control): bool = c.fInputBlocked
+proc `inputBlocked=`*(c: Control, v: bool) =
+  ## Disables the control beside `enabled`, which stays the application's own: a
+  ## data source without a current row does it.
+  if v == c.fInputBlocked: return
+  c.fInputBlocked = v
+  let h = c.host
+  if v and h != nil: h.controlLost(c)
+  c.enabledChanged()
+  c.invalidate()
+
 func caption*(c: Control): string = c.fCaption
 method `caption=`*(c: Control, v: string) {.base.} =
   if v == c.fCaption: return
@@ -805,6 +979,13 @@ proc `text=`*(c: Control, v: string) = c.caption = v
 
 func hint*(c: Control): string = c.fHint
 proc `hint=`*(c: Control, v: string) = c.fHint = v
+
+func errorText*(c: Control): string = c.fErrorText
+proc `errorText=`*(c: Control, v: string) =
+  ## Validation error text shown at the control ("" = none).
+  if v == c.fErrorText: return
+  c.fErrorText = v
+  c.invalidate()
 
 func cursor*(c: Control): Cursor = c.fCursor
 proc `cursor=`*(c: Control, v: Cursor) =
@@ -961,13 +1142,20 @@ proc releaseTree(c: Component) =
   ## Releases `c` and everything below it: child controls, then the components
   ## it owns that are not controls (timers, action lists, menus).
   if c of Container:
-    for k in Container(c).fChildren: releaseTree(k)
+    let kids = Container(c).fChildren   # copy: a release may remove a sibling
+    for k in kids:
+      # The visual parent and component owner can be different forms/containers.
+      if k.owner != nil: k.owner.removeComponent(k)
+      releaseTree(k)
   # A DataModule runs its destroy handler before releasing its own children.
   if not (c of DataModule):
     let owned = c.components            # copy: a release may edit the owner
     for x in owned:
       if not (x of Control): releaseTree(x)
   if c.actionLink != nil: c.actionLink.release()
+  if c of Control:
+    let links = move(Control(c).fValueLinks)
+    for l in links: l.controlFreed(Control(c))
   c.releaseResources()
 
 proc free*(c: Control) =
@@ -1009,6 +1197,19 @@ proc sendToBack*(c: Control) =
   markLayout(p)
   c.invalidateInParent(c.visualRect)
 
+proc moveChildTo*(p: Container, c: Control, index: int) =
+  ## Moves direct child `c` to position `index` (clamped) in `p.children`
+  ## without detaching it.
+  if p == nil or c == nil or c.fParent != p: return
+  let old = p.fChildren.find(c)
+  if old < 0: return
+  let dst = clamp(index, 0, p.fChildren.high)
+  if old == dst: return
+  p.fChildren.delete(old)
+  p.fChildren.insert(c, dst)
+  markLayout(p)
+  c.invalidateInParent(c.visualRect)
+
 # ------------------------------------------------------------------ scrolling
 
 proc setScrollOffset*(c: Container, x, y: float32) =
@@ -1038,7 +1239,7 @@ proc controlAtPoint*(c: Container, p: PointF, includeDisabled = false): Control 
   for i in countdown(c.fChildren.high, 0):
     let ch = c.fChildren[i]
     if not ch.fVisible: continue
-    if not includeDisabled and not ch.fEnabled: continue
+    if not includeDisabled and (not ch.fEnabled or ch.fInputBlocked): continue
     if ch.fAlign == alNone and not inView: continue   # clipped to the viewport
     let lp = ch.parentToClient(p)
     if not ch.clientRect.contains(lp) or not ch.hitTest(lp): continue
@@ -1090,6 +1291,9 @@ proc paintTree*(c: Control, canvas: Canvas) =
       ch.paintTree(canvas)
     let over = Container(c).onPaintOver
     if over != nil: over(c, canvas)
+  if c.fErrorText.len > 0:
+    let bw = max(c.theme.borderWidth, 1.5'f32)
+    canvas.frameRect(c.clientRect.inflate(-bw * 0.5'f32), c.theme.danger, bw)
   canvas.popClip()
   canvas.popTranslate()
   if clipVp: canvas.popClip()

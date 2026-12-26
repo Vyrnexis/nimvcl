@@ -101,6 +101,39 @@ proc job(v: int): QueuedProc =
 Application.queue(job(42))
 ```
 
+## Asyncdispatch integration
+
+For programs using `std/asyncdispatch` (async sockets, `sleepAsync`, HTTP
+clients), import the optional `nimvcl/asyncloop` module. It is not imported by
+`nimvcl` or `nimvcl/prelude`.
+
+```nim
+import nimvcl
+import nimvcl/asyncloop
+
+proc fetchSomething() {.async.} =
+  await sleepAsync(200)
+  status.caption = "Loaded"
+
+Application.useAsyncDispatch()
+spawnAsync(fetchSomething())
+Application.run(form)
+```
+
+* `Application.useAsyncDispatch()` runs async operations on the UI thread inside
+  `Application.run`, modal dialogs (`showModal` / `runModalLoop`), and
+  `Application.processMessages`.
+* `Application.stopAsyncDispatch()` removes the hook and cleanly stops the
+  watcher thread. Calling `useAsyncDispatch()` again restarts it.
+* `spawnAsync(fut)` behaves like `asyncCheck`, but routes any failure to
+  `Application`'s normal error path (`onException` / `reraiseErrors` /
+  `showError`).
+* On Linux, macOS and BSD, a lightweight watcher thread blocks in `poll()` on
+  the dispatcher's selector file descriptor and wakes the UI thread with
+  `runOnUi`, so open silent sockets do not spin. Pending timers and callbacks
+  limit the loop's wait time directly. On Windows (IOCP), the loop wakes roughly
+  every 15 ms while `hasPendingOperations()` is true.
+
 ## Idle work
 
 `Application.onIdle` runs after each batch of events, and

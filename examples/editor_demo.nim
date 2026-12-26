@@ -157,7 +157,7 @@ proc updateStatus() =
   status.panels[1].text = "Ln " & $(c.caretLine + 1) & ", Col " &
     $(visualCol(c.lineAt(c.caretLine), c.caretCol, c.tabWidth) + 1)
   status.panels[2].text = if c.overwrite: "OVR" else: "INS"
-  status.panels[3].text = c.encoding & "  " & (if c.lineEnding == leCRLF: "CRLF" else: "LF")
+  status.panels[3].text = encodingName(c.encoding) & "  " & (if c.lineEnding == leCRLF: "CRLF" else: "LF")
   status.panels[4].text = case c.language
                           of "nim": "Nim"
                           else: "Plain text"

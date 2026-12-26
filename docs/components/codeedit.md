@@ -57,6 +57,8 @@ UTF-8 line (the status bar of an editor shows `line + 1`).
 | `borderStyle` | `BorderStyle` | `bsSingle` (default) or `bsNone`: no border, no focus ring and square corners, so the control can sit flush in a panel |
 | `tabWidth` | int | Width of a TAB in cells (default 4) |
 | `insertSpaces` | bool | Tab and indentation insert spaces (default) or TABs |
+| `wordWrap` | bool | Long lines go on in further rows, see below (default false) |
+| `showMinimap` | bool | A small overview of the text at the right edge; click or drag it to scroll (default false) |
 | `showWhitespace` | bool | Dots for spaces, arrows for TABs |
 | `showLineNumbers` | bool | The number column of the gutter (default true) |
 | `showIndentGuides` | bool | Thin vertical lines in the indentation (default true) |
@@ -68,7 +70,8 @@ UTF-8 line (the status bar of an editor shows `line + 1`).
 | `lineComment` | string | Prefix of Ctrl+/; default: the highlighter's `commentToken` (`#` for Nim) |
 | `indentAfter` | string | Characters that make Enter indent one more level (`:=([{` for Nim, `([{` otherwise) |
 | `lineEnding` | `LineEnding` | `leLF` or `leCRLF`, written by `saveToFile` |
-| `encoding` | string | Always `"UTF-8"` |
+| `encoding` | `TextEncoding` | `teUtf8`, `teUtf16LE`, `teUtf16BE`, `teWindows1252`, `teLatin1`, `teLatin9` used by `saveToFile` / `saveCopyTo`; setting it marks the text modified without changing it, and turns `hasBom` on for UTF-16 and off otherwise. Assigning `text` goes back to UTF-8 |
+| `hasBom` | bool | The file started with a byte order mark; saving writes it again |
 | `ensureTrailingNewline` | bool | `saveToFile` adds a final newline when missing (default false: the file is written as read) |
 | `topLine`, `visibleRowCount` | int | First line in view, rows that fit |
 | `rowHeight`, `charWidth`, `gutterWidth` | float32 | Metrics in logical pixels |
@@ -78,8 +81,16 @@ UTF-8 line (the status bar of an editor shows `line + 1`).
 | `stickyScroll` | bool | Pins the header lines of the enclosing blocks at the top of the view; click one to go there. Uses the fold regions, so needs `folding` (default false) |
 | `stickyMaxLines` | int | The most pinned rows, outermost kept (default 5) |
 | `hoverDelay` | float | Rest delay in seconds before `onHover` fires (default `0.4`; `0` fires immediately on mouse move) |
+| `autoComplete` | bool | Automatically open the completion list while typing (default false) |
+| `autoCompleteMin` | int | Minimum prefix characters before `autoComplete` opens (default 3) |
+| `completionTriggers` | string | Characters that immediately open completion when `autoComplete` is on (default `"."`) |
+| `wordCompletion` | bool | Include identifiers near the caret in completion items (default false) |
 
-`wordWrap` is **not supported yet**: long lines scroll horizontally.
+Long lines scroll horizontally. With `wordWrap = true` they go on in further rows
+instead, broken after a blank where there is one and indented like the line. The
+text itself is not changed, and the line numbers still count lines. Up, Down,
+Home and End then go by rows (press Home or End again for the whole line);
+`rowsOfLine(line)` tells how many rows a line takes.
 
 ## Events
 
@@ -90,8 +101,12 @@ UTF-8 line (the status bar of an editor shows `line + 1`).
 | `onModifiedChanged` | `modified` changed |
 | `onOverwriteChange` | Insert toggled overwrite mode |
 | `onGutterClick(sender, line, area, button, handled)` | A click on the marker column (`gaMarkers`) or on a line number (`gaNumbers`). Set `handled = true` to skip the default (selecting the line); an IDE toggles a breakpoint here |
+| `onLinesMove(e, first, last, nbFirst, nbLast, up)` | Lines are about to swap places with the block next to them (Alt+Up, Alt+Down) |
+| `onCtrlClick(e, line, col)` | Ctrl+click on an identifier; while it is set, Ctrl+hover shows a hand |
 | `onHover(e, pos, area, pt)` | The mouse rested over text (`haText`) or the gutter (`haGutter`) for `hoverDelay` seconds; `pt` is in editor coordinates |
 | `onHoverEnd(e)` | Fired once when an active hover ends (mouse moved to another position, left the control, scrolled, clicked, or a key was pressed) |
+| `onCompletion(e, prefix, items)` | Fills `items` (`seq[CompletionItem]`) for the built-in completion list |
+| `onCompletionAccept(e, item)` | Fired after a completion item is inserted |
 
 Attach a `PopupMenu` with `attachPopupMenu(ed, menu)`: a right click moves the
 caret first unless it lands inside the selection.
@@ -100,7 +115,7 @@ caret first unless it lands inside the selection.
 
 | Method | Description |
 |---|---|
-| `loadFromFile(path)`, `saveToFile(path = "")` | Files; line endings, trailing newline preserved |
+| `loadFromFile(path)`, `loadFromFile(path, encoding)`, `saveToFile(path = "")`, `saveCopyTo(path)` | Files; encoding detected on load (or forced to reopen with encoding), line endings, BOM and trailing newline preserved |
 | `markSaved()` | Declare the text saved |
 | `gotoLine(line, col = 0)` | Caret there (clamped), folds expanded, line centred when it was out of view |
 | `ensureVisible(line, col = 0, center = false)` | Scroll without moving the caret |
@@ -108,6 +123,7 @@ caret first unless it lands inside the selection.
 | `beginUndoGroup()`, `endUndoGroup()` | Make every edit in between one undo step (they nest) |
 | `touched(follow = true)` | After you changed `model` directly: resync, repaint and fire `onChange`, `onCaretMove`, `onModifiedChanged` |
 | `undo()`, `redo()`, `cutToClipboard()`, `copyToClipboard()`, `pasteFromClipboard()`, `selectAll()` | Without a selection copy and cut take the whole line |
+| `deleteSelection()`, `pasteText(text)` | Delete and paste without touching the clipboard; one undo step each, also with several carets. `deleteSelection` returns false when nothing is selected |
 | `indent()`, `outdent()`, `toggleComment()`, `duplicateLine()`, `deleteLine()`, `moveLineUp()`, `moveLineDown()` | Line commands; one undo step each |
 | `foldAll()`, `unfoldAll()`, `foldCaret()`, `unfoldCaret()`, `toggleFold(line)` | Folding; `isFolded(line)`, `canFold(line)`, `isLineVisible(line)` |
 | `setSearch(pattern, opts)`, `find(pattern, opts, forward)`, `findNext()`, `findPrev()` | Search from the caret, wrapping; the match is selected |
@@ -118,6 +134,7 @@ caret first unless it lands inside the selection.
 | `setSyntaxStyles(styles)`, `clearSyntaxStyles()`, `hasCustomSyntaxStyles()`, `syntaxStyles()` | Override the theme's syntax highlighting palette (`SyntaxStyles`, `TokenStyle`, `syntaxStylesFor`) persistently across theme changes until cleared |
 | `checkHover()`, `endHover()`, `isHovering()`, `hoverPos()` | Programmatic hover helpers |
 | `posAtPoint(x, y)`, `pointOfPos(pos)`, `caretRect` | Hit testing in client coordinates |
+| `showCompletion()`, `showCompletion(items)`, `hideCompletion()`, `completionVisible` | Built-in completion popup. A handler that has to wait for its items leaves `items` empty and calls `showCompletion(items)` later; the answer is dropped when the caret has left the word or the list was dismissed |
 | `stickyHeaders` | The header lines pinned for the current scroll position |
 | `setExtraCarets(carets)` | Replaces all secondary carets with a `seq`/array of `ExtraCaret(pos, anchor)` in one pass: positions are snapped, overlapping carets merge, and the selection is announced once (cheaper than `addCaret` per caret when restoring many). An empty list is `clearExtraCarets` |
 | `cancelChord()` | Forgets a pending Ctrl+K chord. A host that consumes the chord's second key itself calls this, or the next Ctrl+key would be taken as that second key |

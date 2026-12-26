@@ -5,8 +5,33 @@ import ./common, ./checkbox, ./listbox, ./rowview
 export checkbox.CheckBoxState, listbox.ItemState, listbox.ItemStates,
        rowview.nowMs, rowview.prefixIC, rowview.typeAheadChar
 
-const CheckSize* = 14'f32      ## side of the check boxes drawn inside the views
+const
+  CheckSize* = 14'f32      ## side of the check boxes drawn inside the views
+  BorderGrab* = 4'f32      ## a column border in a header can be grabbed this far on each side
+  SortArrowRoom* = 14'f32  ## what a sort arrow takes from the caption
+  HeaderPad = 6'f32
 
+type
+  SortOrder* = enum soNone, soAscending, soDescending
+  HeaderCellState* = enum hcNormal, hcHot, hcPressed
+
+proc drawHeaderCell*(c: Canvas, control: Control, cell: RectF, caption: string,
+                     align: HAlign, fill: Color, state: HeaderCellState, order: SortOrder) =
+  ## One column of a header that is painted in `fill` already.
+  let t = control.theme
+  case state
+  of hcNormal: discard
+  of hcHot: c.fillRect(cell, if control.ownColor: shade(fill, 0.08'f32) else: t.hover)
+  of hcPressed: c.fillRect(cell, if control.ownColor: shade(fill, 0.14'f32) else: t.pressed)
+  var tr = rectF(cell.x + HeaderPad, cell.y, max(cell.w - 2 * HeaderPad, 0), cell.h)
+  if order != soNone: tr.w = max(tr.w - SortArrowRoom, 0)
+  c.pushClip(cell)
+  c.textRect(caption, control.font.bold, tr, control.ink(t, fill), align, vaCenter)
+  if order != soNone:
+    drawArrow(c, pointF(cell.right - 11, cell.y + cell.h / 2), 3.5,
+              if order == soAscending: adUp else: adDown, legible(t.textMuted, fill))
+  c.popClip()
+  c.fillRect(rectF(cell.right - 1, cell.y + 4, 1, cell.h - 8), t.border)
 
 proc drawCheckGlyph*(c: Canvas, box: RectF, state: CheckBoxState, t: Theme,
                      enabled = true) =

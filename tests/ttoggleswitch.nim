@@ -1,9 +1,12 @@
 ## ToggleSwitch, Control/Button onPaint, Application.appId/stayAliveWhenHidden,
 ## and Form.bringToFront tests.
 
-import std/[unittest, os]
+import std/unittest
 import nimvcl
 import nimvcl/controls/toggleswitch
+from sdl3 import LibName
+
+proc sdlGetenv(name: cstring): cstring {.cdecl, dynlib: LibName, importc: "SDL_getenv".}
 
 proc feed(f: Form, kind: EventKind, x = 0'f32, y = 0'f32, button = mbLeft,
           clicks = 1, shift: ShiftState = {}) =
@@ -151,22 +154,15 @@ suite "core fixes":
     check f.acceptsInput
     check not modalActive()
 
-  test "Form.bringToFront shows hidden form and restores XDG_ACTIVATION_TOKEN":
+  test "Form.bringToFront shows a hidden form and gives SDL the token":
     let f = newForm(nil, 200, 120)
     check not f.visible
-    let hadPrev = existsEnv("XDG_ACTIVATION_TOKEN")
-    let prev = if hadPrev: getEnv("XDG_ACTIVATION_TOKEN") else: ""
-    delEnv("XDG_ACTIVATION_TOKEN")
+    var seen = ""
+    f.onShow = proc(s: Control) = seen = $sdlGetenv("XDG_ACTIVATION_TOKEN")
     f.bringToFront("test-token-123")
     check f.visible and f.hasWindow
-    check not existsEnv("XDG_ACTIVATION_TOKEN")
-
-    putEnv("XDG_ACTIVATION_TOKEN", "orig-token")
+    check seen == "test-token-123"          # SDL reads it, not only the process
+    check $sdlGetenv("XDG_ACTIVATION_TOKEN") == ""
     f.hide()
-    check not f.visible
-    f.bringToFront("temp-token")
-    check f.visible
-    check getEnv("XDG_ACTIVATION_TOKEN") == "orig-token"
-
-    if hadPrev: putEnv("XDG_ACTIVATION_TOKEN", prev)
-    else: delEnv("XDG_ACTIVATION_TOKEN")
+    f.bringToFront()
+    check f.visible and seen == ""

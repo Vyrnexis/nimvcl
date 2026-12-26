@@ -269,6 +269,8 @@ suite "StatusNotifierItem helpers":
     var flood: seq[int32]
     for _ in 1 .. 100_000: flood.add 1'i32
     check groupIds(items, flood) == @[1'i32]
+    # the same id twice in a menu is one answer
+    check groupIds(@[SniMenuItem(id: 1, children: @[SniMenuItem(id: 1)])], @[]) == @[0'i32, 1]
 
   test "GetGroupProperties reply size is projected":
     var big = SniMenuItem(id: 1, label: "x")

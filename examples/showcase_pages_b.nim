@@ -278,6 +278,7 @@ proc buildLayout*(ctx: Showcase, body: Container) =
   left.constraints = constraints(minWidth = 120)
   let split = newSplitter(g3, alLeft)
   split.minSize = 120
+  split.collapsible = true
   split.margins = spacing(0, 4, 0, 10)
   let right = newPanel(g3, "", 0, 0, 570, 190)
   right.align = alClient
@@ -307,7 +308,7 @@ proc star(cx, cy, r1, r2: float32, n = 5, rot = -PI / 2): seq[PointF] =
     let r = if i mod 2 == 0: r1 else: r2
     result.add pointF(cx + r * cos(a).float32, cy + r * sin(a).float32)
 
-proc buildPainting*(ctx: Showcase, body: Container) =
+proc buildCanvas(ctx: Showcase, body: Container) =
   var phase = 0.0
   var trail: seq[PointF]
   let top = newPanel(body, "", 0, 0, 810, 34)
@@ -435,6 +436,101 @@ proc buildPainting*(ctx: Showcase, body: Container) =
       c.fillEllipse(rectF(wx, a.bottom - 6, ww, 6), t.surfaceAlt)
       c.fillEllipse(rectF(bx, by - 12, 24, 24), rgb(0x22, 0xa5, 0x5e))
 
+proc drawShapes(c: Canvas, r: RectF, turn: float32) =
+  ## Paths with gradients under a transform; the printed page uses it too.
+  let size = min(r.w / 3, r.h)
+  proc cell(i: int): RectF = rectF(r.x + (i.float32 + 0.5) * r.w / 3 - size / 2, r.y, size, size)
+  block:                                          # a heart of curves, dashed around
+    let q = cell(0)
+    let u = q.w / 100
+    var heart = PathData()
+    heart.moveTo(50, 88)
+    heart.curveTo(-20, 40, 15, -5, 50, 25)
+    heart.curveTo(85, -5, 120, 40, 50, 88)
+    heart.closePath()
+    c.pushTransform(translation(q.x, q.y) * scaling(u))
+    c.fillPath(heart, radialGradient(38, 32, 70, rgb(0xff, 0xb4, 0xc8), rgb(0xd8, 0x1e, 0x5b)))
+    c.strokePath(heart, rgb(0x8a, 0x10, 0x3a), pen(2.5, lcRound, ljRound, [0'f32, 5]))
+    c.popTransform()
+  block:                                          # a ring: the second ellipse is a hole
+    let q = cell(1).inflate(-size * 0.08)
+    var ring = PathData()
+    ring.addEllipse(q)
+    ring.addEllipse(q.inflate(-q.w * 0.24))
+    c.fillPath(ring, linearGradient(q.x, q.y, q.right, q.bottom,
+      [gradientStop(0, rgb(0x4f, 0x46, 0xe5)), gradientStop(0.5, rgb(0x06, 0xb6, 0xd4)),
+       gradientStop(1, rgb(0x22, 0xa5, 0x5e))]), frEvenOdd)
+  block:                                          # everything turns, text included
+    let q = cell(2)
+    let (cx, cy) = (q.x + q.w / 2, q.y + q.h / 2)
+    c.pushTransform(rotation(turn, cx, cy))
+    let card = rectF(cx - size * 0.38, cy - size * 0.2, size * 0.76, size * 0.4)
+    c.fillRoundRect(card, size * 0.06, linearGradient(card.x, 0, card.right, 0,
+                                                       rgb(0xf5, 0x9e, 0x0b), rgb(0xe1, 0x4d, 0x8a)))
+    c.textRect("Turned", font(size = size * 0.14, style = {fsBold}), card, clWhite, taCenter, vaCenter)
+    c.popTransform()
+
+proc buildDrawing(ctx: Showcase, body: Container) =
+  let shapes = card(body, "Paths, gradients and transforms", 12, 10, 784, 216,
+                    {akLeft, akTop, akRight})
+  let box = newPaintBox(shapes, 16, 28, 752, 140)
+  box.anchors = {akLeft, akTop, akRight}
+  discard ctx.mutedLabel(shapes, "&Turn:", 16, 182)
+  let turn = newTrackBar(shapes, 64, 176, 260, 30)
+  turn.min = -180
+  turn.max = 180
+  turn.position = -20
+  turn.frequency = 45
+  turn.onChange = proc(s: Control) = box.invalidate()
+  box.onPaint = proc(s: Control, c: Canvas) = c.drawShapes(s.clientRect, turn.position.float32)
+
+  let charts = card(body, "SimpleChart: chartKind = ckPie, ckBar", 12, 236, 490, 262)
+  let kinds = [("Pie", ckPie), ("Bars", ckBar)]
+  for i, (title, kind) in kinds:
+    let chart = newSimpleChart(charts, title, kind, 12 + i.float32 * 236, 28, 228, 222)
+    chart.labels = @["Nim", "Python", "C", "Other"]
+    chart.values = @[42'f32, 27, 19, 12]
+    if kind == ckBar:                             # by default a bar has the accent color
+      chart.pointColors = @[rgb(0xf5, 0x9e, 0x0b), rgb(0x4f, 0x46, 0xe5), rgb(0x06, 0xb6, 0xd4),
+                            rgb(0xe1, 0x4d, 0x8a)]
+
+  let printing = card(body, "Printing", 514, 236, 282, 262, {akLeft, akTop, akRight})
+  let info = newLabel(printing, "PrintDialog asks for the printer or a PDF file; Printer draws " &
+                                "the pages with the same Canvas as a control.", 16, 32, 250, 64)
+  info.font = font(size = 13)
+  info.autoSize = false
+  info.wordWrap = true
+  let dialog = newPrintDialog(body)
+  dialog.maxPage = 2
+  let print = newButton(printing, "&Print two pages...", 16, 104, 180, 32)
+  print.hint = "PrintDialog, then beginDoc, newPage and endDoc"
+  print.onClick = proc(s: Control) =
+    let printer = newPrinter("nimvcl showcase")
+    if not dialog.execute(printer): return
+    try:
+      printer.beginDoc()
+      var first = true
+      for page in 1 .. 2:
+        if not dialog.includes(page): continue
+        if not first: printer.newPage()
+        first = false
+        let r = printer.contentRect
+        printer.canvas.drawText("Page " & $page & " of the nimvcl showcase",
+                                font(size = 20, style = {fsBold}), r.x, r.y, clBlack)
+        printer.canvas.drawShapes(rectF(r.x, r.y + 60, r.w, 200), page.float32 * -20)
+      printer.endDoc()
+      ctx.say(if printer.fileName.len > 0: "Saved " & printer.fileName else: "Sent to the printer")
+    except PrintError as e:
+      if printer.printing: printer.abort()
+      discard messageDlg(e.msg, mtError, {mbOK})
+
+proc buildPainting*(ctx: Showcase, body: Container) =
+  let pages = newPageControl(body)
+  pages.align = alClient
+  ctx.paintPages = pages
+  ctx.buildCanvas(newTabSheet(pages, "&Canvas"))
+  ctx.buildDrawing(newTabSheet(pages, "&Paths, charts and printing"))
+
 # ============================================================ 8. dialogs and menus
 
 proc buildDialogs*(ctx: Showcase, body: Container) =
@@ -483,6 +579,8 @@ proc buildDialogs*(ctx: Showcase, body: Container) =
   od.multiSelect = true
   let sd = newSaveDialog(files)
   sd.title = "Save as"
+  sd.filters = @[("Text", "txt"), ("All files", "*")]
+  sd.defaultExt = "txt"
   let fd = newSelectFolderDialog(files)
   fd.title = "Choose a folder"
   let ob = newButton(files, "&Open files...", 16, 32, 170, 32)
@@ -535,6 +633,7 @@ proc buildDialogs*(ctx: Showcase, body: Container) =
     area.alignment = taCenter
     it1.checked = false
     ctx.say "Panel reset")
+  reset.hint = "Restore the panel defaults"
   reset.imageIndex = icOpen
   let about = menu.addItem("&About this menu", proc(s: MenuItem) =
     showMessage("Popup menus are real popup windows: icons, shortcuts, checks, radio items and submenus."))
@@ -701,10 +800,10 @@ proc buildRichView*(ctx: Showcase, body: Container) =
   top.align = alTop
   top.borderStyle = pbNone
   top.margins = spacing(0, 0, 0, 8)
-  let seg = newSegmentedControl(top, @["Overview", "Desktop API"], itemIndex = 0,
-                                0, 4, 240)
-  let padSw = newToggleSwitch(top, "&Wide padding", true, 260, 8)
-  let linkStatus = ctx.mutedLabel(top, "Click a link in the document", 430, 10, 370, 22)
+  let seg = newSegmentedControl(top, @["Overview", "Desktop API", "Chat log"], itemIndex = 0,
+                                0, 4, 300)
+  let padSw = newToggleSwitch(top, "&Wide padding", true, 316, 8)
+  let linkStatus = ctx.mutedLabel(top, "Click a link in the document", 480, 10, 250, 22)
   linkStatus.anchors = {akLeft, akTop, akRight}
 
   let frame = newPanel(body)
@@ -714,14 +813,43 @@ proc buildRichView*(ctx: Showcase, body: Container) =
   let rv = newRichView(frame)
   rv.align = alClient
   rv.padding = 20'f32
-  let docs = [makeOverviewDoc(), makeApiDoc()]
+  let docs = [makeOverviewDoc(), makeApiDoc(), RichDocument()]
+  # The chat log: a line four times a second, the last 200 are kept. It follows
+  # the end until you scroll up, and again once you scroll back down.
+  rv.maxBlocks = 200
+  rv.markerText = "New messages"
+  let chat = newTimer(frame, 250)
+  chat.enabled = false
+  let bar = newFindBar(body)              # Find: marks the matches in the document
+  bar.align = alTop
+  bar.visible = false
+  bar.textView = rv
+  let findBtn = newButton(top, "&Find", 740, 4, 60, 30)
+  findBtn.anchors = {akTop, akRight}
+  findBtn.onClick = proc(s: Control) =
+    bar.visible = true
+    bar.findEdit.setFocus()
+  var lines = 0
+  chat.onTimer = proc(t: Timer) =
+    inc lines
+    if lines mod 50 == 10: rv.setMarker()
+    rv.appendBlock RichBlock(hangIndent: 110, runs: @[
+      RichRun(text: now().format("HH:mm") & "  ", color: rv.theme.textMuted),
+      RichRun(text: ["ann", "bob", "cleo"][lines mod 3] & "\t", styles: {rsBold},
+              color: [hex"#2563eb", hex"#16a34a", hex"#db2777"][lines mod 3]),
+      RichRun(text: ["", "👍 ", "", "😀🎉 ", ""][lines mod 5] & "message " & $lines & repeat(" and some more words", lines mod 7))])
   rv.document = docs[0]
+  rv.onLinkHover = proc(s: Control, href: string) =
+    linkStatus.caption = href
   rv.onLinkClick = proc(s: Control, href: string) =
     linkStatus.caption = "Clicked link: " & href
     ctx.say "Link clicked: " & href
   seg.onChange = proc(s: Control) =
     if seg.itemIndex >= 0:
+      rv.followEnd = false                 # a new document starts at the top
       rv.document = docs[seg.itemIndex]
+      rv.followEnd = seg.itemIndex == 2
+      chat.enabled = seg.itemIndex == 2
       ctx.say "RichView: " & seg.items[seg.itemIndex]
   padSw.onChange = proc(s: Control) =
     rv.padding = if padSw.checked: 20'f32 else: 10'f32

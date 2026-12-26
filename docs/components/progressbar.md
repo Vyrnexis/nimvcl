@@ -29,6 +29,7 @@ busy.style = pbsMarquee                   # indeterminate
 | `step` | int | Amount added by `stepIt` (default 10) |
 | `style` | `ProgressStyle` | `pbsNormal` or `pbsMarquee` (sliding block) |
 | `orientation` | `Orientation` | `orHorizontal` or `orVertical` |
+| `showInTaskbar` | bool | The form's taskbar button shows the progress too, while the bar is visible and between `min` and `max` |
 | `fraction` | float32 | `position` as 0..1 (read-only) |
 | `color` | Color | Own background: the track; the bar stays `theme.accent`. Set it and `parentColor` turns off |
 | `font.color` | Color | Text color (VCL `Font.Color`); alpha 0 (the default) uses the theme's text color. `fontColor` is a shortcut |
@@ -51,6 +52,10 @@ busy.style = pbsMarquee                   # indeterminate
 * Set `position` only from the UI thread. From a worker, use
   [`runOnUi`](../guide/threads-and-timers.md).
 * The marquee runs only while the bar is visible and costs nothing otherwise.
+* `showInTaskbar` needs SDL 3.4. It works on Windows, macOS (the Dock) and Linux
+  desktops such as KDE Plasma; on Linux the program must have a `.desktop` file
+  named after `Application.appId`. For a paused or failed task, or without a bar, call
+  `form.setTaskbarProgress(tsError, 0.4)` and `form.setTaskbarProgress(tsNone)`.
 * `position` is clamped to `min .. max`.
 
 [Back to the index](../README.md)

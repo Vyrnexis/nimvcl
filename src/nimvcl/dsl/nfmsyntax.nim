@@ -174,7 +174,12 @@ const reservedNames = [
   "visible", "visualRect", "wantsTextInput", "width", "win",
   "windowActivated", "windowState",
   "popupMenu", "action", "onMouseWheel", "onKeyDown", "onKeyUp", "onKeyPress",
-  "onPaint"]
+  "onPaint", "onPaintOver", "onDropFiles", "onDropText", "onContextPopup",
+  "borderIcons", "opacity", "fullScreen", "dropPos", "flash", "prepareForDesign",
+  "hasEditMenu", "editCommands", "runEditCommand",
+  "dragMode", "dragCursor", "onStartDrag", "onDragOver", "onDragDrop", "onEndDrag",
+  "dragOver", "dragDrop", "dragStartsAt", "dragScroll", "beginDrag", "dragging",
+  "windowOrigin", "acceptsDrag"]
 
 const hardReservedNames = [
   # The names the `form`/`loadForm` macros have always refused: a child of the
@@ -548,8 +553,11 @@ proc add*(n: NfmNode, name: string, v: NfmValue) =
   n.props.add NfmProp(name: name, value: v)
 
 func formatNumber*(f: float): string =
-  ## A number as short text: a whole `float32` value without the fraction.
+  ## A number as short text, a whole one without the fraction. A value that fits
+  ## a `float32` (most properties are one) is written as short as that allows.
   let f32 = float32(f)
+  if float64(f32) != f:
+    return if abs(f) < 1e15 and f == float64(int64(f)): $int64(f) else: $f
   if abs(f32) < 1e9 and f32 == float32(int64(f32)): $int64(f32) else: $f32
 
 func nfmInt*(i: int64): NfmValue = NfmValue(kind: nvInt, text: $i)
@@ -613,7 +621,7 @@ proc nimExpr(cls, prop: string, v: NfmValue,
   ## property it is assigned to. A few properties have a text form that is not
   ## their Nim type: `shortcut`, `columns`/`rows` of a `GridPanel`, `lines` of a
   ## `Memo`, the item lists of the views and grids (`items`, `cells`,
-  ## `colWidths`, `rowHeights`).
+  ## `colWidths`, `rowHeights`, `colAlignments`, `colEditors`, `colPickLists`).
   result.prop = prop
   case v.kind
   of nvInt, nvFloat, nvBool: result.expr = v.text
@@ -621,9 +629,12 @@ proc nimExpr(cls, prop: string, v: NfmValue,
     if prop == "shortcut": result.expr = "shortcut(" & nimStr(v.text) & ")"
     elif cls == "GridPanel" and (prop == "columns" or prop == "rows"):
       result.expr = "parseGridSizes(" & nimStr(v.text) & ")"
-    elif cls in ["DrawGrid", "StringGrid"] and (prop == "colWidths" or prop == "rowHeights"):
+    elif cls in ["DrawGrid", "StringGrid"] and (prop == "colWidths" or prop == "rowHeights" or prop == "colEditors"):
       # not the Nim `colWidths` (an indexable view): the text accessors
       result.prop = prop & "Text"
+      result.expr = nimStr(v.text)
+    elif cls == "StringGrid" and prop == "colAlignments":
+      result.prop = "colAlignmentsText"
       result.expr = nimStr(v.text)
     else: result.expr = nimStr(v.text)
   of nvIdent:
@@ -634,8 +645,9 @@ proc nimExpr(cls, prop: string, v: NfmValue,
     if cls == "Memo" and prop == "lines":
       result.prop = "text"
       result.expr = nimStr(v.items.join("\n"))
-    elif cls == "StringGrid" and prop == "cells":
-      result.prop = "cellLines"
+    elif (cls == "StringGrid" and prop == "cells") or
+         (cls in ["DrawGrid", "StringGrid"] and prop == "colPickLists"):
+      result.prop = if prop == "cells": "cellLines" else: "colPickListsLines"
       var parts: seq[string]
       for s in v.items: parts.add nimStr(s)
       result.expr = "@[" & parts.join(", ") & "]"

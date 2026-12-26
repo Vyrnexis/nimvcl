@@ -455,6 +455,63 @@ proc stripBom(text: string): string =
     text.substr(3)
   else: text
 
+proc checkDirectives(c: var NifCtx): int =
+  ## The reader skips what it does not know in the `(.nif27)` lines at the top, and
+  ## so may take the text after them for something else than `checkNumbers` does.
+  ## Only plain words, numbers and strings pass. Returns where the form starts.
+  let s = c.pm.text
+  result = 0
+  while true:
+    while result < s.len and s[result] in Whitespace: inc result
+    if not s.continuesWith("(.", result): return
+    let start = result
+    let isIndex = s.continuesWith("(.indexat", result)
+    inc result
+    while result < s.len and s[result] != ')':
+      let first = result
+      case s[result]
+      of '"':
+        result = s.find('"', result + 1)
+        if result < 0: c.fail(first, "the string has no end")
+        inc result
+      of Whitespace: inc result
+      of Letters, Digits, '.', '_', '-', '+':
+        while result < s.len and s[result] in Letters + Digits + {'.', '_', '-', '+'}:
+          inc result
+        if isIndex and first > start + 1 and result - first > 15:
+          c.fail(first, "the index position is out of range")
+      else: c.fail(result, "unexpected `" & s[result] & "` in a directive")
+    if result >= s.len: c.fail(start, "the directive has no end")
+    inc result
+
+proc checkNumbers(c: var NifCtx) =
+  ## The reader ends the program, or raises a Defect, for a number that is out of
+  ## range in a line info suffix (`@col,line,file`) or an `(.indexat` directive.
+  ## Neither says anything in a form file, so look before it reads them.
+  let s = c.pm.text
+  var i = c.checkDirectives()
+  while i < s.len:
+    case s[i]
+    of '"', '#':                            # a string or comment
+      let stop = s.find(s[i], i + 1)
+      if stop < 0: return                  # the reader reports it
+      i = stop + 1
+    of '@', '~':
+      let at = i
+      if s[i] == '@': inc i
+      for part in 0 .. 1:                  # column, line
+        if i < s.len and s[i] == '~': inc i
+        let first = i
+        while i < s.len and s[i] in Letters + Digits: inc i
+        if i - first > 5: c.fail(at, "the line information is out of range")
+        if i >= s.len or s[i] != ',': break
+        inc i
+        if part == 1:                      # the file name, up to where the reader ends it
+          while i < s.len and s[i] notin Whitespace + {'(', ')', '[', ']', '{', '}', '~',
+                                                       '#', '\'', '"', ':', '@'}: inc i
+      if i == at: inc i
+    else: inc i
+
 proc parseNifForm*(text: string, fileName = ""): NfmNode =
   ## Parses a `.nif` form file into its root object. Raises `NfmError` with the
   ## position of the problem (`file:line:col: message`, 1-based). A leading
@@ -463,6 +520,7 @@ proc parseNifForm*(text: string, fileName = ""): NfmNode =
   ## on its own is an error.
   var c = NifCtx(fileName: fileName,
                  pm: PosMap(text: stripBom(text), line: 1, col: 1))
+  c.checkNumbers()
   var r = openFromBuffer(c.pm.text, "")
   let top = c.readTree(r)
   if top.kids.len == 0:
@@ -777,8 +835,11 @@ proc convertNfmFiles*(paths: openArray[string]): seq[NfmConversion] =
   ## ancestor that is not in `paths` stays as it is (a note says so) and is
   ## refused when the form is loaded. Every result is checked to read back as
   ## the same tree. The caller decides what to write: all results without an
-  ## error, or nothing when there is one.
+  ## error, or nothing when there is one. Distinct inputs targeting the same
+  ## output are all errors, even if the caller permits overwriting files.
+  result = @[]
   var trees = newSeq[NfmNode](paths.len)
+  var outputs = initTable[string, int]()
   var keyIndex = initTable[string, int]()
   var ancestorOf = newSeq[int](paths.len)     # index in `paths` of the ancestor, or -1
   var ancestorName = newSeq[string](paths.len)  # the ancestor as the .nfm names it
@@ -794,6 +855,18 @@ proc convertNfmFiles*(paths: openArray[string]): seq[NfmConversion] =
         r.error = "listed more than once"
       else:
         keyIndex[k] = i
+        # The output itself may not exist yet. Resolve its directory so two
+        # paths through different directory links cannot overwrite each other.
+        let (folder, file) = splitPath(r.outPath)
+        let dest = try: nfmKey(expandFilename(if folder.len == 0: "." else: folder) / file)
+                   except OSError: nfmKey(r.outPath)
+        if dest in outputs:
+          let first = outputs[dest]
+          r.error = "conflicting output " & r.outPath & " with " & paths[first]
+          result[first].error = "conflicting output " & r.outPath & " with " & path
+          result.add r
+          continue
+        outputs[dest] = i
         try:
           trees[i] = parseNfm(readFile(path), path)
         except CatchableError as e:

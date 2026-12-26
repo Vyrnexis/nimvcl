@@ -11,25 +11,40 @@
 
 import std/strutils
 
-const propDeps*: array[19, (string, seq[string])] = [
+const propDeps* = [
   ("tabIndex", @["tabs"]),                       # a page must exist before it is selected
-  ("width", @["kind", "orientation"]),           # changing the orientation swaps width and height
-  ("height", @["kind", "orientation"]),
-  ("itemIndex", @["items"]),                     # ... likewise a list row
-  ("text", @["itemIndex"]),                      # an edit text overrides the selected row's
+  ("left", @["replaceMode"]),                    # a find bar keeps its right edge when it changes
+  ("top", @["replaceMode"]),
+  ("width", @["kind", "orientation", "replaceMode", "minWidth", "maxWidth"]),   # changing the orientation swaps width and height
+  ("height", @["kind", "orientation", "replaceMode"]),
+  ("itemIndex", @["items", "count"]),                 # ... likewise a list row
+  ("text", @["itemIndex", "editMask"]),          # an edit text overrides the selected row's / applies after mask
   ("value", @["minValue", "maxValue", "decimals"]), # values are clamped and rounded to range/precision
   ("position", @["min", "max", "pageSize"]),
+  ("lowValue", @["min", "max", "minGap"]),
+  ("highValue", @["min", "max", "minGap"]),
   ("cells", @["colCount", "rowCount"]),          # grid cells outside the grid are dropped
   ("colWidths", @["colCount", "defaultColWidth"]),
   ("rowHeights", @["rowCount", "defaultRowHeight"]),
+  ("colAlignments", @["colCount"]),
+  ("colEditors", @["colCount"]),
+  ("colPickLists", @["colCount"]),
+  ("items", @["ownerData"]),                     # changing the mode clears the list
+  ("itemsCount", @["ownerData"]),
+  ("itemValues", @["items", "sorted"]),          # a sorted list orders its items first
   ("itemImages", @["items"]),                    # per-item data needs the items
   ("itemSelectedImages", @["items"]),
-  ("checkedItems", @["items", "itemImages", "propagateChecks"]),
+  ("checkedItems", @["items", "itemImages", "propagateChecks", "itemsCount"]),
   ("checkedIndexLines", @["items"]),             # checked indices need the items
   ("valueLines", @["labels"]),                   # keep chart values ordered after labels
   ("expandedHeight", @["headerHeight", "height"]), # preserve intended height over collapsed height
   ("expanded", @["headerHeight", "expandedHeight", "height"]),
+  ("collapsed", @["align", "collapsible", "minSize"]), # neighbour depends on align
   ("imageIndex", @["images"]),
+  ("dateIso", @["allowEmpty", "minDate", "maxDate"]),
+  ("timeIso", @["allowEmpty", "showSeconds", "minTime", "maxTime"]),
+  ("stickyScroll", @["folding"]),
+  ("path", @["root", "showHidden", "showFiles"]),   # a folder tree must show it
   ("textRole", @["font"])]                       # the role replaces an own font colour
 
 proc depsOf*(name: string): seq[string] =

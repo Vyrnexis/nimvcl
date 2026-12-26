@@ -436,3 +436,106 @@ suite "textutil":
     check firstInvalidUtf8("", 0, 8) == -1
     check firstInvalidUtf8("abc", 5, 8) == -1
     check firstInvalidUtf8("ab\xFF", 1) == 2
+
+suite "editmodel: grapheme clusters":
+  test "a joiner between letters does not make them one":
+    let s = "\u0645\u200D\u0646"          # Persian letters
+    check nextCluster(s, 0) == 5
+    check prevCluster(s, s.len) == 5
+    check nextCluster(s, 5) == s.len
+
+  test "prevCluster / nextCluster / snapCluster basics":
+    # combining acute: e + U+0301
+    let comb = "a" & "e\u{0301}" & "b"
+    check nextCluster(comb, 0) == 1
+    check nextCluster(comb, 1) == 4
+    check nextCluster(comb, 4) == 5
+    check prevCluster(comb, 5) == 4
+    check prevCluster(comb, 4) == 1
+    check prevCluster(comb, 1) == 0
+    check snapCluster(comb, 2) == 1
+
+    # variation selector: heart + U+FE0F
+    let vs = "\u{2764}\u{FE0F}x"
+    check nextCluster(vs, 0) == vs.len - 1
+    check prevCluster(vs, vs.len - 1) == 0
+
+    # skin tone modifier: waving hand + medium-dark
+    let skin = "\u{1F44B}\u{1F3FE}!"
+    check nextCluster(skin, 0) == skin.len - 1
+    check prevCluster(skin, skin.len - 1) == 0
+
+    # ZWJ family sequence
+    let fam = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}"
+    check nextCluster(fam, 0) == fam.len
+    check prevCluster(fam, fam.len) == 0
+    check snapCluster(fam, 4) == 0
+
+    # regional indicator pairs (US, GB, then lone U)
+    let flags = "\u{1F1FA}\u{1F1F8}\u{1F1EC}\u{1F1E7}\u{1F1FA}"
+    check nextCluster(flags, 0) == 8
+    check nextCluster(flags, 8) == 16
+    check nextCluster(flags, 16) == 20
+    check prevCluster(flags, 20) == 16
+    check prevCluster(flags, 16) == 8
+    check prevCluster(flags, 8) == 0
+
+    # keycap: 1 + FE0F + 20E3
+    let kc = "1\u{FE0F}\u{20E3}z"
+    check nextCluster(kc, 0) == kc.len - 1
+    check prevCluster(kc, kc.len - 1) == 0
+
+    # tag sequence (Scotland flag)
+    let tag = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}!"
+    check nextCluster(tag, 0) == tag.len - 1
+    check prevCluster(tag, tag.len - 1) == 0
+
+    # invalid UTF-8 stays safe
+    let bad = "\xFF\xFEa\x80b"
+    var i = 0
+    while i < bad.len:
+      let n = nextCluster(bad, i)
+      check n > i
+      i = n
+    i = bad.len
+    while i > 0:
+      let p = prevCluster(bad, i)
+      check p < i
+      i = p
+
+  test "moveLeft, moveRight, deleteBackward, deleteForward treat clusters as one":
+    let fam = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}"
+    let m = newEditModel("a" & fam & "b")
+    m.moveLeft()
+    check m.caret == 1 + fam.len
+    m.moveLeft()
+    check m.caret == 1
+    m.moveRight()
+    check m.caret == 1 + fam.len
+    m.moveRight(extend = true)
+    check m.selectedText == "b"
+    m.setCaret(1 + fam.len)
+    check m.deleteBackward()
+    check m.text == "ab"
+    m.setText("a" & fam & "b")
+    m.setCaret(1)
+    check m.deleteForward()
+    check m.text == "ab"
+
+  test "clusters are the same in both directions":
+    const parts = ["a", " ", "é", "e\u0301", "\u{1F1FA}", "\u{1F1F8}", "\uFE0F", "\u0301",
+                   "\u200D", "\u{1F468}", "\u{1F3FD}", "1\uFE0F\u20E3", "漢"]
+    var n = 7
+    for round in 1 .. 4000:
+      var s = ""
+      for i in 1 .. 5:
+        n = (n * 1103515245 + 12345) and 0x7fffffff
+        s.add parts[(n shr 8) mod parts.len]
+      var fwd, back = @[0]
+      while fwd[^1] < s.len: fwd.add nextCluster(s, fwd[^1])
+      back = @[s.len]
+      while back[0] > 0: back.insert(prevCluster(s, back[0]), 0)
+      if fwd != back:
+        checkpoint $cast[seq[byte]](s) & " " & $fwd & " " & $back
+        check false
+        break

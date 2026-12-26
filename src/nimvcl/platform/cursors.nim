@@ -8,6 +8,8 @@ var
   made: array[Cursor, bool]
   current = crDefault
   haveCurrent = false
+  wanted = crArrow            # what the control under the mouse asks for
+  forced = crDefault          # for the whole application, else crDefault
 
 proc systemId(c: Cursor): sdl.SystemCursor =
   case c
@@ -24,8 +26,11 @@ proc systemId(c: Cursor): sdl.SystemCursor =
   of crNo: sdl.SYSTEM_CURSOR_NOT_ALLOWED
 
 proc setCursorShape*(c: Cursor) =
-  ## Makes `c` the current cursor (no-op when it already is).
-  let c = if c == crDefault: crArrow else: c
+  ## Makes `c` the current cursor (no-op when it already is), or remembers it
+  ## while `forceCursor` is on.
+  wanted = if c == crDefault: crArrow else: c
+  if sdl.wasInit(sdl.INIT_VIDEO) == 0: return      # a failed cursor would be cached
+  let c = if forced != crDefault: forced else: wanted
   if haveCurrent and current == c: return
   if not made[c]:
     cache[c] = sdl.createSystemCursor(systemId(c))
@@ -35,6 +40,15 @@ proc setCursorShape*(c: Cursor) =
     current = c
     haveCurrent = true
 
+proc forcedCursor*(): Cursor = forced
+proc forceCursor*(c: Cursor) =
+  ## Shows `c` whatever control is under the mouse; `crDefault` ends that.
+  if c == forced: return
+  forced = c
+  setCursorShape(wanted)
+  if sdl.wasInit(sdl.INIT_VIDEO) != 0:
+    sdl.pumpEvents()      # sends it now (Wayland): the caller is about to be busy
+
 proc freeCursors*() =
   ## Destroys the cached cursors (call before SDL quits).
   for c in Cursor:
@@ -42,3 +56,4 @@ proc freeCursors*() =
     cache[c] = nil
     made[c] = false
   haveCurrent = false
+  forced = crDefault

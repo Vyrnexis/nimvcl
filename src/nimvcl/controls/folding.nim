@@ -62,6 +62,7 @@ type
     hiddenCache: seq[tuple[a, b: int]]
     hiddenBefore: seq[int]        ## hidden lines in the ranges before range k
     hiddenDirty: bool
+    fHiddenRev: int               ## bumped whenever `hiddenCache` is rebuilt
     fRevision: int                ## bumped whenever the region list is rebuilt
     markerStarts*, markerEnds*: seq[string]
     onChanged*: proc()            ## regions or collapsed set changed
@@ -300,6 +301,7 @@ proc expandAll*(f: FoldMap) =
 proc ensureHidden(f: FoldMap) =
   if f.dirty: f.rebuild()
   if f.hiddenDirty:
+    inc f.fHiddenRev
     f.hiddenCache.setLen 0
     for s in f.collapsed:
       let e = f.foldEnd(s)
@@ -320,6 +322,11 @@ proc hiddenRanges*(f: FoldMap): lent seq[tuple[a, b: int]] =
   f.ensureHidden()
   f.hiddenCache
 
+proc hiddenRevision*(f: FoldMap): int =
+  ## Changes whenever `hiddenRanges` may have changed; a key for caches.
+  f.ensureHidden()
+  f.fHiddenRev
+
 proc isHidden*(f: FoldMap, line: int): bool =
   f.ensureHidden()
   let k = f.hiddenCache.lowerBound(line, proc(r: tuple[a, b: int], v: int): int =
@@ -328,6 +335,7 @@ proc isHidden*(f: FoldMap, line: int): bool =
 
 proc expandTo*(f: FoldMap, line: int) =
   ## Expands every collapsed region hiding `line` (e.g. before jumping there).
+  if f.dirty: f.rebuild()             # may drop collapsed lines: not in the loop
   var any = false
   var k = 0
   while k < f.collapsed.len:
@@ -338,6 +346,19 @@ proc expandTo*(f: FoldMap, line: int) =
       any = true
     else: inc k
   if any: f.changed()
+
+proc swapLines*(f: FoldMap, first, last, nbFirst, nbLast: int) =
+  ## The model is about to swap the lines `first .. last` with the neighbouring
+  ## lines `nbFirst .. nbLast`, in one change: collapsed headers go with their
+  ## lines. Call it right before that change.
+  let size = last - first + 1
+  let nbSize = nbLast - nbFirst + 1
+  let up = nbFirst < first
+  for s in f.collapsed.mitems:
+    if s >= first and s <= last: s += (if up: -nbSize else: nbSize)
+    elif s >= nbFirst and s <= nbLast: s += (if up: size else: -size)
+  f.collapsed.sort()
+  f.hiddenDirty = true
 
 proc visibleLineCount*(f: FoldMap): int =
   result = f.model.lineCount

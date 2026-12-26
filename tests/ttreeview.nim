@@ -2,7 +2,8 @@
 
 import std/[unittest, os, monotimes, times, strutils]
 import nimvcl
-import nimvcl/controls/[scrolling, listbox, imagelist, treeview]
+import nimvcl/controls/[scrolling, listbox, imagelist, treeview, hint]
+import nimvcl/dsl/nfm
 
 proc feed(f: Form, kind: EventKind, x = 0'f32, y = 0'f32, button = mbLeft,
           clicks = 1, shift: ShiftState = {}) =
@@ -60,6 +61,13 @@ proc rowTexts(tv: TreeView): string =
   for i in 0 ..< tv.rowCount:
     if i > 0: result.add ","
     result.add tv.nodeAtRow(i).text
+
+type
+  PayloadObj = object of RootObj
+    gone: ptr int
+  Payload = ref PayloadObj
+proc `=destroy`(p: PayloadObj) =
+  if p.gone != nil: inc p.gone[]
 
 suite "treeview":
   setup:
@@ -1009,3 +1017,478 @@ suite "treeview design-time node data":
     check tv.checkedItems == @["0", "1", "2"]
     tv.checkedItems = @[]
     check tv.items[0].checked == cbUnchecked and tv.items[0].children[0].checked == cbUnchecked
+
+suite "treeview moveTo, sorting and drag-and-drop":
+  setup:
+    Application.init()
+    Application.forceScale = 0
+  teardown:
+    for f in openForms(): f.freeWindow()
+
+  test "moveTo covers all attach modes and preserves state":
+    let f = newShown()
+    let tv = mkTree(f)
+    let a = tv.items.addChild(nil, "A")
+    let a1 = a.addChild("A1")
+    a.expanded = true
+    let marker = new Button
+    a.data = marker
+    let b = tv.items.addChild(nil, "B")
+    let c = tv.items.addChild(nil, "C")
+    tv.selected = a
+    a.moveTo(c, naAdd)
+    check tv.items.top(0) == b and tv.items.top(1) == c and tv.items.top(2) == a
+    check a.data == marker and a.expanded and a.child(0) == a1 and tv.selected == a
+    a.moveTo(b, naAddFirst)
+    check tv.items.top(0) == a
+    a.moveTo(c, naInsert)
+    check tv.items.top(0) == b and tv.items.top(1) == a and tv.items.top(2) == c
+    a.moveTo(b, naAddChild)
+    check b.child(0) == a and a.level == 1 and a1.level == 2
+    let d = b.addChild("D")
+    a.moveTo(b, naAddChildFirst)
+    check b.child(0) == a and b.child(1) == d
+    a.moveTo(nil, naAdd)
+    check tv.items.top(tv.items.topCount - 1) == a and a.level == 0 and a1.level == 1
+    expect ValueError:
+      a.moveTo(a, naAddChild)
+    expect ValueError:
+      a.moveTo(a1, naAddChild)
+    check a.level == 0 and a1.parent == a
+
+  test "alphaSort and customSort are stable, preserve selection and do not expand lazy nodes":
+    let f = newShown()
+    let tv = mkTree(f)
+    let c = tv.items.addChild(nil, "c")
+    let a1 = tv.items.addChild(nil, "a")
+    let a2 = tv.items.addChild(nil, "A")
+    let b = tv.items.addChild(nil, "b")
+    let lazy = tv.items.addChild(nil, "lazy")
+    lazy.hasChildren = true
+    var expandedCalls = 0
+    tv.onExpanding = proc(s: Control, n: TreeNode, allow: var bool) = inc expandedCalls
+    tv.selected = b
+    tv.alphaSort()
+    check tv.items.top(0) == a1 and tv.items.top(1) == a2
+    check tv.items.top(2) == b and tv.items.top(3) == c
+    check tv.selected == b and expandedCalls == 0
+    c.addChild("z")
+    c.addChild("m")
+    c.alphaSort(recurse = false)
+    check c.child(0).text == "m" and c.child(1).text == "z"
+    tv.customSort(proc(x, y: TreeNode): int = cmp(y.text, x.text))
+    check tv.items.top(0).text == "lazy"
+
+  test "dragStartsAt, dropTarget, dragOver and dragDrop":
+    let f = newShown()
+    let tv = mkTree(f)
+    let a = tv.items.addChild(nil, "Alpha")
+    let a1 = a.addChild("sub")
+    let b = tv.items.addChild(nil, "Beta")
+    tv.checkboxes = true
+    f.settle()
+    let lr = tv.labelRect(a)
+    let er = tv.expanderRect(a)
+    let cr = tv.checkRect(a)
+    check tv.dragStartsAt(lr.x + 2, lr.y + lr.h / 2)
+    check not tv.dragStartsAt(er.x + 2, er.y + er.h / 2)
+    check not tv.dragStartsAt(cr.x + 2, cr.y + cr.h / 2)
+    check not tv.dragStartsAt(tv.viewport.right - 2, tv.viewport.bottom - 2)
+    tv.onDragOver = proc(s, src: Control, x, y: float32, st: DragState, accept: var bool) =
+      accept = true
+    var accept = true
+    let bRect = tv.labelRect(b)
+    tv.dragOver(tv, bRect.x + 2, bRect.y + 2, dsDragMove, accept)
+    check tv.dropTarget == b
+    accept = false
+    tv.dragOver(tv, bRect.x + 2, bRect.y + 2, dsDragLeave, accept)
+    check tv.dropTarget == nil
+    accept = true
+    tv.dragOver(tv, bRect.x + 2, bRect.y + 2, dsDragMove, accept)
+    check tv.dropTarget == b
+    var sawTarget: TreeNode = nil
+    tv.onDragDrop = proc(s, src: Control, x, y: float32) =
+      sawTarget = tv.dropTarget
+      raise newException(ValueError, "boom")
+    expect ValueError:
+      tv.dragDrop(tv, bRect.x + 2, bRect.y + 2)
+    check sawTarget == b and tv.dropTarget == nil
+    check a1.parent == a
+
+  test "dmAutomatic multi-select defers deselect until mouse up without drag":
+    let f = newShown()
+    let tv = mkTree(f)
+    tv.multiSelect = true
+    tv.dragMode = dmAutomatic
+    let a = tv.items.addChild(nil, "Alpha")
+    let b = tv.items.addChild(nil, "Beta")
+    tv.selected = a
+    b.selected = true
+    check tv.selCount == 2
+    f.settle()
+    let ar = tv.labelRect(a)
+    let p = tv.clientToForm(pointF(ar.x + 4, ar.y + ar.h / 2))
+    f.feed(ekMouseDown, p.x, p.y)
+    check tv.selCount == 2
+    f.feed(ekMouseUp, p.x, p.y)
+    check tv.selCount == 1 and tv.selected == a
+
+  test "bold and textColor update label metrics, editor font and repaint":
+    let f = newShown()
+    let tv = mkTree(f)
+    let n = tv.items.addChild(nil, "Important node")
+    f.settle()
+    discard f.paintIfDirty()
+    let w0 = tv.labelRect(n).w
+    n.bold = true
+    check n.bold and f.paintIfDirty()
+    let w1 = tv.labelRect(n).w
+    check w1 >= w0
+    n.textColor = rgb(200, 40, 40)
+    check n.textColor == rgb(200, 40, 40) and f.paintIfDirty()
+    n.textColor = rgb(200, 40, 40)
+    check not f.paintIfDirty()
+    check tv.beginEdit(n)
+    check fsBold in tv.editControl.font.style
+    tv.endEdit(cancel = true)
+    n.bold = false
+    check not n.bold and f.paintIfDirty()
+    check tv.labelRect(n).w == w0
+
+  test "showClippedHints and clippedHint return full text when clipped":
+    let f = newShown()
+    let tv = mkTree(f)
+    check tv.showClippedHints
+    check tv.hasKeyboardHint
+    let short = tv.items.addChild(nil, "Hi")
+    let longText = "A very long tree node label that definitely overflows the right edge"
+    let longNode = tv.items.addChild(nil, longText)
+    f.settle()
+    discard f.paintIfDirty()
+    let lp = tv.labelRect(longNode)
+    let sp = tv.labelRect(short)
+    check tv.clippedHint(pointF(sp.x + 2, sp.y + 2), false).text == ""
+    check tv.clippedHint(pointF(lp.x + 2, lp.y + 2), false).text == longText
+    tv.selected = longNode
+    check tv.clippedHint(pointF(0, 0), true).text == longText
+    tv.showClippedHints = false
+    check not tv.hasKeyboardHint
+    check tv.clippedHint(pointF(lp.x + 2, lp.y + 2), false).text == ""
+
+  test "moveTo into collapsed parent prunes selection, focus, editor and checks":
+    let f = newShown()
+    let tv = mkTree(f)
+    tv.checkboxes = true
+    tv.propagateChecks = true
+    let pOld = tv.items.addChild(nil, "Old")
+    let nMove = pOld.addChild("Move")
+    discard pOld.addChild("Stay")
+    pOld.expand()
+    nMove.checked = cbChecked
+    check pOld.checked == cbGrayed
+    let pCollapsed = tv.items.addChild(nil, "Collapsed")
+    discard pCollapsed.addChild("Existing")
+    check pCollapsed.checked == cbUnchecked
+    tv.selected = nMove
+    check tv.beginEdit(nMove)
+    check tv.isEditing
+    nMove.moveTo(pCollapsed, naAddChild)
+    check not nMove.isVisible
+    check not tv.isSelected(nMove)
+    check tv.selected != nMove
+    check not tv.isEditing
+    check pOld.checked == cbUnchecked
+    check pCollapsed.checked == cbGrayed
+
+  test "dragOver clears dropTarget when onDragOver cancels the drag":
+    let f = newShown()
+    let src = newTreeView(f, 0, 0, 100, 100)
+    let a = src.items.addChild(nil, "Src")
+    let tv = newTreeView(f, 120, 0, 150, 100)
+    let target = tv.items.addChild(nil, "Dst")
+    f.settle()
+    src.beginDrag(immediate = true)
+    let tr = tv.labelRect(target)
+    let p = tv.clientToForm(pointF(tr.x + 2, tr.y + 2))
+    tv.onDragOver = proc(s, source: Control, x, y: float32, st: DragState,
+                         accept: var bool) =
+      if st != dsDragLeave:
+        accept = true
+        endDrag(false)
+    f.feed(ekMouseMove, p.x, p.y, shift = {ssLeft})
+    check dragSource() == nil
+    check tv.dropTarget == nil
+    check a.text == "Src"
+
+  test "rowSelect allows dragStartsAt on thRow; deferred deselect requires same node":
+    let f = newShown()
+    let tv = mkTree(f)
+    tv.rowSelect = true
+    tv.multiSelect = true
+    tv.dragMode = dmAutomatic
+    let a = tv.items.addChild(nil, "A")
+    let b = tv.items.addChild(nil, "B")
+    f.settle()
+    let rr = tv.nodeRect(a)
+    check tv.dragStartsAt(rr.right - 10, rr.y + rr.h / 2)
+    # Without starting a drag (turn off dragStart via rowSelect=false after press?
+    # Better: press on row with rowSelect=true, then release far below on empty area)
+    tv.selected = a
+    b.selected = true
+    check tv.selCount == 2
+    tv.rowSelect = false
+    let lr = tv.labelRect(a)
+    let downPt = tv.clientToForm(pointF(lr.x + 2, lr.y + lr.h / 2))
+    f.feed(ekMouseDown, downPt.x, downPt.y)
+    let offPt = tv.clientToForm(pointF(tv.viewport.right - 5, tv.viewport.bottom - 5))
+    f.feed(ekMouseUp, offPt.x, offPt.y)
+    check tv.selCount == 2
+
+  test "showClippedHints dismisses hint on scroll, resize, focus loss and mutation":
+    let f = newShown()
+    let tv = mkTree(f, 82)
+    let longText = "A very long tree node label that definitely overflows the right edge"
+    let n0 = tv.items.addChild(nil, longText)
+    for i in 1 .. 10: tv.items.addChild(nil, "Item " & $i)
+    f.settle()
+    Application.showHint = true
+    Application.hintPause = 20
+    tv.selected = n0
+    tv.setFocus()
+    proc showHint() =
+      let lp = tv.labelRect(n0)
+      let p = tv.clientToForm(pointF(lp.x + 2, lp.y + lp.h / 2))
+      f.feed(ekMouseMove, p.x, p.y)
+      let t0 = getMonoTime()
+      while not hintVisible() and (getMonoTime() - t0).inMilliseconds < 500:
+        Application.processMessages(10)
+      check hintVisible()
+    showHint()
+    tv.scrollBy(0, 20)
+    check not hintVisible()
+    tv.scrollTo(0, 0)
+    showHint()
+    tv.width = 260
+    f.settle()
+    check not hintVisible()
+    showHint()
+    n0.text = longText & "!"
+    check not hintVisible()
+    showHint()
+    tv.doExit()
+    check not hintVisible()
+
+suite "treeview columns":
+  setup:
+    Application.init()
+    Application.forceScale = 0
+  teardown:
+    for f in openForms(): f.freeWindow()
+
+  proc filled(f: Form): TreeView =
+    result = mkTree(f)
+    result.columns.add("Name", 120)
+    let size = result.columns.add("Size", 60, taRight)
+    size.maxWidth = 90
+    result.columns.add("Kind", 100)
+    result.nodeLines = @["src\t\tFolder", "  main.nim\t14 KB\tNim", "  a.nim\t2 KB\tNim",
+                         "docs\t\tFolder"]
+    f.settle()
+
+  test "texts of the columns":
+    let f = newShown()
+    let tv = filled(f)
+    let src = tv.items.top(0)
+    check src.text == "src" and src.subItems == @["", "Folder"]
+    check src.child(0).columnText(0) == "main.nim" and src.child(0).columnText(1) == "14 KB"
+    check src.child(0).columnText(7) == ""
+    src.child(1).setColumnText(4, "x")
+    check src.child(1).subItems == @["2 KB", "Nim", "", "x"]
+    src.child(1).setColumnText(0, "b.nim")
+    check tv.nodeLines[2] == "  b.nim\t2 KB\tNim\t\tx"
+
+  test "the header moves the rows down and the tree stays in its column":
+    let f = newShown()
+    let tv = filled(f)
+    let (src, docs) = (tv.items.top(0), tv.items.top(1))
+    check tv.headerHeight == 24
+    check tv.nodeRect(src).y == 25
+    check tv.contentSize.w == 280
+    docs.text = "a label that is far too long for its column"
+    f.settle()
+    check tv.contentSize.w == 280
+    check tv.labelRect(docs).right <= 121.5'f32
+    check tv.hitTestAt(pointF(130, tv.nodeRect(docs).y + 5)) == (docs, thRow)
+    check tv.nodeHint(docs) == docs.text
+    check tv.clippedHint(pointF(130, tv.nodeRect(src).y + 5), false).text == ""
+    src.setColumnText(1, "a size nobody can read")
+    check tv.clippedHint(pointF(130, tv.nodeRect(src).y + 5), false).text == src.columnText(1)
+    # deeper than the column is wide: nothing to hit, nothing drawn outside
+    var n = docs
+    for i in 1 .. 12: n = n.addChild("deep")
+    n.makeVisible()
+    f.settle()
+    check tv.labelRect(n).w == 0
+    tv.showHeader = false
+    check tv.headerHeight == 0 and tv.nodeRect(tv.nodeAtRow(0)).y <= 1
+    while tv.columns.len > 0: tv.columns.delete(0)
+    f.settle()
+    check tv.contentSize.w > 280
+
+  test "header: click, resize, fit":
+    let f = newShown()
+    let tv = filled(f)
+    var log: seq[string]
+    tv.onColumnClick = proc(s: Control, c: TreeColumn) =
+      log.add c.caption
+      tv.sortByColumn(c.index, if tv.sortOrder == soAscending: soDescending else: soAscending)
+    tv.onColumnResize = proc(s: Control, c: TreeColumn) = log.add c.caption & " " & $c.width
+    let o = tv.clientToForm(pointF(0, 0))
+    tv.items.top(0).expand()
+    f.click(o.x + 150, o.y + 10)                    # Size
+    check log == @["Size"] and tv.sortColumn == 1
+    check tv.rowTexts == "docs,src,main.nim,a.nim" or tv.rowTexts == "src,main.nim,a.nim,docs"
+    check tv.selected == nil                        # the header selects nothing
+    f.click(o.x + 50, o.y + 10)
+    f.click(o.x + 50, o.y + 10)
+    check tv.sortOrder == soAscending or tv.sortOrder == soDescending
+    log.setLen(0)
+    # pressed on one column, released on another: no click
+    f.feed(ekMouseDown, o.x + 50, o.y + 10)
+    f.feed(ekMouseMove, o.x + 150, o.y + 10, shift = {ssLeft})
+    f.feed(ekMouseUp, o.x + 150, o.y + 10)
+    check log.len == 0
+    f.feed(ekMouseMove, o.x + 121, o.y + 10)
+    check tv.cursor == crSizeWE and tv.columnBorderAt(pointF(121, 10)) == 0
+    f.feed(ekMouseDown, o.x + 121, o.y + 10)
+    f.feed(ekMouseMove, o.x + 141, o.y + 10, shift = {ssLeft})
+    f.feed(ekMouseMove, o.x - 400, o.y + 10, shift = {ssLeft})
+    f.feed(ekMouseUp, o.x - 400, o.y + 10)
+    check log == @["Name 140.0", "Name 20.0"]
+    check tv.cursor == crDefault                     # let go outside the header
+    f.feed(ekMouseMove, o.x + 60, o.y + 60)
+    check tv.cursor == crDefault
+    f.click(o.x + 21, o.y + 10, clicks = 2)          # fits
+    check tv.columns[0].width > 60
+    tv.columns[1].width = 500
+    check tv.columns[1].width == 90
+    f.feed(ekMouseMove, o.x + 1 + tv.columns[0].width, o.y + 10)
+    check tv.cursor == crSizeWE
+    tv.columns.move(1, 2)                            # the border went away
+    check tv.cursor == crDefault
+    tv.columns.move(2, 1)
+    tv.columns[1].resizable = false
+    check tv.columnBorderAt(pointF(1 + tv.columns[0].width + 90, 10)) == -1
+
+  test "sorting and moving columns":
+    let f = newShown()
+    let tv = filled(f)
+    tv.expandAll()
+    tv.sortByColumn(1)
+    check tv.rowTexts == "src,main.nim,a.nim,docs"   # "14 KB" before "2 KB"
+    tv.sortByColumn(0, soDescending)
+    check tv.rowTexts == "src,main.nim,a.nim,docs"
+    tv.sortByColumn(0)
+    check tv.rowTexts == "docs,src,a.nim,main.nim"
+    tv.columns.move(0, 2)
+    check tv.sortColumn == 2 and tv.columns[2].caption == "Name"
+    check tv.nodeLines == @["\tFolder\tdocs", "\tFolder\tsrc", "  2 KB\tNim\ta.nim",
+                            "  14 KB\tNim\tmain.nim"]
+    tv.columns.move(2, 0)
+    check tv.rowTexts == "docs,src,a.nim,main.nim"
+    tv.columns.delete(1)
+    check tv.columns.len == 2 and tv.sortColumn == 0
+    tv.columns.delete(0)
+    check tv.sortColumn == -1
+
+  test "painting, own cells, and other parts of the tree":
+    let f = newShown()
+    let tv = filled(f)
+    tv.expandAll()
+    var cells: seq[string]
+    tv.onCustomDrawSubItem = proc(s: Control, c: Canvas, n: TreeNode, column: int, r: RectF,
+                                  st: ItemStates, def: var bool) =
+      if n.level == 0: cells.add n.text & $column
+    tv.gridLines = true
+    tv.rowSelect = true
+    tv.sortColumn = 0
+    tv.sortOrder = soDescending
+    tv.selected = tv.items.top(1)
+    f.settle()
+    check cells == @["src1", "src2", "docs1", "docs2"]
+    check tv.beginEdit(tv.items.top(1))
+    check tv.editControl.left + tv.editControl.width <= 121
+    tv.endEdit(cancel = true)
+    tv.scrollTo(60, 0)
+    f.settle()
+    let o = tv.clientToForm(pointF(0, 0))
+    check tv.columnAt(pointF(70, 10)) == 1           # scrolls with the rows
+    f.click(o.x + 180, o.y + 24 + 30)                # rowSelect: any cell
+    check tv.selected.text == "main.nim"
+
+  test "form files":
+    let f = newShown()
+    f.name = "F"
+    let tv = filled(f)
+    tv.name = "tv"
+    tv.gridLines = true
+    let g = loadNfm(formToNfm(f))
+    let back = TreeView(g.findComponent("tv"))
+    check back.columns.len == 3 and back.gridLines
+    check back.columns[1].alignment == taRight and back.columns[1].maxWidth == 90
+    check back.nodeLines == tv.nodeLines
+    tv.columns[0].minWidth = 10
+    tv.columns[0].width = 12
+    check TreeView(loadNfm(formToNfm(f)).findComponent("tv")).columns[0].width == 12
+
+  test "no tooltip for text that custom drawing replaced":
+    let f = newShown()
+    let tv = newTreeView(f, 0, 0, 90, 100)
+    discard tv.columns.add("Name", 50)
+    discard tv.columns.add("Secret", 40)
+    let n = tv.items.addChild(nil, "a very long node label")
+    n.subItems = @["a very long column text"]
+    var (rows, cells) = (false, false)
+    tv.onCustomDrawItem = proc(s: Control, c: Canvas, n: TreeNode, r: RectF,
+                               st: ItemStates, def: var bool) = def = rows
+    tv.onCustomDrawSubItem = proc(s: Control, c: Canvas, n: TreeNode, col: int, r: RectF,
+                                  st: ItemStates, def: var bool) = def = cells
+    proc cell(): string =
+      let r = tv.nodeRect(n)
+      tv.clippedHint(pointF(60, r.y + r.h / 2), false).text
+    settle f
+    check tv.nodeHint(n) == "" and cell() == ""
+    rows = true
+    tv.invalidate()
+    settle f
+    check tv.nodeHint(n) == n.text and cell() == ""
+    cells = true
+    tv.invalidate()
+    settle f
+    check cell() == n.columnText(1)
+
+  test "custom drawing: hints before the first paint, removed nodes are let go":
+    let f = newShown()
+    let tv = newTreeView(f, 0, 0, 120, 80)
+    tv.onCustomDrawItem = proc(s: Control, c: Canvas, n: TreeNode, r: RectF,
+                               st: ItemStates, def: var bool) = def = n.text[0] == 'l'
+    let n = tv.items.addChild(nil, "long enough to be clipped in this tree")
+    check tv.nodeHint(n) == n.text
+    var gone = 0
+    block:
+      let own = tv.items.addChild(nil, "own drawing")
+      own.data = Payload(gone: addr gone)
+    settle f
+    tv.visible = false
+    tv.items.clear()
+    GC_fullCollect()
+    check gone == 1
+
+  test "F2 is free when the tree is read-only":
+    let f = newShown()
+    let tv = newTreeView(f)
+    tv.readOnly = true
+    tv.selected = tv.items.addChild(nil, "a")
+    var k = keyF2
+    tv.doKeyDown(k, {})
+    check k == keyF2

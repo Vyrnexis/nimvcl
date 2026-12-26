@@ -72,6 +72,17 @@ proc pumpUntil(done: proc(): bool, seconds = 20.0) =
   while not done() and (getMonoTime() - t0).inMilliseconds < int(seconds * 1000):
     Application.processMessages(5)
 
+var earlyRan = false
+proc early() {.nimcall.} = earlyRan = true
+
+suite "before init":
+  test "a job queued before init wakes the loop":
+    Application.queue(early)               # nothing has started SDL yet
+    Application.init()
+    let started = getMonoTime()
+    Application.processMessages(2000)
+    check earlyRan and inMilliseconds(getMonoTime() - started) < 1000
+
 suite "Application.queue":
   setup:
     Application.init()

@@ -321,8 +321,8 @@ proc ensureFontRegistry() =
   if "mono" notin families:
     families["mono"] = FontFiles(regular: bundledFont("NotoSansMono-Regular.ttf"))
   # NotoColorEmoji.ttf is deliberately NOT probed: SDL_ttf 3.2 does not scale
-  # CBDT bitmap strikes, so its glyphs render at a fixed 136x128 px. Opt in
-  # with addFallbackFontFile once colour glyph scaling is solved.
+  # CBDT bitmap strikes, so its glyphs render at a fixed 136x128 px. `RichView`
+  # shows colour emoji through `emoji.nim`, which scales them itself.
   # The Noto symbol fonts sit in different folders per distribution:
   # /usr/share/fonts/noto (Arch, openSUSE), /usr/share/fonts/google-noto
   # (Fedora, google-noto-sans-symbols2-fonts) and /usr/share/fonts/truetype/noto
@@ -707,7 +707,8 @@ proc fontSource*(spec: FontSpec): string =
   ## `registerFontFamilyData`), "embedded" (bundled, in the binary) or "disk"
   ## (bundled file loaded from `NIMVCL_ASSETS` or the assets folder).
   let r = resolveFont(spec)
-  let fam = if spec.family.len == 0: DefaultFamily else: spec.family.toLowerAscii
+  let name = spec.family.strip()
+  let fam = if name.len == 0: DefaultFamily else: name.toLowerAscii
   if r.isSystem: "system"
   elif fam in userFamilies and fam in families: "registered"
   elif r.path.startsWith(EmbeddedPrefix): "embedded"

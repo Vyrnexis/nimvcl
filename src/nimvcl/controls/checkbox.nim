@@ -21,6 +21,7 @@ proc `state=`*(b: CheckBox, v: CheckBoxState) =
   if v == b.fState: return
   b.fState = v
   b.invalidate()
+  b.notifyValue()
   if b.onChange != nil: b.onChange(b)
 
 func checked*(b: CheckBox): bool = b.fState == cbChecked
@@ -31,6 +32,20 @@ func allowGrayed*(b: CheckBox): bool = b.fAllowGrayed
 proc `allowGrayed=`*(b: CheckBox, v: bool) =
   b.fAllowGrayed = v
   if not v and b.fState == cbGrayed: b.state = cbUnchecked
+
+method hasValue*(b: CheckBox): bool = true
+method valueText*(b: CheckBox): string =
+  ## "" while grayed.
+  case b.fState
+  of cbChecked: "true"
+  of cbUnchecked: "false"
+  of cbGrayed: ""
+method setValueText*(b: CheckBox, s: string): bool =
+  result = true
+  if s == "true": b.state = cbChecked
+  elif s == "false": b.state = cbUnchecked
+  elif s.len == 0 and b.fAllowGrayed: b.state = cbGrayed
+  else: result = false
 
 proc toggle*(b: CheckBox) =
   ## Advances the state as a click does (without firing `onClick`).

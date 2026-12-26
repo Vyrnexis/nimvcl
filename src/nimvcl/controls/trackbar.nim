@@ -35,11 +35,19 @@ func isDragging*(t: TrackBar): bool = t.fDragging
 
 proc moved(t: TrackBar) =
   t.invalidate()
+  t.notifyValue()
   let h = t.onChange        # copy: the handler may clear or replace itself
   if h != nil: h(t)
 
 proc `position=`*(t: TrackBar, v: int) =
   if t.fRng.setPos(v): t.moved()
+
+method hasValue*(t: TrackBar): bool = true
+method valueText*(t: TrackBar): string = $t.fRng.pos
+method setValueText*(t: TrackBar, s: string): bool =
+  var n = 0
+  result = s.parseWhole(n)
+  if result: t.position = n
 
 proc `min=`*(t: TrackBar, v: int) =
   let m = t.fRng.setMin(v)  # re-clamps; onChange only when the position moved
@@ -76,15 +84,10 @@ func travel(t: TrackBar): float32 =
 
 func posToAxis*(t: TrackBar, pos: int): float32 =
   ## Centre of the thumb for `pos`, along the main axis.
-  let span = t.fRng.hi - t.fRng.lo
-  let f = if span <= 0: 0'f32 else: float32(pos - t.fRng.lo) / float32(span)
-  ThumbSize / 2 + f * t.travel
+  ThumbSize / 2 + float32(fraction(t.fRng.lo, t.fRng.hi, pos) * float64(t.travel))
 
 func axisToPos(t: TrackBar, a: float32): int =
-  let span = t.fRng.hi - t.fRng.lo
-  if span <= 0: return t.fRng.lo
-  let f = clamp((a - ThumbSize / 2) / t.travel, 0'f32, 1'f32)
-  t.fRng.lo + int(round(f * float32(span)))
+  atFraction(t.fRng.lo, t.fRng.hi, float64(a - ThumbSize / 2) / float64(t.travel))
 
 func lineCoord(t: TrackBar): float32 =
   ## Cross-axis centre of the groove and thumb.
@@ -101,6 +104,9 @@ func thumbRect*(t: TrackBar): RectF =
 proc axisOf(t: TrackBar, x, y: float32): float32 = (if t.horiz: x else: y)
 
 # ---------------------------------------------------------------- behaviour
+
+proc moveBy(t: TrackBar, delta: int) =
+  t.position = satAdd(t.fRng.pos, delta, t.fRng.lo, t.fRng.hi)
 
 method canFocus*(t: TrackBar): bool = t.isVisible and t.isEnabled
 
@@ -124,8 +130,8 @@ method doMouseDown*(t: TrackBar, button: MouseButton, shift: ShiftState,
     else:
       let a = t.axisOf(x, y)
       let cur = t.posToAxis(t.fRng.pos)
-      if a < cur: t.position = t.fRng.pos - t.fPage
-      else: t.position = t.fRng.pos + t.fPage
+      if a < cur: t.moveBy(-t.fPage)
+      else: t.moveBy(t.fPage)
     t.invalidate()
   procCall doMouseDown(Control(t), button, shift, x, y)
 
@@ -148,10 +154,10 @@ method doKeyDown*(t: TrackBar, key: var Key, shift: ShiftState) =
   procCall doKeyDown(Control(t), key, shift)
   if key == Key(0) or shift * {ssCtrl, ssAlt, ssSuper} != {}: return
   var handled = true
-  if key == keyLeft or key == keyUp: t.position = t.fRng.pos - t.fLine
-  elif key == keyRight or key == keyDown: t.position = t.fRng.pos + t.fLine
-  elif key == keyPageUp: t.position = t.fRng.pos - t.fPage
-  elif key == keyPageDown: t.position = t.fRng.pos + t.fPage
+  if key == keyLeft or key == keyUp: t.moveBy(-t.fLine)
+  elif key == keyRight or key == keyDown: t.moveBy(t.fLine)
+  elif key == keyPageUp: t.moveBy(-t.fPage)
+  elif key == keyPageDown: t.moveBy(t.fPage)
   elif key == keyHome: t.position = t.fRng.lo
   elif key == keyEnd: t.position = t.fRng.hi
   else: handled = false
@@ -162,7 +168,7 @@ method doMouseWheel*(t: TrackBar, shift: ShiftState, dx, dy: float32,
   ## A focused bar steps by `lineSize` per wheel notch (up: toward `max`).
   if not handled and dy != 0 and t.focused and t.isEnabled:
     let n = system.max(int(abs(dy)), 1)
-    t.position = t.fRng.pos + (if dy > 0: 1 else: -1) * n * t.fLine
+    t.moveBy((if dy > 0: 1 else: -1) * satMul(n, t.fLine))
     handled = true
   procCall doMouseWheel(Control(t), shift, dx, dy, handled)
 
@@ -203,23 +209,19 @@ method paint*(t: TrackBar, c: Canvas) =
     c.fillRoundRect(part, g / 2, if en: th.accent else: th.textDisabled)
   # ticks
   if t.fFreq > 0 and t.fRng.hi > t.fRng.lo:
-    var v = t.fRng.lo
     let tickCol = if en: th.borderStrong else: th.border
-    let off = if t.horiz: t.height * 0.4 else: t.width * 0.4
-    # at most one tick per MinTickGap px: a huge range with a small frequency
-    # must not draw thousands of lines on every paint
-    let travel = (if t.horiz: t.width else: t.height) - ThumbSize
-    let ticks = (t.fRng.hi - t.fRng.lo) div t.fFreq + 1
-    let skip = system.max(1, int(ceil(MinTickGap * ticks.float32 / system.max(travel, 1'f32))))
-    let step = t.fFreq * skip
-    while v <= t.fRng.hi:
-      let p = t.posToAxis(v)
+    let at = (if t.horiz: t.height * 0.4 else: t.width * 0.4) + ThumbSize / 2
+    let span = spanU64(t.fRng.lo, t.fRng.hi)
+    let step = tickStep(span, t.fFreq, t.travel / MinTickGap)
+    var off = 0'u64
+    while off <= span:
+      let p = t.posToAxis(addOffset(t.fRng.lo, off))
       if t.horiz:
-        c.line(p, off + ThumbSize / 2 + 3, p, off + ThumbSize / 2 + 8, tickCol, 1)
+        c.line(p, at + 3, p, at + 8, tickCol, 1)
       else:
-        c.line(off + ThumbSize / 2 + 3, p, off + ThumbSize / 2 + 8, p, tickCol, 1)
-      if t.fRng.hi - v < step: break      # no overflow near high(int)
-      v += step
+        c.line(at + 3, p, at + 8, p, tickCol, 1)
+      if span - off < step: break
+      off += step
   # thumb
   let r = t.thumbRect
   let st = t.visualState(t.fHot, t.fDragging)

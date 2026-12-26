@@ -7,7 +7,7 @@
 ## scales points (coordScale = userZoom); on X11 and Windows points are device
 ## pixels, so the display content scale goes into coordScale.
 
-import std/[strutils, math]
+import std/[strutils, math, dynlib]
 import sdl3 except Color, Cursor
 from sdl3_image import nil
 import ../graphics/[geometry, image]
@@ -150,6 +150,21 @@ proc dropBackbuffer*(w: PlatformWindow) =
   w.bbW = 0
   w.bbH = 0
 
+proc recreateRenderer*(w: PlatformWindow) =
+  ## Replaces the renderer of an owned window after
+  ## `SDL_EVENT_RENDER_DEVICE_LOST`. The `RenderContext` bound to the old
+  ## renderer must be closed BEFORE this. Raises `IOError` when SDL cannot create
+  ## a renderer; the window then has none, and this can be called again.
+  doAssert w.owned, "recreateRenderer: the host app owns this renderer"
+  w.dropBackbuffer()
+  if w.renderer != nil:
+    destroyRenderer(w.renderer)
+    w.renderer = nil
+  let r = createRenderer(w.window, nil)
+  if r == nil: raise newException(IOError, "createRenderer: " & sdlError())
+  discard setRenderVSync(r, 1)
+  w.renderer = r
+
 proc destroy*(w: PlatformWindow) =
   ## Destroys the renderer, then the window (when owned). The RenderContext
   ## bound to the renderer must be closed BEFORE this.
@@ -222,7 +237,107 @@ proc setMaxSize*(w: PlatformWindow, lw, lh: float32) =
 
 proc show*(w: PlatformWindow) = discard showWindow(w.window)
 proc hide*(w: PlatformWindow) = discard hideWindow(w.window)
+type SdlEnvironment = distinct pointer
+{.push cdecl, dynlib: LibName.}
+proc sdlEnvironment(): SdlEnvironment {.importc: "SDL_GetEnvironment".}
+proc setSdlVariable(env: SdlEnvironment, name, value: cstring, overwrite: bool): bool
+  {.importc: "SDL_SetEnvironmentVariable".}
+proc unsetSdlVariable(env: SdlEnvironment, name: cstring): bool
+  {.importc: "SDL_UnsetEnvironmentVariable".}
+{.pop.}
+
+proc setActivationToken*(token: string) =
+  ## The token SDL gives the Wayland compositor with the next window it shows;
+  ## "" for none. SDL reads its own copy of the environment, made when it starts,
+  ## so `putEnv` would not reach it.
+  if token.len > 0:
+    discard setSdlVariable(sdlEnvironment(), "XDG_ACTIVATION_TOKEN", token.cstring, true)
+  else: discard unsetSdlVariable(sdlEnvironment(), "XDG_ACTIVATION_TOKEN")
+
 proc raiseWindow*(w: PlatformWindow) = discard sdl3.raiseWindow(w.window)
+
+proc setOpacity*(w: PlatformWindow, v: float32) = discard setWindowOpacity(w.window, v)
+
+proc setFullScreen*(w: PlatformWindow, v: bool): bool =
+  ## Fills the display without changing its mode, or goes back. Waits for the
+  ## answer; false when the platform does not support it.
+  result = setWindowFullscreen(w.window, v)
+  if result: discard syncWindow(w.window)
+
+proc isFullScreen*(w: PlatformWindow): bool =
+  w.window != nil and (getWindowFlags(w.window) and WINDOW_FULLSCREEN) != 0
+
+when defined(windows):
+  type LongPtr = int          # LONG_PTR
+  proc getStyle(h: pointer, index: cint): LongPtr {.stdcall, dynlib: "user32",
+    importc: (when sizeof(int) == 8: "GetWindowLongPtrW" else: "GetWindowLongW").}
+  proc setStyle(h: pointer, index: cint, v: LongPtr): LongPtr {.stdcall, dynlib: "user32",
+    importc: (when sizeof(int) == 8: "SetWindowLongPtrW" else: "SetWindowLongW").}
+  proc setWindowPos(h, after: pointer, x, y, cx, cy: cint, flags: cuint): cint
+    {.stdcall, dynlib: "user32", importc: "SetWindowPos".}
+
+proc setTitleButtons*(w: PlatformWindow, minimize, maximize: bool) =
+  ## Which of the minimise / maximise buttons the title bar has (Windows; elsewhere
+  ## the window manager decides and this does nothing). SDL sets the style again
+  ## with the border, the resizing and full screen: call it after those.
+  when defined(windows):
+    const
+      GwlStyle = -16.cint
+      MinBox = 0x20000
+      MaxBox = 0x10000
+      FrameChanged = 0x37.cuint     # NOSIZE, NOMOVE, NOZORDER, NOACTIVATE, FRAMECHANGED
+    let h = getPointerProperty(getWindowProperties(w.window),
+                               PROP_WINDOW_WIN32_HWND_POINTER.cstring, nil)
+    if h == nil: return
+    let old = getStyle(h, GwlStyle)
+    var v = if minimize: old or MinBox else: old and not MinBox
+    v = if maximize: v or MaxBox else: v and not MaxBox
+    if v == old: return
+    discard setStyle(h, GwlStyle, v)
+    discard setWindowPos(h, nil, 0, 0, 0, 0, FrameChanged)
+
+proc flash*(w: PlatformWindow, on: bool): bool =
+  ## Marks the window's taskbar entry until the window gets the focus (or takes
+  ## the mark away); false when the platform does not support it.
+  flashWindow(w.window, if on: FLASH_UNTIL_FOCUSED else: FLASH_CANCEL)
+
+type
+  TaskbarState* = enum
+    ## What a window's taskbar button says about a task that is running.
+    tsNone, tsIndeterminate, tsNormal, tsPaused, tsError
+
+  SetProgressState = proc(w: Window, state: ProgressState): bool {.cdecl, raises: [], gcsafe.}
+  SetProgressValue = proc(w: Window, value: cfloat): bool {.cdecl, raises: [], gcsafe.}
+
+var
+  progressLoaded: bool
+  setProgressState: SetProgressState
+  setProgressValue: SetProgressValue
+
+proc loadProgress(): bool =
+  ## SDL has these since 3.4 only. Used through the binding, they would stop the
+  ## program from starting with an older SDL.
+  if not progressLoaded:
+    progressLoaded = true
+    let lib = when defined(macosx): loadLib()         # linked, see nim.cfg
+              else: loadLib(LibName)
+    if lib != nil:                                    # stays loaded: SDL is in use
+      setProgressState = cast[SetProgressState](lib.symAddr("SDL_SetWindowProgressState"))
+      setProgressValue = cast[SetProgressValue](lib.symAddr("SDL_SetWindowProgressValue"))
+  setProgressState != nil and setProgressValue != nil
+
+proc setTaskbarProgress*(w: PlatformWindow, state: TaskbarState, value: float32): bool =
+  ## Shows `value` (0 .. 1) on the window's taskbar button; false when SDL or the
+  ## platform cannot.
+  if not loadProgress(): return false
+  let st = case state
+           of tsNone: PROGRESS_STATE_NONE
+           of tsIndeterminate: PROGRESS_STATE_INDETERMINATE
+           of tsNormal: PROGRESS_STATE_NORMAL
+           of tsPaused: PROGRESS_STATE_PAUSED
+           of tsError: PROGRESS_STATE_ERROR
+  if state notin {tsNone, tsIndeterminate} and not setProgressValue(w.window, value): return false
+  setProgressState(w.window, st)
 
 proc setBordered*(w: PlatformWindow, v: bool) = discard setWindowBordered(w.window, v)
 proc setResizable*(w: PlatformWindow, v: bool) = discard setWindowResizable(w.window, v)
@@ -434,6 +549,21 @@ proc displayUsableBounds*(w: PlatformWindow): tuple[ok: bool, x, y, w, h: float3
   var r: Rect
   if not getDisplayUsableBounds(getDisplayForWindow(w.window), r): return
   (true, float32(r.x), float32(r.y), float32(r.w), float32(r.h))
+
+proc allDisplayUsableBounds*(forcedScale, userZoom: float32): seq[RectF] =
+  ## Usable areas of all current displays, in the logical px that place a new
+  ## window (it starts with the scale of the primary display).
+  result = @[]
+  var count: cint = 0
+  let ids = getDisplays(count)
+  if ids == nil: return
+  defer: sdlFree(ids)
+  let cs = expectedCoordScale(getPrimaryDisplay(), forcedScale, userZoom)
+  for i in 0 ..< int(count):
+    var r = Rect()
+    if getDisplayUsableBounds(ids[i], r) and r.w > 0 and r.h > 0:
+      result.add rectF(float32(r.x) / cs, float32(r.y) / cs, float32(r.w) / cs,
+                       float32(r.h) / cs)
 
 func clampWindowRect*(wx, wy, ww, wh, bx, by, bw, bh,
                       top, left, bottom, right: int): tuple[x, y, w, h: int] =

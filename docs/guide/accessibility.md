@@ -75,8 +75,10 @@ snapshots of a subset of forms, call `retireA11yForm(form)` (or
 unless your program creates a bridge. There is no compile-time flag. It loads
 `libdbus-1` at run time, so there is no link dependency on D-Bus, GLib or at-spi2.
 It implements the `Accessible`, `Application`, `Component` and `Action`
-interfaces; `DoAction(0)` ("click") calls `onActivate` or, by default,
-`activateNode`.
+interfaces. A successful reply to `DoAction(0)` or `GrabFocus` means the bridge
+accepted the request. After sending the reply, `pump` runs the handler outside
+D-Bus dispatch. An activation calls `onActivate` or, by default, `activateNode`.
+If the handler opens a modal dialog, its event loop can keep answering queries.
 
 ```nim
 let bridge = newAtspiBridge("MyApp")

@@ -40,11 +40,11 @@ suite "message dialogs":
   setup:
     Application.init()
     Application.forceScale = 0
-    savedReraise = Application.reraiseDefects
-    Application.reraiseDefects = true     # a failed assertion in a dialog handler must fail the test
+    savedReraise = Application.reraiseErrors
+    Application.reraiseErrors = true     # a failed assertion in a dialog handler must fail the test
     onMainThread = true
   teardown:
-    Application.reraiseDefects = savedReraise
+    Application.reraiseErrors = savedReraise
     for f in openForms(): f.freeWindow()
 
   test "showMessage closes with Enter":
@@ -176,10 +176,10 @@ suite "input box":
   setup:
     Application.init()
     Application.forceScale = 0
-    savedReraise = Application.reraiseDefects
-    Application.reraiseDefects = true     # a failed assertion in a dialog handler must fail the test
+    savedReraise = Application.reraiseErrors
+    Application.reraiseErrors = true     # a failed assertion in a dialog handler must fail the test
   teardown:
-    Application.reraiseDefects = savedReraise
+    Application.reraiseErrors = savedReraise
     for f in openForms(): f.freeWindow()
 
   test "inputBox returns the text or the default":
@@ -220,8 +220,8 @@ suite "file dialogs":
   setup:
     Application.init()
     Application.forceScale = 0
-    savedReraise = Application.reraiseDefects
-    Application.reraiseDefects = true     # a failed assertion in a dialog handler must fail the test
+    savedReraise = Application.reraiseErrors
+    Application.reraiseErrors = true     # a failed assertion in a dialog handler must fail the test
     onMainThread = true
     realImpl = showFileDialogImpl
     showFileDialogImpl = fakeImpl
@@ -231,8 +231,42 @@ suite "file dialogs":
     for t in fakeThreads.mitems: joinThread(t)
     fakeThreads.setLen 0
     showFileDialogImpl = realImpl
-    Application.reraiseDefects = savedReraise
+    Application.reraiseErrors = savedReraise
     for f in openForms(): f.freeWindow()
+
+  test "SaveDialog: defaultExt, filterIndex and an existing file":
+    var reply: tuple[files: seq[string], filter: int]
+    var answer = mbCancel                  # no question expected
+    showFileDialogImpl = proc(req: FileDialogRequest, token: int, done: FileDialogDone) =
+      done(token, true, reply.files, reply.filter)
+      if answer in {mbYes, mbNo}:          # queued behind the reply: the question is open
+        whileModal: dlg.clickButton(answer)
+    let dir = getTempDir() / "nimvcl_save"
+    removeDir dir
+    createDir dir
+    defer: removeDir dir
+    let d = newSaveDialog()
+    d.filters = @[("Text", "txt;text"), ("Images", "png"), ("All", "*")]
+    proc run(name: string, filter = -1): string =
+      reply = (@[dir / name], filter)
+      if d.executeModal(): extractFilename(d.fileName) else: "cancelled"
+    check run("a") == "a" and d.filterIndex == -1        # off by default
+    d.defaultExt = ".log"
+    check run("a") == "a.log"
+    check run("a.md") == "a.md" and run(".profile") == ".profile"
+    check run("a", 1) == "a.png" and d.filterIndex == 1
+    check run("a", 2) == "a.log"                         # "*" names no extension
+    d.filters[1][1] = ".png"                             # a dot too many
+    check run("a", 1) == "a.png"
+    d.defaultExt = "."
+    check run("a", 2) == "a"
+    d.defaultExt = "log"
+    # `a.txt` exists, and the system only asked about `a`
+    writeFile(dir / "a.txt", "keep")
+    answer = mbNo
+    check run("a", 0) == "cancelled" and d.filterIndex == 2   # of the last successful run
+    answer = mbYes
+    check run("a", 0) == "a.txt"
 
   test "execute: the callback arrives on the UI thread":
     let d = newOpenDialog()

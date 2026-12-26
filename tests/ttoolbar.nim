@@ -350,3 +350,166 @@ suite "toolbar overflow":
     var caps: seq[string]
     for i in 0 ..< m.items.count: caps.add m.items[i].caption
     check "Hinted" in caps or "Last" in caps
+
+suite "ToolButton tbsDropDown":
+  test "width includes arrow, clicking arrow opens menu, main part fires onClick":
+    let f = newForm(nil, 400, 200)
+    f.show()
+    let bar = newToolBar(f)
+    let plain = newToolButton(bar, "Save", tbsButton)
+    let dd = newToolButton(bar, "Save", tbsDropDown)
+    let pm = newPopupMenu(f)
+    var chosen = 0
+    pm.addItem("Save As", proc(s: MenuItem) = inc chosen)
+    dd.dropDownMenu = pm
+    var clicks = 0
+    dd.onClick = proc(s: Control) = inc clicks
+    layoutIfNeeded(f)
+    check dd.preferredSize.w > plain.preferredSize.w
+    check dd.arrowRect.w > 0
+    # clicking main part fires onClick, not menu
+    dd.doMouseDown(mbLeft, {}, 4, dd.height / 2)
+    dd.doMouseUp(mbLeft, {}, 4, dd.height / 2)
+    dd.doClick()
+    check clicks == 1
+    check not dd.dropDownOpen
+    # clicking arrow opens menu below button without firing onClick
+    dd.doMouseDown(mbLeft, {}, dd.arrowRect.x + 2, dd.height / 2)
+    check dd.dropDownOpen
+    check clicks == 1
+    let pop = topPopup(f)
+    check pop != nil
+    closePopup(pop)
+    check not dd.dropDownOpen
+    check clicks == 1
+    # subsequent main-part click still fires onClick
+    dd.doClick()
+    check clicks == 2
+    # an arrow press without a menu, released elsewhere, does not eat a click
+    dd.dropDownMenu = nil
+    dd.doMouseDown(mbLeft, {}, dd.arrowRect.x + 2, dd.height / 2)
+    dd.doMouseDown(mbLeft, {}, 4, dd.height / 2)
+    dd.doClick()
+    check clicks == 3
+    f.freeWindow()
+
+  test "main part opens menu when no onClick and no action":
+    let f = newForm(nil, 400, 200)
+    f.show()
+    let bar = newToolBar(f)
+    let dd = newToolButton(bar, "More", tbsDropDown)
+    let pm = newPopupMenu(f)
+    pm.addItem("One")
+    dd.dropDownMenu = pm
+    layoutIfNeeded(f)
+    dd.doClick()
+    check dd.dropDownOpen
+    let pop = topPopup(f)
+    check pop != nil
+    closePopup(pop)
+    check not dd.dropDownOpen
+    f.freeWindow()
+
+  test "disabled button ignores arrow click and keyboard":
+    let f = newForm(nil, 400, 200)
+    f.show()
+    let bar = newToolBar(f)
+    let dd = newToolButton(bar, "More", tbsDropDown)
+    let pm = newPopupMenu(f)
+    pm.addItem("One")
+    dd.dropDownMenu = pm
+    dd.enabled = false
+    layoutIfNeeded(f)
+    dd.doMouseDown(mbLeft, {}, dd.arrowRect.x + 2, dd.height / 2)
+    check not dd.dropDownOpen
+    var k = keyF4
+    dd.doKeyDown(k, {})
+    check not dd.dropDownOpen
+    f.freeWindow()
+
+  test "Alt+Down and F4 open menu when enabled":
+    let f = newForm(nil, 400, 200)
+    f.show()
+    let bar = newToolBar(f)
+    let dd = newToolButton(bar, "More", tbsDropDown)
+    let pm = newPopupMenu(f)
+    pm.addItem("One")
+    dd.dropDownMenu = pm
+    layoutIfNeeded(f)
+    var k = keyDown
+    dd.doKeyDown(k, {ssAlt})
+    check k == Key(0) and dd.dropDownOpen
+    closePopup(topPopup(f))
+    check not dd.dropDownOpen
+    k = keyF4
+    dd.doKeyDown(k, {})
+    check k == Key(0) and dd.dropDownOpen
+    closePopup(topPopup(f))
+    check not dd.dropDownOpen
+    f.freeWindow()
+
+  test "freeing dropDownMenu clears button reference":
+    let f = newForm(nil, 400, 200)
+    let bar = newToolBar(f)
+    let dd = newToolButton(bar, "More", tbsDropDown)
+    let pm = newPopupMenu(f)
+    pm.addItem("One")
+    dd.dropDownMenu = pm
+    check dd.dropDownMenu == pm
+    pm.free()
+    check dd.dropDownMenu == nil
+    f.freeWindow()
+
+  test "overflow menu exposes tbsDropDown items as submenu":
+    let f = newForm(nil, 160, 200)
+    f.show()
+    let bar = newToolBar(f)
+    discard newToolButton(bar, "FirstButton")
+    discard newToolButton(bar, "SecondButton")
+    let dd = newToolButton(bar, "Export", tbsDropDown)
+    let pm = newPopupMenu(f)
+    var hit = 0
+    let icons = newImageList(16, 16)
+    pm.images = icons
+    pm.onPopup = proc(m: PopupMenu) =
+      check m.popupComponent == Component(dd)
+      if m.items.count == 0:
+        let it = m.addItem("PDF", (proc(s: MenuItem) = inc hit), shortcut("Ctrl+P"))
+        it.imageIndex = 0
+    dd.dropDownMenu = pm
+    layoutIfNeeded(f)
+    check bar.overflowCount > 0
+    bar.showOverflowMenu()
+    let ov = bar.overflowPopup
+    check ov != nil
+    var found: MenuItem
+    for it in ov.items:
+      if it.caption == "Export": found = it
+    check found != nil and found.hasSubmenu and found[0].caption == "PDF"
+    check found[0].images == icons and found[0].imageIndex == 0
+    check found[0].shortcut == Shortcut()     # only the original answers to it
+    found[0].click()
+    check hit == 1
+    f.freeWindow()
+
+  test "a control moved out of the bar does not get the focus back":
+    let f = newForm(nil, 400, 200)
+    f.show()
+    let bar = newToolBar(f)
+    for i in 1 .. 2: discard newToolButton(bar, "Button" & $i)
+    let e = newEdit(bar, "x")
+    e.align = alCustom
+    let panel = newPanel(f)
+    panel.setBounds(0, 60, 300, 100)
+    discard newEdit(panel, "other")
+    layoutIfNeeded(f)
+    f.activeControl = e
+    f.width = 120
+    layoutIfNeeded(f)
+    check f.activeControl != e
+    e.align = alNone
+    e.parent = panel
+    f.width = 400
+    layoutIfNeeded(f)
+    check f.activeControl != e
+    f.freeWindow()

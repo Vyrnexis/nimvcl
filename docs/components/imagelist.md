@@ -102,6 +102,11 @@ alive. That is why a control that is thrown away should be released with
 | [ToolBar](toolbar.md) | `images`, `ToolButton.imageIndex` |
 | [Menus](menus.md) | `MainMenu.images`, `PopupMenu.images`, `MenuItem.imageIndex` |
 | [ActionList](../guide/actions.md) | `images`, `Action.imageIndex` |
+| [Image](image.md) | `images`, `imageIndex` |
+| [StatusBar](statusbar.md) | `images`, `StatusPanel.imageIndex` |
+| [PageControl, TabControl](pagecontrol.md) | `images`, `TabSheet.imageIndex` |
+| [DockPanel](../guide/docking.md) | `images`, `imageIndex` |
+| [TrayIcon](trayicon.md) | `images`, `imageIndex` |
 
 ## Tips
 

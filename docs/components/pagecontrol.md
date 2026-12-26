@@ -37,8 +37,12 @@ tabs.onChange = proc(sender: Control) = echo TabControl(sender).tabIndex
 | `showTabs` | bool | `false` hides the tab strip; pages are then switched by code only. Default `true` |
 | `tabPosition` | `TabPosition` | `tpTop` (default) or `tpBottom`: the strip under the body with the tabs hanging down, joined to the page above, like the message view of an IDE |
 | `closeButtons` | bool | A close cross on every tab (hover state; a middle click closes too). Default `false` |
+| `allowTabReorder` | bool | Drag tabs to reorder them live, or press Ctrl+Shift+PageUp/PageDown |
+| `images` | `ImageList` | Icons for `TabSheet.imageIndex` and `TabControl.setTabImage` |
 | `TabSheet.caption` | string | Tab text; `&` makes a mnemonic |
 | `TabSheet.tabVisible` | bool | `false` hides the tab (like Delphi's `TabVisible`); default `true` |
+| `TabSheet.imageIndex` | int | Icon index into `images` (`-1` = none) |
+| `TabSheet.marked` | bool | Shows a small modified/unread dot on the tab |
 | `color` | Color | Own background: the page body and the selected tab (`TabControl` too: its body is not filled otherwise); other tabs are a shade of it. Set it and `parentColor` turns off |
 | `font.color` | Color | Text color (VCL `Font.Color`); alpha 0 (the default) uses the theme's text color. `fontColor` is a shortcut |
 
@@ -49,6 +53,7 @@ tabs.onChange = proc(sender: Control) = echo TabControl(sender).tabIndex
 | `onChange` | The selected tab changed |
 | `onChanging(sender, allowChange: var bool)` | Before it changes; set `allowChange = false` to veto |
 | `onTabClose(sender, index, allow: var bool)` | A close cross or a middle click asked to close a tab (`closeButtons`). With `allow` left true the sheet is freed (`TabControl`: the tab dropped); set `allow = false` to keep it, or to remove it yourself after asking |
+| `onTabMoved(sender, fromIndex, toIndex)` | Fired once after a tab is moved by dragging or Ctrl+Shift+PageUp/PageDown |
 
 ## Methods
 
@@ -58,6 +63,8 @@ tabs.onChange = proc(sender: Control) = echo TabControl(sender).tabIndex
 | `cycle(dir)` | Select the next (`1`) or previous (`-1`) tab |
 | `tabAt(x, y)` | Tab under a point |
 | `closeTab(i)` | Ask `onTabClose`, then remove the tab unless vetoed |
+| `tabImage(i)`, `setTabImage(i, idx)` | Per-tab icon index on `TabControl` |
+| `isTabMarked(i)`, `setTabMarked(i, v)` | Per-tab modified/unread dot on `TabControl` |
 
 ## Tips
 

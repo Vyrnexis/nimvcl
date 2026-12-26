@@ -23,8 +23,11 @@ type
     ekWindowClose, ekWindowResized, ekWindowPixelSize, ekWindowScale,
     ekWindowExposed, ekWindowShown, ekWindowHidden, ekWindowMoved,
     ekWindowMouseLeave, ekWindowFocusGained, ekWindowFocusLost,
-    ekDropBegin, ekDropFile, ekDropComplete,
-    ekRenderReset,     ## render targets or the device were lost (no window)
+    ekWindowFullScreenOn, ekWindowFullScreenOff,
+    ekDropBegin, ekDropFile, ekDropText, ekDropComplete,
+    ekRenderReset,       ## render target contents were lost (SDL_EVENT_RENDER_TARGETS_RESET; windowId or 0 for all)
+    ekRenderDeviceReset, ## the render device was reset; all textures must be recreated (SDL_EVENT_RENDER_DEVICE_RESET)
+    ekRenderDeviceLost,  ## the render device was lost; the renderer must be recreated (SDL_EVENT_RENDER_DEVICE_LOST)
     ekClipboardUpdate  ## the system clipboard changed, here or in another app (windowId 0)
 
   PlatformEvent* = object
@@ -187,8 +190,12 @@ proc translateRaw(ev: Event): PlatformEvent =
     return PlatformEvent(kind: ekTextEditing, windowId: e.windowID,
       text: (if e.text == nil: "" else: $e.text),
       editStart: int(e.start), editLength: int(e.length))
-  elif t == uint32(EVENT_RENDER_TARGETS_RESET) or t == uint32(EVENT_RENDER_DEVICE_RESET):
-    return PlatformEvent(kind: ekRenderReset)
+  elif t == uint32(EVENT_RENDER_TARGETS_RESET):
+    return PlatformEvent(kind: ekRenderReset, windowId: uint32(ev.render.windowID))
+  elif t == uint32(EVENT_RENDER_DEVICE_RESET):
+    return PlatformEvent(kind: ekRenderDeviceReset, windowId: uint32(ev.render.windowID))
+  elif t == uint32(EVENT_RENDER_DEVICE_LOST):
+    return PlatformEvent(kind: ekRenderDeviceLost, windowId: uint32(ev.render.windowID))
   elif t == uint32(EVENT_WINDOW_CLOSE_REQUESTED): return simple(ekWindowClose)
   elif t == uint32(EVENT_WINDOW_RESIZED): return simple(ekWindowResized)
   elif t == uint32(EVENT_WINDOW_PIXEL_SIZE_CHANGED): return simple(ekWindowPixelSize)
@@ -200,12 +207,15 @@ proc translateRaw(ev: Event): PlatformEvent =
   elif t == uint32(EVENT_WINDOW_MOUSE_LEAVE): return simple(ekWindowMouseLeave)
   elif t == uint32(EVENT_WINDOW_FOCUS_GAINED): return simple(ekWindowFocusGained)
   elif t == uint32(EVENT_WINDOW_FOCUS_LOST): return simple(ekWindowFocusLost)
+  elif t == uint32(EVENT_WINDOW_ENTER_FULLSCREEN): return simple(ekWindowFullScreenOn)
+  elif t == uint32(EVENT_WINDOW_LEAVE_FULLSCREEN): return simple(ekWindowFullScreenOff)
   elif t == uint32(EVENT_CLIPBOARD_UPDATE): return PlatformEvent(kind: ekClipboardUpdate)
   elif t == uint32(EVENT_DROP_BEGIN):
     return PlatformEvent(kind: ekDropBegin, windowId: ev.drop.windowID)
-  elif t == uint32(EVENT_DROP_FILE):
+  elif t == uint32(EVENT_DROP_FILE) or t == uint32(EVENT_DROP_TEXT):
     let s = if ev.drop.data == nil: "" else: $ev.drop.data
-    return PlatformEvent(kind: ekDropFile, windowId: ev.drop.windowID,
+    let kind = if t == uint32(EVENT_DROP_FILE): ekDropFile else: ekDropText
+    return PlatformEvent(kind: kind, windowId: ev.drop.windowID,
       x: ev.drop.x, y: ev.drop.y, text: s)
   elif t == uint32(EVENT_DROP_COMPLETE):
     return PlatformEvent(kind: ekDropComplete, windowId: ev.drop.windowID)
@@ -250,7 +260,7 @@ func isStaleTextControlEvent*(e: Event, focusChangedAt: uint64): bool =
 proc waitPlatformEvent*(pe: var PlatformEvent, timeoutMs = -1): bool =
   ## Blocks for the next event (forever when `timeoutMs` < 0). False on timeout.
   var ev: Event
-  let ok = if timeoutMs < 0: waitEvent(ev) else: waitEventTimeout(ev, int32(timeoutMs))
+  let ok = if timeoutMs < 0: waitEvent(ev) else: waitEventTimeout(ev, int32(min(timeoutMs, int(high(int32)))))
   if not ok: return false
   pe = translate(ev)
   true

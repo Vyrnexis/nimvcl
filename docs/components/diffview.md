@@ -4,8 +4,8 @@ A read-only, side-by-side comparison of two texts. Both halves share one pair of
 scroll bars and the same aligned rows, so unequal line lengths and inserted or
 deleted lines stay in step. Lines carry line numbers and optional syntax colours,
 and the words that changed inside a modified line are highlighted. A header with
-**Previous** and **Next** buttons moves between changes. `DiffView` subclasses
-`ScrollingControl`.
+**Previous** and **Next** buttons moves between changes. `DiffView` is a
+`TextView`.
 
 ## Quick example
 
@@ -37,6 +37,33 @@ previous one; the arrow keys, PageUp, PageDown, Home and End scroll.
 | `setTexts(oldText, newText, leftCaption = "Old", rightCaption = "New", lexer = nil)` | Compares two texts with `lineDiff` and shows the result; scrolls to the first change. `lexer` is a `Highlighter` for the syntax colours (nil is plain text) |
 | `setComparison(data: LineDiff, leftCaption, rightCaption, lexer)` | Shows a `LineDiff` you computed yourself |
 | `nextChange()`, `previousChange()` | Select and scroll to the following or preceding change |
+
+## Selecting text
+
+Drag, double click for a word, triple click for a line, or Shift+click. With the
+keyboard: `Shift` with the arrows, `Home` and `End` (`Ctrl+Shift` for words and
+the whole text), `Ctrl+A` and `Ctrl+C`. A right click shows the usual menu.
+Text is selected in one half at a time, without the empty rows.
+
+| Name | Description |
+|---|---|
+| `selText` | The selected text, without formatting |
+| `hasSelection`, `selStartPos`, `selEndPos` | What is selected; a position is `(line, col)`, where a line is a source line of the half that was clicked and `col` a byte index |
+| `select(first, last)`, `selectAll()`, `clearSelection()` | Change the selection |
+| `copyToClipboard()` | Copies the selected text |
+| `onSelectionChange` | Event: the selection changed |
+
+## Finding text
+
+```nim
+let bar = newFindBar(form)
+bar.textView = view            # or in the designer
+bar.findEdit.setFocus()
+```
+
+The bar marks all matches in the half with the selection, counts them and goes from one to the next;
+`F3` and `Shift+F3` do the same in the view. Closing the bar removes the marks.
+From code: `find(text, opts)`, `findNext(forward = true)`, and `find("")` to end.
 
 ## Comparing without a control
 

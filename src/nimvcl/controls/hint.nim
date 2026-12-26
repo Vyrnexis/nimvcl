@@ -59,6 +59,7 @@ proc hintFor*(c: Control): string =
   ## Text a hint over `c` would show ("" when none).
   var x = c
   while x != nil:
+    if x.errorText.len > 0: return x.errorText
     if x.hint.len > 0: return x.hint
     x = Control(x.parent)
 
@@ -81,9 +82,9 @@ proc hintTarget(f: Form, p: PointF): Control =
   ## hint.
   result = f.ui.hovered
   # a hovered leaf with a hint of its own is the target: no second hit test
-  if result != nil and result.hint.len > 0 and not (result of Container): return
+  if result != nil and (result.errorText.len > 0 or result.hint.len > 0) and not (result of Container): return
   let d = f.ui.root.controlAtPoint(p, includeDisabled = true)
-  if d != nil and d != result and not d.isEnabled and d.hint.len > 0: result = d
+  if d != nil and d != result and not d.isEnabled and (d.errorText.len > 0 or d.hint.len > 0): result = d
 
 proc hintVisible*(): bool = gPopup != nil and gPopup.isOpen
 proc hintForm*(): Form =

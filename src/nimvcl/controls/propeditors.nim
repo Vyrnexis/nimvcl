@@ -545,7 +545,8 @@ proc deleteColumn*(d: StringGridDlgForm) =
   d.grid.colCount = d.grid.colCount - 1
 
 proc newStringGridDlg*(colCount, rowCount, fixedCols, fixedRows: int, cells: seq[string],
-                       colWidths = "", title = "String grid"): StringGridDlgForm =
+                       colWidths = "", title = "String grid",
+                       defaultColWidth = 64'f32): StringGridDlgForm =
   ## The dialog without showing it; the grid is a working copy.
   result = newStringGridDlgForm()
   let d = result
@@ -555,6 +556,8 @@ proc newStringGridDlg*(colCount, rowCount, fixedCols, fixedRows: int, cells: seq
   d.grid.rowCount = rowCount
   d.grid.fixedCols = fixedCols
   d.grid.fixedRows = fixedRows
+  # the target's default, so entries and "" mean the same width on the way back
+  d.grid.defaultColWidth = defaultColWidth
   d.grid.colWidthsText = colWidths
   d.grid.cellLines = cells
   d.addRowBtn.onClick = proc(s: Control) = d.addRow()
@@ -568,7 +571,7 @@ type
   ItemRec* = object
     ## One item of the items editor.
     text*: string
-    subs*: seq[string]          ## ListView sub-items
+    subs*: seq[string]          ## the texts of the columns after the first
     image*, selImage*: int      ## -1: none
     checked*: bool
     level*: int                 ## TreeView nesting (0: top level)
@@ -578,15 +581,15 @@ proc parseItemRecs*(tree: bool, lines, images, selImages, checked: seq[string]):
   ## values `items`, `itemImages`, `itemSelectedImages` and `checkedItems`.
   for l in lines:
     var r = ItemRec(image: -1, selImage: -1)
+    var line = l
     if tree:
       var depth = 0
       while depth * 2 + 1 < l.len and l[depth * 2] == ' ' and l[depth * 2 + 1] == ' ': inc depth
       r.level = min(depth, if result.len == 0: 0 else: result[^1].level + 1)
-      r.text = l[depth * 2 .. ^1]
-    else:
-      let p = l.split('\t')
-      r.text = p[0]
-      r.subs = p[1 .. ^1]
+      line = l[depth * 2 .. ^1]
+    let p = line.split('\t')
+    r.text = p[0]
+    r.subs = p[1 .. ^1]
     result.add r
   let img = parseImageIndexLines(images, result.len)
   let sel = parseImageIndexLines(selImages, result.len)
@@ -598,7 +601,7 @@ proc parseItemRecs*(tree: bool, lines, images, selImages, checked: seq[string]):
 
 func itemLinesOf*(tree: bool, recs: seq[ItemRec]): seq[string] =
   for r in recs:
-    result.add (if tree: repeat("  ", r.level) & r.text else: r.text & r.subs.mapIt('\t' & it).join)
+    result.add (if tree: repeat("  ", r.level) else: "") & r.text & r.subs.mapIt('\t' & it).join
 
 func imagesOf*(recs: seq[ItemRec], selected = false): seq[string] =
   imageIndexLines(recs.mapIt(if selected: it.selImage else: it.image))
@@ -680,13 +683,9 @@ form ItemsDlgForm:
     self.capLbl.setBounds(rx, y, rw, 18)
     self.capEdit.setBounds(rx, y + 20, rw, 26)
     y += 56
-    if self.tree:
-      self.subLbl.visible = false
-      self.subMemo.visible = false
-    else:
-      self.subLbl.setBounds(rx, y, rw, 18)
-      self.subMemo.setBounds(rx, y + 20, rw, 120)
-      y += 150
+    self.subLbl.setBounds(rx, y, rw, 18)
+    self.subMemo.setBounds(rx, y + 20, rw, 120)
+    y += 150
     self.imgLbl.setBounds(rx, y, rw / 2, 18)
     self.imgSpin.setBounds(rx, y + 20, 100, 26)
     if self.tree:
@@ -1060,14 +1059,18 @@ proc editExtra*(ins: ObjectInspector, host: PropEditorHost, target: Obj, prop: s
     return
   if info.kind == pkStrings and prop == "cells" and target of StringGrid:
     let wp = ci.findProp("colWidths")
+    let dp = ci.findProp("defaultColWidth")
     let d = newStringGridDlg(intOf("colCount"), intOf("rowCount"), intOf("fixedCols"),
                              intOf("fixedRows"), v.strs,
-                             if wp != nil: wp.get(target).s else: "", title)
+                             if wp != nil: wp.get(target).s else: "", title,
+                             if dp != nil: float32(dp.get(target).f) else: 64'f32)
     if host.run(d) == mrOk:
       if ins.designer != nil: ins.designer.beginGroup()
       try:
         ins.setValue("colCount", pvInt(d.colCountOf))
         ins.setValue("rowCount", pvInt(d.rowCountOf))
+        # after colCount: the list has one entry per column
+        ins.setValue("colWidths", pvString(d.grid.colWidthsText))
         ins.setValue("cells", pvStrings(d.cellsOf))
       finally:
         if ins.designer != nil: ins.designer.endGroup()

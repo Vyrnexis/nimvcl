@@ -695,6 +695,7 @@ proc sniAboutToShow(t: TrayIcon): bool =
   if menuOpening != nil:
     menuOpening()
   if t.fPopupMenu != nil and t.fPopupMenu.onPopup != nil:
+    t.fPopupMenu.popupComponent = t
     t.fPopupMenu.onPopup(t.fPopupMenu)
   if t.fPopupMenu != nil:
     t.syncPopupMenu()
@@ -840,11 +841,9 @@ proc hide*(t: TrayIcon) =
   t.fMenu = nil
   t.fVisible = false
 
-proc prepareForDesign*(t: TrayIcon) =
+method prepareForDesign*(t: TrayIcon) =
   ## Retains the requested `visible` state without creating a native tray icon
   ## in a form designer.
-  if t == nil:
-    return
   let want = t.visible
   t.hide()
   t.fDesignMode = true

@@ -7,7 +7,7 @@ import nimvcl/core/[types, control, form, application, input, layout]
 import nimvcl/platform/[events, window]
 import nimvcl/controls/[common, button, checkbox, edit, panel, progressbar, trackbar,
                         spinedit, splitter, statusbar, toolbar, pagecontrol,
-                        flowpanel, label, imagelist]
+                        flowpanel, label, imagelist, radiobutton]
 import nimvcl/graphics/[image, color]
 
 func `==`(a, b: RectF): bool =
@@ -55,6 +55,22 @@ proc pump(ms: int) =
   let t0 = getMonoTime()
   while (getMonoTime() - t0).inMilliseconds < ms:
     Application.processMessages(10)
+
+proc splitForm(al: Align): (Form, Panel, Splitter, Panel) =
+  let f = newShown(600, 400)
+  let a = newPanel(f)
+  let sp = newSplitter(f, al)
+  let rest = newPanel(f)
+  rest.align = alClient
+  case al
+  of alLeft, alRight:
+    a.align = al; a.width = 150
+    sp.width = 6
+  else:
+    a.align = al; a.height = 100
+    sp.height = 6
+  lay f
+  (f, a, sp, rest)
 
 suite "standard controls":
   setup:
@@ -106,6 +122,35 @@ suite "standard controls":
     check p.runsMarquee
     p.style = pbsNormal
     check not p.runsMarquee
+
+  test "progressbar: the taskbar button":
+    let f = newShown()
+    let p = newProgressBar(f, 10, 10, 200, 18)
+    p.position = 40
+    check f.taskbarState == tsNone
+    p.showInTaskbar = true
+    check f.taskbarState == tsNormal and abs(f.taskbarValue - 0.4) < 1e-6
+    p.max = 80                         # the share changes, the position does not
+    check abs(f.taskbarValue - 0.5) < 1e-6
+    p.position = 80                    # done
+    check f.taskbarState == tsNone
+    p.position = 20
+    p.visible = false
+    check f.taskbarState == tsNone
+    p.visible = true
+    check f.taskbarState == tsNormal
+    p.style = pbsMarquee
+    check f.taskbarState == tsIndeterminate
+    f.removeControl(p)
+    check f.taskbarState == tsNone
+    f.insertControl(p)
+    check f.taskbarState == tsIndeterminate
+    p.free()
+    check f.taskbarState == tsNone
+    f.setTaskbarProgress(tsError, NaN)
+    check f.taskbarValue == 0
+    f.setTaskbarProgress(tsError, 7)
+    check f.taskbarValue == 1
 
   # --------------------------------------------------------------- TrackBar
   test "trackbar: keys":
@@ -292,22 +337,6 @@ suite "standard controls":
     check s.value == v                              # stopped on release
 
   # --------------------------------------------------------------- Splitter
-  proc splitForm(al: Align): (Form, Panel, Splitter, Panel) =
-    let f = newShown(600, 400)
-    let a = newPanel(f)
-    let sp = newSplitter(f, al)
-    let rest = newPanel(f)
-    rest.align = alClient
-    case al
-    of alLeft, alRight:
-      a.align = al; a.width = 150
-      sp.width = 6
-    else:
-      a.align = al; a.height = 100
-      sp.height = 6
-    lay f
-    (f, a, sp, rest)
-
   test "splitter: drag resizes the left neighbour":
     let (f, a, sp, rest) = splitForm(alLeft)
     check a.width == 150 and sp.left == 150 and rest.left == 156
@@ -375,6 +404,95 @@ suite "standard controls":
     check sp.neighbour == Control(p2)
     p2.visible = false
     check sp.neighbour == Control(p1)
+
+  test "splitter: collapsible double-click, Enter and drag restore":
+    let f = newShown(600, 300)
+    let left = newPlain(f, 180, 300); left.align = alLeft
+    let s = newSplitter(f, alLeft)
+    s.minSize = 60
+    s.collapsible = true
+    s.tabStop = true
+    let client = newPlain(f, 100, 300); client.align = alClient
+    lay f
+    var changes = 0
+    s.onCollapsedChange = proc(sender: Control) = inc changes
+    # double-click collapses to 0 despite minSize = 60
+    Application.dispatch(PlatformEvent(kind: ekMouseDown, windowId: f.win.id,
+                                       x: s.cx, y: s.cy, button: mbLeft, clicks: 2))
+    Application.dispatch(PlatformEvent(kind: ekMouseUp, windowId: f.win.id,
+                                       x: s.cx, y: s.cy, button: mbLeft, clicks: 2))
+    lay f
+    check s.collapsed and left.width == 0 and changes == 1
+    # Enter restores earlier size
+    s.setFocus()
+    f.tap(keyEnter)
+    lay f
+    check not s.collapsed and left.width == 180 and changes == 2
+    # collapse again and drag open
+    s.collapsed = true
+    lay f
+    check s.collapsed and left.width == 0 and changes == 3
+    f.down(s.cx, s.cy)
+    f.moveTo(s.cx + 90, s.cy)
+    f.up(s.cx + 90, s.cy)
+    lay f
+    check not s.collapsed and left.width > 0 and changes == 4
+    f.freeWindow()
+
+  test "splitter: double-click with jitter before release keeps restored size":
+    let f = newShown(600, 300)
+    let left = newPlain(f, 150, 300); left.align = alLeft
+    let s = newSplitter(f, alLeft)
+    s.minSize = 30
+    s.collapsible = true
+    let client = newPlain(f, 100, 300); client.align = alClient
+    lay f
+    s.collapsed = true
+    lay f
+    check s.collapsed and left.width == 0
+    Application.dispatch(PlatformEvent(kind: ekMouseDown, windowId: f.win.id,
+                                       x: s.cx, y: s.cy, button: mbLeft, clicks: 2,
+                                       shift: {ssDouble}))
+    f.feed(ekMouseMove, s.cx + 1, s.cy, shift = {ssLeft})
+    Application.dispatch(PlatformEvent(kind: ekMouseUp, windowId: f.win.id,
+                                       x: s.cx + 1, y: s.cy, button: mbLeft, clicks: 2))
+    lay f
+    check not s.collapsed and left.width == 150
+    f.freeWindow()
+
+  test "splitter: collapsed respects parent shrink, constraints, and resizeTo":
+    let f = newShown(400, 300)
+    let left = newPlain(f, 300, 300); left.align = alLeft
+    let s = newSplitter(f, alLeft)
+    s.minSize = 30
+    let client = newPlain(f, 100, 300); client.align = alClient
+    lay f
+    # 13c: code may collapse without collapsible=true
+    var changes = 0
+    s.onCollapsedChange = proc(sender: Control) = inc changes
+    s.collapsed = true
+    lay f
+    check s.collapsed and left.width == 0 and changes == 1
+    # 13a: shrinking parent before uncollapsing clamps restored size
+    f.width = 200
+    lay f
+    s.collapsed = false
+    lay f
+    check not s.collapsed and left.width <= 200 - 30 - s.width and client.width >= 30
+    check changes == 2
+    # 13c: resizeTo(> 0) clears collapsed and fires onCollapsedChange
+    s.collapsed = true
+    lay f
+    check s.collapsed and changes == 3
+    s.resizeTo(100)
+    lay f
+    check not s.collapsed and left.width == 100 and changes == 4
+    # 13b: minWidth constraint prevents size 0 -> collapsed stays false
+    left.constraints = constraints(minWidth = 80)
+    s.collapsed = true
+    lay f
+    check not s.collapsed and left.width == 100 and changes == 4
+    f.freeWindow()
 
   # -------------------------------------------------------------- StatusBar
   test "statusbar: panel geometry":
@@ -808,6 +926,137 @@ suite "standard controls":
     c.tabVisible = true
     check pc.tabRect(2).w > 0
 
+  test "pagecontrol and tabcontrol: images and marked dot widen tabs":
+    let f = newShown()
+    let pc = newPageControl(f, 0, 0, 400, 200)
+    let il = newImageList(16, 16)
+    il.add(newImage(16, 16, rgb(10, 20, 30)))
+    pc.images = il
+    let a = newTabSheet(pc, "Tab")
+    let b = newTabSheet(pc, "Tab")
+    lay f
+    let wPlain = pc.tabRect(0).w
+    a.imageIndex = 0
+    b.marked = true
+    check pc.tabRect(0).w > wPlain
+    check pc.tabRect(1).w > wPlain
+    check a.imageIndex == 0 and b.marked
+    a.imageIndex = -1
+    b.marked = false
+    check pc.tabRect(0).w == wPlain
+    check pc.tabRect(1).w == wPlain
+    let tc = newTabControl(f, @["One", "Two"], 0, 0, 300, 100)
+    tc.images = il
+    let tw0 = tc.tabRect(0).w
+    let tw1 = tc.tabRect(1).w
+    tc.setTabImage(0, 0)
+    tc.setTabMarked(1, true)
+    check tc.tabImage(0) == 0 and tc.isTabMarked(1)
+    check tc.tabRect(0).w > tw0
+    check tc.tabRect(1).w > tw1
+    tc.closeTab(0)
+    check tc.tabImage(0) == -1 and tc.isTabMarked(0)
+    f.freeWindow()
+
+  test "pagecontrol and tabcontrol: allowTabReorder drag, Escape and Ctrl+Shift+PageUp/Down":
+    let f = newShown()
+    let pc = newPageControl(f, 0, 0, 400, 200)
+    let a = newTabSheet(pc, "Alpha")
+    let b = newTabSheet(pc, "Beta")
+    let c = newTabSheet(pc, "Gamma")
+    pc.allowTabReorder = true
+    var movedFrom = -1
+    var movedTo = -1
+    var moves = 0
+    pc.onTabMoved = proc(s: Control, fi, ti: int) =
+      movedFrom = fi; movedTo = ti; inc moves
+    lay f
+    let ra = pc.tabRect(0)
+    let rc = pc.tabRect(2)
+    f.down(pc.fx(ra.x + 8), pc.fy(ra.y + ra.h / 2))
+    f.moveTo(pc.fx(rc.x + rc.w / 2), pc.fy(rc.y + rc.h / 2))
+    check pc.sheets == @[b, c, a]
+    check pc.activePage == a
+    # Escape cancels and restores original order
+    f.tap(keyEscape)
+    check pc.sheets == @[a, b, c] and moves == 0
+    # Drop fires onTabMoved once
+    f.down(pc.fx(ra.x + 8), pc.fy(ra.y + ra.h / 2))
+    f.moveTo(pc.fx(rc.x + rc.w / 2), pc.fy(rc.y + rc.h / 2))
+    f.up(pc.fx(rc.x + rc.w / 2), pc.fy(rc.y + rc.h / 2))
+    check pc.sheets == @[b, c, a] and pc.activePage == a
+    check moves == 1 and movedFrom == 0 and movedTo == 2
+    # Ctrl+Shift+PageUp moves active tab left
+    pc.setFocus()
+    f.tap(keyPageUp, {ssCtrl, ssShift})
+    check pc.sheets == @[b, a, c] and pc.activePage == a
+    check moves == 2 and movedFrom == 2 and movedTo == 1
+    let tc = newTabControl(f, @["One", "Two", "Three"], 0, 0, 300, 100)
+    tc.allowTabReorder = true
+    tc.tabIndex = 0
+    tc.setFocus()
+    f.tap(keyPageDown, {ssCtrl, ssShift})
+    check tc.tabs == @["Two", "One", "Three"] and tc.tabIndex == 1
+    f.freeWindow()
+
+  test "tabcontrol: unequal-width tab reorder does not oscillate":
+    let f = newShown(500, 200)
+    let tc = newTabControl(f, @["A", "Very Long Tab Title Here"], 0, 0, 400, 100)
+    tc.allowTabReorder = true
+    lay f
+    let r0 = tc.tabRect(0)
+    let r1 = tc.tabRect(1)
+    f.down(tc.fx(r0.x + 10), tc.fy(r0.y + r0.h / 2))
+    var seen: seq[string]
+    for dx in [10'f32, 11, 12, 13]:
+      f.moveTo(tc.fx(r1.x + dx), tc.fy(r1.y + r1.h / 2))
+      seen.add tc.tabs[0]
+    f.up(tc.fx(r1.x + 13), tc.fy(r1.y + r1.h / 2))
+    # Should stay "A" until pointer reaches far enough that moved tab covers it
+    check seen == @["A", "A", "A", "A"]
+    # Dragging past the far side of tab 1 swaps once and stays swapped
+    f.down(tc.fx(r0.x + 10), tc.fy(r0.y + r0.h / 2))
+    f.moveTo(tc.fx(r1.right - 2), tc.fy(r1.y + r1.h / 2))
+    check tc.tabs == @["Very Long Tab Title Here", "A"]
+    f.moveTo(tc.fx(r1.right - 3), tc.fy(r1.y + r1.h / 2))
+    check tc.tabs == @["Very Long Tab Title Here", "A"]
+    f.moveTo(tc.fx(r1.x - 2), tc.fy(r1.y + r1.h / 2))
+    check tc.tabs == @["A", "Very Long Tab Title Here"]
+    f.up(tc.fx(r1.x - 2), tc.fy(r1.y + r1.h / 2))
+    f.freeWindow()
+
+  test "pagecontrol and tabcontrol: reorder handles hidden tab 0 and tab removal during drag":
+    let f = newShown(500, 200)
+    let pc = newPageControl(f, 0, 0, 400, 150)
+    let s0 = newTabSheet(pc, "Hidden")
+    s0.tabVisible = false
+    let s1 = newTabSheet(pc, "First")
+    let s2 = newTabSheet(pc, "Second")
+    pc.allowTabReorder = true
+    lay f
+    let r2 = pc.tabRect(2)
+    f.down(pc.fx(r2.x + 10), pc.fy(r2.y + r2.h / 2))
+    f.moveTo(pc.fx(0), pc.fy(r2.y + r2.h / 2))
+    f.up(pc.fx(0), pc.fy(r2.y + r2.h / 2))
+    check pc.sheets == @[s0, s2, s1]
+    # Middle-click closing a tab during drag cancels reorder without stale onTabMoved
+    let tc = newTabControl(f, @["One", "Two", "Three"], 0, 0, 300, 100)
+    tc.allowTabReorder = true
+    tc.closeButtons = true
+    var moved = 0
+    tc.onTabMoved = proc(s: Control, fi, ti: int) = inc moved
+    lay f
+    let t1 = tc.tabRect(1)
+    let t2 = tc.tabRect(2)
+    f.down(tc.fx(t2.x + 10), tc.fy(t2.y + t2.h / 2))
+    f.moveTo(tc.fx(t1.x + 10), tc.fy(t1.y + t1.h / 2))
+    Application.dispatch(PlatformEvent(kind: ekMouseDown, windowId: f.win.id,
+                                       x: tc.fx(t1.x + 10), y: tc.fy(t1.y + t1.h / 2),
+                                       button: mbMiddle))
+    f.up(tc.fx(t1.x + 10), tc.fy(t1.y + t1.h / 2))
+    check tc.tabCount == 2 and moved == 0
+    f.freeWindow()
+
   # -------------------------------------------------------------- FlowPanel
   test "flowpanel: wraps left to right":
     let f = newShown()
@@ -1109,4 +1358,139 @@ suite "button images":
     b.images = il
     b.free
     check il.listenerCount == 0
+    f.freeWindow()
+
+  test "TrackBar takes the whole range of an int":
+    let f = newShown()
+    let t = newTrackBar(f)
+    t.setBounds(0, 0, 200, 32)
+    t.min = low(int)
+    t.max = high(int)
+    check t.posToAxis(low(int)) == 8 and t.posToAxis(high(int)) == 192
+    check abs(t.posToAxis(0) - 100) < 0.1
+    t.frequency = 1
+    discard f.paintIfDirty()
+    t.position = high(int) - 1
+    f.activeControl = t
+    f.tap(keyRight)
+    check t.position == high(int)
+    f.tap(keyRight)
+    check t.position == high(int)
+    t.pageSize = high(int)
+    f.tap(keyPageUp)
+    check t.position == 0
+    let p = newProgressBar(f)
+    p.min = low(int)
+    p.max = high(int)
+    f.invalidate()
+    discard f.paintIfDirty()
+    f.freeWindow()
+
+  test "SpinEdit stops repeating when it becomes read-only":
+    let f = newShown()
+    let s = newSpinEdit(f, 5)
+    s.setBounds(10, 10, 100, 28)
+    f.lay()
+    f.down(s.fx(s.width - 6), s.fy(5))
+    check s.value == 6
+    s.edit.readOnly = true
+    s.repeatTick()
+    check s.value == 6
+    f.up(s.fx(s.width - 6), s.fy(5))
+    f.freeWindow()
+
+  test "Splitter: a size of 0 leaves a collapsed neighbour collapsed":
+    let f = newShown()
+    let p = newPanel(f)
+    p.align = alLeft
+    p.width = 100
+    let sp = newSplitter(f)
+    f.lay()
+    sp.collapsed = true
+    sp.resizeTo(0)
+    check sp.collapsed and p.width == 0
+    sp.resizeTo(80)
+    check not sp.collapsed and p.width == 80
+    f.freeWindow()
+
+  test "Splitter: the keyboard moves it when it is a tab stop":
+    for al in [alLeft, alRight, alTop, alBottom]:
+      let (f, a, sp, rest) = splitForm(al)
+      let sideways = al in {alLeft, alRight}
+      proc size(): float32 = (if sideways: a.width else: a.height)
+      let start = size()
+      let forward = if sideways: keyRight else: keyDown
+      let back = if sideways: keyLeft else: keyUp
+      let across = if sideways: keyDown else: keyRight
+      let grow = if al in {alLeft, alTop}: forward else: back
+      let shrink = if grow == forward: back else: forward
+      var moves = 0
+      sp.onMoved = proc(s: Control) = inc moves
+      check not sp.canFocus
+      sp.tabStop = true
+      f.activeControl = sp
+      f.tap(grow)
+      check size() == start + SplitterKeyStep and moves == 1
+      f.tap(shrink, {ssCtrl})
+      check size() == start + SplitterKeyStep - 1
+      f.tap(across)
+      f.tap(grow, {ssShift})
+      check size() == start + SplitterKeyStep - 1 and moves == 2
+      f.tap(keyEscape)
+      check size() == start and moves == 3
+      f.tap(grow)
+      sp.tabStop = true
+      f.activeControl = nil                     # leaving keeps the size
+      f.activeControl = sp
+      f.tap(keyEscape)
+      check size() == start + SplitterKeyStep
+      for i in 1 .. 40: f.tap(shrink)
+      check size() == sp.minSize
+      f.freeWindow()
+
+  test "Splitter: Escape is the dialog's when no key moved it":
+    let (f, a, sp, rest) = splitForm(alLeft)
+    var cancelled = 0
+    let b = newButton(rest, "Cancel")
+    b.isCancel = true
+    b.onClick = proc(s: Control) = inc cancelled
+    sp.tabStop = true
+    sp.collapsible = true
+    f.activeControl = sp
+    f.tap(keyEscape)
+    check cancelled == 1
+    f.tap(keyRight)
+    f.tap(keyEscape)
+    check cancelled == 1 and a.width == 150
+    f.tap(keyEnter)
+    f.tap(keyLeft)
+    check sp.collapsed
+    f.tap(keyRight)                             # opens it as wide as it was
+    check not sp.collapsed and a.width == 150
+    f.freeWindow()
+
+  test "SpinEdit: the wheel leaves a read-only edit alone":
+    let f = newShown()
+    let s = newSpinEdit(f, 5, 10, 10)
+    f.activeControl = s.edit
+    s.edit.readOnly = true
+    var handled = false
+    s.doMouseWheel({}, 0, 1, handled)
+    check s.value == 5 and not handled
+    s.edit.readOnly = false
+    s.doMouseWheel({}, 0, 1, handled)
+    check s.value == 6 and handled
+    f.freeWindow()
+
+  test "keys with the Super key are left alone":
+    let f = newShown()
+    let a = newRadioButton(f, "a")
+    let b = newRadioButton(f, "b")
+    b.top = 40
+    a.checked = true
+    f.activeControl = a
+    f.tap(keyDown, {ssSuper})
+    check a.checked and not b.checked
+    f.tap(keyDown)
+    check b.checked
     f.freeWindow()

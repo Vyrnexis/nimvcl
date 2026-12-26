@@ -1,6 +1,6 @@
 ## ListBox (phase 5). Headless (offscreen SDL), events built by hand.
 
-import std/[unittest, os, monotimes, times]
+import std/[unittest, os, monotimes, times, random, sets]
 import nimvcl
 import nimvcl/controls/[scrollbar, scrolling, scrollbox, listbox, indexset, hint]
 
@@ -675,3 +675,267 @@ suite "listbox clipped hints":
     f.moveTo(rowX, rowY(2))
     check waitTip(f, "/virtual/gen1/recycled/very/long/path/row_2/other.nim")
     lb.releaseResources()
+
+suite "listbox variable row heights":
+  setup:
+    Application.init()
+    Application.forceScale = 0
+  teardown:
+    for f in openForms(): f.freeWindow()
+
+  test "onMeasureItem caches heights, remeasureItems asks again":
+    let f = newShown()
+    let lb = newListBox(f, LB.x, LB.y, 160, 82)
+    lb.items = @["a", "b", "c", "d", "e"]
+    var calls = 0
+    var mult = 1'f32
+    lb.onMeasureItem = proc(s: Control, i: int, h: var float32) =
+      inc calls
+      h = (if i mod 2 == 0: 20'f32 else: 40'f32) * mult
+    settle f
+    check calls == 5
+    check lb.contentSize.h == 140'f32
+    check lb.itemRect(0).h == 20
+    check lb.itemRect(1).h == 40
+    check lb.itemRect(1).y == lb.viewport.y + 20
+    # Hit testing matches variable heights
+    check lb.indexAt(pointF(10, lb.viewport.y + 10)) == 0
+    check lb.indexAt(pointF(10, lb.viewport.y + 25)) == 1
+    check lb.indexAt(pointF(10, lb.viewport.y + 55)) == 1
+    check lb.indexAt(pointF(10, lb.viewport.y + 65)) == 2
+    # Repainting does not re-ask onMeasureItem
+    lb.invalidate()
+    settle f
+    check calls == 5
+    # topIndex and makeVisible
+    lb.topIndex = 2
+    check lb.topIndex == 2
+    lb.makeVisible(4)
+    check lb.itemRect(4).bottom <= lb.viewport.bottom + 0.5'f32
+    # remeasureItems asks again with new multiplier
+    calls = 0
+    mult = 2'f32
+    lb.remeasureItems()
+    settle f
+    check calls == 5
+    check lb.contentSize.h == 280'f32
+    lb.releaseResources()
+
+  test "variable heights with 100,000 virtual rows":
+    let f = newShown()
+    let lb = newListBox(f, LB.x, LB.y, 180, 202)
+    lb.onData = proc(s: Control, i: int): string = "Row " & $i
+    lb.onMeasureItem = proc(s: Control, i: int, h: var float32) =
+      h = 18'f32 + float32((i mod 4) * 10)
+    lb.count = 100_000
+    settle f
+    let t0 = getMonoTime()
+    lb.topIndex = 50_000
+    check lb.topIndex == 50_000
+    let r = lb.itemRect(50_000)
+    check lb.indexAt(pointF(10, r.y + 2)) == 50_000
+    lb.itemIndex = 50_000
+    lb.setFocus()
+    f.tap(keyPageDown)
+    check lb.itemIndex > 50_000
+    f.tap(keyPageUp)
+    check lb.itemIndex <= 50_000
+    settle f
+    let elapsed = (getMonoTime() - t0).inMilliseconds
+    check elapsed < 200
+    lb.releaseResources()
+
+suite "listbox drag and drop":
+  setup:
+    Application.init()
+    Application.forceScale = 0
+  teardown:
+    for f in openForms(): f.freeWindow()
+
+  test "dragStartsAt, dropTarget, leave, refusal, raise, deferred multi-select":
+    let f = newShown()
+    let lb = mkList(f, 4, 160)
+    lb.multiSelect = true
+    lb.dragMode = dmAutomatic
+    settle f
+    check lb.dragStartsAt(10, lb.viewport.y + 10)
+    check not lb.dragStartsAt(10, lb.viewport.y + 120)
+    var acceptFlag = true
+    var seenTarget = -1
+    var shouldRaise = false
+    lb.onDragOver = proc(s, src: Control, x, y: float32, st: DragState, ok: var bool) =
+      ok = acceptFlag
+    lb.onDragDrop = proc(s, src: Control, x, y: float32) =
+      seenTarget = lb.dropTarget
+      if shouldRaise: raise newException(ValueError, "boom")
+    let py = lb.viewport.y + 2 * 20 + 5
+    var ok = true
+    lb.dragOver(lb, 10, py, dsDragEnter, ok)
+    check lb.dropTarget == 2
+    acceptFlag = false
+    lb.dragOver(lb, 10, py, dsDragMove, ok)
+    check lb.dropTarget == -1
+    acceptFlag = true
+    lb.dragOver(lb, 10, py, dsDragMove, ok)
+    check lb.dropTarget == 2
+    lb.dragOver(lb, 10, py, dsDragLeave, ok)
+    check lb.dropTarget == -1
+    lb.dragOver(lb, 10, py, dsDragEnter, ok)
+    lb.dragDrop(lb, 10, py)
+    check seenTarget == 2
+    check lb.dropTarget == -1
+    lb.dragOver(lb, 10, py, dsDragEnter, ok)
+    shouldRaise = true
+    expect(ValueError): lb.dragDrop(lb, 10, py)
+    check lb.dropTarget == -1
+    # dmAutomatic + multi-select deferred deselection
+    lb.setSelection([0, 1, 2], focus = 0)
+    f.feed(ekMouseDown, rowX, rowY(1), shift = {ssLeft})
+    check lb.selectedIndices == @[0, 1, 2]
+    f.feed(ekMouseUp, rowX, rowY(1), shift = {})
+    check lb.selectedIndices == @[1]
+    lb.releaseResources()
+
+  test "onDragOver cancelling drag clears dropTarget":
+    let f = newShown()
+    let src = mkList(f, 3, 120)
+    let dst = mkList(f, 3, 120)
+    dst.left = 200
+    dst.onDragOver = proc(s, source: Control, x, y: float32, st: DragState, ok: var bool) =
+      ok = true
+      if st == dsDragEnter:
+        endDrag(false)
+    settle f
+    src.beginDrag(true, 0)
+    let px = dst.left + 10
+    let py = dst.top + dst.viewport.y + 10
+    f.feed(ekMouseMove, px, py, shift = {ssLeft})
+    check dragSource() == nil
+    check dst.dropTarget == -1
+    src.releaseResources()
+    dst.releaseResources()
+
+suite "listbox review regressions":
+  setup:
+    Application.init()
+    Application.forceScale = 0
+  teardown:
+    for f in openForms(): f.freeWindow()
+
+  test "indexset union and symDiff match naive set on random data":
+    var rng = initRand(42)
+    for trial in 0 ..< 100:
+      var a = initIndexSet()
+      var b = initIndexSet()
+      var na = initHashSet[int]()
+      var nb = initHashSet[int]()
+      for k in 0 ..< rng.rand(1 .. 15):
+        let lo = rng.rand(0 .. 80)
+        let hi = lo + rng.rand(0 .. 12)
+        a.inclRange(lo, hi)
+        for x in lo .. hi: na.incl x
+      for k in 0 ..< rng.rand(1 .. 15):
+        let lo = rng.rand(0 .. 80)
+        let hi = lo + rng.rand(0 .. 12)
+        b.inclRange(lo, hi)
+        for x in lo .. hi: nb.incl x
+      let u = a.union(b)
+      let x = a.symDiff(b)
+      let nu = na + nb
+      let nx = (na - nb) + (nb - na)
+      check u.len == nu.len
+      check x.len == nx.len
+      for i in 0 .. 100:
+        check (i in u) == (i in nu)
+        check (i in x) == (i in nx)
+
+  test "onMeasureItem mutating or clearing list does not crash":
+    let f = newShown()
+    let lb = newListBox(f, 0, 0, 160, 120)
+    lb.items = @["a", "b", "c"]
+    var calls = 0
+    lb.onMeasureItem = proc(s: Control, idx: int, h: var float32) =
+      inc calls
+      if idx == 0 and calls == 1:
+        ListBox(s).clear()
+      h = 30
+    settle f
+    check lb.count == 0
+    # Re-populate and verify measurement recovers cleanly without recursion
+    lb.add "x"
+    lb.add "y"
+    settle f
+    check lb.count == 2
+    check lb.itemRect(0).h == 30'f32
+    lb.releaseResources()
+
+  test "variable row heights invalidate on onData=, itemHeight=, items[i]=":
+    let f = newShown()
+    let lb = newListBox(f, 0, 0, 160, 120)
+    lb.items = @["short", "default", "c"]
+    var targetH = 50'f32
+    var useDefaultFor1 = false
+    var byLen = false
+    lb.onMeasureItem = proc(s: Control, idx: int, h: var float32) =
+      if byLen:
+        h = 20'f32 + float32(ListBox(s)[idx].len)
+      elif useDefaultFor1 and idx == 1:
+        discard
+      else:
+        h = targetH
+    settle f
+    check lb.itemRect(0).h == 50'f32
+    # (a) switch to virtual mode
+    targetH = 30'f32
+    lb.count = 3
+    lb.onData = proc(s: Control, idx: int): string = "v" & $idx
+    settle f
+    check lb.itemRect(0).h == 30'f32
+    # (b) itemHeight change invalidates rows using default height
+    lb.onData = nil
+    useDefaultFor1 = true
+    lb.remeasureItems()
+    lb.itemHeight = 36
+    settle f
+    check lb.itemRect(1).h == 36'f32
+    # (c) items[i]= invalidates row i
+    useDefaultFor1 = false
+    byLen = true
+    lb.remeasureItems()
+    let h0Before = lb.itemRect(0).h
+    lb.items[0] = "a much longer string than before"
+    settle f
+    check lb.itemRect(0).h > h0Before
+    lb.releaseResources()
+
+  test "deferred multi-select index shifts on insert":
+    let f = newShown()
+    let lb = mkList(f, 4, 160)
+    lb.multiSelect = true
+    lb.dragMode = dmAutomatic
+    lb.setSelection([0, 1], focus = 1)
+    var didInsert = false
+    lb.onMouseDown = proc(s: Control, btn: MouseButton, sh: ShiftState, x, y: float32) =
+      if not didInsert:
+        didInsert = true
+        lb.insert(0, "Inserted")
+    settle f
+    f.feed(ekMouseDown, rowX, rowY(1), shift = {ssLeft})
+    check lb.selectedIndices == @[1, 2]
+    f.feed(ekMouseUp, rowX, rowY(2), shift = {})
+    check lb.selectedIndices == @[2]
+    lb.releaseResources()
+
+  test "a replaced item of a sorted list goes to its place with its data":
+    let f = newShown()
+    let lb = newListBox(f)
+    lb.sorted = true
+    lb.items = @["alpha", "beta", "gamma"]
+    lb.setItemValue(0, "1")
+    lb.itemIndex = 0
+    lb.items[0] = "zebra"
+    lb.add "delta"
+    var got: seq[string]
+    for s in lb.items: got.add s
+    check got == @["beta", "delta", "gamma", "zebra"]
+    check lb.itemIndex == 3 and lb.itemValue(3) == "1"

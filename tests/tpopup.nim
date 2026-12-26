@@ -334,3 +334,19 @@ suite "popups leave the owner window alone":
     first.onClosed = proc(p: PopupWindow) = f.freeWindow()
     expect ValueError:
       discard showPopup(f, newProbe(50, 50), rectF(0, 0, 10, 10))
+
+  test "without the focus a popup still gets the keys, unless they are the owner's":
+    let f = newForm(nil, 300, 200)
+    f.show()
+    let e = newEdit(f, "", 10, 10)
+    e.setFocus()
+    let probe = newProbe()
+    let p = showPopup(f, probe, rectF(0, 0, 10, 10), takesFocus = false)
+    let press = PlatformEvent(kind: ekKeyDown, windowId: f.win.id, key: keyDown)
+    check handlePopupEvent(press) and probe.log == @["key:" & $keyDown]
+    let wheel = PlatformEvent(kind: ekMouseWheel, windowId: f.win.id)
+    check handlePopupEvent(wheel)
+    p.inputToOwner = true
+    check not handlePopupEvent(press) and not handlePopupEvent(wheel)
+    check probe.log.len == 1 and p.isOpen
+    f.free()

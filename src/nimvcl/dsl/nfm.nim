@@ -78,8 +78,12 @@ proc toNfmValue*(info: PropInfo, v: PropValue): NfmValue =
     nfmString(v.image.source)
   of pkImages:
     var r = NfmValue(kind: nvList)
-    for img in v.imgs:
-      if img != nil and img.source.len > 0: r.items.add img.source
+    for i, img in v.imgs:
+      if img == nil or img.source.len == 0:
+        # Dropping a slot changes every following imageIndex reference.
+        raise newException(PropError, "property `" & info.name & "` image at index " &
+                           $i & " has no file path")
+      r.items.add img.source
     r
   of pkFont, pkSpacing, pkConstraints, pkCollection:
     raise newException(PropError, "property `" & info.name & "` has no text form")
@@ -214,8 +218,7 @@ proc convertValue(info: PropInfo, v: NfmValue, file: string,
       else: f = parseFloat(v.text)
     except ValueError:
       bad("`" & info.name & "`: `" & v.text & "` is not a valid number")
-    let f32 = float32(f)
-    if classify(f) in {fcNan, fcInf, fcNegInf} or classify(f32) in {fcNan, fcInf, fcNegInf}:
+    if not info.takesFloat(f):
       bad("`" & info.name & "`: `" & v.text & "` is not a finite number")
     pvFloat(f)
   of pkString:
@@ -348,8 +351,7 @@ proc buildTree(node: NfmNode, parent, rootOwner: Obj, file: string, opt: NfmOpti
       Control(obj).free()
       raise nfmError(file, node.line, node.col,
                      "DataModule cannot hold visual control `" & node.className & "`")
-    if opt.designMode and obj of TrayIcon: TrayIcon(obj).prepareForDesign()
-    if opt.designMode and obj of Timer: Timer(obj).prepareForDesign()
+    if opt.designMode and obj of Component: Component(obj).prepareForDesign()
   except PropError as e:
     raise nfmError(file, node.line, node.col, e.msg)
   if node.name.len > 0:
@@ -632,17 +634,20 @@ proc buildNfm*(root: NfmNode, owner: Component = nil, options: NfmOptions = nil,
     let initChain = if fileName.len > 0: @[absolutePath(fileName)] else: @[]
     result = buildNfmImpl(root, owner, opt, fileName, byName, initChain, partialRoot)
     if result of Form:
-      for name, obj in byName:
-        if obj of DockPanel and not (Control(obj).parent of DockSite) and
-           DockPanel(obj).dockSite == nil:
-          raise nfmError(fileName, root.line, root.col,
-            "DockPanel " & name & " must be placed directly inside a DockSite")
-    if not opt.designMode:
-      proc activatePanels(node: NfmNode) =
-        for child in node.children: activatePanels(child)
-        let obj = byName.getOrDefault(node.name)
-        if obj != nil and obj of DockPanel: DockPanel(obj).dockFormPanel()
-      activatePanels(root)
+      var panels: seq[DockPanel]           # docking one moves it
+      proc collect(c: Control) =
+        if c of Container:
+          for k in Container(c).children: collect(k)
+        if c of DockPanel and DockPanel(c).dockSite == nil: panels.add DockPanel(c)
+      collect(Control(result))
+      for p in panels:
+        template bad(msg: string) =
+          raise nfmError(fileName, root.line, root.col, msg)
+        if not (p.parent of DockSite):
+          bad("DockPanel " & p.name & " must be placed directly inside a DockSite")
+        if not opt.designMode:
+          if p.name.len == 0: bad("a DockPanel needs a name")
+          p.dockFormPanel()
   except CatchableError:
     # A failed load releases the partial tree regardless of whether `owner` was supplied.
     releaseBuiltObj(partialRoot)

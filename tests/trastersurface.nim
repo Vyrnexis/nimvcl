@@ -164,6 +164,181 @@ suite "RasterSurface pixels and bounds":
     check s.revision == rev
     check not s.hasDirtyRegions
 
+  test "blitRgba self-blit vertical overlap preserves source rows":
+    let s = newRasterSurface(1, 3)
+    s.setPixel(0, 0, rgba(1, 0, 0, 255))
+    s.setPixel(0, 1, rgba(2, 0, 0, 255))
+    s.setPixel(0, 2, rgba(3, 0, 0, 255))
+    s.clearDirty()
+    let rev0 = s.revision
+    s.blitRgba(0, 1, 1, 2, s.pixels)
+    check s.getPixel(0, 0) == rgba(1, 0, 0, 255)
+    check s.getPixel(0, 1) == rgba(1, 0, 0, 255)
+    check s.getPixel(0, 2) == rgba(2, 0, 0, 255)
+    check s.dirtyRegions == @[pixelRect(0, 1, 1, 2)]
+    check s.revision == rev0 + 1
+
+  test "blitRgba differential check against snapshot oracle for overlaps and slices":
+    proc makePattern(w, h: int): RasterSurface =
+      result = newRasterSurface(w, h)
+      for i in 0 ..< result.pixels.len:
+        result.pixels[i] = uint8((i * 37 + 13) and 0xFF)
+      result.clearDirty()
+
+    proc referenceBlit(dstW, dstH: int, dstPixels: seq[uint8],
+                       dstX, dstY, srcW, srcH: int,
+                       srcPixels: openArray[uint8]): tuple[pixels: seq[uint8], dirty: Rect] =
+      result.pixels = dstPixels
+      result.dirty = pixelRect(0, 0, 0, 0)
+      if dstW <= 0 or dstH <= 0 or srcW <= 0 or srcH <= 0: return
+      if srcPixels.len div 4 < srcW or (srcPixels.len div 4) div srcW < srcH: return
+      let snap = @srcPixels
+      var minX = high(int)
+      var minY = high(int)
+      var maxX = low(int)
+      var maxY = low(int)
+      for sy in 0 ..< srcH:
+        let dy = dstY + sy
+        if dy < 0 or dy >= dstH: continue
+        for sx in 0 ..< srcW:
+          let dx = dstX + sx
+          if dx < 0 or dx >= dstW: continue
+          let doff = (dy * dstW + dx) * 4
+          let soff = (sy * srcW + sx) * 4
+          for k in 0 ..< 4:
+            result.pixels[doff + k] = snap[soff + k]
+          if dx < minX: minX = dx
+          if dy < minY: minY = dy
+          if dx > maxX: maxX = dx
+          if dy > maxY: maxY = dy
+      if maxX >= minX and maxY >= minY:
+        result.dirty = pixelRect(minX, minY, maxX - minX + 1, maxY - minY + 1)
+
+    # 1. Exhaustive same-stride self-blits (horizontal, vertical, diagonal, clipped, oob)
+    for (w, h) in [(1, 3), (3, 1), (4, 4), (5, 3)]:
+      for dstY in -h .. h:
+        for dstX in -w .. w:
+          for srcH in [1, h]:
+            let s = makePattern(w, h)
+            let expected = referenceBlit(w, h, s.pixels, dstX, dstY, w, srcH, s.pixels)
+            let revBefore = s.revision
+            s.blitRgba(dstX, dstY, w, srcH, s.pixels)
+            check s.pixels == expected.pixels
+            if expected.dirty.w > 0:
+              check s.dirtyRegions == @[expected.dirty]
+              check s.revision == revBefore + 1
+            else:
+              check not s.hasDirtyRegions
+              check s.revision == revBefore
+
+    # 2. Different-stride overlapping self-blits, including crossing rows where both
+    # top-to-bottom and bottom-to-top in-place orders would corrupt source data.
+    block:
+      let s = makePattern(4, 5)
+      let expected = referenceBlit(4, 5, s.pixels, 1, 0, 2, 5,
+                                   s.pixels.toOpenArray(20, s.pixels.high))
+      s.blitRgba(1, 0, 2, 5, s.pixels.toOpenArray(20, s.pixels.high))
+      check s.pixels == expected.pixels
+      check s.dirtyRegions == @[expected.dirty]
+
+    for (dstW, dstH, srcW, srcH) in [(4, 4, 2, 4), (4, 4, 3, 4), (3, 4, 4, 3), (5, 4, 2, 6)]:
+      for byteOff in [0, 1, 2, 3, 4, 5, 12]:
+        let s0 = makePattern(dstW, dstH)
+        if s0.pixels.len - byteOff < srcW * srcH * 4: continue
+        for dstY in -2 .. 2:
+          for dstX in -2 .. 2:
+            let s = makePattern(dstW, dstH)
+            let expected = referenceBlit(dstW, dstH, s.pixels, dstX, dstY, srcW, srcH,
+                                         s.pixels.toOpenArray(byteOff, s.pixels.high))
+            s.blitRgba(dstX, dstY, srcW, srcH, s.pixels.toOpenArray(byteOff, s.pixels.high))
+            check s.pixels == expected.pixels
+            if expected.dirty.w > 0:
+              check s.dirtyRegions == @[expected.dirty]
+            else:
+              check not s.hasDirtyRegions
+
+    # 3. Same-stride unaligned byte-offset sub-slices (dstLo < srcLo and dstLo > srcLo)
+    for byteOff in [1, 2, 3, 4, 5, 7, 16]:
+      for dstY in [-1, 0, 1]:
+        for dstX in [-1, 0, 1]:
+          let s = makePattern(4, 4)
+          let expected = referenceBlit(4, 4, s.pixels, dstX, dstY, 4, 3,
+                                       s.pixels.toOpenArray(byteOff, s.pixels.high))
+          s.blitRgba(dstX, dstY, 4, 3, s.pixels.toOpenArray(byteOff, s.pixels.high))
+          check s.pixels == expected.pixels
+
+  test "overflow-safe clipping and size arithmetic":
+    expect ValueError:
+      discard newRasterSurface(high(cint).int, 2)
+    expect ValueError:
+      discard newRasterSurface(high(int), high(int))
+
+    let s = newRasterSurface(4, 4, clBlack)
+    let src = @[255'u8, 0, 0, 255]
+    let rev0 = s.revision
+
+    # Huge source dimensions must not overflow srcW * srcH * 4
+    s.blitRgba(0, 0, high(int), high(int), src)
+    s.blitRgba(0, 0, 1 shl 31, 1 shl 31, src)
+    s.blitRgba(0, 0, 1, high(int), src)
+    s.blitRgba(0, 0, high(int), 1, src)
+    s.blitRgba(0, 0, low(int), 1, src)
+
+    # Extreme destination coordinates must clip safely without signed overflow
+    s.blitRgba(high(int), 0, 1, 1, src)
+    s.blitRgba(0, high(int), 1, 1, src)
+    s.blitRgba(high(int) - 1, high(int) - 1, 1, 1, src)
+    s.blitRgba(low(int), 0, 1, 1, src)
+    s.blitRgba(0, low(int), 1, 1, src)
+    s.blitRgba(low(int) + 1, low(int) + 1, 1, 1, src)
+    check s.revision == rev0
+    check not s.hasDirtyRegions
+    check s.getPixel(0, 0) == clBlack
+
+    # Extreme int and float rects clip safely for fillRect and markDirty
+    s.fillRect(high(int), 0, 4, 4, clWhite)
+    s.fillRect(low(int), 0, 4, 4, clWhite)
+    s.fillRect(0, 0, low(int), 4, clWhite)
+    s.markDirty(low(int), low(int), 5, 5)
+    s.markDirty(rectF(NaN, 0, 2, 2))
+    s.markDirty(rectF(0, 0, NaN, 2))
+    s.markDirty(rectF(-Inf, 0, Inf, 2))
+    check s.revision == rev0
+    check not s.hasDirtyRegions
+
+    # Spanning across valid surface with huge width/height clamps to surface bounds
+    s.fillRect(-10, 1, high(int), 2, rgb(10, 20, 30))
+    check s.dirtyRegions == @[pixelRect(0, 1, 4, 2)]
+    check s.getPixel(0, 1) == rgb(10, 20, 30)
+    check s.getPixel(3, 2) == rgb(10, 20, 30)
+    check s.getPixel(0, 0) == clBlack
+    check s.getPixel(0, 3) == clBlack
+
+    s.clearDirty()
+    s.fillRect(rectF(-1e30'f32, 2.0'f32, 2e30'f32, 1.0'f32), rgb(40, 50, 60))
+    check s.dirtyRegions == @[pixelRect(0, 2, 4, 1)]
+    check s.getPixel(0, 2) == rgb(40, 50, 60)
+    check s.getPixel(3, 2) == rgb(40, 50, 60)
+
+    # Preserve float32 RectF right/bottom rounding (0.2'f32 + 0.8'f32 == 1.0'f32)
+    let f = newRasterSurface(4, 4, clBlack)
+    f.fillRect(rectF(0.2'f32, 0'f32, 0.8'f32, 1'f32), rgb(200, 100, 50))
+    check f.dirtyRegions == @[pixelRect(0, 0, 1, 1)]
+    check f.getPixel(0, 0) == rgb(200, 100, 50)
+    check f.getPixel(1, 0) == clBlack
+    check f.getPixel(0, 1) == clBlack
+
+    f.clearDirty()
+    f.fillRect(rectF(0'f32, 0.2'f32, 1'f32, 0.8'f32), rgb(50, 100, 200))
+    check f.dirtyRegions == @[pixelRect(0, 0, 1, 1)]
+    check f.getPixel(0, 0) == rgb(50, 100, 200)
+    check f.getPixel(1, 0) == clBlack
+    check f.getPixel(0, 1) == clBlack
+
+    f.clearDirty()
+    f.markDirty(rectF(0.2'f32, 0'f32, 0.8'f32, 1'f32))
+    check f.dirtyRegions == @[pixelRect(0, 0, 1, 1)]
+
 suite "RasterSurface dirty rects and revision":
   test "overlapping, touching, and chain-merging rects coalesce":
     let s = newRasterSurface(100, 100)
@@ -369,6 +544,40 @@ suite "RasterSurface SDL3 sync and draw":
       # `s` was destroyed here via `=destroy` while `t.renderer` is still alive
     finally:
       closeSoftTarget(t)
+
+  test "RenderContext.resetDevice invalidates only surfaces on that renderer":
+    var t1 = openSoftTarget(16, 16)
+    var t2 = openSoftTarget(16, 16)
+    try:
+      let s1 = newRasterSurface(16, 16, rgb(15, 200, 90))
+      let s2 = newRasterSurface(16, 16, rgb(200, 90, 15))
+      defer:
+        s1.releaseTexture()
+        s2.releaseTexture()
+      check s1.syncTexture(t1.renderer)
+      check s2.syncTexture(t2.renderer)
+      check s1.texture != nil and s2.texture != nil
+      check not s1.hasDirtyRegions
+      let uploads1 = s1.totalUploadCount
+
+      t1.ctx.resetDevice()
+      check s1.texture == nil
+      check s2.texture != nil
+      check s1.getPixel(4, 4) == rgb(15, 200, 90)
+
+      # Next draw recreates streaming texture and re-uploads full CPU pixels
+      let c = beginFrame(t1.ctx)
+      c.clear clBlack
+      c.draw(s1, 0, 0)
+      c.endFrame()
+      check s1.texture != nil
+      check s1.totalUploadCount == uploads1 + 1'u64
+      let img = readTargetRgba(t1.renderer)
+      defer: destroySurface(img)
+      check surfacePixel(img, 4, 4) == rgb(15, 200, 90)
+    finally:
+      closeSoftTarget(t2)
+      closeSoftTarget(t1)
 
 suite "RasterSurface headless Form and PaintBox":
   setup:
