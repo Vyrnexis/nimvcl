@@ -264,6 +264,36 @@ between minor versions.
 
 ### Fixed
 
+- `nfm2nif` rejects conflicting output paths even with `--force`. Failed
+  writes keep the previous file and prevent `--delete` from removing inputs.
+  Saving an image list with a missing source path reports the entry instead
+  of shifting image indices. A single unsourced picture is still omitted.
+- A quit request checks visible documents even when the main form is hidden.
+  A failed modal close query reports the exception and leaves the dialog open.
+  A modal dialog opened during a focus change cancels the pending mouse press.
+- Freeing a container removes its descendants from their component owners.
+  Freeing the menu bar unregisters its shortcuts. Menu and action shortcuts
+  ignore Super combinations. Layout includes children added during resize.
+- On Linux, AT-SPI replies to activation and focus requests before running
+  the handler. The reply indicates acceptance. A modal handler can continue
+  answering accessibility queries.
+- `FormStorage` keeps comments, unrelated settings and the UTF-8 byte order
+  mark in shared INI files. UTF-16 files are left alone. INI and PDF saves
+  check writes before replacing files. Failed print jobs no longer send
+  incomplete PDFs to `lp`.
+- The StringGrid editor preserves column widths through deletion. Grid size
+  setters ignore non-finite dimensions. Virtual ListView selection handlers
+  see the new item count and can safely change the selection during a shrink.
+- CodeEdit counts lone carriage returns once when choosing the dominant line
+  ending. `RasterSurface.blitRgba` safely copies overlapping rows and columns
+  and clips extreme coordinates without integer overflow.
+- Forms and popups repaint after SDL render target resets and rebuild cached
+  textures after device resets. A lost renderer is recreated for windows
+  owned by nimvcl. If that fails, each later paint tries again.
+- The component reference includes light and dark previews for 20 more
+  controls, complete module imports and runnable examples in both styles.
+  Both examples are visible without JavaScript. The generator refuses an
+  unrelated nonempty output directory.
 - `PrintDialog` asks before it saves over a PDF file whose name was typed.
 - `StatusBar.sizeGrip` can be dragged to resize the form; it was only drawn.
 - `CodeEdit`: a click in a long run of CJK characters no longer lands a few

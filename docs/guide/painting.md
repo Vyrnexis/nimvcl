@@ -176,7 +176,13 @@ it to the window, so a repaint only needs to redraw what changed:
   change"): the parent's background is repainted first, so anti-aliased and
   translucent controls composite correctly.
 * Popups and `Host` (embedding) always repaint fully. A lost render target
-  (`SDL_EVENT_RENDER_TARGETS_RESET`) forces a full repaint.
+  (`SDL_EVENT_RENDER_TARGETS_RESET`) forces a full repaint. A device reset
+  (`SDL_EVENT_RENDER_DEVICE_RESET`) also discards cached images, text and
+  streaming textures for the affected renderer. A device loss
+  (`SDL_EVENT_RENDER_DEVICE_LOST`) requires a new renderer. nimvcl recreates
+  its own renderers, and tries again at each paint if SDL cannot do so yet. In
+  host mode, close the host and replace the renderer
+  yourself before attaching a new host.
 * `form.screenshot(path)` reads the backbuffer; `form.screenshot(path, full =
   true)` discards it and repaints everything first.
 * Debug: run with `NIMVCL_DEBUG_DIRTY=1` to outline (red) the regions each frame
@@ -346,7 +352,7 @@ borrowed handle and never retain it across renderer changes.
 | `width`, `height`, `pixels`, `pitch` | Size and the packed RGBA8 buffer (`pixels` is a `seq[uint8]`; write it directly, then call `markDirty`) |
 | `setPixel(x, y, c)`, `getPixel(x, y)` | One pixel; out of range is ignored |
 | `fillRect(rect or x, y, w, h, c)`, `clear(c)` | Fill an area, or all of it |
-| `blitRgba(dstX, dstY, srcW, srcH, pixels)` | Copy packed RGBA8 pixels in, clipped to the surface |
+| `blitRgba(dstX, dstY, srcW, srcH, pixels)` | Copy packed RGBA8 pixels, clipped to the surface. The source may overlap the destination, including across rows |
 | `markDirty(rect or x, y, w, h)` | Declare a region changed after editing `pixels` yourself |
 | `hasDirtyRegions`, `dirtyRegions`, `clearDirty` | Inspect or reset the pending regions |
 | `revision`, `uploadedRevision`, `lastUploadCount`, `totalUploadCount` | Change and upload counters |
