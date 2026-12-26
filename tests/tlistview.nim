@@ -852,6 +852,25 @@ suite "listview (review fixes)":
     lv.items.clear()
     check not lv.isEditing and not lv.editControl.visible
 
+  test "virtual shrink publishes state before callbacks and preserves nested changes":
+    let lv = mkList(newShown())
+    lv.ownerData = true
+    lv.itemsCount = 10
+    lv.itemIndex = 8
+    var events: seq[string]
+    lv.onSelectItem = proc(s: Control, it: ListItem, selected: bool) =
+      events.add "item" & $it.index
+      if not selected:
+        check lv.itemsCount == 3 and lv.itemIndex == -1 and lv.selCount == 0
+        lv.itemsCount = 6
+        lv.itemIndex = 5
+    lv.onSelectionChanged = proc(s: Control, came, gone: openArray[int]) =
+      events.add(if gone.len > 0: "removed" else: "added")
+    lv.onChange = proc(s: Control) = events.add "change"
+    lv.itemsCount = 3
+    check lv.itemsCount == 6 and lv.itemIndex == 5 and lv.selectedIndices == @[5]
+    check events == @["item8", "item5", "added", "change", "removed", "change"]
+
   test "virtual shrink and clear never ask onData for stale indices":
     let f = newShown()
     let lv = mkList(f)

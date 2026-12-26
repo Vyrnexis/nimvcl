@@ -946,7 +946,8 @@ proc notify(lv: ListView, ver: int, sn: SelSnap) =
     for i in lv.fSel.minus(sn.old): came.add i
     if lv.onSelectItem != nil:
       for i in gone:
-        let it = lv.getItem(i)
+        if lv.onSelectItem == nil: break
+        let it = if lv.fOwnerData and i >= lv.count: lv.bareItem(i) else: lv.getItem(i)
         if it != nil: lv.onSelectItem(lv, it, false)
       for i in came:
         let it = lv.getItem(i)
@@ -1247,7 +1248,8 @@ proc `ownerData=`*(lv: ListView, v: bool) =
   lv.refresh()
 
 proc `itemsCount=`*(lv: ListView, n: int) =
-  ## Virtual mode: the number of items.
+  ## Virtual mode: the number of items. Deselection handlers see the new
+  ## count and selection. Removed items carry only their former index.
   lv.dismissHint()
   lv.clearCustomDrawCache()
   let newCount = max(n, 0)
@@ -1255,23 +1257,15 @@ proc `itemsCount=`*(lv: ListView, n: int) =
     lv.fCount = newCount
   else:
     lv.stopBand(restore = false)
-    let v = lv.fVer
-    var changed = false
-    var kept = lv.fSel
-    kept.truncate(newCount)
-    var drop: seq[int]
-    for j in lv.fSel.minus(kept): drop.add j
     if lv.fEditIdx >= newCount: lv.endEdit(cancel = true)
     if lv.fDeferSelectIdx >= newCount: lv.fDeferSelectIdx = -1
-    for j in drop:                       # items that no longer exist: told first
-      if lv.onSelectItem != nil: lv.onSelectItem(lv, lv.bareItem(j), false)
-    if drop.len > 0:
-      lv.fSel = kept
-      changed = true
-    if drop.len > 0 and lv.onSelectionChanged != nil:
-      lv.onSelectionChanged(lv, [], drop)
+    let v = lv.fVer
+    let sn = lv.snap()
+    let oldLen = lv.fSel.len
+    lv.fSel.truncate(newCount)
+    var changed = oldLen != lv.fSel.len
     lv.fCount = newCount
-    drop.setLen(0)
+    var drop: seq[int]
     for j in lv.fChecks:
       if j >= lv.fCount: drop.add j
     for j in drop: lv.fChecks.excl j
@@ -1282,7 +1276,7 @@ proc `itemsCount=`*(lv: ListView, n: int) =
     if changed: lv.touch()
     lv.refresh()
     lv.scrollBy(0, 0)
-    lv.notify(v, SelSnap())
+    lv.notify(v, sn)
 
 proc sortItems*(lv: ListView, cmp: proc(a, b: ListItem): int) =
   ## Stable sort of the (non-virtual) items; selection, focus and anchor stay
