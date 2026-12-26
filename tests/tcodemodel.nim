@@ -24,6 +24,12 @@ suite "codemodel load":
     check r.mixedEndings and r.lineEnding == leCRLF and r.lines == 4
     check m.toText == "a\r\nb\r\nc\r\nd"
 
+  test "a normalized lone CR counts once when choosing the dominant ending":
+    let m = newCodeModel()
+    let r = m.loadText("a\r\nb\r\nc\rd")
+    check r.loneCr == 1 and r.mixedEndings and r.lineEnding == leCRLF
+    check m.toText == "a\r\nb\r\nc\r\nd"
+
   test "a lone CR is a line break":
     let m = newCodeModel()
     let r = m.loadText("a\rb\nc\r\nd\r")

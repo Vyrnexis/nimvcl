@@ -720,7 +720,7 @@ proc loadLines(m: CodeModel, data: string, off, bytes, loneCr: int, bom: bool,
   let bad = firstInvalidUtf8(data)
   var fixLines = bad >= 0           # repair line by line below
   var crlf = 0
-  var lf = loneCr
+  var lf = 0  # lone CRs have already been normalized to LF
   var newLines = newSeqOfCap[string](max(16, data.len div 40))
   var start = off
   let n = data.len
