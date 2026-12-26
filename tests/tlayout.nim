@@ -544,6 +544,17 @@ suite "nested":
     layout r
     check cl.box == b(10, 10, 80, 80)
 
+  test "a child added during resize participates in the next pass":
+    let r = root(500, 400)
+    let top = kid(r, alTop, 88, 28)
+    var client: Control
+    top.onResize = proc(s: Control) =
+      client = kid(r, alClient, 88, 28)
+      r.layoutIfNeeded()  # cannot enter the in-progress pass
+    r.layoutIfNeeded()
+    check client != nil and client.box == (0'f32, 28'f32, 500'f32, 372'f32)
+    check not r.needsLayout
+
   test "layout requests reach the host once per change":
     let r = root(100, 100)
     let h = MockHost()

@@ -373,7 +373,6 @@ proc invalidateInParent(c: Control, r: RectF) =
   else: c.invalidate()
 
 proc markLayout(c: Container) =
-  if c.layouting: return
   c.needsLayout = true
   var p = c.fParent
   while p != nil:

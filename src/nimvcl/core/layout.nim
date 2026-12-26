@@ -250,6 +250,9 @@ proc layout*(c: Container) =
   if c.layouting: return
   c.beforeLayout()
   c.layouting = true
+  # Consume the old request before taking the snapshot. A resize handler can
+  # change the tree and request another pass while we place these children.
+  c.needsLayout = false
   try:
     if not c.designSet:            # never explicitly sized: first layout is the design
       c.designSize = sizeF(c.width, c.height)
@@ -345,13 +348,15 @@ proc layout*(c: Container) =
           did = true
       if not did: break
       stillFlagged = round == 3
-    c.needsLayout = false
     c.childNeedsLayout = false
     if stillFlagged:
       for ch in kids:
         if ch.visible and ch of Container and
            (Container(ch).needsLayout or Container(ch).childNeedsLayout):
           c.childNeedsLayout = true     # the next frame runs the leftover pass
+  except:
+    c.needsLayout = true
+    raise
   finally:
     c.layouting = false
   c.afterLayout()                  # what moved was invalidated by `setBounds`
@@ -359,4 +364,8 @@ proc layout*(c: Container) =
 proc layoutIfNeeded*(c: Container) =
   ## `layout(c)` only when `c` or a descendant is flagged. The form calls this
   ## before painting (after the host's `requestLayout`).
-  if c.needsLayout or c.childNeedsLayout: layout(c)
+  if c.layouting: return
+  for round in 0 ..< 4:
+    if not (c.needsLayout or c.childNeedsLayout): break
+    layout(c)
+    if not c.needsLayout: break  # layout already retries flagged descendants
