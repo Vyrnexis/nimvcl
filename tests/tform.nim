@@ -548,6 +548,41 @@ suite "application":
     check "pa.click" in take()
     a.destroy()
 
+  test "a modal close error is reported once and leaves the dialog usable":
+    let m = newForm()
+    var attempts, reports = 0
+    m.onCloseQuery = proc(s: Form, can: var bool) =
+      inc attempts
+      if attempts == 1: raise newException(ValueError, "validation")
+    Application.onException = proc(e: ref Exception) =
+      inc reports
+      check e.msg == "validation"
+      check m.visible and m.isModal and m.modalResult == mrNone
+      queued: m.modalResult = mrYes
+    defer: Application.onException = nil
+    m.onShow = proc(s: Control) = m.modalResult = mrOk
+    check m.showModal() == mrYes
+    check attempts == 2 and reports == 1
+
+  test "a visible document can veto quit with a hidden main form":
+    let main = newShown()
+    let doc = newShown()
+    Application.mainForm = main
+    Application.stayAliveWhenHidden = true
+    defer:
+      Application.mainForm = nil
+      Application.stayAliveWhenHidden = false
+      Application.init()
+    main.hide()
+    var asked = 0
+    doc.onCloseQuery = proc(s: Form, can: var bool) =
+      inc asked
+      can = asked > 1
+    Application.dispatch(PlatformEvent(kind: ekQuit))
+    check asked == 1 and doc.visible and not Application.terminated
+    Application.dispatch(PlatformEvent(kind: ekQuit))
+    check asked == 2 and not doc.visible and Application.terminated
+
   test "modal closeQuery veto keeps the loop running":
     let m = newForm()
     var vetoes = 0

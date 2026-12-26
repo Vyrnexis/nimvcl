@@ -515,7 +515,13 @@ proc requestQuit(a: TApplication) =
     finally:
       if not a.terminated:
         a.stayAliveWhenHidden = prevStay
-  else: a.terminate()
+  else:
+    # A tray app may have hidden its main form while documents remain open.
+    for f in openForms():
+      if f.visible: f.close()
+    for f in openForms():
+      if f.visible: return
+    a.terminate()
 
 proc dispatch*(a: TApplication, pe: PlatformEvent) =
   ## Routes one translated event to its form (the loop's single entry point).
@@ -775,7 +781,11 @@ proc modalLoop(f: Form) =
   let a = Application
   while f.visible and not a.terminated:
     if f.modalResult != mrNone:
-      f.close()          # runs the close handlers; may veto (result reset)
+      try: f.close()
+      except Exception as e:
+        # Failed validation vetoes this attempt. Never retry it on every tick.
+        if f.visible: f.modalResult = mrNone
+        a.handleError(e)
       continue
     a.paintForms()
     a.pump(-1)
