@@ -79,33 +79,52 @@ proc catIndex(id: string): int =
   0
 
 proc categoryOf(ci: ClassInfo): string =
+  ## "" for a concrete class nobody has placed yet: `classProblems` reports it.
   case ci.name
-  of "Label", "Button", "CheckBox", "RadioButton", "ToggleSwitch",
-     "SegmentedControl", "Edit", "SearchEdit", "ShortcutEdit", "MaskEdit", "Memo", "SpinEdit", "ComboBox", "ListBox",
-     "GroupBox", "Panel", "ScrollBox", "TrackBar", "RangeSlider", "ProgressBar", "ScrollBar",
-     "ColorPicker", "ColorSwatchGrid":
+  of "Label", "LinkLabel", "Button", "CheckBox", "RadioButton", "RadioGroup", "CheckGroup",
+     "ToggleSwitch", "SegmentedControl", "Edit", "SearchEdit", "ShortcutEdit", "MaskEdit", "Memo",
+     "SpinEdit", "FloatSpinEdit", "FileNameEdit", "DirectoryEdit", "CalendarView", "DateEdit",
+     "TimeEdit", "ComboBox", "ListBox", "GroupBox", "Panel", "ScrollBox", "TrackBar", "RangeSlider",
+     "ProgressBar", "BusyIndicator", "Toast", "ScrollBar", "ColorPicker", "ColorSwatchGrid":
     "standard"
-  of "ListView", "ListColumn", "TreeView", "TreeColumn", "ShellTreeView", "ShellListView", "DrawGrid", "StringGrid", "ValueListEditor",
-     "RichView", "CodeEdit", "DiffView", "FindBar", "ObjectInspector":
+  of "CheckListBox", "ListView", "ListColumn", "TreeView", "TreeColumn", "ShellTreeView",
+     "ShellListView", "DrawGrid", "StringGrid", "ValueListEditor", "SimpleChart", "RichView",
+     "CodeEdit", "DiffView", "FindBar", "ObjectInspector":
     "data"
-  of "Form", "PageControl", "TabControl", "TabSheet", "Splitter", "Bevel",
-     "Frame", "FlowPanel", "GridPanel", "PaintBox", "ImageControl",
-     "DockSite", "DockPanel":
+  of "Form", "PageControl", "TabControl", "TabSheet", "Splitter", "Bevel", "Shape",
+     "Frame", "FlowPanel", "GridPanel", "CollapsiblePanel", "Accordion", "PaintBox",
+     "ImageControl", "DockSite", "DockPanel":
     "layout"
   of "MainMenu", "PopupMenu", "MenuItem", "ToolBar", "ToolButton", "StatusBar",
      "StatusPanel", "ActionList", "Action":
     "menus"
-  of "Timer", "Validator", "DataSource", "ImageList", "ColorDialog", "FontDialog",
-     "OpenDialog", "SaveDialog", "SelectFolderDialog", "TaskDialog", "PrintDialog", "FormStorage", "TrayIcon", "Notifier":
+  of "Component", "DataModule", "Timer", "Validator", "DataSource", "ImageList", "ColorDialog",
+     "FontDialog", "OpenDialog", "SaveDialog", "SelectFolderDialog", "TaskDialog", "PrintDialog",
+     "FormStorage", "TrayIcon", "Notifier":
     "nonvisual"
   else:
-    if ci.abstract: "base"
-    elif ci.isA(classByName("Control")): "standard"
-    else: "nonvisual"
+    if ci.abstract: "base" else: ""
 
 # ------------------------------------------------------------ class facts
 
 const Descriptions = {
+  "Accordion": "A stack of CollapsiblePanel sections that, by default, keeps only one of them open.",
+  "BusyIndicator": "A spinning ring with an optional caption for work of unknown length.",
+  "CalendarView": "A month grid to pick a date with the mouse or the keyboard, with optional limits.",
+  "CheckGroup": "A captioned group of check boxes built from a list of strings, in one or more columns.",
+  "CheckListBox": "A list box with a check box on every item.",
+  "CollapsiblePanel": "A container with a header that folds its content away and opens it again.",
+  "DataModule": "A non-visual owner for components that forms share, such as timers, image lists and dialogs.",
+  "DateEdit": "A date field that drops down a calendar, with a display format and optional limits.",
+  "DirectoryEdit": "A folder path field with a button that opens the folder dialog.",
+  "FileNameEdit": "A file path field with a button that opens the open or save dialog.",
+  "FloatSpinEdit": "A decimal number field with step buttons, a value range and a fixed number of decimals.",
+  "LinkLabel": "Static text with clickable inline links that are reported to `onLinkClick`.",
+  "RadioGroup": "A captioned group of radio buttons built from a list of strings, one of which is selected.",
+  "Shape": "A rectangle, rounded rectangle, ellipse or circle with a fill and a border.",
+  "SimpleChart": "A small bar, line or pie chart of labelled values.",
+  "TextView": "Abstract base of RichView and DiffView: selecting and copying text.",
+  "Toast": "A status banner inside a form that can be dismissed or disappears by itself.",
   "Component": "Base of everything that can be owned: it has a name and an owner, and frees what it owns.",
   "Control": "Abstract base of every visual control: position, size, alignment, colours, font, focus and the mouse and keyboard events.",
   "Container": "Abstract base of controls that hold other controls and lay them out by alignment and anchors.",
@@ -191,6 +210,15 @@ const Descriptions = {
 proc moduleOf(name: string): string =
   case name
   of "Component": "nimvcl/core/component"
+  of "DataModule": "nimvcl/core/datamodule"
+  of "LinkLabel": "nimvcl/controls/linklabel"
+  of "CheckListBox", "RadioGroup", "CheckGroup": "nimvcl/controls/checklistbox"
+  of "FileNameEdit", "DirectoryEdit", "FloatSpinEdit": "nimvcl/controls/pathedit"
+  of "CalendarView", "DateEdit", "TimeEdit": "nimvcl/controls/calendar"
+  of "CollapsiblePanel", "Accordion": "nimvcl/controls/collapsible"
+  of "BusyIndicator", "Toast": "nimvcl/controls/feedback"
+  of "Shape", "SimpleChart": "nimvcl/controls/shapes"
+  of "TextView": "nimvcl/controls/textview"
   of "Control", "Container": "nimvcl/core/control"
   of "Form": "nimvcl/core/form"
   of "Timer": "nimvcl/core/timer"
@@ -250,6 +278,8 @@ proc moduleOf(name: string): string =
   of "Notifier": "nimvcl/controls/notifier"
   else: ""
 
+const OutsideUmbrella = ["ObjectInspector"]   ## `import nimvcl` does not export these
+
 proc hostOf(name: string): string =
   ## The class whose screenshot shows `name`, for classes that only exist
   ## inside another control.
@@ -264,7 +294,8 @@ proc hostOf(name: string): string =
   else: ""
 
 proc isLarge(name: string): bool =
-  name in ["Form", "Memo", "ListBox", "TreeView", "ListView", "ShellTreeView", "ShellListView", "DrawGrid",
+  name in ["Form", "Accordion", "CalendarView", "CheckListBox", "CollapsiblePanel",
+           "SimpleChart", "ValueListEditor", "Memo", "ListBox", "TreeView", "ListView", "ShellTreeView", "ShellListView", "DrawGrid",
            "StringGrid", "CodeEdit", "RichView", "PageControl", "TabControl",
            "ScrollBox", "FlowPanel", "GridPanel", "GroupBox", "Panel", "Frame",
            "ColorPicker", "DiffView", "DockSite", "ObjectInspector"]
@@ -618,6 +649,122 @@ proc buildPreview(name: string, f: Form): bool =
     newLabel(p2, "Build succeeded.", 12, 12)
     site.dock(p1)
     site.dock(p2, p1, dsCenter)
+  of "LinkLabel":
+    newLabel(f, "Inline links:", 16, 14)
+    newLinkLabel(f, "Read the <a href=\"docs\">documentation</a> or the " &
+                    "<a href=\"log\">changelog</a>.", 16, 42)
+    let w = newLinkLabel(f, "A longer text wraps inside the label, and its <a>links</a> " &
+                            "stay clickable.", 16, 70, 300, 44)
+    w.wordWrap = true
+  of "CheckListBox":
+    let c = newCheckListBox(f, 16, 16, 220, 188)
+    c.items = @["Documentation", "Examples", "Tests", "Benchmarks", "Translations"]
+    c.setChecked(0, true)
+    c.setChecked(2, true)
+    c.itemIndex = 1
+  of "RadioGroup":
+    let a = newRadioGroup(f, "Priority", 16, 10, 180, 100)
+    a.items = @["Low", "Normal", "High"]
+    a.itemIndex = 1
+    let b = newRadioGroup(f, "Columns: 2", 212, 10, 192, 100)
+    b.columns = 2
+    b.items = @["North", "East", "South", "West"]
+    b.itemIndex = 0
+  of "CheckGroup":
+    let a = newCheckGroup(f, "Export", 16, 10, 180, 100)
+    a.items = @["Headers", "Comments", "History"]
+    a.setChecked(0, true)
+    let b = newCheckGroup(f, "Columns: 2", 212, 10, 192, 100)
+    b.columns = 2
+    b.items = @["Mon", "Tue", "Wed", "Thu"]
+    b.setChecked(1, true)
+    b.setChecked(3, true)
+  of "FileNameEdit":
+    newFileNameEdit(f, "reports/summary.pdf", 16, 16, 340)
+    let e = newFileNameEdit(f, "", 16, 56, 340)
+    e.placeholder = "Choose a file"
+  of "DirectoryEdit":
+    newDirectoryEdit(f, "projects/nimvcl", 16, 16, 340)
+    let e = newDirectoryEdit(f, "", 16, 56, 340)
+    e.placeholder = "Choose an output folder"
+  of "FloatSpinEdit":
+    newLabel(f, "Scale:", 16, 20)
+    let a = newFloatSpinEdit(f, 1.25, 100, 16, 140)
+    a.increment = 0.25
+    newLabel(f, "Opacity:", 16, 60)
+    let b = newFloatSpinEdit(f, 0.8, 100, 56, 140)
+    b.decimals = 1
+    b.enabled = false
+  of "CalendarView":
+    newCalendarView(f, 2026, 5, 14, 16, 5, 240, 210)
+  of "DateEdit":
+    newLabel(f, "Start:", 16, 20)
+    newDateEdit(f, "2026-05-14", 80, 16, 170)
+    newLabel(f, "End:", 16, 60)
+    let e = newDateEdit(f, "2026-05-28", 80, 56, 170)
+    e.dateFormat = "dd/MM/yyyy"
+  of "TimeEdit":
+    newLabel(f, "Opens:", 16, 20)
+    newTimeEdit(f, "09:30", 80, 16, 130)
+    newLabel(f, "Closes:", 16, 60)
+    let e = newTimeEdit(f, "17:45:30", 80, 56, 130)
+    e.showSeconds = true
+  of "SearchEdit":
+    let a = newSearchEdit(f, "Search", 16, 16, 280)
+    a.text = "calendar"
+    newSearchEdit(f, "Search components", 16, 56, 280)
+  of "ShortcutEdit":
+    newLabel(f, "Save:", 16, 20)
+    newShortcutEdit(f, shortcut("Ctrl+S"), 80, 16, 200)
+    newLabel(f, "Search:", 16, 60)
+    let e = newShortcutEdit(f, noShortcut, 80, 56, 200)
+    e.placeholder = "Press a shortcut"
+  of "MaskEdit":
+    newLabel(f, "Phone:", 16, 20)
+    let a = newMaskEdit(f, "(000) 000-0000;1;_", 80, 16, 180)
+    a.text = "(555) 010-4477"
+    newLabel(f, "Date:", 16, 60)
+    newMaskEdit(f, "0000-00-00;1;_", 80, 56, 180)
+  of "ValueListEditor":
+    let v = newValueListEditor(f, 16, 16, 330, 188)
+    v.strings = @["Host=localhost", "Port=8080", "TLS=true", "Mode=fast", "Timeout=30"]
+    v.itemEditors["TLS"] = gekCheckBox
+    v.itemEditors["Mode"] = gekList
+    v.itemPickLists["Mode"] = @["fast", "safe", "debug"]
+  of "CollapsiblePanel":
+    let a = newCollapsiblePanel(f, "Connection", true, 16, 12, 320, 140)
+    newLabel(a, "Host:", 12, 44)
+    newEdit(a, "localhost", 80, 40, 220)
+    newCheckBox(a, "Use TLS", checked = true, left = 80, top = 80)
+    newCollapsiblePanel(f, "Advanced (closed)", false, 16, 164, 320, 140)
+  of "Accordion":
+    let a = newAccordion(f, 16, 12, 320, 196)
+    let general = a.addSection("General", expanded = true)
+    newCheckBox(general, "Start with the system", checked = true, left = 12, top = 40)
+    newCheckBox(general, "Check for updates", left = 12, top = 68)
+    a.addSection("Network")
+    a.addSection("Appearance")
+  of "BusyIndicator":
+    newBusyIndicator(f, "Loading...", true, 16, 16, 180, 32)
+    newBusyIndicator(f, "Idle", false, 16, 64, 180, 32)
+    newBusyIndicator(f, "", true, 220, 16, 32, 32)
+  of "Toast":
+    newToast(f, "Sync started", tkInfo, 16, 4, 320, 34)
+    newToast(f, "Project saved", tkSuccess, 16, 43, 320, 34)
+    newToast(f, "Could not connect", tkError, 16, 82, 320, 34)
+  of "Shape":
+    var x = 16'f32
+    for kind in ShapeKind:
+      let sh = newShape(f, kind, x, 24, (if kind == skCircle: 72 else: 92), 72)
+      sh.fillColor = rgb(59, 130, 246)
+      sh.strokeColor = rgb(29, 78, 216)
+      sh.strokeWidth = 2
+      sh.cornerRadius = 14
+      x += 104
+  of "SimpleChart":
+    let c = newSimpleChart(f, "Builds per day", ckBar, 16, 12, 388, 196)
+    for (day, n) in {"Mon": 12, "Tue": 18, "Wed": 9, "Thu": 22, "Fri": 15}:
+      c.addPoint(day, float32(n))
   of "ObjectInspector":
     let sample = newButton(f, "Save", -200, -200, 90, 30)
     sample.name = "SaveButton"
@@ -659,9 +806,11 @@ proc takeShots(outDir: string, classes: seq[ClassInfo]): seq[string] =
 
 type Example = tuple[w, h: int, body: string]
 
+proc extraImport(name: string): string =
+  if name in OutsideUmbrella: "import " & moduleOf(name) & "\n" else: ""
+
 proc programOf(name: string, ex: Example): string =
-  "import nimvcl\n" &
-  (if name == "ObjectInspector": "import nimvcl/controls/inspector\n" else: "") & "\n" &
+  "import nimvcl\n" & extraImport(name) & "\n" &
   "let form = newForm(nil, " & $ex.w & ", " & $ex.h & ")\n" &
   "form.caption = \"" & name & "\"\n\n" &
   ex.body.strip(leading = false, trailing = true).strip(chars = {'\n'}) & "\n\n" &
@@ -2047,8 +2196,7 @@ proc indentBody(s: string, n: int): string =
 
 proc dslProgramOf(name: string, ex: Example, d: DslExample): string =
   ## The `form MainForm:` version of `programOf`.
-  result = "import nimvcl\n" &
-           (if name == "ObjectInspector": "import nimvcl/controls/inspector\n" else: "") & "\n"
+  result = "import nimvcl\n" & extraImport(name) & "\n"
   if d.pre.strip.len > 0:
     result.add d.pre.strip(leading = false, trailing = true).strip(chars = {'\n'}) & "\n\n"
   result.add "form MainForm:\n" &
@@ -2619,8 +2767,9 @@ proc classHtml(s: Site, ci: ClassInfo, examples: Table[string, Example],
 
   # import and inheritance
   let m = moduleOf(ci.name)
-  var imp = "import nimvcl"
-  if m.len > 0: imp.add "\n# or just this class:\nimport " & m
+  let imp =
+    if ci.name in OutsideUmbrella: "import nimvcl\nimport " & m & "   # not part of `import nimvcl`"
+    else: "import nimvcl\n# or only the module that declares it:\nimport " & m
   body.add "<pre><code>" & escHtml(imp) & "</code></pre>\n"
   body.add "<div class=\"chain\" aria-label=\"Inheritance chain\"><span class=\"node root\" " &
     "title=\"every registered object is an Obj (RootRef)\">Obj</span>"
