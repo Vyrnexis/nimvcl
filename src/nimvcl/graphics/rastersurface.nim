@@ -113,8 +113,8 @@ func clipFloatToSurface(s: RasterSurface, r: RectF): Rect =
     return Rect(x: 0, y: 0, w: 0, h: 0)
   let x0f = floor(r.x.float64)
   let y0f = floor(r.y.float64)
-  let x1f = ceil(r.x.float64 + r.w.float64)
-  let y1f = ceil(r.y.float64 + r.h.float64)
+  let x1f = ceil(r.right.float64)
+  let y1f = ceil(r.bottom.float64)
   let sw = s.width.float64
   let sh = s.height.float64
   # Negated comparisons also reject NaN safely.

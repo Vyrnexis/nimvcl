@@ -320,6 +320,25 @@ suite "RasterSurface pixels and bounds":
     check s.getPixel(0, 2) == rgb(40, 50, 60)
     check s.getPixel(3, 2) == rgb(40, 50, 60)
 
+    # Preserve float32 RectF right/bottom rounding (0.2'f32 + 0.8'f32 == 1.0'f32)
+    let f = newRasterSurface(4, 4, clBlack)
+    f.fillRect(rectF(0.2'f32, 0'f32, 0.8'f32, 1'f32), rgb(200, 100, 50))
+    check f.dirtyRegions == @[pixelRect(0, 0, 1, 1)]
+    check f.getPixel(0, 0) == rgb(200, 100, 50)
+    check f.getPixel(1, 0) == clBlack
+    check f.getPixel(0, 1) == clBlack
+
+    f.clearDirty()
+    f.fillRect(rectF(0'f32, 0.2'f32, 1'f32, 0.8'f32), rgb(50, 100, 200))
+    check f.dirtyRegions == @[pixelRect(0, 0, 1, 1)]
+    check f.getPixel(0, 0) == rgb(50, 100, 200)
+    check f.getPixel(1, 0) == clBlack
+    check f.getPixel(0, 1) == clBlack
+
+    f.clearDirty()
+    f.markDirty(rectF(0.2'f32, 0'f32, 0.8'f32, 1'f32))
+    check f.dirtyRegions == @[pixelRect(0, 0, 1, 1)]
+
 suite "RasterSurface dirty rects and revision":
   test "overlapping, touching, and chain-merging rects coalesce":
     let s = newRasterSurface(100, 100)
