@@ -342,6 +342,19 @@ block floatSpinWheelAndPages:
   press(keyPageUp)
   doAssert fs.value == 4.0 and not handled
 
+block floatSpinSixDecimals:
+  let f = newForm()
+  defer: f.free()
+  let fs = newFloatSpinEdit(f)
+  fs.decimals = 6
+  fs.increment = 0.000001
+  var changes = 0
+  fs.onChange = proc(s: Control) = inc changes
+  fs.step(1)
+  doAssert fs.value == 0.000001 and changes == 1
+  fs.value = 0.000001
+  doAssert changes == 1
+
 block floatSpinPrecision:
   # an amount with cents does not fit a float32
   let f = newForm(width = 200, height = 100)
