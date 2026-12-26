@@ -1,0 +1,6 @@
+(.nif27)
+(form :GridColumns Form
+ (object :grid StringGrid
+  (colCount 3)
+  (colEditors "gekText, gekList, gekCheckBox")
+  (colPickLists (list "" "a|b|c" ""))))

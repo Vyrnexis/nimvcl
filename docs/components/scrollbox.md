@@ -43,6 +43,9 @@ box.vScrollMode = sbmAuto                 # bars only when needed
 * Children with `align = alNone` scroll: their `left` and `top` are content
   coordinates. Aligned children do **not** scroll (a difference from Delphi).
 * When focus moves into a child by Tab, the box scrolls it into view.
+* With `tabStop = true` (default `false`), the box itself can take focus by
+  Tab or by clicking its empty area, shows a focus ring with `focusVisible`, and
+  scrolls with arrows, PageUp, PageDown, Home and End (Ctrl for horizontal ends).
 * Shift+wheel scrolls horizontally.
 * The same scrolling API is on ListBox, TreeView, ListView, grids and Memo.
 * `scrollTo`, `scrollBy` and `setContentSize` take float64, and the position is

@@ -28,10 +28,10 @@ suite "ColorPicker":
     Application.init()
     Application.forceScale = 0
     setTheme(themeLight())
-    savedReraise = Application.reraiseDefects
-    Application.reraiseDefects = true     # a failed assertion in a dialog handler must fail the test
+    savedReraise = Application.reraiseErrors
+    Application.reraiseErrors = true     # a failed assertion in a dialog handler must fail the test
   teardown:
-    Application.reraiseDefects = savedReraise
+    Application.reraiseErrors = savedReraise
     for f in openForms(): f.freeWindow()
 
   test "initialises hex, RGBA channels, and preserves alpha":
@@ -251,10 +251,10 @@ suite "ColorDialog modal API":
     Application.init()
     Application.forceScale = 0
     setTheme(themeLight())
-    savedReraise = Application.reraiseDefects
-    Application.reraiseDefects = true
+    savedReraise = Application.reraiseErrors
+    Application.reraiseErrors = true
   teardown:
-    Application.reraiseDefects = savedReraise
+    Application.reraiseErrors = savedReraise
     for f in openForms(): f.freeWindow()
 
   test "pickColor commits once on OK and preserves alpha":

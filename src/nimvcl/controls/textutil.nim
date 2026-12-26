@@ -34,10 +34,135 @@ func nextBoundary*(s: string, i: int): int =
   result = i + 1
   while result < s.len and isContinuation(s[result]): inc result
 
+# ------------------------------------------------------------------ clusters
+
+const
+  Zwj = 0x200D
+  MaxClusterScan = 64        # caps backward/forward scan on pathological input
+
+func isCombiningMark(cp: int): bool {.inline.} =
+  (cp >= 0x0300 and cp <= 0x036F) or
+  (cp >= 0x1AB0 and cp <= 0x1AFF) or
+  (cp >= 0x1DC0 and cp <= 0x1DFF) or
+  (cp >= 0x20D0 and cp <= 0x20FF) or
+  (cp >= 0xFE20 and cp <= 0xFE2F)
+
+func isVariationSelector(cp: int): bool {.inline.} =
+  cp >= 0xFE00 and cp <= 0xFE0F
+
+func isSkinTone(cp: int): bool {.inline.} =
+  cp >= 0x1F3FB and cp <= 0x1F3FF
+
+func isRegionalIndicator(cp: int): bool {.inline.} =
+  cp >= 0x1F1E6 and cp <= 0x1F1FF
+
+func isTagChar(cp: int): bool {.inline.} =
+  cp >= 0xE0020 and cp <= 0xE007F
+
+func isClusterExtend(cp: int): bool {.inline.} =
+  ## Codepoints that attach to the preceding codepoint within a cluster.
+  ## U+20E3 (keycap enclosing mark) is inside 0x20D0..0x20FF.
+  isCombiningMark(cp) or isVariationSelector(cp) or isSkinTone(cp) or
+    isTagChar(cp)
+
+func isJoinable(cp: int): bool {.inline.} =
+  ## A joiner binds symbols such as emoji; between letters (Persian, Hindi) it
+  ## only changes their shape. Flags pair up without one.
+  cp >= 0x2190 and not isRegionalIndicator(cp)
+
 func runeAt*(s: string, i: int): Rune =
   var r: Rune
   fastRuneAt(s, i, r, false)
   r
+
+func prevCluster*(s: string, i: int): int =
+  ## Byte index of the start of the grapheme cluster before `i`.
+  ## Same contract as `prevBoundary`, keeping combining marks, variation
+  ## selectors, skin tones, ZWJ sequences, regional indicator pairs, keycaps
+  ## and tag sequences together. Invalid UTF-8 stays safe.
+  if i <= 0: return 0
+  let p = if i > s.len: s.len else: snapIndex(s, i)
+  if p == 0: return 0
+  if ord(s[p - 1]) < 0x80 and (p < 2 or ord(s[p - 2]) < 0x80):
+    return p - 1
+  var cur = prevBoundary(s, p)
+  var curCp = int(runeAt(s, cur))
+  var steps = 0
+  while cur > 0 and steps < MaxClusterScan:
+    if isClusterExtend(curCp) or curCp == Zwj:
+      cur = prevBoundary(s, cur)
+      curCp = int(runeAt(s, cur))
+      inc steps
+    elif isRegionalIndicator(curCp):
+      var riCount = 0
+      var q = cur
+      while q > 0 and riCount < MaxClusterScan:
+        let prev = prevBoundary(s, q)
+        if not isRegionalIndicator(int(runeAt(s, prev))): break
+        q = prev
+        inc riCount
+      if (riCount and 1) == 1:
+        cur = prevBoundary(s, cur)
+      break
+    else:
+      let prev = prevBoundary(s, cur)
+      if isJoinable(curCp) and int(runeAt(s, prev)) == Zwj:
+        cur = prev
+        curCp = Zwj
+        inc steps
+      else:
+        break
+  result = cur
+
+func nextCluster*(s: string, i: int): int =
+  ## Byte index of the end of the grapheme cluster starting at `i`.
+  ## Same contract as `nextBoundary`, keeping combining marks, variation
+  ## selectors, skin tones, ZWJ sequences, regional indicator pairs, keycaps
+  ## and tag sequences together. Invalid UTF-8 stays safe.
+  if i >= s.len: return s.len
+  let start = if i < 0: 0 else: i
+  if ord(s[start]) < 0x80 and (start + 1 >= s.len or ord(s[start + 1]) < 0x80):
+    return start + 1
+  let firstStart = snapIndex(s, start)
+  let firstCp = int(runeAt(s, firstStart))
+  var p = nextBoundary(s, start)
+  if isRegionalIndicator(firstCp):
+    var riCount = 0
+    var q = firstStart
+    while q > 0 and riCount < MaxClusterScan:
+      let prev = prevBoundary(s, q)
+      if not isRegionalIndicator(int(runeAt(s, prev))): break
+      q = prev
+      inc riCount
+    if (riCount and 1) == 0 and p < s.len and isRegionalIndicator(int(runeAt(s, p))):
+      p = nextBoundary(s, p)
+  elif firstCp == Zwj: p = firstStart      # a stray one at the start joins too
+  var steps = 0
+  while p < s.len and steps < MaxClusterScan:
+    if ord(s[p]) < 0x80: break
+    let cp = int(runeAt(s, p))
+    if cp == Zwj:
+      p = nextBoundary(s, p)
+      inc steps
+      if p < s.len and isJoinable(int(runeAt(s, p))):
+        p = nextBoundary(s, p)
+        inc steps
+    elif isClusterExtend(cp):
+      p = nextBoundary(s, p)
+      inc steps
+    else:
+      break
+  result = p
+
+func snapCluster*(s: string, i: int): int =
+  ## Clamps to 0 .. s.len and moves back to the start of the grapheme cluster
+  ## containing `i`.
+  result = snapIndex(s, i)
+  if result == 0 or result == s.len: return
+  if ord(s[result]) < 0x80 and ord(s[result - 1]) < 0x80: return
+  let prev = prevCluster(s, result)
+  if nextCluster(s, prev) > result:
+    result = prev
 
 func runeBefore*(s: string, i: int): Rune = runeAt(s, prevBoundary(s, i))
 

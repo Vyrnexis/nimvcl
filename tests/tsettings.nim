@@ -118,10 +118,10 @@ suite "settings demo":
     Application.init()
     Application.forceScale = 0
     Application.theme = themeLight()
-    savedReraise = Application.reraiseDefects
-    Application.reraiseDefects = true     # a failed assertion in a dialog handler must fail the test
+    savedReraise = Application.reraiseErrors
+    Application.reraiseErrors = true     # a failed assertion in a dialog handler must fail the test
   teardown:
-    Application.reraiseDefects = savedReraise
+    Application.reraiseErrors = savedReraise
     for f in openForms(): f.freeWindow()
     Application.theme = themeLight()
 

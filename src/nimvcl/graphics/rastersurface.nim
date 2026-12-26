@@ -7,7 +7,7 @@
 ## and collapsing to full bounds past `MaxDirtyRects`), so `syncTexture` uploads
 ## only the changed regions via `updateTexture`.
 
-import std/[math, importutils]
+import std/math
 import sdl3 except Color
 import ./color, ./geometry, ./context, ./canvas
 
@@ -324,15 +324,6 @@ proc syncTexture*(s: RasterSurface, renderer: Renderer): bool =
   s.uploadedRevision = s.revision
   true
 
-proc snapCanvasRect(c: Canvas, r: RectF): FRect =
-  privateAccess(Canvas)
-  let s = c.scale
-  let x0 = round((r.x + c.ox) * s)
-  let y0 = round((r.y + c.oy) * s)
-  let x1 = round((r.right + c.ox) * s)
-  let y1 = round((r.bottom + c.oy) * s)
-  FRect(x: x0, y: y0, w: x1 - x0, h: y1 - y0)
-
 proc draw*(canvas: Canvas, s: RasterSurface, dest: RectF,
            src: RectF = RectF(), alpha: uint8 = 255) =
   ## Syncs dirty regions to the streaming texture and draws `s` into `dest`
@@ -344,14 +335,11 @@ proc draw*(canvas: Canvas, s: RasterSurface, dest: RectF,
   if not s.syncTexture(r):
     return
   discard setTextureAlphaMod(s.gpu.handle, alpha)
-  var d = snapCanvasRect(canvas, dest)
-  if d.w <= 0 or d.h <= 0:
-    return
-  var sr = if src.isEmpty:
+  let sr = if src.isEmpty:
              FRect(x: 0, y: 0, w: s.width.float32, h: s.height.float32)
            else:
              FRect(x: src.x, y: src.y, w: src.w, h: src.h)
-  discard renderTexture(r, s.gpu.handle, addr sr, addr d)
+  canvas.drawTexture(s.gpu.handle, sr, dest)
 
 proc draw*(canvas: Canvas, s: RasterSurface, dest: Rect, alpha: uint8 = 255) {.inline.} =
   ## Draws `s` into integer logical rect `dest`.

@@ -704,6 +704,108 @@ suite "main menu":
     check chainLen(x.f) == 1
     closeAllPopups(x.f)
 
+  test "onContextPopup: position, handled, and which control opened a shared menu":
+    let x = build()
+    let pm = newPopupMenu(x.f)
+    pm.addItem("&Copy", mk("pcopy"))
+    var openedFor: Component
+    pm.onPopup = proc(m: PopupMenu) = openedFor = m.popupComponent
+    let a = newPanel(x.f, "a", 20, 80, 100, 100)
+    let b = newPanel(x.f, "b", 140, 80, 100, 100)
+    a.popupMenu = pm
+    b.popupMenu = pm
+    x.f.win.click(60, 120, mbRight)
+    check openedFor == Component(a)
+    closeAllPopups(x.f)
+    x.f.win.click(160, 120, mbRight)
+    check openedFor == Component(b)
+    closeAllPopups(x.f)
+    # the event sees the point in its own coordinates, before the menu opens
+    var at: seq[PointF]
+    var stop = false
+    let inner = newButton(b, "in", 10, 10, 60, 28)
+    inner.onContextPopup = proc(s: Control, pos: PointF, handled: var bool) =
+      check s == Control(inner)
+      at.add pos
+      handled = stop
+    let o = inner.clientToForm(pointF(0, 0))
+    x.f.win.click(o.x + 5, o.y + 6, mbRight)
+    check at == @[pointF(5, 6)] and chainLen(x.f) == 1    # on to the parent's menu
+    check pm.popupComponent == Component(b)
+    closeAllPopups(x.f)
+    stop = true
+    x.f.win.click(o.x + 5, o.y + 6, mbRight)
+    check at.len == 2 and chainLen(x.f) == 0
+    x.f.activeControl = inner
+    x.f.tap(keyApplication)
+    check at[^1] == pointF(-1, -1) and chainLen(x.f) == 0
+
+  test "onContextPopup works by keyboard in a form without any menu":
+    let f = newForm(nil, 200, 200)
+    f.show()
+    let b = newButton(f, "b", 10, 10, 80, 28)
+    var n = 0
+    b.onContextPopup = proc(s: Control, pos: PointF, handled: var bool) =
+      inc n
+      handled = true
+    f.activeControl = b
+    f.tap(keyF10, {ssShift})
+    check n == 1
+    f.freeWindow()
+
+  test "text controls have a standard edit menu":
+    let f = newForm(nil, 400, 300)
+    f.show()
+    let e = newEdit(f, "hello", 10, 10, 120, 26)
+    let m = newMemo(f, "one", 10, 50, 150, 60)
+    let s = newSpinEdit(f, 12, 10, 130, 100, 26)
+    let box = newPanel(f, "", 200, 10, 150, 150)
+    let inBox = newEdit(box, "in", 5, 5, 100, 26)
+    layoutIfNeeded(f)
+    f.win.click(20, 20, mbRight)
+    check chainLen(f) == 1
+    e.selectAll()
+    closeAllPopups(f)
+    f.win.click(20, 20, mbRight)
+    f.tap('t')
+    check e.text == "" and Application.clipboard == "hello" and chainLen(f) == 0
+    f.win.click(20, 60, mbRight)
+    f.tap('a')
+    check m.selText == "one"
+    f.activeControl = m
+    f.tap(keyApplication)
+    check chainLen(f) == 1
+    f.tap('d')
+    check m.text == "" and m.modified
+    # a number field pastes digits only from the menu too
+    Application.clipboard = "7x8"
+    s.edit.selectAll()
+    f.win.click(20, 143, mbRight)
+    f.tap('p')
+    check s.edit.text == "78"
+    # a read-only edit can only be copied from
+    e.text = "ro"
+    e.readOnly = true
+    check e.editCommands == {cmdSelectAll}
+    e.selectAll()
+    check e.editCommands == {cmdCopy, cmdSelectAll}
+    let c = newCodeEdit(f, "", 200, 180, 100, 60)
+    c.text = "abc"
+    c.selectAll()
+    c.runEditCommand(cmdDelete)
+    check c.text == ""
+    # a parent's menu goes first; `handled` shows nothing
+    let pm = newPopupMenu(f)
+    pm.addItem("&Own", mk("own"))
+    box.popupMenu = pm
+    f.win.click(210, 25, mbRight)
+    check pm.popupComponent == Component(box)
+    closeAllPopups(f)
+    inBox.onContextPopup = proc(s: Control, pos: PointF, handled: var bool) = handled = true
+    f.win.click(210, 25, mbRight)
+    check chainLen(f) == 0
+    f.freeWindow()
+
   test "PopupMenu.close closes only its own popup (review 11)":
     let x = build()
     let pm = newPopupMenu(x.f)                      # not attached to any control
@@ -780,3 +882,28 @@ suite "main menu":
     p.scrollBy(20)
     check menuScrollOffset(p) == 0
     closeAllPopups(x.f)
+
+  test "MenuItem.hint updates StatusBar.autoHint on highlight and clears on close":
+    let x = build()
+    let sb = newStatusBar(x.f)
+    sb.autoHint = true
+    let pm = newPopupMenu(x.f)
+    let a = pm.addItem("Alpha")
+    a.hint = "First item hint"
+    let b = pm.addItem("Beta")
+    b.hint = "Second item hint"
+    let p = pm.popup(x.f, 10, 60, selectFirst = true)
+    check p != nil
+    check sb.currentHint == "First item hint"
+    var k = keyDown
+    p.content.doKeyDown(k, {})
+    check sb.currentHint == "Second item hint"
+    closeAllPopups(x.f)
+    check sb.currentHint == ""
+    # main menu dropdown works the same way
+    let fa = x.file[0]
+    fa.hint = "First file item"
+    x.mm.openDropdown(0, selectFirst = true)
+    check sb.currentHint == "First file item"
+    closeAllPopups(x.f)
+    check sb.currentHint == ""

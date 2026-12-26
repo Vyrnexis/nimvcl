@@ -50,6 +50,8 @@ type
     content*: Container
     ui*: UiRoot
     bounds*: RectF              ## in the owner's logical coordinates
+    inputToOwner*: bool         ## keys, text and mouse input for the owner go to
+                                ## it, not to the popup, which only shows
     onClosed*: proc(p: PopupWindow)
     tag*: int
     fClosed: bool
@@ -184,9 +186,12 @@ proc showPopup*(owner: Form, content: Container, anchorRectInForm: RectF,
   ## without, any open chain of `owner` is replaced. The owner must be shown.
   ## A menu without `takesFocus` leaves the keyboard focus with the owner
   ## (Wayland's input method keeps feeding it text): use it for lists that
-  ## narrow while the user types in the owner (code completion).
+  ## narrow while the user types in the owner (code completion). Keys and text
+  ## still go to `content`, unless `inputToOwner` is set on the popup.
   if owner == nil or not owner.hasWindow or not owner.visible:
     raise newException(ValueError, "showPopup: the owner form is not shown")
+  if parent != nil and parent.owner != owner:
+    raise newException(ValueError, "showPopup: `parent` belongs to another form")
   case kind
   of pkMenu:
     if parent != nil:
@@ -296,19 +301,29 @@ proc handlePopupEvent*(pe: PlatformEvent): bool =
     else: discard
     return true
   let f = findForm(pe.windowId)
-  if f == nil or topPopup(f) == nil: return false
+  if f == nil: return false
+  let top = topPopup(f)
+  if top == nil: return false
   case pe.kind
   of ekMouseDown:
     closeAllPopups(f)
-    true
-  of ekMouseWheel: true
+    not top.inputToOwner
+  of ekMouseWheel: not top.inputToOwner
   of ekKeyDown, ekKeyUp, ekTextInput, ekTextEditing:
-    routeKey(f, pe)
-    true
+    if top.inputToOwner: false
+    else:
+      routeKey(f, pe)
+      true
   of ekWindowFocusLost:
     focusMovedAway(f)
     false
   else: false
+
+proc paintIfDirty*(p: PopupWindow): bool =
+  ## Paints the popup when it is open and needs it. True if a frame was drawn.
+  if p.fClosed or p.ui.win == nil or not p.ui.needsPaint: return false
+  paintPopup(p)
+  true
 
 proc paintPopupsGuarded*(onError: proc(e: ref Exception)) =
   ## Like `paintPopups`, but `onError` also gets Defects (an index error in a
@@ -316,12 +331,10 @@ proc paintPopupsGuarded*(onError: proc(e: ref Exception)) =
   ## propagates.
   let all = gPopups
   for p in all:
-    if p.fClosed: continue
-    if p.ui.win != nil and p.ui.needsPaint:
-      try: paintPopup(p)
-      except Exception as e:
-        if onError == nil: raise
-        onError(e)
+    try: discard p.paintIfDirty()
+    except Exception as e:
+      if onError == nil: raise
+      onError(e)
 
 proc paintPopups*(onError: proc(e: ref CatchableError) = nil) =
   ## Paints the popups that need it (over a copy of the list: painting may open

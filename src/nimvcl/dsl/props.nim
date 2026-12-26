@@ -407,6 +407,11 @@ proc propInfo*[C, V](name: string, cat: PropCategory, typeName: string,
     result.get = proc(o: Obj): PropValue = toPV(getter(C(o)))
     result.set = proc(o: Obj, v: PropValue) = setter(C(o), fromPV(v, V))
 
+func takesFloat*(p: PropInfo, f: float): bool =
+  ## `f` is a finite number that the property's type can hold.
+  let v = if p.typeName == "float32": float(float32(f)) else: f
+  v == v and abs(v) < Inf
+
 proc eventTypeOf*(p: PropInfo): string = p.typeName
 
 proc collectionProp*(name, childClass: string, ops: CollectionOps,
@@ -478,7 +483,9 @@ proc classOf*(o: Obj): ClassInfo =
   for ci in classList:
     if ci.matches != nil and ci.matches(o):
       let d = ci.depth
-      if d > best:
+      # equally deep: a class registered without its Nim base (`ShellListView`,
+      # which does not publish the properties of `ListView`) comes after it
+      if d >= best:
         best = d
         result = ci
   classOfCache[key] = result

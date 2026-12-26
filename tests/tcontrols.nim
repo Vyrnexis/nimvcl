@@ -1,7 +1,7 @@
 ## Stock controls (phase 3). Headless (offscreen SDL): events are built by hand
 ## and fed through Application.dispatch, like tform.nim.
 
-import std/unittest
+import std/[unittest, strutils, unicode]
 import nimvcl
 
 type
@@ -266,6 +266,37 @@ suite "controls":
     let s = l.preferredSize()
     check s.w == l.width and s.h == l.height
 
+  test "label: ellipsisPosition and elidePath":
+    let l = newLabel(nil, "/very/long/directory/path/file.txt", 0, 0, 120, 20)
+    check l.ellipsisPosition == epNone
+    l.ellipsisPosition = epEndEllipsis
+    check l.ellipsisPosition == epEndEllipsis
+    l.ellipsisPosition = epPathEllipsis
+    let meas = proc(s: string): float32 = float32(s.len)
+    let short = elidePath("/very/long/directory/path/file.txt", 20'f32, meas)
+    check short.endsWith("/file.txt") and "\u2026" in short and meas(short) <= 20'f32
+    let winShort = elidePath("C:\\very\\long\\folder\\report.pdf", 20'f32, meas)
+    check winShort.endsWith("\\report.pdf") and "\u2026" in winShort
+    let fit = elidePath("/a/b.txt", 20'f32, meas)
+    check fit == "/a/b.txt"
+    let noSep = elidePath("averylongfilenamewithoutslashes", 12'f32, meas)
+    check noSep.endsWith("\u2026") and meas(noSep) <= 12'f32
+
+  test "label: showAccelChar disables mnemonic activation and affects sizing":
+    let f = newShown()
+    let b = newButton(f, "Target", 10, 100, 80, 28)
+    let l = newLabel(f, "&Name", 10, 10)
+    l.focusControl = b
+    check l.showAccelChar
+    layoutIfNeeded(f)
+    let wAccel = l.preferredSize().w
+    check l.activateMnemonic(Rune('n'))
+    check f.activeControl == Control(b)
+    l.showAccelChar = false
+    let wLiteral = l.preferredSize().w
+    check wLiteral > wAccel
+    check not l.activateMnemonic(Rune('n'))
+
   test "label: clicking focuses focusControl":
     let f = newShown()
     let b = newButton(f, "B", 10, 100, 80, 28)
@@ -411,3 +442,24 @@ suite "image control":
     check i.drawRect == rectF(0, 15, 100, 50)
     i.picture = nil
     check i.drawRect.isEmpty
+
+suite "onPaint":
+  test "every control that draws itself calls it":
+    let f = newForm(nil, 600, 400)
+    var painted: seq[string]
+    proc watch(c: Control, name: string) =
+      c.setBounds(10, 10, 80, 40)
+      c.onPaint = proc(s: Control, canvas: Canvas) = painted.add name
+    watch newBevel(f), "Bevel"
+    watch newCalendarView(f), "CalendarView"
+    watch newCollapsiblePanel(f, "x"), "CollapsiblePanel"
+    watch newDockSite(f), "DockSite"
+    watch newEdit(f), "Edit"
+    watch newBusyIndicator(f), "BusyIndicator"
+    watch newShape(f), "Shape"
+    watch newSimpleChart(f), "SimpleChart"
+    watch newShortcutEdit(f), "ShortcutEdit"
+    f.show()
+    discard f.paintIfDirty()
+    check painted.len == 9
+    f.freeWindow()

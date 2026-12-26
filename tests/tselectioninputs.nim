@@ -236,15 +236,15 @@ block pathAndFloatSpinEdits:
   fsPrec.decimals = 4
   fsPrec.value = 500.125'f32
   doAssert fsPrec.value == 500.125'f32
-  fsPrec.value = NaN.float32
+  fsPrec.value = NaN
   doAssert fsPrec.value == 500.125'f32
-  fsPrec.value = Inf.float32
+  fsPrec.value = Inf
   doAssert fsPrec.value == 500.125'f32
-  fsPrec.minValue = NaN.float32
-  fsPrec.maxValue = Inf.float32
-  fsPrec.increment = NaN.float32
+  fsPrec.minValue = NaN
+  fsPrec.maxValue = Inf
+  fsPrec.increment = NaN
   doAssert fsPrec.minValue == 0'f32 and fsPrec.maxValue == 1000'f32 and fsPrec.increment > 0'f32
-  for bad in ["NaN", "inf", "-inf", "1e100"]:
+  for bad in ["NaN", "inf", "-inf"]:
     fsPrec.edit.text = bad
     fsPrec.commitText()
     doAssert fsPrec.value == 500.125'f32
@@ -295,3 +295,152 @@ block floatSpinRounding:
   g.onChange = proc(s: Control) = inc changes
   g.decimals = 0
   doAssert g.value == 1'f32 and g.edit.text == "1" and changes == 1
+
+block floatSpinLimits:
+  # a limit set past the other one moves it, so the value loads as it was saved
+  let f = newForm(width = 200, height = 100)
+  defer: f.free()
+  f.name = "Limits"
+  let fs = newFloatSpinEdit(f)
+  fs.name = "Spin"
+  fs.maxValue = -5
+  doAssert fs.minValue == -5 and fs.maxValue == -5 and fs.value == -5
+  fs.minValue = 10
+  doAssert fs.minValue == 10 and fs.maxValue == 10 and fs.value == 10
+  fs.minValue = -20
+  fs.maxValue = 0
+  fs.value = 0
+  let g = loadNfm(formToNfm(f))
+  defer: g.free()
+  let spin = FloatSpinEdit(g.findComponent("Spin"))
+  doAssert spin.minValue == -20 and spin.maxValue == 0 and spin.value == 0
+
+block floatSpinWheelAndPages:
+  let f = newForm(width = 200, height = 100)
+  defer: f.free()
+  let fs = newFloatSpinEdit(f, 5.0)
+  fs.increment = 0.5
+  proc press(k: Key) =
+    var key = k
+    fs.edit.doKeyDown(key, {})
+  var handled = false
+  fs.doMouseWheel({}, 0, 1, handled)
+  doAssert fs.value == 5.0 and not handled          # only with the focus
+  f.activeControl = fs.edit
+  fs.doMouseWheel({}, 0, 1, handled)
+  doAssert fs.value == 5.5 and handled
+  handled = false
+  fs.doMouseWheel({}, 0, -3, handled)
+  doAssert fs.value == 4.0
+  press(keyPageUp)
+  doAssert fs.value == 9.0
+  press(keyPageDown)
+  doAssert fs.value == 4.0
+  fs.edit.readOnly = true
+  handled = false
+  fs.doMouseWheel({}, 0, 1, handled)
+  press(keyPageUp)
+  doAssert fs.value == 4.0 and not handled
+
+block floatSpinPrecision:
+  # an amount with cents does not fit a float32
+  let f = newForm(width = 200, height = 100)
+  defer: f.free()
+  f.name = "Amounts"
+  let fs = newFloatSpinEdit(f)
+  fs.name = "Amount"
+  fs.maxValue = 1e12
+  fs.increment = 0.01
+  fs.value = 1234567.89
+  doAssert fs.edit.text == "1234567.89"
+  fs.step(1)
+  doAssert fs.value == 1234567.90
+  fs.edit.text = "98765432109.87"
+  fs.commitText()
+  let text = formToNfm(f)
+  doAssert "(value 98765432109.87)" in text and "(increment 0.01)" in text, text
+  let g = loadNfm(text)
+  defer: g.free()
+  doAssert FloatSpinEdit(g.findComponent("Amount")).value == 98765432109.87
+  doAssert formatNumber(float64(0.1'f32)) == "0.1" and formatNumber(16777217) == "16777217"
+
+block checkListBoxHandlerMovesItems:
+  let f = newForm(width = 300, height = 240)
+  defer: f.free()
+  let clb = newCheckListBox(f, 10, 10, 200, 160)
+  proc clickSecond(change: proc()) =
+    clb.onChange = nil
+    clb.items = @["first", "second", "third"]
+    clb.checkAll(false)
+    clb.itemIndex = -1
+    clb.onChange = proc(s: Control) =
+      clb.onChange = nil
+      change()
+    let r = clb.itemRect(1)
+    clb.doMouseDown(mbLeft, {}, r.x + 40, r.y + 4)
+  clickSecond(proc() = clb.delete(0))
+  doAssert clb.checkedItems == @["second"]
+  clickSecond(proc() = clb.insert(0, "zero"))
+  doAssert clb.checkedItems == @["second"]
+  clickSecond(proc() = clb.delete(1))
+  doAssert clb.checkedItems.len == 0
+  # of two items with the same text the clicked one goes: the other stays as it is
+  clb.items = @["same", "same"]
+  clb.onChange = proc(s: Control) =
+    clb.onChange = nil
+    clb.delete(0)
+  let r = clb.itemRect(0)
+  clb.doMouseDown(mbLeft, {}, r.x + 40, r.y + 4)
+  doAssert clb.count == 1 and clb.checkedItems.len == 0
+
+block clickWithHandlers:
+  let f = newForm(width = 300, height = 240)
+  defer: f.free()
+  let clb = newCheckListBox(f)
+  clb.add "a"
+  clb.add "b"
+  template click(i: int) =
+    let r = clb.itemRect(i)
+    clb.doMouseDown(mbLeft, {}, r.x + 40, r.y + 4)
+  clb.onChange = proc(s: Control) = clb[1] = "renamed"
+  click 1
+  doAssert clb.isChecked(1)
+  clb.onChange = proc(s: Control) = clb.enabled = false
+  click 0
+  doAssert not clb.isChecked(0)
+
+block spinSteps:
+  let f = newForm(width = 300, height = 240)
+  defer: f.free()
+  let s = newSpinEdit(f)
+  s.maxValue = 100
+  s.value = 50
+  s.stepBy(1, -2)
+  doAssert s.value == 48
+  s.stepBy(-1, -2)
+  doAssert s.value == 50
+  s.stepBy(low(int))
+  doAssert s.value == s.minValue
+
+block readOnlyButtons:
+  let f = newForm(width = 300, height = 240)
+  defer: f.free()
+  let fs = newFloatSpinEdit(f, 5.0)
+  let fe = newFileNameEdit(f, "/orig.txt")
+  let de = newDirectoryEdit(f, "/orig")
+  fe.onBrowse = proc(s: FileNameEdit, chosen: var string): bool =
+    chosen = "/new.txt"
+    true
+  de.onBrowse = proc(s: DirectoryEdit, chosen: var string): bool =
+    chosen = "/new"
+    true
+  for ro in [true, false]:
+    fs.edit.readOnly = ro
+    fe.edit.readOnly = ro
+    de.edit.readOnly = ro
+    fs.upButton.click()
+    fe.button.click()
+    de.button.click()
+    doAssert (fs.value == 5.0) == ro
+    doAssert (fe.fileName == "/orig.txt") == ro
+    doAssert (de.directory == "/orig") == ro

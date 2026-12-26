@@ -130,8 +130,22 @@ method doMouseDown*(c: CheckListBox, b: MouseButton, sh: ShiftState, x, y: float
   let toggles = b == mbLeft and i >= 0 and c.isEnabled and
                 (not c.multiSelect or sh * {ssCtrl, ssShift} == {} or
                  c.checkRect(i).contains(pointF(x, y)))
+  if not toggles:
+    procCall doMouseDown(ListBox(c), b, sh, x, y)
+    return
+  let text = c.itemText(i)
+  let n = c.count
+  var twin = false
+  for k in 0 ..< n:
+    if k != i and c.itemText(k) == text:
+      twin = true
+      break
   procCall doMouseDown(ListBox(c), b, sh, x, y)
-  if toggles: c.toggle(i)
+  if not c.isEnabled: return
+  if twin and c.count < n: return      # the one left may not be the one clicked
+  # a handler may have moved the item (the focus moves along), deleted or renamed it
+  let at = if i < c.count and c.itemText(i) == text: i else: c.itemIndex
+  if at >= 0 and (c.itemText(at) == text or (at == i and c.count == n)): c.toggle(at)
 
 method doKeyDown*(c: CheckListBox, key: var Key, sh: ShiftState) =
   if key == keySpace and sh * {ssCtrl, ssAlt} == {}:
@@ -183,6 +197,7 @@ proc bindRadioChange(rg: RadioGroup, rb: RadioButton, idx: int) =
     if rg.fSyncing: return
     if RadioButton(s).checked and rg.fItemIndex != idx:
       rg.fItemIndex = idx
+      rg.notifyValue()
       if rg.onChange != nil: rg.onChange(rg)
 
 proc rebuildRadioButtons(rg: RadioGroup) =
@@ -213,7 +228,16 @@ proc `itemIndex=`*(rg: RadioGroup, idx: int) =
   for i, b in rg.fButtons:
     b.checked = (i == clamped)
   rg.fSyncing = false
+  rg.notifyValue()
   if rg.onChange != nil: rg.onChange(rg)
+
+method hasValue*(rg: RadioGroup): bool = true
+method valueText*(rg: RadioGroup): string =
+  if rg.fItemIndex in 0 ..< rg.fItems.len: rg.fItems[rg.fItemIndex] else: ""
+method setValueText*(rg: RadioGroup, s: string): bool =
+  let i = rg.fItems.find(s)
+  result = i >= 0 or s.len == 0
+  if result: rg.itemIndex = i
 
 func columns*(rg: RadioGroup): int = rg.fColumns
 

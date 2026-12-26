@@ -2,7 +2,7 @@
 ## `com.canonical.dbusmenu` context menu, as used by KDE Plasma, Waybar, the
 ## GNOME AppIndicator extension and others.
 ##
-## `libdbus-1` is loaded dynamically via `std/dynlib`, so there is no hard link
+## `libdbus-1` is loaded at run time (see `libdbus`), so there is no hard link
 ## dependency (and no GTK). `newSni` returns nil when the library, the session
 ## bus or a StatusNotifier host is missing, and on non-Linux platforms.
 ##
@@ -11,11 +11,12 @@
 ## are taken with `dbus_connection_pop_message`, so libdbus never calls back
 ## into Nim.
 
-import std/[dynlib, os]
+import std/[os, sets]
 from sdl3 import ioFromDynamicMem, getIOSize, seekIO, readIO, closeIO, IOWhence
 from sdl3_image import nil
 import ../graphics/image
 import ../private/utf8
+import ./libdbus
 
 const
   ItemIface = "org.kde.StatusNotifierItem"
@@ -42,76 +43,7 @@ const
   MaxGroupWantedNames = 64        ## property names accepted in one request
   MaxGroupReplyBytes = 4 * 1024 * 1024   ## projected reply size limit
 
-  TInt32 = ord('i').cint
-  TUint32 = ord('u').cint
-  TBool = ord('b').cint
-  TByte = ord('y').cint
-  TString = ord('s').cint
-  TPath = ord('o').cint
-  TArray = ord('a').cint
-  TVariant = ord('v').cint
-  TStruct = ord('r').cint
-  TDictEntry = ord('e').cint
-  MsgMethodCall = 1.cint
-
 type
-  DBusBool = uint32
-  DBusConnection = pointer
-  DBusMessage = pointer
-
-  DBusError {.bycopy.} = object
-    name: cstring
-    message: cstring
-    flags: cuint
-    padding1: pointer
-
-  Iter {.bycopy.} = object
-    dummy1, dummy2: pointer
-    dummy3: uint32
-    dummy4, dummy5, dummy6, dummy7, dummy8, dummy9, dummy10, dummy11, pad1: cint
-    pad2, pad3: pointer
-
-  DBusApi = object
-    loaded, available: bool
-    errorInit: proc(err: ptr DBusError) {.cdecl, raises: [].}
-    errorFree: proc(err: ptr DBusError) {.cdecl, raises: [].}
-    errorIsSet: proc(err: ptr DBusError): DBusBool {.cdecl, raises: [].}
-    busGetPrivate: proc(busType: cint, err: ptr DBusError): DBusConnection {.cdecl, raises: [].}
-    busAddMatch: proc(conn: DBusConnection, rule: cstring, err: ptr DBusError) {.cdecl, raises: [].}
-    busRequestName: proc(conn: DBusConnection, name: cstring, flags: cuint,
-                         err: ptr DBusError): cint {.cdecl, raises: [].}
-    setExitOnDisconnect: proc(conn: DBusConnection, v: DBusBool) {.cdecl, raises: [].}
-    connectionClose: proc(conn: DBusConnection) {.cdecl, raises: [].}
-    connectionUnref: proc(conn: DBusConnection) {.cdecl, raises: [].}
-    readWrite: proc(conn: DBusConnection, timeoutMs: cint): DBusBool {.cdecl, raises: [].}
-    popMessage: proc(conn: DBusConnection): DBusMessage {.cdecl, raises: [].}
-    send: proc(conn: DBusConnection, msg: DBusMessage, serial: ptr uint32): DBusBool {.cdecl, raises: [].}
-    flush: proc(conn: DBusConnection) {.cdecl, raises: [].}
-    sendWithReplyAndBlock: proc(conn: DBusConnection, msg: DBusMessage,
-                                timeoutMs: cint, err: ptr DBusError): DBusMessage {.cdecl, raises: [].}
-    newMethodCall: proc(busName, path, iface, meth: cstring): DBusMessage {.cdecl, raises: [].}
-    newMethodReturn: proc(call: DBusMessage): DBusMessage {.cdecl, raises: [].}
-    newError: proc(call: DBusMessage, name, text: cstring): DBusMessage {.cdecl, raises: [].}
-    newSignal: proc(path, iface, name: cstring): DBusMessage {.cdecl, raises: [].}
-    messageUnref: proc(msg: DBusMessage) {.cdecl, raises: [].}
-    messageGetType: proc(msg: DBusMessage): cint {.cdecl, raises: [].}
-    messageGetPath: proc(msg: DBusMessage): cstring {.cdecl, raises: [].}
-    messageGetInterface: proc(msg: DBusMessage): cstring {.cdecl, raises: [].}
-    messageGetMember: proc(msg: DBusMessage): cstring {.cdecl, raises: [].}
-    messageIsSignal: proc(msg: DBusMessage, iface, name: cstring): DBusBool {.cdecl, raises: [].}
-    iterInitAppend: proc(msg: DBusMessage, iter: ptr Iter) {.cdecl, raises: [].}
-    iterAppendBasic: proc(iter: ptr Iter, kind: cint, value: pointer): DBusBool {.cdecl, raises: [].}
-    iterAppendFixedArray: proc(iter: ptr Iter, kind: cint, value: pointer,
-                               n: cint): DBusBool {.cdecl, raises: [].}
-    iterOpenContainer: proc(iter: ptr Iter, kind: cint, sig: cstring,
-                            sub: ptr Iter): DBusBool {.cdecl, raises: [].}
-    iterCloseContainer: proc(iter: ptr Iter, sub: ptr Iter): DBusBool {.cdecl, raises: [].}
-    iterInit: proc(msg: DBusMessage, iter: ptr Iter): DBusBool {.cdecl, raises: [].}
-    iterRecurse: proc(iter, sub: ptr Iter) {.cdecl, raises: [].}
-    iterGetArgType: proc(iter: ptr Iter): cint {.cdecl, raises: [].}
-    iterGetBasic: proc(iter: ptr Iter, value: pointer) {.cdecl, raises: [].}
-    iterNext: proc(iter: ptr Iter): DBusBool {.cdecl, raises: [].}
-
   SniPixmap* = object
     ## One `IconPixmap` entry: `data` holds `width * height * 4` bytes in
     ## ARGB32 network byte order (A, R, G, B per pixel).
@@ -152,70 +84,7 @@ type
 when defined(nimvclDbusTest):
   var failWatcherMatch*: bool
 
-var
-  api: DBusApi
-  nextSeq = 0
-
-proc loadSym[T](lib: LibHandle, name: string, target: var T): bool =
-  let p = lib.symAddr(name)
-  if p == nil:
-    return false
-  target = cast[T](p)
-  true
-
-proc ensureLoaded(): bool =
-  if api.loaded:
-    return api.available
-  api.loaded = true
-  when defined(linux):
-    var lib = loadLib("libdbus-1.so.3")
-    if lib == nil:
-      lib = loadLib("libdbus-1.so")
-    if lib == nil:
-      return false
-    template sym(name: string, field: untyped): bool = loadSym(lib, name, api.field)
-    let ok =
-      sym("dbus_error_init", errorInit) and
-      sym("dbus_error_free", errorFree) and
-      sym("dbus_error_is_set", errorIsSet) and
-      sym("dbus_bus_get_private", busGetPrivate) and
-      sym("dbus_bus_add_match", busAddMatch) and
-      sym("dbus_bus_request_name", busRequestName) and
-      sym("dbus_connection_set_exit_on_disconnect", setExitOnDisconnect) and
-      sym("dbus_connection_close", connectionClose) and
-      sym("dbus_connection_unref", connectionUnref) and
-      sym("dbus_connection_read_write", readWrite) and
-      sym("dbus_connection_pop_message", popMessage) and
-      sym("dbus_connection_send", send) and
-      sym("dbus_connection_flush", flush) and
-      sym("dbus_connection_send_with_reply_and_block", sendWithReplyAndBlock) and
-      sym("dbus_message_new_method_call", newMethodCall) and
-      sym("dbus_message_new_method_return", newMethodReturn) and
-      sym("dbus_message_new_error", newError) and
-      sym("dbus_message_new_signal", newSignal) and
-      sym("dbus_message_unref", messageUnref) and
-      sym("dbus_message_get_type", messageGetType) and
-      sym("dbus_message_get_path", messageGetPath) and
-      sym("dbus_message_get_interface", messageGetInterface) and
-      sym("dbus_message_get_member", messageGetMember) and
-      sym("dbus_message_is_signal", messageIsSignal) and
-      sym("dbus_message_iter_init_append", iterInitAppend) and
-      sym("dbus_message_iter_append_basic", iterAppendBasic) and
-      sym("dbus_message_iter_append_fixed_array", iterAppendFixedArray) and
-      sym("dbus_message_iter_open_container", iterOpenContainer) and
-      sym("dbus_message_iter_close_container", iterCloseContainer) and
-      sym("dbus_message_iter_init", iterInit) and
-      sym("dbus_message_iter_recurse", iterRecurse) and
-      sym("dbus_message_iter_get_arg_type", iterGetArgType) and
-      sym("dbus_message_iter_get_basic", iterGetBasic) and
-      sym("dbus_message_iter_next", iterNext)
-    if not ok:
-      unloadLib(lib)
-      return false
-    api.available = true
-    true
-  else:
-    false
+var nextSeq = 0
 
 # ------------------------------------------------------------------ helpers
 
@@ -293,47 +162,47 @@ proc loadMenuIconPng*(path: string, maxDim = SniMenuIconSize): seq[byte] =
 
 # ---------------------------------------------------------------- appending
 
-proc addStr(it: var Iter, s: string, kind = TString) =
+proc addStr(it: var DBusMessageIter, s: string, kind = DbusTypeString) =
   let safe = utf8Safe(s)
   var cs = safe.cstring
   discard api.iterAppendBasic(addr it, kind, addr cs)
 
-proc addI32(it: var Iter, v: int32) =
+proc addI32(it: var DBusMessageIter, v: int32) =
   var x = v
-  discard api.iterAppendBasic(addr it, TInt32, addr x)
+  discard api.iterAppendBasic(addr it, DbusTypeInt32, addr x)
 
-proc addU32(it: var Iter, v: uint32) =
+proc addU32(it: var DBusMessageIter, v: uint32) =
   var x = v
-  discard api.iterAppendBasic(addr it, TUint32, addr x)
+  discard api.iterAppendBasic(addr it, DbusTypeUint32, addr x)
 
-proc addBool(it: var Iter, v: bool) =
+proc addBool(it: var DBusMessageIter, v: bool) =
   var x = DBusBool(ord(v))
-  discard api.iterAppendBasic(addr it, TBool, addr x)
+  discard api.iterAppendBasic(addr it, DbusTypeBoolean, addr x)
 
-template container(it: var Iter, kind: cint, sig: cstring, sub, body: untyped) =
+template container(it: var DBusMessageIter, kind: cint, sig: cstring, sub, body: untyped) =
   ## Runs `body` against the open container `sub`; skipped (and the container
   ## left unclosed) when libdbus fails to open it, e.g. out of memory.
   block:
-    var sub: Iter
+    var sub: DBusMessageIter
     if api.iterOpenContainer(addr it, kind, sig, addr sub) != 0:
       body
       discard api.iterCloseContainer(addr it, addr sub)
 
-template variant(it: var Iter, sig: cstring, sub, body: untyped) =
-  container(it, TVariant, sig, sub): body
+template variant(it: var DBusMessageIter, sig: cstring, sub, body: untyped) =
+  container(it, DbusTypeVariant, sig, sub): body
 
-proc addBytes(it: var Iter, data: seq[byte]) =
+proc addBytes(it: var DBusMessageIter, data: seq[byte]) =
   ## Appends an `ay` array.
-  container(it, TArray, "y", bytes):
+  container(it, DbusTypeArray, "y", bytes):
     if data.len > 0:
       var first = unsafeAddr data[0]
-      discard api.iterAppendFixedArray(addr bytes, TByte, addr first,
+      discard api.iterAppendFixedArray(addr bytes, DbusTypeByte, addr first,
                                        cint(data.len))
 
-proc addPixmaps(it: var Iter, pixmaps: seq[SniPixmap]) =
-  container(it, TArray, "(iiay)", arr):
+proc addPixmaps(it: var DBusMessageIter, pixmaps: seq[SniPixmap]) =
+  container(it, DbusTypeArray, "(iiay)", arr):
     for p in pixmaps:
-      container(arr, TStruct, nil, st):
+      container(arr, DbusTypeStruct, nil, st):
         st.addI32(p.width)
         st.addI32(p.height)
         st.addBytes(p.data)
@@ -348,7 +217,7 @@ func propNames(iface: string): seq[string] =
   of MenuIface: @["Version", "Status", "TextDirection"]
   else: @[]
 
-proc addPropValue(it: var Iter, s: Sni, iface, name: string) =
+proc addPropValue(it: var DBusMessageIter, s: Sni, iface, name: string) =
   ## Appends the variant of a property listed by `propNames(iface)`.
   template str(value: string) =
     variant(it, "s", v): v.addStr(value)
@@ -372,10 +241,10 @@ proc addPropValue(it: var Iter, s: Sni, iface, name: string) =
   of "ItemIsMenu":
     variant(it, "b", v): v.addBool(false)
   of "Menu":
-    variant(it, "o", v): v.addStr(MenuPath, TPath)
+    variant(it, "o", v): v.addStr(MenuPath, DbusTypeObjectPath)
   of "ToolTip":
     variant(it, "(sa(iiay)ss)", v):
-      container(v, TStruct, nil, st):
+      container(v, DbusTypeStruct, nil, st):
         st.addStr("")
         st.addPixmaps(@[])
         st.addStr(s.fTitle)
@@ -400,10 +269,6 @@ func layoutDepth*(requested: int32): int32 =
   ## unlimited and becomes -1, so no later arithmetic can overflow.
   if requested < 0: -1'i32 else: requested
 
-func hasItem(s: Sni, id: int32): bool =
-  var item: SniMenuItem
-  findItem(s.items, id, item)
-
 func allIds(items: seq[SniMenuItem]): seq[int32] =
   for item in items:
     result.add item.id
@@ -424,7 +289,7 @@ func menuPropNames(s: Sni, id: int32): seq[string] =
   if item.iconPng.len > 0:
     result.add "icon-data"
 
-proc addMenuValue(it: var Iter, s: Sni, id: int32, name: string) =
+proc addMenuValue(it: var DBusMessageIter, s: Sni, id: int32, name: string) =
   ## Appends the variant of a property listed by `menuPropNames(s, id)`.
   var item: SniMenuItem
   discard findItem(s.items, id, item)
@@ -451,66 +316,65 @@ proc addMenuValue(it: var Iter, s: Sni, id: int32, name: string) =
     variant(it, "i", v): v.addI32(int32(ord(item.checked)))
   else: str("")
 
-proc addMenuProps(it: var Iter, s: Sni, id: int32, wanted: seq[string]) =
-  container(it, TArray, "{sv}", dict):
+proc addMenuProps(it: var DBusMessageIter, s: Sni, id: int32, wanted: seq[string]) =
+  container(it, DbusTypeArray, "{sv}", dict):
     for name in s.menuPropNames(id):
       if wanted.len == 0 or name in wanted:
-        container(dict, TDictEntry, nil, entry):
+        container(dict, DbusTypeDictEntry, nil, entry):
           entry.addStr(name)
           entry.addMenuValue(s, id, name)
 
-proc addLayout(it: var Iter, s: Sni, id: int32, depth: int32,
-               wanted: seq[string]) =
-  ## Appends one `(ia{sv}av)` menu node. `depth` < 0 means unlimited.
-  container(it, TStruct, nil, node):
+proc addLayout(it: var DBusMessageIter, s: Sni, id: int32, items: seq[SniMenuItem],
+               depth: int32, wanted: seq[string]) =
+  ## Appends one `(ia{sv}av)` menu node with its children `items`. `depth` < 0
+  ## means unlimited.
+  container(it, DbusTypeStruct, nil, node):
     node.addI32(id)
     node.addMenuProps(s, id, wanted)
-    container(node, TArray, "v", children):
+    container(node, DbusTypeArray, "v", children):
       if depth != 0:
         # Unlimited (< 0) stays unlimited; only a positive depth counts down.
         let childDepth = if depth > 0: depth - 1 else: -1
-        var item = SniMenuItem(children: (if id == 0: s.items else: @[]))
-        if id != 0: discard findItem(s.items, id, item)
-        for child in item.children:
+        for child in items:
           variant(children, "(ia{sv}av)", v):
-            v.addLayout(s, child.id, childDepth, wanted)
+            v.addLayout(s, child.id, child.children, childDepth, wanted)
 
 # ------------------------------------------------------------------ reading
 
-proc argType(it: var Iter): cint = api.iterGetArgType(addr it)
-proc advance(it: var Iter) = discard api.iterNext(addr it)
+proc argType(it: var DBusMessageIter): cint = api.iterGetArgType(addr it)
+proc advance(it: var DBusMessageIter) = discard api.iterNext(addr it)
 
-proc readStr(it: var Iter): string =
-  if it.argType == TString:
+proc readStr(it: var DBusMessageIter): string =
+  if it.argType == DbusTypeString:
     var cs: cstring
     api.iterGetBasic(addr it, addr cs)
     if cs != nil: result = $cs
   it.advance()
 
-proc readI32(it: var Iter): int32 =
-  if it.argType == TInt32:
+proc readI32(it: var DBusMessageIter): int32 =
+  if it.argType == DbusTypeInt32:
     api.iterGetBasic(addr it, addr result)
   it.advance()
 
-proc readI32Array(it: var Iter, limit: int, tooMany: var bool): seq[int32] =
+proc readI32Array(it: var DBusMessageIter, limit: int, tooMany: var bool): seq[int32] =
   ## Reads an `ai` argument, stopping (with `tooMany` set) after `limit`
   ## elements so a hostile array never grows `result` without bound.
-  if it.argType == TArray:
-    var sub: Iter
+  if it.argType == DbusTypeArray:
+    var sub: DBusMessageIter
     api.iterRecurse(addr it, addr sub)
-    while sub.argType == TInt32:
+    while sub.argType == DbusTypeInt32:
       if result.len >= limit:
         tooMany = true
         break
       result.add sub.readI32()
   it.advance()
 
-proc readStrArray(it: var Iter, limit: int, tooMany: var bool): seq[string] =
+proc readStrArray(it: var DBusMessageIter, limit: int, tooMany: var bool): seq[string] =
   ## Like `readI32Array`, for `as`.
-  if it.argType == TArray:
-    var sub: Iter
+  if it.argType == DbusTypeArray:
+    var sub: DBusMessageIter
     api.iterRecurse(addr it, addr sub)
-    while sub.argType == TString:
+    while sub.argType == DbusTypeString:
       if result.len >= limit:
         tooMany = true
         break
@@ -520,18 +384,10 @@ proc readStrArray(it: var Iter, limit: int, tooMany: var bool): seq[string] =
 func groupIds*(items: seq[SniMenuItem], requested: seq[int32]): seq[int32] =
   ## The ids a `GetGroupProperties` request answers: each known id (0 is the
   ## root) once, in request order; the whole menu when nothing is requested.
-  var seen: seq[int32]
-  template take(id: int32) =
-    if id notin seen:
-      seen.add id
-      result.add id
-  if requested.len == 0:
-    take(0'i32)
-    for id in allIds(items): take(id)
-  else:
-    var item: SniMenuItem
-    for id in requested:
-      if id == 0 or findItem(items, id, item): take(id)
+  let all = @[0'i32] & allIds(items)
+  var left = toHashSet(all)            # what has not been taken yet
+  for id in (if requested.len == 0: all else: requested):
+    if not left.missingOrExcl(id): result.add id
 
 func groupReplyEstimate*(items: seq[SniMenuItem], ids: seq[int32]): int =
   ## Upper-bound estimate of the bytes `GetGroupProperties` would append for
@@ -617,7 +473,7 @@ template reply(s: Sni, call: DBusMessage, it, body: untyped) =
   block:
     let msg = api.newMethodReturn(call)
     if msg != nil:
-      var it {.used.}: Iter
+      var it {.used.}: DBusMessageIter
       api.iterInitAppend(msg, addr it)
       body
       s.sendAndUnref(msg)
@@ -635,7 +491,7 @@ proc registerCall(s: Sni): DBusMessage =
   result = api.newMethodCall(WatcherName, WatcherPath, WatcherName,
                              "RegisterStatusNotifierItem")
   if result != nil:
-    var it: Iter
+    var it: DBusMessageIter
     api.iterInitAppend(result, addr it)
     it.addStr(s.fBusName)
 
@@ -646,7 +502,7 @@ type
     clicks: seq[int32]
 
 proc handleProperties(s: Sni, msg: DBusMessage, path, member: string,
-                      args: var Iter) =
+                      args: var DBusMessageIter) =
   let iface = if path == ItemPath: ItemIface else: MenuIface
   let asked = args.readStr()
   if asked.len > 0 and asked != iface:
@@ -662,9 +518,9 @@ proc handleProperties(s: Sni, msg: DBusMessage, path, member: string,
       s.replyError(msg, ErrUnknownProperty, "no such property")
   of "GetAll":
     s.reply(msg, it):
-      container(it, TArray, "{sv}", dict):
+      container(it, DbusTypeArray, "{sv}", dict):
         for name in propNames(iface):
-          container(dict, TDictEntry, nil, entry):
+          container(dict, DbusTypeDictEntry, nil, entry):
             entry.addStr(name)
             entry.addPropValue(s, iface, name)
   else:
@@ -680,7 +536,7 @@ proc handleItem(s: Sni, msg: DBusMessage, member: string, pending: var Pending) 
   else:
     s.replyError(msg, ErrUnknownMethod, "unknown method")
 
-proc handleMenu(s: Sni, msg: DBusMessage, member: string, args: var Iter,
+proc handleMenu(s: Sni, msg: DBusMessage, member: string, args: var DBusMessageIter,
                 pending: var Pending) =
   case member
   of "GetLayout":
@@ -691,12 +547,13 @@ proc handleMenu(s: Sni, msg: DBusMessage, member: string, args: var Iter,
     if tooMany:
       s.replyError(msg, ErrInvalidArgs, "too many property names")
       return
-    if parent != 0 and not s.hasItem(parent):
+    var item = SniMenuItem(children: s.items)
+    if parent != 0 and not findItem(s.items, parent, item):
       s.replyError(msg, ErrInvalidArgs, "no such menu item")
       return
     s.reply(msg, it):
       it.addU32(s.revision)
-      it.addLayout(s, parent, depth, wanted)
+      it.addLayout(s, parent, item.children, depth, wanted)
   of "GetGroupProperties":
     var tooMany = false
     let requested = args.readI32Array(MaxGroupRequestIds, tooMany)
@@ -709,9 +566,9 @@ proc handleMenu(s: Sni, msg: DBusMessage, member: string, args: var Iter,
       s.replyError(msg, ErrInvalidArgs, "reply would be too large")
       return
     s.reply(msg, it):
-      container(it, TArray, "(ia{sv})", arr):
+      container(it, DbusTypeArray, "(ia{sv})", arr):
         for id in ids:
-          container(arr, TStruct, nil, st):
+          container(arr, DbusTypeStruct, nil, st):
             st.addI32(id)
             st.addMenuProps(s, id, wanted)
   of "GetProperty":
@@ -728,18 +585,24 @@ proc handleMenu(s: Sni, msg: DBusMessage, member: string, args: var Iter,
       pending.clicks.add id
     s.replyEmpty(msg)
   of "EventGroup":
-    if args.argType == TArray:
-      var events: Iter
+    if args.argType == DbusTypeArray:
+      var events: DBusMessageIter
       api.iterRecurse(addr args, addr events)
-      while events.argType == TStruct:
-        var ev: Iter
+      var count = 0
+      while events.argType == DbusTypeStruct:
+        inc count
+        if count > MaxGroupRequestIds:
+          pending.clicks.setLen 0
+          s.replyError(msg, ErrInvalidArgs, "too many events")
+          return
+        var ev: DBusMessageIter
         api.iterRecurse(addr events, addr ev)
         let id = ev.readI32()
         if ev.readStr() == "clicked":
           pending.clicks.add id
         events.advance()
     s.reply(msg, it):
-      container(it, TArray, "i", errors): discard
+      container(it, DbusTypeArray, "i", errors): discard
   of "AboutToShow":
     let id = args.readI32()
     var needsUpdate = false
@@ -766,27 +629,28 @@ proc handleMenu(s: Sni, msg: DBusMessage, member: string, args: var Iter,
           updated.add id
         if s.conn.p == nil: return
     s.reply(msg, it):
-      container(it, TArray, "i", updates):
+      container(it, DbusTypeArray, "i", updates):
         for id in updated: updates.addI32(id)
-      container(it, TArray, "i", errors): discard
+      container(it, DbusTypeArray, "i", errors): discard
   else:
     s.replyError(msg, ErrUnknownMethod, "unknown method")
 
 proc handleMessage(s: Sni, msg: DBusMessage, pending: var Pending) =
   if api.messageIsSignal(msg, "org.freedesktop.DBus", "NameOwnerChanged") != 0:
+    if $api.messageGetSender(msg) != "org.freedesktop.DBus": return      # forged
     # A restarted watcher (panel crash or restart) has forgotten us.
-    var args: Iter
+    var args: DBusMessageIter
     if api.iterInit(msg, addr args) != 0 and args.readStr() == WatcherName:
       discard args.readStr()
       if args.readStr().len > 0:
         s.sendAndUnref(s.registerCall())
     return
-  if api.messageGetType(msg) != MsgMethodCall:
+  if api.messageGetType(msg) != DbusMessageTypeMethodCall:
     return
   let path = $api.messageGetPath(msg)
   let iface = $api.messageGetInterface(msg)     # "" when the caller omits it
   let member = $api.messageGetMember(msg)
-  var args: Iter
+  var args: DBusMessageIter
   discard api.iterInit(msg, addr args)
 
   if iface == PeerIface and member == "Ping":
@@ -824,16 +688,14 @@ proc close*(s: Sni) =
   if s == nil or s.conn.p == nil: return
   s.watcherTracked = false
   api.flush(s.conn.p)
-  api.connectionClose(s.conn.p)
-  api.connectionUnref(s.conn.p)
-  s.conn.p = nil
+  closeBus(s.conn.p)
 
 proc `=destroy`(x: SniConn) =
   ## Drops a connection the owner forgot to `close`.
   if x.p != nil:
     api.flush(x.p)
-    api.connectionClose(x.p)
-    api.connectionUnref(x.p)
+    var conn = x.p
+    closeBus(conn)
 
 proc `=copy`(a: var SniConn, b: SniConn) {.error.}
 
@@ -842,7 +704,7 @@ proc hostMissing(s: Sni): bool =
   let msg = api.newMethodCall(WatcherName, WatcherPath, PropsIface, "Get")
   if msg == nil: return false
   defer: api.messageUnref(msg)
-  var it: Iter
+  var it: DBusMessageIter
   api.iterInitAppend(msg, addr it)
   it.addStr(WatcherName)
   it.addStr("IsStatusNotifierHostRegistered")
@@ -852,11 +714,11 @@ proc hostMissing(s: Sni): bool =
   api.errorFree(addr err)
   if answer == nil: return false
   defer: api.messageUnref(answer)
-  var args, value: Iter
-  if api.iterInit(answer, addr args) == 0 or args.argType != TVariant:
+  var args, value: DBusMessageIter
+  if api.iterInit(answer, addr args) == 0 or args.argType != DbusTypeVariant:
     return false
   api.iterRecurse(addr args, addr value)
-  if value.argType != TBool: return false
+  if value.argType != DbusTypeBoolean: return false
   var registered: DBusBool
   api.iterGetBasic(addr value, addr registered)
   registered == 0
@@ -864,20 +726,14 @@ proc hostMissing(s: Sni): bool =
 proc addWatcherMatch(conn: DBusConnection): bool =
   when defined(nimvclDbusTest):
     if failWatcherMatch: return false
-  var err: DBusError
-  api.errorInit(addr err)
-  api.busAddMatch(conn, WatcherMatch, addr err)
-  result = api.errorIsSet(addr err) == 0
-  api.errorFree(addr err)
+  addMatch(conn, WatcherMatch)
 
 proc connect(s: Sni): bool =
+  s.conn.p = openSessionBus()
+  if s.conn.p == nil or s.hostMissing(): return false
   var err: DBusError
   api.errorInit(addr err)
   defer: api.errorFree(addr err)
-  s.conn.p = api.busGetPrivate(0.cint, addr err)      # DBUS_BUS_SESSION
-  if s.conn.p == nil: return false
-  api.setExitOnDisconnect(s.conn.p, 0)
-  if s.hostMissing(): return false
 
   inc nextSeq
   s.fBusName = ItemIface & "-" & $getCurrentProcessId() & "-" & $nextSeq
@@ -898,7 +754,7 @@ proc newSni*(id, title: string, pixmaps: seq[SniPixmap] = @[],
              items: seq[SniMenuItem] = @[]): Sni =
   ## Registers a tray item with the StatusNotifier watcher. Returns nil (never
   ## raises) when that is not possible. Call `poll` regularly afterwards.
-  if not ensureLoaded():
+  if not dbusLoaded():
     return nil
   let s = Sni(fId: id, fTitle: title, pixmaps: pixmaps, items: items,
               revision: 1)
@@ -924,7 +780,7 @@ proc setPixmaps*(s: Sni, pixmaps: seq[SniPixmap]) =
 proc emitLayoutUpdated(s: Sni, parent: int32) =
   let msg = api.newSignal(MenuPath, MenuIface, "LayoutUpdated")
   if msg != nil:
-    var it: Iter
+    var it: DBusMessageIter
     api.iterInitAppend(msg, addr it)
     it.addU32(s.revision)
     it.addI32(parent)
@@ -958,7 +814,8 @@ proc poll*(s: Sni) =
   if s == nil or s.conn.p == nil: return
   GC_ref(s)                     # a callback may drop the caller's last reference
   defer: GC_unref(s)            # (TrayIcon.hide), so keep `s` alive until we return
-  discard api.readWrite(s.conn.p, 0)              # fill the queue once
+  # fill the queue once; 0: the bus is gone, what it sent before is still answered
+  let lost = api.readWrite(s.conn.p, 0) == 0
   for _ in 1 .. MaxMessagesPerPoll:
     if s.conn.p == nil: return                    # a callback closed the item
     let msg = api.popMessage(s.conn.p)
@@ -977,3 +834,4 @@ proc poll*(s: Sni) =
       if s.conn.p == nil: return                  # a callback closed the item
       let cb = s.onMenuItemClick
       if cb != nil: cb(id)
+  if lost: closeBus(s.conn.p)

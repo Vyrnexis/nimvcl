@@ -1,21 +1,15 @@
-## Minimal Linux D-Bus session-bus binding and `org.freedesktop.Notifications`
-## `Notifier`.
+## `DbusNotifier`: desktop notifications (`org.freedesktop.Notifications`) on
+## Linux.
 ##
-## `libdbus-1` is loaded dynamically via `std/dynlib` (`libdbus-1.so.3` /
-## `libdbus-1.so`) so there is no hard link dependency on D-Bus. When D-Bus is
-## absent (or on non-Linux platforms, or headless sessions without a session
-## bus), every operation degrades gracefully without raising or crashing.
+## `libdbus-1` is loaded at run time (see `libdbus`), so there is no hard link
+## dependency on D-Bus. When D-Bus is absent, on other platforms, and in a
+## session without a bus, every operation does nothing, without raising.
 
-import std/dynlib
 import ../private/utf8
+import ./[libdbus, notifybackend]
+export NotifyAction, NotifyActionCallback, NotifyClosedCallback
 
 const
-  DbusBusSession = 0.cint
-  DbusTypeInt32 = ord('i').cint
-  DbusTypeUint32 = ord('u').cint
-  DbusTypeString = ord('s').cint
-  DbusTypeArray = ord('a').cint
-
   NotifBusName = "org.freedesktop.Notifications"
   NotifObjectPath = "/org/freedesktop/Notifications"
   NotifInterface = "org.freedesktop.Notifications"
@@ -29,77 +23,13 @@ const
     "member='NameOwnerChanged',arg0='org.freedesktop.Notifications'"
 
 type
-  DBusBool = uint32
-  DBusConnection = pointer
-  DBusMessage = pointer
-
-  DBusError {.bycopy.} = object
-    name: cstring
-    message: cstring
-    flags: cuint
-    padding1: pointer
-
-  DBusMessageIter {.bycopy.} = object
-    dummy1: pointer
-    dummy2: pointer
-    dummy3: uint32
-    dummy4: cint
-    dummy5: cint
-    dummy6: cint
-    dummy7: cint
-    dummy8: cint
-    dummy9: cint
-    dummy10: cint
-    dummy11: cint
-    pad1: cint
-    pad2: pointer
-    pad3: pointer
-
-  DBusApi = object
-    loaded: bool
-    available: bool
-    lib: LibHandle
-    errorInit: proc(err: ptr DBusError) {.cdecl, raises: [].}
-    errorFree: proc(err: ptr DBusError) {.cdecl, raises: [].}
-    errorIsSet: proc(err: ptr DBusError): DBusBool {.cdecl, raises: [].}
-    busGetPrivate: proc(busType: cint, err: ptr DBusError): DBusConnection {.cdecl, raises: [].}
-    busAddMatch: proc(conn: DBusConnection, rule: cstring, err: ptr DBusError) {.cdecl, raises: [].}
-    setExitOnDisconnect: proc(conn: DBusConnection, exitOnDisconnect: DBusBool) {.cdecl, raises: [].}
-    connectionClose: proc(conn: DBusConnection) {.cdecl, raises: [].}
-    connectionUnref: proc(conn: DBusConnection) {.cdecl, raises: [].}
-    readWrite: proc(conn: DBusConnection, timeoutMs: cint): DBusBool {.cdecl, raises: [].}
-    popMessage: proc(conn: DBusConnection): DBusMessage {.cdecl, raises: [].}
-    sendWithReplyAndBlock: proc(conn: DBusConnection, msg: DBusMessage,
-                                timeoutMs: cint, err: ptr DBusError): DBusMessage {.cdecl, raises: [].}
-    newMethodCall: proc(busName, path, iface, meth: cstring): DBusMessage {.cdecl, raises: [].}
-    messageUnref: proc(msg: DBusMessage) {.cdecl, raises: [].}
-    messageGetPath: proc(msg: DBusMessage): cstring {.cdecl, raises: [].}
-    messageGetSender: proc(msg: DBusMessage): cstring {.cdecl, raises: [].}
-    messageIsSignal: proc(msg: DBusMessage, iface, signalName: cstring): DBusBool {.cdecl, raises: [].}
-    iterInitAppend: proc(msg: DBusMessage, iter: ptr DBusMessageIter) {.cdecl, raises: [].}
-    iterAppendBasic: proc(iter: ptr DBusMessageIter, kind: cint, value: pointer): DBusBool {.cdecl, raises: [].}
-    iterOpenContainer: proc(iter: ptr DBusMessageIter, kind: cint,
-                            containedSig: cstring, sub: ptr DBusMessageIter): DBusBool {.cdecl, raises: [].}
-    iterCloseContainer: proc(iter: ptr DBusMessageIter, sub: ptr DBusMessageIter): DBusBool {.cdecl, raises: [].}
-    iterInit: proc(msg: DBusMessage, iter: ptr DBusMessageIter): DBusBool {.cdecl, raises: [].}
-    iterGetArgType: proc(iter: ptr DBusMessageIter): cint {.cdecl, raises: [].}
-    iterGetBasic: proc(iter: ptr DBusMessageIter, value: pointer) {.cdecl, raises: [].}
-    iterNext: proc(iter: ptr DBusMessageIter): DBusBool {.cdecl, raises: [].}
-
-  NotifyAction* = object
-    id*: string
-    label*: string
-
-  NotifyActionCallback* = proc(notificationId: uint32, actionKey: string)
-  NotifyClosedCallback* = proc(notificationId: uint32, reason: uint32)
-
   NotifConn = object
-    ## Owns the libdbus connection. Its own `=destroy` runs when the `Notifier`
-    ## is collected: a custom destructor on `NotifierObj` itself would skip the
-    ## other (managed) fields.
+    ## Owns the libdbus connection. Its own `=destroy` runs when the
+    ## `DbusNotifier` is collected: a custom destructor on `DbusNotifierObj`
+    ## itself would skip the other (managed) fields.
     p: DBusConnection
 
-  NotifierObj = object
+  DbusNotifierObj = object
     appName*: string
     appIcon*: string
     onAction*: NotifyActionCallback
@@ -110,131 +40,54 @@ type
     ownerTracked: bool     ## the NameOwnerChanged subscription succeeded; without it `owner` could go stale, so no signal is trusted
     closed: bool
 
-  Notifier* = ref NotifierObj
+  DbusNotifier* = ref DbusNotifierObj
 
 when defined(nimvclDbusTest):
   var
     failMatchRule*: int    ## 0 = none, 1 = 1st AddMatch, 2 = 2nd, -1 = all
     matchAttempts*: int
 
-var api: DBusApi
-
-proc loadSym[T](lib: LibHandle, name: string, target: var T): bool =
-  let p = lib.symAddr(name)
-  if p == nil:
-    return false
-  target = cast[T](p)
-  true
-
-proc ensureDbusLoaded(): bool =
-  if api.loaded:
-    return api.available
-  api.loaded = true
-  when defined(linux):
-    var lib = loadLib("libdbus-1.so.3")
-    if lib == nil:
-      lib = loadLib("libdbus-1.so")
-    if lib == nil:
-      return false
-    let ok =
-      loadSym(lib, "dbus_error_init", api.errorInit) and
-      loadSym(lib, "dbus_error_free", api.errorFree) and
-      loadSym(lib, "dbus_error_is_set", api.errorIsSet) and
-      loadSym(lib, "dbus_bus_get_private", api.busGetPrivate) and
-      loadSym(lib, "dbus_bus_add_match", api.busAddMatch) and
-      loadSym(lib, "dbus_connection_set_exit_on_disconnect", api.setExitOnDisconnect) and
-      loadSym(lib, "dbus_connection_close", api.connectionClose) and
-      loadSym(lib, "dbus_connection_unref", api.connectionUnref) and
-      loadSym(lib, "dbus_connection_read_write", api.readWrite) and
-      loadSym(lib, "dbus_connection_pop_message", api.popMessage) and
-      loadSym(lib, "dbus_connection_send_with_reply_and_block", api.sendWithReplyAndBlock) and
-      loadSym(lib, "dbus_message_new_method_call", api.newMethodCall) and
-      loadSym(lib, "dbus_message_unref", api.messageUnref) and
-      loadSym(lib, "dbus_message_get_path", api.messageGetPath) and
-      loadSym(lib, "dbus_message_get_sender", api.messageGetSender) and
-      loadSym(lib, "dbus_message_is_signal", api.messageIsSignal) and
-      loadSym(lib, "dbus_message_iter_init_append", api.iterInitAppend) and
-      loadSym(lib, "dbus_message_iter_append_basic", api.iterAppendBasic) and
-      loadSym(lib, "dbus_message_iter_open_container", api.iterOpenContainer) and
-      loadSym(lib, "dbus_message_iter_close_container", api.iterCloseContainer) and
-      loadSym(lib, "dbus_message_iter_init", api.iterInit) and
-      loadSym(lib, "dbus_message_iter_get_arg_type", api.iterGetArgType) and
-      loadSym(lib, "dbus_message_iter_get_basic", api.iterGetBasic) and
-      loadSym(lib, "dbus_message_iter_next", api.iterNext)
-    if not ok:
-      unloadLib(lib)
-      return false
-    api.lib = lib
-    api.available = true
-    true
-  else:
-    false
-
-proc closeConn(conn: var DBusConnection) =
-  if conn != nil and api.available:
-    api.connectionClose(conn)
-    api.connectionUnref(conn)
-    conn = nil
-
-proc openSessionConn(): DBusConnection =
-  if not ensureDbusLoaded():
-    return nil
-  var err: DBusError
-  api.errorInit(addr err)
-  let conn = api.busGetPrivate(DbusBusSession, addr err)
-  if api.errorIsSet(addr err) != 0 or conn == nil:
-    api.errorFree(addr err)
-    if conn != nil:
-      api.connectionClose(conn)
-      api.connectionUnref(conn)
-    return nil
-  api.errorFree(addr err)
-  api.setExitOnDisconnect(conn, 0)
-  conn
-
 proc `=destroy`(x: NotifConn) =
   var c = x.p
-  closeConn(c)
+  closeBus(c)
 
 proc `=copy`(a: var NotifConn, b: NotifConn) {.error.}
 
 proc dbusAvailable*(): bool =
   ## Returns true when `libdbus-1` loads and a session bus connection can be
   ## opened.
-  var conn = openSessionConn()
-  if conn == nil:
-    return false
-  closeConn(conn)
-  true
+  var conn = openSessionBus()
+  result = conn != nil
+  closeBus(conn)
 
-proc addMatch(conn: DBusConnection, rule: cstring): bool =
+proc subscribe(conn: DBusConnection, rule: string): bool =
   when defined(nimvclDbusTest):
     inc matchAttempts
     if failMatchRule == -1 or failMatchRule == matchAttempts:
       return false
-  var err: DBusError
-  api.errorInit(addr err)
-  api.busAddMatch(conn, rule, addr err)
-  result = api.errorIsSet(addr err) == 0
-  api.errorFree(addr err)
+  addMatch(conn, rule)
 
-func notificationsSubscribed*(n: Notifier): bool =
+proc available*(n: DbusNotifier): bool =
+  ## True when `n` is open and connected to the session bus.
+  n != nil and not n.closed and n.conn.p != nil
+
+func notificationsSubscribed*(n: DbusNotifier): bool =
   ## True when the `org.freedesktop.Notifications` signal subscription succeeded.
   n != nil and n.notifSubscribed
 
-func ownerTrackingActive*(n: Notifier): bool =
+func ownerTrackingActive*(n: DbusNotifier): bool =
   ## True when the `NameOwnerChanged` subscription succeeded.
   n != nil and n.ownerTracked
 
-func callbacksActive*(n: Notifier): bool =
+func callbacksActive*(n: DbusNotifier): bool =
   ## True when `n` is open and both D-Bus match subscriptions succeeded so
   ## `onAction` and `onClosed` can be delivered safely.
   n != nil and not n.closed and n.conn.p != nil and
     n.notifSubscribed and n.ownerTracked
 
-proc resolveOwner(n: Notifier): string
+proc resolveOwner(n: DbusNotifier): string
 
-proc newNotifier*(appName: string, appIcon = ""): Notifier =
+proc newDbusNotifier*(appName: string, appIcon = ""): DbusNotifier =
   ## Creates a desktop notifier connected to the D-Bus session bus (if
   ## available). Never raises when D-Bus is unavailable.
   ##
@@ -245,12 +98,12 @@ proc newNotifier*(appName: string, appIcon = ""): Notifier =
   new result
   result.appName = appName
   result.appIcon = appIcon
-  let conn = openSessionConn()
+  let conn = openSessionBus()
   if conn != nil:
-    result.notifSubscribed = addMatch(conn, NotifMatchRule.cstring)
+    result.notifSubscribed = subscribe(conn, NotifMatchRule)
     # follow owner changes (a restarted daemon has a new unique name) before
     # the first lookup, so a change in between is not missed
-    result.ownerTracked = addMatch(conn, OwnerMatchRule.cstring)
+    result.ownerTracked = subscribe(conn, OwnerMatchRule)
     result.conn.p = conn
     result.owner = result.resolveOwner()    # blocks here once, never inside `poll`
 
@@ -267,13 +120,13 @@ proc appendInt32(iter: ptr DBusMessageIter, v: int32): bool =
   var val = v
   api.iterAppendBasic(iter, DbusTypeInt32, addr val) != 0
 
-proc notify*(n: Notifier, summary, body: string,
+proc notify*(n: DbusNotifier, summary, body: string,
              actions: openArray[NotifyAction] = @[],
              timeoutMs: int32 = -1, replacesId: uint32 = 0): uint32 =
   ## Calls `org.freedesktop.Notifications.Notify` on the session bus and
   ## returns the notification id, or `0` if D-Bus is unavailable or the call
   ## fails.
-  if n == nil or n.closed or n.conn.p == nil or not api.available:
+  if n == nil or n.closed or n.conn.p == nil:
     return 0'u32
 
   let msg = api.newMethodCall(NotifBusName.cstring, NotifObjectPath.cstring,
@@ -340,7 +193,7 @@ func isFromOwner*(sender, owner: string): bool =
   ## the notification service; an unknown owner or sender never matches.
   owner.len > 0 and sender == owner
 
-proc resolveOwner(n: Notifier): string =
+proc resolveOwner(n: DbusNotifier): string =
   ## Asks the bus who currently owns `org.freedesktop.Notifications`; "" when
   ## nobody does or the call fails.
   let msg = api.newMethodCall(BusName.cstring, BusPath.cstring,
@@ -373,15 +226,16 @@ func ownerAfterChange*(current, sender, name, newOwner: string): string =
   ## An empty `newOwner` (the service left the bus) leaves the owner unknown.
   if sender == BusName and name == NotifBusName: newOwner else: current
 
-proc poll*(n: Notifier) =
+proc poll*(n: DbusNotifier) =
   ## Non-blocking dispatch of pending `ActionInvoked` and `NotificationClosed`
   ## signals. Safe to hook into `Application.onIdle` or a `Timer`.
-  if n == nil or n.closed or n.conn.p == nil or not api.available:
+  if n == nil or n.closed or n.conn.p == nil:
     return
   GC_ref(n)                     # a callback may close `n` and drop the caller's
   defer: GC_unref(n)            # last reference to it
 
-  discard api.readWrite(n.conn.p, 0.cint)
+  # 0: the bus is gone. What it sent before is still answered below.
+  let lost = api.readWrite(n.conn.p, 0.cint) == 0
   while not n.closed and n.conn.p != nil:
     let msg = api.popMessage(n.conn.p)
     if msg == nil:
@@ -449,10 +303,11 @@ proc poll*(n: Notifier) =
     elif isClosed:
       let cb = n.onClosed
       if cb != nil: cb(notifId, reason)
+  if lost: closeBus(n.conn.p)            # `available` is false from now on
 
-proc close*(n: Notifier) =
+proc close*(n: DbusNotifier) =
   ## Closes and cleans up the D-Bus connection. Idempotent.
   if n == nil:
     return
   n.closed = true
-  closeConn(n.conn.p)
+  closeBus(n.conn.p)

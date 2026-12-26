@@ -33,6 +33,7 @@
 import std/strutils
 import ./textutil
 export textutil.snapIndex, textutil.prevBoundary, textutil.nextBoundary,
+       textutil.snapCluster, textutil.prevCluster, textutil.nextCluster,
        textutil.runeCount, textutil.runeColOf, textutil.byteOfRuneCol,
        textutil.wordLeftIn, textutil.wordRightIn, textutil.wordRangeIn
 
@@ -212,7 +213,7 @@ proc moveLeft*(m: MemoModel, extend = false) =
   if m.hasSelection and not extend: m.setCaret(m.selStartPos)
   else:
     let c = m.fCaret
-    if c.col > 0: m.setCaret((c.line, prevBoundary(m.lines[c.line], c.col)), extend)
+    if c.col > 0: m.setCaret((c.line, prevCluster(m.lines[c.line], c.col)), extend)
     elif c.line > 0: m.setCaret((c.line - 1, m.lines[c.line - 1].len), extend)
     else: m.setCaret(c, extend)
 
@@ -221,7 +222,7 @@ proc moveRight*(m: MemoModel, extend = false) =
   else:
     let c = m.fCaret
     if c.col < m.lines[c.line].len:
-      m.setCaret((c.line, nextBoundary(m.lines[c.line], c.col)), extend)
+      m.setCaret((c.line, nextCluster(m.lines[c.line], c.col)), extend)
     elif c.line < m.lines.high: m.setCaret((c.line + 1, 0), extend)
     else: m.setCaret(c, extend)
 
@@ -235,7 +236,8 @@ proc moveVertical(m: MemoModel, delta: int, extend: bool) =
     m.setCaret(m.docEnd, extend)
     return
   let want = if m.fDesiredCol >= 0: m.fDesiredCol else: runeColOf(m.lines[c.line], c.col)
-  m.setCaret((target, byteOfRuneCol(m.lines[target], want)), extend)
+  let s = m.lines[target]
+  m.setCaret((target, snapCluster(s, byteOfRuneCol(s, want))), extend)
   m.fDesiredCol = want
 
 proc moveUp*(m: MemoModel, extend = false) = m.moveVertical(-1, extend)
@@ -377,7 +379,7 @@ proc edit(m: MemoModel, a, b: MemoPos, repl: string, kind: OpKind,
   m.lastKind = kind
   m.lastWasWord = isWord
   m.flushChanged()
-  m.fireSel()
+  if (m.fAnchor, m.fCaret) != before: m.fireSel()
 
 proc insert*(m: MemoModel, s: string): bool =
   ## Replaces the selection with `s` (sanitised, newlines split lines, cut to
@@ -396,13 +398,27 @@ proc insert*(m: MemoModel, s: string): bool =
   m.edit(m.selStartPos, m.selEndPos, ins, kind, isWord)
   true
 
+proc replaceRange*(m: MemoModel, first, last: MemoPos, s: string): bool =
+  ## Replaces `[first, last)` with `s` as one undo step (works when read-only).
+  ## Sanitises `s` and cuts it to `maxLength`. Returns true when the text changed.
+  var a = m.snapPos(first)
+  var b = m.snapPos(last)
+  if b < a: swap(a, b)
+  var ins = sanitize(s)
+  if m.fMaxLength > 0:
+    let removedRunes = if a == b: 0 else: runeCount(m.textBetween(a, b))
+    ins = truncateRunes(ins, max(m.fMaxLength - (m.fRunes - removedRunes), 0))
+  if ins.len == 0 and a == b: return false
+  m.edit(a, b, ins, opNone)
+  true
+
 proc deleteSelection*(m: MemoModel): bool =
   if m.fReadOnly or not m.hasSelection: return false
   m.edit(m.selStartPos, m.selEndPos, "", opNone)
   true
 
 proc deleteBackward*(m: MemoModel, word = false): bool =
-  ## Backspace: the selection, else the rune (or word) before the caret; at
+  ## Backspace: the selection, else the cluster (or word) before the caret; at
   ## the start of a line it joins with the previous one.
   if m.fReadOnly: return false
   if m.hasSelection: return m.deleteSelection()
@@ -411,7 +427,7 @@ proc deleteBackward*(m: MemoModel, word = false): bool =
   var a: MemoPos
   if c.col == 0: a = (c.line - 1, m.lines[c.line - 1].len)
   elif word: a = (c.line, wordLeftIn(m.lines[c.line], c.col))
-  else: a = (c.line, prevBoundary(m.lines[c.line], c.col))
+  else: a = (c.line, prevCluster(m.lines[c.line], c.col))
   m.edit(a, c, "", (if word: opNone else: opDelBack))
   true
 
@@ -424,7 +440,7 @@ proc deleteForward*(m: MemoModel, word = false): bool =
     if c.line >= m.lines.high: return false
     b = (c.line + 1, 0)
   elif word: b = (c.line, wordRightIn(m.lines[c.line], c.col))
-  else: b = (c.line, nextBoundary(m.lines[c.line], c.col))
+  else: b = (c.line, nextCluster(m.lines[c.line], c.col))
   m.edit(c, b, "", (if word: opNone else: opDelFwd))
   true
 
@@ -451,25 +467,27 @@ proc setText*(m: MemoModel, s: string): bool {.discardable.} =
   m.lines = newLines
   m.fRunes = m.lines.len - 1
   for l in m.lines: m.fRunes += runeCount(l)
+  let before = (m.fAnchor, m.fCaret)
   m.fAnchor = (0, 0)
   m.fCaret = (0, 0)
   m.fDesiredCol = -1
   m.resetUndo()
   m.lastKind = opNone
   m.fireChanged(0, oldN, m.lines.len)
-  m.fireSel()
+  if (m.fAnchor, m.fCaret) != before: m.fireSel()
 
 proc clear*(m: MemoModel) = m.setText("")
 
 # programmatic line API (clears undo; `lines.add` etc. of the control)
 proc afterLineApi(m: MemoModel, first, oldN, newN: int) =
+  let before = (m.fAnchor, m.fCaret)
   m.resetUndo()
   m.lastKind = opNone
   m.fAnchor = m.snapPos(m.fAnchor)
   m.fCaret = m.snapPos(m.fCaret)
   m.fDesiredCol = -1
   m.fireChanged(first, oldN, newN)      # after the caret is valid again
-  m.fireSel()
+  if (m.fAnchor, m.fCaret) != before: m.fireSel()
 
 proc lineIndexError(what: string, i, hi: int) {.noinline.} =
   raise newException(IndexDefect, what & ": line index " & $i &
@@ -546,17 +564,19 @@ proc restoreSel(m: MemoModel, a, c: MemoPos) =
 
 proc undo*(m: MemoModel): bool =
   if m.fReadOnly or m.undoStack.len <= m.undoStart: return false
+  let before = (m.fAnchor, m.fCaret)
   let op = m.undoStack.pop()
   m.undoBytes -= opBytes(op)
   discard m.spliceLines(op.start, endOfInsert(op.start, op.inserted), op.removed)
   m.restoreSel(op.anchorBefore, op.caretBefore)
   m.redoStack.add op
   m.flushChanged()
-  m.fireSel()
+  if (m.fAnchor, m.fCaret) != before: m.fireSel()
   true
 
 proc redo*(m: MemoModel): bool =
   if m.fReadOnly or m.redoStack.len == 0: return false
+  let before = (m.fAnchor, m.fCaret)
   let op = m.redoStack.pop()
   discard m.spliceLines(op.start, endOfInsert(op.start, op.removed), op.inserted)
   m.restoreSel(op.anchorAfter, op.caretAfter)
@@ -564,5 +584,5 @@ proc redo*(m: MemoModel): bool =
   m.undoBytes += opBytes(op)
   m.trimUndo()
   m.flushChanged()
-  m.fireSel()
+  if (m.fAnchor, m.fCaret) != before: m.fireSel()
   true

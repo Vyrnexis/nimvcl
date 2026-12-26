@@ -49,7 +49,10 @@ Run the gallery yourself: `nim c -r examples/showcase.nim`.
   ScrollBar, ScrollBox, Splitter, StatusBar, ToolBar, PageControl and
   TabControl, FlowPanel, GridPanel, PaintBox, Image, Shape, SimpleChart,
   RichView (with `parseMarkdown`), Bevel, live-linked `Frame`, and non-visual
-  `DataModule`.
+  `DataModule`. Since 0.10.1: LinkLabel, SearchEdit, ShortcutEdit, MaskEdit,
+  TimeEdit, RangeSlider, ValueListEditor, ShellTreeView, ShellListView,
+  TaskDialog, PrintDialog, and the non-visual Printer, FormStorage, DataSource
+  and Validator.
 - `CodeEdit`: a source code editor with a gutter (line numbers, fold markers,
   breakpoint and bookmark icons), built-in Nim, JSON, XML, HTML, CSS and
   Markdown syntax highlighting that follows the theme, code folding, bracket
@@ -67,7 +70,7 @@ Run the gallery yourself: `nim c -r examples/showcase.nim`.
   (`pickColor`, `pickFont`), native Open, Save and folder dialogs.
 - Desktop integration: `TrayIcon` (native Linux StatusNotifierItem + dbusmenu
   with submenus, per-item icons and left-click, plus SDL3 fallback), `Notifier`
-  (Linux D-Bus `org.freedesktop.Notifications` with dynamic `libdbus-1`),
+  (D-Bus on Linux, toasts on Windows, plain banners on macOS),
   `Application.appId`, `Application.stayAliveWhenHidden`, and
   `Form.bringToFront` with optional XDG activation token.
 - `Timer`, `ImageList` (with premultiplied-alpha `scaledImage` /
@@ -170,7 +173,7 @@ Then `nimble install nimvcl`, or work from a clone
     driver cannot create windows, so use `SDL_VIDEO_DRIVER=dummy` there (what
     CI does; `scripts/test.sh` keeps a driver you already set).
   - Verified on Windows 11: native file dialogs and HiDPI scaling (100–150%).
-    Not yet verified: clipboard, IME and popup windows on Windows, and all GUI
+    Not yet verified: IME and popup windows on Windows, and all GUI
     checks on macOS.
   - Install SDL3, SDL3_ttf and SDL3_image:
     - Windows: the official release zips from
@@ -198,6 +201,7 @@ example. It is generated from the property registry; build it locally into
 - Guide: [application and forms](docs/guide/application-and-forms.md),
   [layout](docs/guide/layout.md),
   [events and input](docs/guide/events-and-input.md),
+  [drag and drop](docs/guide/drag-and-drop.md),
   [actions](docs/guide/actions.md),
   [threads and timers](docs/guide/threads-and-timers.md),
   [painting](docs/guide/painting.md), [theming](docs/guide/theming.md),
@@ -230,7 +234,10 @@ nim c -r examples/nif_demo.nim        # a form loaded from a .nif file at compil
 nim c -r examples/designer_demo.nim   # design mode on a form
 nim c -r examples/dock_demo.nim       # docking: split, tab and float panels
 nim c -r examples/pickers_demo.nim    # colour picker, swatch grid, colour and font dialogs
+nim c -r examples/canvas_demo.nim     # drawing on a Canvas
+nim c -r examples/crud_demo.nim       # 100,000 customers in a ListView, with an edit form
 nim c -r examples/diff_demo.nim       # side-by-side DiffView with change navigation
+nim c -r examples/window_demo.nim     # errors, links, wait cursor, full screen, opacity, dropped files and text
 nim c -r examples/tray_demo.nim       # tray icon (ImageList + PopupMenu), notifications, ToggleSwitch, SegmentedControl, RichView
 nim c -r examples/showcase.nim        # the component gallery
 ```

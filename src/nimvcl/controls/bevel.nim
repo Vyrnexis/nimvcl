@@ -32,6 +32,7 @@ method paint*(b: Bevel, c: Canvas) =
   of bsLeftLine: c.fillRect(rectF(0, 0, t.borderWidth, h), t.border)
   of bsRightLine: c.fillRect(rectF(w - t.borderWidth, 0, t.borderWidth, h), t.border)
   of bsSpacer: discard
+  procCall paint(Control(b), c)
 
 method hitTest*(b: Bevel, p: PointF): bool = false   ## decorative: clicks pass through
 

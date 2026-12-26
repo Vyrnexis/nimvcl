@@ -59,6 +59,22 @@ action in the list. Other members:
 
 `execute(a)` runs an action by hand. It returns false when disabled or unhandled.
 
+### Cut, Copy, Paste and the like
+
+Set `editCommand` for a ready-made editing action. It acts on the text control
+that has the focus (`Edit`, `Memo`, `CodeEdit`, the edit in a `ComboBox`...), is
+disabled while that control cannot do it, and brings its caption and shortcut:
+
+```nim
+for cmd in [cmdUndo, cmdCut, cmdCopy, cmdPaste, cmdSelectAll]:
+  let a = newAction(acts)          # in an ActionList, so `enabled` follows the focus
+  a.editCommand = cmd
+  editMenu.addItem("").action = a
+```
+
+`onExecute` or `onUpdate` replaces the built-in behaviour. The captions come from
+`editMenuCaptions`; change that array at start-up to translate them.
+
 ## Linking a client
 
 `client.action = a` works for a `MenuItem` and for any `Control`. The client

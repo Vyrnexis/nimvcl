@@ -11,7 +11,7 @@ const Expected = [
   "FlowPanel", "GridPanel", "StatusBar", "StatusPanel", "ToolBar", "ToolButton",
   "TabControl", "PageControl", "TabSheet", "Edit", "Memo", "SpinEdit",
   "ComboBox", "ListBox", "TrackBar", "ProgressBar", "ScrollBar", "TreeView",
-  "ListView", "ListColumn", "DrawGrid", "StringGrid", "CodeEdit", "Timer",
+  "ListView", "ListColumn", "TreeColumn", "DrawGrid", "StringGrid", "CodeEdit", "Timer",
   "ImageList", "MainMenu", "PopupMenu", "MenuItem", "ActionList", "Action"]
 
 proc make(ci: ClassInfo): Obj =
@@ -20,6 +20,7 @@ proc make(ci: ClassInfo): Obj =
     case ci.name
     of "StatusPanel": Obj(newStatusBar(nil))
     of "ListColumn": Obj(newListView(nil))
+    of "TreeColumn": Obj(newTreeView(nil))
     of "MenuItem": Obj(newMainMenu(nil))
     else: nil
   ci.createObject(nil, parent)

@@ -5,6 +5,315 @@ All notable changes to nimvcl are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Before 1.0 the API can still change
 between minor versions.
 
+## [Unreleased]
+
+### Breaking changes
+
+- `CodeEdit.encoding` is now a writable property of type `TextEncoding`
+  (`teUtf8`, `teUtf16LE`, `teUtf16BE`, `teWindows1252`, `teLatin1`, `teLatin9`)
+  instead of a read-only `string`. Use `encodingName(ed.encoding)` for the
+  display name.
+
+- `FloatSpinEdit`: `value`, `minValue`, `maxValue` and `increment` are `float64`
+  instead of `float32`, so 1234567.89 keeps its cents. Change variables declared
+  as `float32`, or convert with `float32(edit.value)`.
+- An exception that leaves an event handler no longer ends the program. Its
+  message is shown in a box and the program goes on, as in the VCL; a Defect,
+  which was only logged, is shown too. Set `Application.reraiseErrors = true`, or
+  compile with `-d:nimvclReraiseErrors`, for the old behaviour, for example in
+  tests that expect a failed assertion in a handler to fail the test. It replaces
+  `reraiseDefects`, which still works but is deprecated and now covers all errors.
+  `Application.onException` works as before.
+- Text controls (`Edit`, `Memo`, `CodeEdit` and the edits inside other controls)
+  show an edit menu on a right click when neither they nor their parents have a
+  `popupMenu`. `onContextPopup` with `handled = true` turns it off.
+- `RichView` takes the focus whenever it has text, not only when it has links, and
+  the paging keys, Home and End scroll it. Up and Down scroll and stop at links on
+  the way; Left and Right go from link to link.
+
+### Application and forms
+
+- Optional `nimvcl/asyncloop` module (`useAsyncDispatch`, `stopAsyncDispatch`,
+  `spawnAsync`) to run `std/asyncdispatch` sockets and timers on the UI thread
+  inside the main loop and modal dialogs without spinning while idle.
+- `Notifier` works on Windows and macOS. Windows 10 and 11 show toasts with
+  buttons, an icon and both events (`platform/wintoast`); macOS shows a plain
+  banner through `osascript` (`platform/macnotify`), written without a Mac to try
+  it on. `nrExpired`, `nrDismissed`, `nrClosed` and `nrUndefined` name the reasons
+  of `onClosed`. Closing the notifier inside its own callback is safe.
+- `Notifier` is now a non-visual `Component` for the palette
+  (`controls/notifier.nim`), wrapping `DbusNotifier` (`platform/dbus.nim`). It
+  connects lazily on the first `notify`, polls automatically only while a
+  notification is open (zero cost when idle), and adds `newNotifier(owner)` and
+  `available()`. Existing `newNotifier(appName, appIcon)` code keeps compiling.
+
+- Drag and drop between controls, also in different forms: `dragMode`, `beginDrag`,
+  `onStartDrag`, `onDragOver`, `onDragDrop`, `onEndDrag`, `dragCursor`. Escape
+  cancels, and holding near an edge scrolls. `Form.windowOrigin`.
+- The clipboard holds more than text: `Application.clipboardImage`,
+  `clipboardFiles`, `clipboardHtml` and `clipboardHas`, and `setClipboard` for one
+  thing in several forms.
+- `Application.showError(message, details)` shows an error you have caught, from
+  any thread. `Application.onShowError` replaces its box.
+- `Application.openUrl` and `openFile` open the user's default application.
+- `Application.cursor` sets the mouse cursor for the whole application, and
+  `Application.withWaitCursor: ...` shows the wait cursor while code runs.
+- `Application.onActivate`, `onDeactivate` and `active`: the whole application
+  got or lost the focus.
+- `Form.flash` asks for attention by marking the taskbar button.
+- `Form.opacity`, `Form.fullScreen`, and `Form.borderIcons` to take the minimise
+  or maximise button off the title bar (Windows).
+- `Form.onDropText` for dropped text, and `Form.dropPos`: where files or text
+  were dropped.
+- `SaveDialog.defaultExt` completes a name typed without an extension.
+  `filterIndex` of the file dialogs tells which file type was selected.
+- `inputQuery` gained a multi-field overload with `InputField` (including
+  password masking and a `validate` callback) and `inputPassword`.
+- `TaskDialog` component and `taskDlg` helper for rich modal dialogs with a
+  main instruction, custom buttons (`&` mnemonics), common buttons, expandable
+  details, and a verification checkbox.
+- `FormStorage` component to persist form normal bounds, maximized state,
+  splitters, and custom key/value pairs in an INI file with atomic writes and
+  display clamping.
+
+### Menus and actions
+
+- `Control.onContextPopup`: a context menu is asked for, with the position; show
+  your own, or none.
+- `PopupMenu.popupComponent`: the control a shared menu opened for.
+- `Action.editCommand` makes a ready-made Undo, Redo, Cut, Copy, Paste, Delete or
+  Select All action for the text control that has the focus.
+- `MenuItem.hint`, shown by a `StatusBar` with `autoHint` while the item is
+  highlighted. A linked action passes its hint on.
+
+### Drawing
+
+- `Image.saveToFile` and `encode` write PNG, JPEG and BMP; `copy` and `flattened`.
+- `Canvas.fillPath` and `strokePath` draw any shape (`PathData`): lines, Bezier
+  curves, arcs, holes; lines with round or square ends, corners and dashes.
+- Gradients: `linearGradient` and `radialGradient` for paths and as the fill of
+  `fillRect`, `fillRoundRect` and `fillEllipse`.
+- `Canvas.pushTransform` turns and scales everything drawn, text and images included.
+- `Image.drawOn` draws on an image with a `Canvas`, without a window.
+
+- `Printer` draws pages with a `Canvas` and prints them, or saves them as a PDF
+  file. `PrintDialog` asks for the printer, paper, copies and pages.
+
+### Controls
+
+- `CodeEdit` built-in completion list (`controls/completion.nim`):
+  `CompletionItem` (`text`, `insertText`, `detail`, `kind`), `onCompletion`,
+  `onCompletionAccept`, `showCompletion()` / `showCompletion(items)` for async
+  delivery, `hideCompletion()`, `completionVisible`, `autoComplete`,
+  `autoCompleteMin`, `completionTriggers`, and bounded `wordCompletion` from
+  nearby document identifiers. Word-wrap safe placement, keyboard and mouse
+  navigation, single-step undo on accept, and Ctrl+Space left alone when no
+  handler or `wordCompletion` is enabled.
+
+- `CodeEdit` / `CodeModel` text encodings (`controls/textencoding.nim`):
+  UTF-8, UTF-16 LE/BE, Windows-1252, ISO-8859-1 (Latin-1) and ISO-8859-15
+  (Latin-9). `loadFromFile(path)` detects BOM and clear UTF-16 zero-byte
+  patterns (never guessing an 8-bit encoding); `loadFromFile(path, encoding)`
+  forces one; `LoadReport.encoding` reports it. Setting `encoding` marks the
+  text modified without changing it. `saveToFile` and `saveCopyTo` write in
+  `encoding` with a BOM when `hasBom` is set, and raise `IOError` naming line
+  and column before writing or marking saved when a character cannot be
+  encoded.
+
+- `Memo`: find and replace (`find`, `findNext`, `findText`, `replaceCurrent`,
+  `replaceAll` as one undo step with capture groups, `readOnly` and `maxLength`
+  support), match highlighting (including matches spanning wrapped rows), F3 /
+  Shift+F3 navigation, and `FindBar.memo` linking.
+- `SimpleChart` draws pies with a legend (`chartKind = ckPie`), and `pointColors`
+  gives each bar, dot or slice its own color.
+- `ProgressBar.showInTaskbar` shows the progress on the form's taskbar button as
+  well (SDL 3.4; Windows, macOS, and Linux desktops that support it).
+  `Form.setTaskbarProgress` does it without a bar, also for paused and failed tasks.
+- `ListView` and `ListBox`: drag-and-drop support with `dragStartsAt` (items only, excluding headers, check boxes, and empty space), `dragOver`, `dragDrop`, `dropTarget` (painted distinctly in light and dark themes and cleared on leave, refusal, and after drop), and deferred deselection for `dmAutomatic` multi-select.
+- `DrawGrid` / `StringGrid`: `showClippedHints` (default true) and `clippedHint` show the full text of clipped cells in a tooltip on hover and keyboard focus.
+- `ListBox`: `onMeasureItem(sender, index, height)` supports variable row heights cached in a prefix-sum index (works with virtual `count`/`onData` lists and 100,000 rows without linear scans); `remeasureItems()` discards the cache and asks again.
+- `ListView`: `autoFitColumn(index)` sizes a column to its header and cells, and double-clicking the border at the right of a header does the same (with `ownerData` or more than 500 rows it samples around the visible rows). `ListColumn.stretch` shares the leftover report-view width among stretched columns, respecting `minWidth` and updating on resize and scrollbar changes. `allowColumnReorder` lets users drag report headers to reorder columns visually with an insertion mark, edge scrolling, Escape/capture-loss cancel, and `onColumnMoved`. Rubber-band selection works in multi-select mode when dragging from empty space (Ctrl toggles, Shift adds, Escape restores, scrolls at edges).
+
+- `ListBox` and `ComboBox` keep a value (`itemValues`, `selectedValue`, such as a
+  database key) and an object (`itemData`) with each item; `addItem` adds all three.
+- `Control.valueText`, `setValueText` and `hasValue` read and set the value of any
+  input control as text; a `ValueLink` follows it without using the events.
+- `RangeSlider`: a slider with two thumbs for a range, with a smallest distance
+  (`minGap`); the part between the thumbs can be dragged.
+- `Validator` checks the value of a control (required, length, number, e-mail,
+  date, pattern or your own rule in `onValidate`) and `validateAll(form)` all of
+  them. `Control.errorText` shows a problem: a red frame, and the text as a hint.
+- `DrawGrid` and `StringGrid`: cells can be edited with a drop-down list, a check
+  box or a "..." button: `colEditors`, `colPickLists`, `onGetEditorKind`,
+  `onGetPickList`, `onEditButtonClick`. `onValidateCell` corrects or refuses a
+  value before it is stored; `endEdit` tells whether the edit ended.
+- `TimeEdit`: a time field with up and down buttons that step the hour, minute,
+  second or AM/PM at the caret; 12 or 24 hours, seconds, limits, and lenient typing
+  ("930", "9:30 pm").
+- `DateEdit` drops down a calendar (the button, Alt+Down or F4), and has
+  `dateFormat`, `firstDayOfWeek`, `minDate` and `maxDate`. Typing accepts other
+  separators, month names and two-digit years.
+- `CalendarView` uses the month and day names and the first weekday of the system,
+  and has `firstDayOfWeek`, `minDate`, `maxDate` and `onPick`. Today is outlined,
+  and Page Up and Page Down change the month, with Ctrl the year.
+- `dateSettings` holds the date and time names and formats of the system, and
+  `formatDate`, `parseDate`, `formatTime` and `parseTime` use them.
+- Data binding: a `DataSource` connects controls to a `DataList` of ordinary Nim
+  objects. Every control with a value has `dataSource` and `dataField`, a `Label`
+  shows a field, and `StringGrid` and `ListView` show all rows. Values are stored
+  when a field is left; one that does not fit stays in the control with the reason.
+  `DataRows` is the small interface behind it, for other storage such as databases.
+- `Edit`: suggestions while typing, with `suggestions`, `suggestMode`,
+  `suggestMinChars`, `maxSuggestions`, `onGetSuggestions` and `onSuggestionPicked`.
+- `SearchEdit`: a search field with a clear button that searches after a pause.
+- `ShortcutEdit`: records a key combination, also one that a menu would run.
+- `MaskEdit`: an edit with a VCL input mask, such as `(000) 000-0000`.
+- `Control.wantsKey` lets the focused control have a key before menus and actions,
+  and `Control.inputBlocked` disables a control beside its `enabled`.
+- `EditBase`: the shared base of `SpinEdit`, `FloatSpinEdit`, `DateEdit`,
+  `TimeEdit`, `FileNameEdit` and `DirectoryEdit`, for edits of your own with buttons.
+- `ValueListEditor`: a table of names and values, with an editor per name.
+- `ComboBox.borderStyle`; `ComboBox.onKeyDown` now also gets the keys typed in
+  its edit.
+- `LinkLabel`: static text with clickable inline `<a>` links, keyboard navigation
+  and `onLinkClick`.
+- `Edit`, `Memo` and `CodeEdit`: primary selection support on Linux/BSD (X11,
+  Wayland); selecting text publishes it and a middle click inserts it at the
+  click without touching the clipboard.
+- `Edit`, `Memo` and `CodeEdit`: caret movement, Shift selection, Delete,
+  Backspace and mouse hits treat grapheme clusters (combining marks, variation
+  selectors, skin tones, ZWJ sequences, flags, keycaps, tag sequences) as one.
+- `Edit` and `Memo`: `alignment`; `modified`, true once the user has edited the
+  text; and `hideSelection`, whether the selection is hidden without the focus.
+- `Edit.onPaste` sees the clipboard text first and can change or refuse it.
+- `Memo`: `insertText`, `replaceRange` and `selText=` change text from code as one
+  undo step; `onSelectionChange`; `followEnd` stays at the end while text is
+  appended, as in a log.
+- `RichView` as a log or chat: `appendBlock` and `appendBlocks` add text without a
+  new layout of the rest and without moving the view, `followEnd` stays at the
+  end, and `maxBlocks` drops the oldest blocks. A new width keeps the first
+  visible block in place.
+- `RichView` text: colour and background per run, underline and strikeout, a
+  hanging indent with a column for a time or a name, a marker line for new
+  messages (`setMarker`, `markerText`), and `onLinkHover`. `markdown` sets the
+  text, also in the designer.
+- `RichView` and `DiffView`: text can be selected with the mouse and the keyboard,
+  and copied. `selText`, `select`, `selectAll`, `onSelectionChange`.
+- `RichView` and `DiffView`: `find` marks all matches and `findNext` goes through
+  them. `FindBar.textView` links a find bar, also in the designer.
+- `RichRun.image`: pictures between the text of a `RichView`.
+- `RichView` shows emoji in colour, with the system's emoji font. `setEmojiFont`
+  chooses another font or none.
+- `Label`: `ellipsisPosition` shortens text at the end or in the middle of a path;
+  `showAccelChar = false` shows `&` as it is.
+- `DateEdit.allowEmpty`: the date can be left empty, with `clear` and `isEmpty`.
+- `ToolButton` kind `tbsDropDown` with `dropDownMenu`: a button with an arrow part
+  that opens a menu.
+- `StatusBar`: `onPanelClick`, `onPanelDblClick`, and icons with `images` and
+  `StatusPanel.imageIndex`.
+- `Toast.duration` closes a toast by itself; it waits while the mouse is over it.
+- `TreeView`: `TreeNode.moveTo`, `customSort`, `alphaSort`, `dropTarget`, drag
+  overrides (`dragOver`, `dragDrop`, `dragStartsAt`) and deferred deselect with
+  `dmAutomatic` and multi-selection.
+- `ShellTreeView` and `ShellListView`, the folders of the computer and the files
+  in one of them. `tree.fileList = list` makes them follow each other.
+- `TreeView` columns with a header: `columns.add(caption, width, alignment)`,
+  `TreeNode.subItems`, `columnText` and `setColumnText`, `showHeader`,
+  `gridLines`, `sortColumn`, `sortOrder`, `sortByColumn`, `autoFitColumn`,
+  `onColumnClick`, `onColumnResize` and `onCustomDrawSubItem`. In `nodeLines` and
+  form files a tab now starts a sub-item; before, it was part of the label.
+- `TreeView`: `TreeNode.bold` and `TreeNode.textColor`.
+- `TreeView`: `showClippedHints` (default true) and `clippedHint` show the full
+  text of a clipped label as a hint.
+- `PageControl` and `TabControl`: `images`, `TabSheet.imageIndex` / `marked`,
+  and per-tab `tabImage` / `setTabImage` / `isTabMarked` / `setTabMarked`.
+- `PageControl` and `TabControl`: `allowTabReorder` and `onTabMoved` for live
+  drag reordering and Ctrl+Shift+PageUp/PageDown.
+- `Splitter`: `collapsible`, `collapsed` and `onCollapsedChange` (double-click,
+  Enter when focusable, or drag from collapsed).
+- `Splitter`: with `tabStop = true` the arrow keys move it (with Ctrl by one pixel)
+  and Escape goes back.
+- `FloatSpinEdit`: the mouse wheel, Page Up and Page Down step the value, as in
+  `SpinEdit`.
+- `CodeEdit.deleteSelection` and `pasteText` delete and paste without the clipboard.
+- `ScrollBox`: with `tabStop = true`, takes focus by Tab or click on empty area
+  and scrolls with arrows, PageUp, PageDown, Home and End (Ctrl for horizontal ends).
+- `CodeEdit.wordWrap`: long lines go on in further rows, indented like the line,
+  instead of scrolling horizontally. Up, Down, Home and End go by rows.
+
+### Designer
+
+- These work in the Object Inspector and in form files now, not only in code:
+  - `Form.keyPreview` and `onDropFiles`.
+  - `ListBox`: `count`, `onData`, `onSelect`, `onDrawItem`, `showClippedHints`,
+    `horizontalExtent`.
+  - `ListView`: `ownerData`, `itemsCount`, `onData`, `onEditing`, `onEdited`,
+    `onSelectionChanged`, `onCustomDrawItem`, `onCustomDrawSubItem`,
+    `showClippedHints`; `ListColumn.tag`.
+  - `TreeView`: `onEditing`, `onEdited`, `onCustomDrawItem`.
+  - `ComboBox`: `dropStyle` and `onDrawItem`.
+  - `CodeEdit`: `showMinimap`, `stickyScroll`, `stickyMaxLines`, `hoverDelay`,
+    `onHover`, `onHoverEnd`, `onCtrlClick`, `onLinesMove`, `onOverwriteChange`.
+  - `FileNameEdit.onBrowse` and `onValidationError`, `DirectoryEdit.onBrowse`,
+    `ToolBar.onBuildOverflowMenu`, `Container.onPaintOver`,
+    `ScrollBar.wheelLines`, `DrawGrid.minColWidth` and `minRowHeight`, and
+    `typeAheadTimeout` and `slowClickDelay` of the lists.
+- `StringGrid.colAlignments` can be set in the designer; in code the text form is
+  `colAlignmentsText`.
+- `ComboBox.placeholder` and `maxLength`, also in the designer.
+
+### Fixed
+
+- `PrintDialog` asks before it saves over a PDF file whose name was typed.
+- `StatusBar.sizeGrip` can be dragged to resize the form; it was only drawn.
+- `CodeEdit`: a click in a long run of CJK characters no longer lands a few
+  characters off, and an editor filled before its form is shown uses the measured
+  font afterwards.
+- `DateEdit`, `FloatSpinEdit`, `FileNameEdit` and `DirectoryEdit` keep working when
+  the application sets `onExit`, `onKeyDown` or `onChange` of their inner edit.
+- `SpinEdit` and `FloatSpinEdit` no longer step with the keys or the wheel when
+  their edit is read-only.
+- A dialog opened while a native file dialog is pending can be used; it ignored
+  all input before.
+- The line between the columns of the Object Inspector is easier to grab, the
+  mouse pointer shows it, and a double click fits the longest name
+  (`fitNameColumn`). A narrow inspector no longer forgets `splitX`.
+- Form files and the Object Inspector keep all digits of `float64` properties.
+- `BusyIndicator` animates on its own while `active` and showing, and stops
+  its timer when deactivated, hidden, freed or in design mode.
+- A `FindBar` in replace mode, an unselected `ComboBox` with an empty item and a
+  collapsed `CollapsiblePanel` load from a form file as they were saved.
+- A handler that raises while the mouse is down, or while a popup, drag or modal
+  form is closing, no longer leaves the control with the mouse.
+- `Form.bringToFront` uses the activation token of a notification or a second start
+  on Wayland, so the window really comes to the front.
+- `Notifier` listens for the answer to a notification with a long timeout until it ends.
+- A `runOnUi` job queued before `Application.init` runs without waiting for an event.
+- `asyncloop` reports the error of a future once.
+- `CodeEdit`: folds move with their lines, and the find bar says why nothing was
+  replaced (read-only text, or a pattern that is invalid or too complex).
+- `ListBox`, `ComboBox`, `CheckListBox`, `ListView` and grids: the selection, sorting
+  and check marks stay right when a handler changes the list, and when a bound
+  source changes.
+- `TrackBar`, `RangeSlider`, `ProgressBar` and `SpinEdit` work over the whole range
+  of an `int`. One turn of the wheel on a `RangeSlider` is one `onChange`.
+- The browse and arrow buttons of read-only path and number fields do nothing.
+- `MaskEdit` keeps its old value when a new one does not fit the mask.
+- Dragging in an `Edit` selects whole characters, also emoji and accents made of
+  several parts.
+- Docking: `onClose` of a floating panel and Ctrl+F4 with a `PageControl` inside work,
+  and the line between panels can be dragged at its edge.
+- Form files: `colEditors` and `colPickLists` work with `loadForm` as with `loadNfm`,
+  a panel without a name in a `DockSite` is an error instead of an invisible panel,
+  and a number out of range gives an error with its position instead of ending the
+  program.
+- The form designer keeps the order of controls dragged together along a `FlowPanel`
+  or `GridPanel`. The inspector takes any finite number for `float64` properties.
+- Screen readers: names and values for link labels, text views, code editors and
+  masked edits, role names for calendars, charts and notifications.
+- Text drawn under a very small zoom is left out instead of raising `IOError`.
+- A tray icon and a notifier notice when the session bus is gone.
+
 ## [0.10.1] - 2026-12-24
 
 - Forms without their own icon, including `messageDlg`, `inputQuery` and the
@@ -34,6 +343,8 @@ between minor versions.
   `ValueError` instead of crashing.
 - `FloatSpinEdit` no longer rounds past `minValue` or `maxValue`, and setting
   `decimals` rounds the value as well as the text.
+- `FloatSpinEdit`: a `minValue` above `maxValue` moves `maxValue` along, and the
+  other way round, as in `SpinEdit`.
 - `messageDlg` scrolls a message that is taller than the display, so its buttons
   stay reachable.
 - Closing a tab whose `onTabClose` handler frees the page itself no longer closes

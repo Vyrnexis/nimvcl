@@ -35,6 +35,7 @@ quick example, then tables for properties, events and methods.
 | [Form files](guide/form-files.md) | NIF (`.nif`) text forms, `loadForm`, `loadNfm`, inheritance, the property registry and the property order |
 | [Layout](guide/layout.md) | `align`, `anchors`, margins, padding, constraints, autoSize |
 | [Events and input](guide/events-and-input.md) | Event types, keyboard, focus, disabled controls, mnemonics, shortcuts |
+| [Drag and drop](guide/drag-and-drop.md) | Dragging items between controls and forms |
 | [Docking](guide/docking.md) | Dock panels, floating windows, saving the layout |
 | [Design mode](guide/designer.md) | `FormDesigner`: select, move, resize, create and undo on a form |
 | [Actions](guide/actions.md) | One command shared by menus, toolbars, buttons and keys; releasing clients |
@@ -51,6 +52,7 @@ quick example, then tables for properties, events and methods.
 | Page | Components |
 |---|---|
 | [Label](components/label.md) | Static text with mnemonics |
+| [LinkLabel](components/linklabel.md) | Text with clickable inline links |
 | [Button](components/button.md) | Push button, default and cancel roles, icon |
 | [CheckBox](components/checkbox.md) | Two or three state check box |
 | [RadioButton](components/radiobutton.md) | One choice from a group |
@@ -62,14 +64,18 @@ quick example, then tables for properties, events and methods.
 
 | Page | Components |
 |---|---|
-| [Edit](components/edit.md) | Single-line text box, password mask |
+| [Edit](components/edit.md) | Single-line text box, password mask, suggestions |
+| [SearchEdit](components/searchedit.md) | Search box with icon, clear button and debounce |
+| [ShortcutEdit](components/shortcutedit.md) | Keyboard shortcut recorder |
+| [MaskEdit](components/maskedit.md) | Masked single-line text input |
 | [Memo](components/memo.md) | Multi-line text editor |
 | [CodeEdit](components/codeedit.md) | Source code editor: gutter, highlighting, folding, find bar, regex |
 | [SpinEdit](components/spinedit.md) | Integer edit with up and down buttons |
 | [FileNameEdit, DirectoryEdit and FloatSpinEdit](components/path-and-float-edits.md) | File/folder browse edits and floating-point spin edit |
-| [CalendarView and DateEdit](components/calendar.md) | Month-grid calendar and ISO date input |
+| [CalendarView, DateEdit and TimeEdit](components/calendar.md) | Month-grid calendar, date input and time input |
 | [ComboBox](components/combobox.md) | Edit or list with a drop-down, owner-drawn rows |
 | [TrackBar](components/trackbar.md) | Slider |
+| [RangeSlider](components/rangeslider.md) | Two-thumb range slider |
 | [ScrollBar](components/scrollbar.md) | Standalone scrollbar |
 
 ### Containers and layout
@@ -109,8 +115,10 @@ quick example, then tables for properties, events and methods.
 |---|---|
 | [ListBox](components/listbox.md) | One-line items, type-ahead, virtual mode |
 | [ListView](components/listview.md) | Report, list and icon views, item images and checks, Items Editor |
-| [TreeView](components/treeview.md) | Trees with lazy children, item images and checks, Items Editor |
+| [TreeView](components/treeview.md) | Trees with lazy children, columns, item images and checks, Items Editor |
+| [ShellTreeView and ShellListView](components/shellviews.md) | The folders of the computer and the files in them |
 | [DrawGrid and StringGrid](components/grids.md) | Cell tables, `cells`, `colWidths`, `rowHeights` |
+| [ValueListEditor](components/valuelisteditor.md) | Two-column key/value editor with per-key editors and pick lists |
 
 ### Menus, dialogs and non-visual
 
@@ -119,9 +127,14 @@ quick example, then tables for properties, events and methods.
 | [Menus](components/menus.md) | `MainMenu`, `PopupMenu`, `MenuItem` |
 | [ToolBar](components/toolbar.md) | `ToolBar` and `ToolButton` |
 | [Dialogs](components/dialogs.md) | Message boxes, input prompt, colour and font pickers, file dialogs |
+| [TaskDialog](components/taskdialog.md) | Rich modal dialog with custom buttons, details toggle and verification checkbox |
+| [Printer and PrintDialog](components/printing.md) | Pages drawn with a `Canvas`, printed or saved as PDF |
+| [FormStorage](components/formstorage.md) | Saves and restores form bounds, splitters and custom values |
 | [Timer](components/timer.md) | Periodic `onTimer`, tick coalescing |
+| [DataSource and DataList](components/datasource.md) | Controls bound to a list of objects |
+| [Validator](components/validator.md) | Non-visual control validator |
 | [TrayIcon](components/trayicon.md) | System tray icon and menu (Linux SNI/dbusmenu + SDL3 fallback) |
-| [Notifier](components/notifier.md) | Desktop notifications over D-Bus (`org.freedesktop.Notifications`) |
+| [Notifier](components/notifier.md) | Desktop notifications on Linux, Windows and (plain ones) macOS |
 
 ## Reference
 

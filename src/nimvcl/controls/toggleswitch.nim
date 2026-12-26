@@ -24,8 +24,15 @@ proc `checked=`*(s: ToggleSwitch, v: bool) =
   if v == s.fChecked: return
   s.fChecked = v
   s.invalidate()
+  s.notifyValue()
   let h = s.onChange
   if h != nil: h(s)
+
+method hasValue*(s: ToggleSwitch): bool = true
+method valueText*(s: ToggleSwitch): string = $s.checked
+method setValueText*(s: ToggleSwitch, v: string): bool =
+  result = v in ["true", "false"]
+  if result: s.checked = v == "true"
 
 proc toggle*(s: ToggleSwitch) =
   ## Toggles `checked` (fires `onChange`, not `onClick`).

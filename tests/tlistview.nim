@@ -1230,3 +1230,416 @@ suite "listview clipped hints":
     check lv.cellHint(0, 0) == ""
     check lv.cellHint(1, 0).startsWith("a very long icon caption")
     lv.releaseResources()
+
+  test "autoFitColumn and header border double-click":
+    let f = newShown()
+    let lv = mkList(f, vsReport, 0, 340, 200)
+    lv.columns[0].width = 40
+    lv.items.add("A much longer caption for fitting", "1234567890", "x")
+    lv.items.add("tiny", "1", "y")
+    settle f
+    let wBefore = lv.columns[0].width
+    lv.autoFitColumn(0)
+    check lv.columns[0].width > wBefore
+    # Double-click on border of column 1 auto-fits it and fires onColumnResize
+    lv.columns[1].width = 30
+    var resizedCol: ListColumn = nil
+    lv.onColumnResize = proc(s: Control, col: ListColumn) = resizedCol = col
+    let bx = lv.columnLeft(1) + lv.columns[1].width
+    let hy = 1 + lv.headerHeight / 2
+    let p = lv.fpos(pointF(bx, hy))
+    f.click(p.x, p.y, clicks = 2)
+    check lv.columns[1].width > 30
+    check resizedCol == lv.columns[1]
+    # Bounded measurement with ownerData
+    lv.ownerData = true
+    var seen = 0
+    lv.onData = proc(s: Control, it: ListItem) =
+      inc seen
+      it.caption = "Row " & $it.index & " sample text"
+    lv.itemsCount = 100_000
+    settle f
+    seen = 0
+    lv.autoFitColumn(0)
+    check seen < 500
+    lv.releaseResources()
+
+  test "ListColumn.stretch shares leftover width and updates with scrollbar":
+    let f = newShown()
+    let lv = mkList(f, vsReport, 2, 340, 120)
+    lv.columns[0].width = 100
+    lv.columns[1].width = 80
+    lv.columns[1].minWidth = 60
+    lv.columns[1].stretch = true
+    lv.columns[2].width = 60
+    settle f
+    let vpW0 = lv.viewport.w
+    check abs(lv.columns[1].width - (vpW0 - 160)) < 1.5'f32
+    # Resize wider: stretched column grows
+    lv.width = 460
+    settle f
+    check lv.columns[1].width > vpW0 - 160 + 100
+    # Add enough rows to show vertical scrollbar: stretched column shrinks
+    let wNoBar = lv.columns[1].width
+    for i in 2 ..< 30: lv.items.add("Row " & $i, "sub", "t")
+    settle f
+    check lv.vScrollBar.visible
+    check lv.columns[1].width < wNoBar
+    # Two stretched columns share leftover width respecting minWidth
+    lv.columns[2].minWidth = 140
+    lv.columns[2].stretch = true
+    lv.width = 300
+    settle f
+    check lv.columns[2].width >= 140
+    check lv.columns[1].width >= 60
+    # Narrower than sum of fixed + minWidth: keeps minWidth
+    lv.width = 220
+    settle f
+    check lv.columns[1].width >= 60
+    check lv.columns[2].width >= 140
+    lv.releaseResources()
+
+  test "allowColumnReorder: drag header, Escape cancel, click still sorts, indices preserved":
+    let f = newShown()
+    let lv = mkList(f, vsReport, 3, 340, 200)
+    lv.allowColumnReorder = true
+    lv.sortColumn = 0
+    lv.sortOrder = soAscending
+    var clickedCol: ListColumn = nil
+    var movedFrom = -1
+    var movedTo = -1
+    lv.onColumnClick = proc(s: Control, col: ListColumn) = clickedCol = col
+    lv.onColumnMoved = proc(s: Control, fi, ti: int) =
+      movedFrom = fi
+      movedTo = ti
+    settle f
+    let hy = 1 + lv.headerHeight / 2
+    # Press without move still fires onColumnClick
+    let pClick = lv.fpos(pointF(50, hy))
+    f.click(pClick.x, pClick.y)
+    check clickedCol == lv.columns[0]
+    check movedFrom == -1
+    # Drag column 0 past column 1 and 2 to the end
+    clickedCol = nil
+    let pStart = lv.fpos(pointF(50, hy))
+    let pEnd = lv.fpos(pointF(275, hy))
+    f.feed(ekMouseDown, pStart.x, pStart.y, shift = {ssLeft})
+    f.feed(ekMouseMove, pStart.x + 20, pStart.y, shift = {ssLeft})
+    f.feed(ekMouseMove, pEnd.x, pEnd.y, shift = {ssLeft})
+    f.feed(ekMouseUp, pEnd.x, pEnd.y, shift = {})
+    check clickedCol == nil
+    check movedFrom == 0 and movedTo == 2
+    check lv.displayColumnOrder == @[1, 2, 0]
+    # Logical column indices, sortColumn, and subItems stay unchanged
+    check lv.sortColumn == 0
+    check lv.columns[0].caption == "Name"
+    check lv.items[0].caption == "Item 0"
+    check lv.items[0].subItems[0] == "0"
+    check lv.columnLeft(1) < lv.columnLeft(2)
+    check lv.columnLeft(2) < lv.columnLeft(0)
+    # Escape cancels a drag
+    movedFrom = -1
+    let pEsc = lv.fpos(pointF(lv.columnLeft(1) + 20, hy))
+    f.feed(ekMouseDown, pEsc.x, pEsc.y, shift = {ssLeft})
+    f.feed(ekMouseMove, pEsc.x + 80, pEsc.y, shift = {ssLeft})
+    f.tap(keyEscape)
+    f.feed(ekMouseUp, pEsc.x + 80, pEsc.y, shift = {})
+    check movedFrom == -1
+    check lv.displayColumnOrder == @[1, 2, 0]
+    # captureLost cancels a drag
+    f.feed(ekMouseDown, pEsc.x, pEsc.y, shift = {ssLeft})
+    f.feed(ekMouseMove, pEsc.x + 80, pEsc.y, shift = {ssLeft})
+    lv.captureLost()
+    f.feed(ekMouseUp, pEsc.x + 80, pEsc.y, shift = {})
+    check movedFrom == -1
+    check lv.displayColumnOrder == @[1, 2, 0]
+    lv.releaseResources()
+
+  test "drag and drop: dragStartsAt, dropTarget, leave, refusal, raise, deferred multi-select":
+    let f = newShown()
+    let lv = mkList(f, vsReport, 4, 340, 200)
+    lv.checkboxes = true
+    lv.multiSelect = true
+    lv.dragMode = dmAutomatic
+    settle f
+    let r0 = lv.itemRect(0)
+    let cr0 = lv.checkRect(0)
+    # Not on header, checkbox, or empty space
+    check not lv.dragStartsAt(30, 5)
+    check not lv.dragStartsAt(cr0.x + 2, cr0.y + 2)
+    check not lv.dragStartsAt(30, r0.y + 150)
+    check lv.dragStartsAt(lv.captionRect(0).x + 5, r0.y + 5)
+    # dragOver / dropTarget / leave / refusal
+    var acceptFlag = true
+    var seenTargetInDrop = -1
+    var raiseInDrop = false
+    lv.onDragOver = proc(s, src: Control, x, y: float32, st: DragState, ok: var bool) =
+      ok = acceptFlag
+    lv.onDragDrop = proc(s, src: Control, x, y: float32) =
+      seenTargetInDrop = lv.dropTarget
+      if raiseInDrop: raise newException(ValueError, "boom")
+    let p2 = pointF(lv.captionRect(2).x + 5, lv.itemRect(2).y + 5)
+    var ok = true
+    lv.dragOver(lv, p2.x, p2.y, dsDragEnter, ok)
+    check lv.dropTarget == 2
+    acceptFlag = false
+    lv.dragOver(lv, p2.x, p2.y, dsDragMove, ok)
+    check lv.dropTarget == -1
+    acceptFlag = true
+    lv.dragOver(lv, p2.x, p2.y, dsDragMove, ok)
+    check lv.dropTarget == 2
+    lv.dragOver(lv, p2.x, p2.y, dsDragLeave, ok)
+    check lv.dropTarget == -1
+    # dragDrop lets handler read dropTarget, then clears it
+    lv.dragOver(lv, p2.x, p2.y, dsDragEnter, ok)
+    check lv.dropTarget == 2
+    lv.dragDrop(lv, p2.x, p2.y)
+    check seenTargetInDrop == 2
+    check lv.dropTarget == -1
+    # Even if handler raises, dropTarget is cleared
+    lv.dragOver(lv, p2.x, p2.y, dsDragEnter, ok)
+    raiseInDrop = true
+    expect(ValueError): lv.dragDrop(lv, p2.x, p2.y)
+    check lv.dropTarget == -1
+    # dmAutomatic + multi-select: pressing on already selected item keeps selection until mouse-up
+    lv.setSelection([0, 1, 2], focus = 0)
+    let p1 = lv.fpos(ctr(lv.captionRect(1)))
+    f.feed(ekMouseDown, p1.x, p1.y, shift = {ssLeft})
+    check lv.selectedIndices == @[0, 1, 2]
+    f.feed(ekMouseUp, p1.x, p1.y, shift = {})
+    check lv.selectedIndices == @[1]
+    lv.releaseResources()
+
+  test "rubber-band selection: empty space, Ctrl toggle, Shift add, Escape restore":
+    let f = newShown()
+    let lv = mkList(f, vsReport, 3, 340, 200)
+    lv.multiSelect = true
+    lv.rowSelect = false
+    settle f
+    let r0 = lv.itemRect(0)
+    let r1 = lv.itemRect(1)
+    let r2 = lv.itemRect(2)
+    # Press in empty space right of column 0 and drag across rows 0 and 1
+    let pStart = lv.fpos(pointF(260, r0.y + 4))
+    let pEnd = lv.fpos(pointF(40, r1.y + 12))
+    f.feed(ekMouseDown, pStart.x, pStart.y, shift = {ssLeft})
+    f.feed(ekMouseMove, pEnd.x, pEnd.y, shift = {ssLeft})
+    f.feed(ekMouseUp, pEnd.x, pEnd.y, shift = {})
+    check lv.selectedIndices == @[0, 1]
+    # Shift adds row 2 while keeping 0 and 1
+    let pS0 = lv.fpos(pointF(260, r2.y + 2))
+    let pS1 = lv.fpos(pointF(40, r2.y + 14))
+    f.feed(ekMouseDown, pS0.x, pS0.y, shift = {ssLeft, ssShift})
+    f.feed(ekMouseMove, pS1.x, pS1.y, shift = {ssLeft, ssShift})
+    f.feed(ekMouseUp, pS1.x, pS1.y, shift = {ssShift})
+    check lv.selectedIndices == @[0, 1, 2]
+    # Ctrl toggles row 1 off
+    let pC0 = lv.fpos(pointF(260, r1.y + 4))
+    let pC1 = lv.fpos(pointF(40, r1.y + 12))
+    f.feed(ekMouseDown, pC0.x, pC0.y, shift = {ssLeft, ssCtrl})
+    f.feed(ekMouseMove, pC1.x, pC1.y, shift = {ssLeft, ssCtrl})
+    f.feed(ekMouseUp, pC1.x, pC1.y, shift = {ssCtrl})
+    check lv.selectedIndices == @[0, 2]
+    # Escape restores original selection
+    f.feed(ekMouseDown, pStart.x, pStart.y, shift = {ssLeft})
+    f.feed(ekMouseMove, pEnd.x, pEnd.y, shift = {ssLeft})
+    check lv.selectedIndices == @[0, 1]
+    f.tap(keyEscape)
+    check lv.selectedIndices == @[0, 2]
+    f.feed(ekMouseUp, pEnd.x, pEnd.y, shift = {})
+    check lv.selectedIndices == @[0, 2]
+    # Row drag-select when pressing directly on an item still works
+    lv.rowSelect = true
+    let pi0 = lv.fpos(ctr(lv.captionRect(0)))
+    let pi2 = lv.fpos(ctr(lv.captionRect(2)))
+    f.feed(ekMouseDown, pi0.x, pi0.y, shift = {ssLeft})
+    f.feed(ekMouseMove, pi2.x, pi2.y, shift = {ssLeft})
+    f.feed(ekMouseUp, pi2.x, pi2.y, shift = {})
+    check lv.selectedIndices == @[0, 1, 2]
+    lv.releaseResources()
+
+suite "listview review regressions":
+  setup:
+    Application.init()
+    Application.forceScale = 0
+  teardown:
+    for f in openForms(): f.freeWindow()
+
+  test "deleting column during reorder drag cancels cleanly":
+    let f = newShown()
+    let lv = mkList(f, vsReport, 3, 360, 200)
+    lv.allowColumnReorder = true
+    settle f
+    check lv.columns.count == 3
+    let p2 = lv.fpos(pointF(250, 12))
+    let p0 = lv.fpos(pointF(50, 12))
+    f.feed(ekMouseDown, p2.x, p2.y, shift = {ssLeft})
+    f.feed(ekMouseMove, p0.x, p0.y, shift = {ssLeft})
+    lv.columns.delete(2)
+    f.feed(ekMouseUp, p0.x, p0.y, shift = {})
+    check lv.columns.count == 2
+    lv.releaseResources()
+
+  test "allowColumnReorder = false cancels active column drag":
+    let f = newShown()
+    let lv = mkList(f, vsReport, 3, 360, 200)
+    lv.allowColumnReorder = true
+    settle f
+    let p0 = lv.fpos(pointF(50, 12))
+    let p1 = lv.fpos(pointF(200, 12))
+    f.feed(ekMouseDown, p0.x, p0.y, shift = {ssLeft})
+    f.feed(ekMouseMove, p1.x, p1.y, shift = {ssLeft})
+    lv.allowColumnReorder = false
+    f.feed(ekMouseUp, p1.x, p1.y, shift = {})
+    check lv.displayColumnOrder == @[0, 1, 2]
+    lv.releaseResources()
+
+  test "rubber band stops on clear and multiSelect = false":
+    let f = newShown()
+    let lv = mkList(f, vsReport, 5, 360, 200)
+    lv.multiSelect = true
+    lv.rowSelect = false
+    settle f
+    lv.itemIndex = 4
+    let pStart = lv.fpos(pointF(300, lv.itemRect(0).y + 4))
+    let pEnd = lv.fpos(pointF(40, lv.itemRect(2).y + 10))
+    f.feed(ekMouseDown, pStart.x, pStart.y, shift = {ssLeft})
+    f.feed(ekMouseMove, pEnd.x, pEnd.y, shift = {ssLeft})
+    lv.items.clear()
+    f.tap(keyEscape)
+    check lv.count == 0
+    check lv.itemIndex == -1
+    check lv.selCount == 0
+    # multiSelect = false stops active band
+    for i in 0 ..< 5: lv.items.add("Item " & $i)
+    settle f
+    let ps = lv.fpos(pointF(300, lv.itemRect(0).y + 4))
+    let pe = lv.fpos(pointF(40, lv.itemRect(3).y + 10))
+    f.feed(ekMouseDown, ps.x, ps.y, shift = {ssLeft})
+    f.feed(ekMouseMove, pe.x, pe.y, shift = {ssLeft})
+    lv.multiSelect = false
+    f.feed(ekMouseMove, pe.x, lv.fpos(pointF(40, lv.itemRect(4).y + 10)).y, shift = {ssLeft})
+    check lv.selCount <= 1
+    lv.releaseResources()
+
+  test "onDragOver cancelling drag clears dropTarget":
+    let f = newShown()
+    let src = mkList(f, vsReport, 3, 180, 160)
+    let dst = mkList(f, vsReport, 3, 180, 160)
+    dst.left = 220
+    dst.onDragOver = proc(s, source: Control, x, y: float32, st: DragState, ok: var bool) =
+      ok = true
+      if st == dsDragEnter:
+        endDrag(false)
+    settle f
+    src.beginDrag(true, 0)
+    let p = dst.fpos(ctr(dst.captionRect(0)))
+    f.feed(ekMouseMove, p.x, p.y, shift = {ssLeft})
+    check dragSource() == nil
+    check dst.dropTarget == -1
+    src.releaseResources()
+    dst.releaseResources()
+
+  test "column 0 clipped hint respects displayColumnOrder":
+    let f = newShown()
+    let lv = newListView(f, 0, 0, 200, 160)
+    lv.viewStyle = vsReport
+    lv.columns.add("Name", 80)
+    lv.columns.add("Size", 160)
+    lv.items.add("ABCDE", "10")
+    lv.allowColumnReorder = true
+    settle f
+    # Reorder column 0 to display position 1 (x = 80..160 -> 160..240)
+    let p0 = lv.fpos(pointF(40, 12))
+    let p1 = lv.fpos(pointF(180, 12))
+    f.feed(ekMouseDown, p0.x, p0.y, shift = {ssLeft})
+    f.feed(ekMouseMove, p1.x, p1.y, shift = {ssLeft})
+    f.feed(ekMouseUp, p1.x, p1.y, shift = {})
+    check lv.displayColumnOrder == @[1, 0]
+    check lv.cellHint(0, 0) == "ABCDE"
+    lv.scrollTo(50, 0)
+    check lv.cellHint(0, 0) == ""
+    lv.releaseResources()
+
+  test "dragScroll timer is rebound when switching between drag-select and rubber-band":
+    let f = newShown()
+    let lv = mkList(f, vsReport, 40, 320, 120)
+    lv.multiSelect = true
+    lv.rowSelect = false
+    settle f
+    # First: drag-select past bottom edge
+    let pi0 = lv.fpos(ctr(lv.captionRect(0)))
+    let below = lv.fpos(pointF(40, lv.viewport.bottom + 30))
+    f.feed(ekMouseDown, pi0.x, pi0.y, shift = {ssLeft})
+    f.feed(ekMouseMove, below.x, below.y, shift = {ssLeft})
+    Application.processMessages(120)
+    let sy1 = lv.scrollPosY
+    f.feed(ekMouseUp, below.x, below.y, shift = {})
+    check sy1 > 0
+    # Second: rubber-band past bottom edge
+    lv.scrollTo(0, 0)
+    settle f
+    let ps = lv.fpos(pointF(280, lv.itemRect(0).y + 4))
+    f.feed(ekMouseDown, ps.x, ps.y, shift = {ssLeft})
+    f.feed(ekMouseMove, below.x, below.y, shift = {ssLeft})
+    Application.processMessages(120)
+    let sy2 = lv.scrollPosY
+    f.feed(ekMouseUp, below.x, below.y, shift = {})
+    check sy2 > 0
+    lv.releaseResources()
+
+  test "deferred multi-select keeps slow-click on sole selected item and shifts on insert":
+    let f = newShown()
+    let lv = mkList(f, vsReport, 4, 300, 160)
+    lv.multiSelect = true
+    lv.dragMode = dmAutomatic
+    lv.slowClickDelay = 30
+    settle f
+    # (a) sole selected item still arms slow-click
+    lv.setFocus()
+    lv.itemIndex = 1
+    let p1 = lv.fpos(ctr(lv.captionRect(1)))
+    f.feed(ekMouseDown, p1.x, p1.y, shift = {ssLeft})
+    f.feed(ekMouseUp, p1.x, p1.y, shift = {})
+    var n = 0
+    while not lv.isEditing and n < 20:
+      Application.processMessages(15)
+      inc n
+    check lv.isEditing
+    lv.endEdit(cancel = true)
+    # (b) insert at 0 shifts deferred select index
+    lv.setSelection([0, 1], focus = 1)
+    var didInsert = false
+    lv.onMouseDown = proc(s: Control, btn: MouseButton, sh: ShiftState, x, y: float32) =
+      if not didInsert:
+        didInsert = true
+        lv.items.insert(0, "Inserted")
+    let p1b = lv.fpos(ctr(lv.captionRect(1)))
+    f.feed(ekMouseDown, p1b.x, p1b.y, shift = {ssLeft})
+    let p2 = lv.fpos(ctr(lv.captionRect(2)))
+    f.feed(ekMouseUp, p2.x, p2.y, shift = {})
+    check lv.selectedIndices == @[2]
+    lv.releaseResources()
+
+  test "rubber band Shift on 1M virtual rows stays fast":
+    let f = newShown()
+    let lv = newListView(f, 0, 0, 320, 200)
+    lv.columns.add("Name", 120)
+    lv.columns.add("Val", 120)
+    lv.ownerData = true
+    lv.itemsCount = 1_000_000
+    lv.multiSelect = true
+    lv.rowSelect = false
+    lv.onData = proc(s: Control, it: ListItem) = it.caption = "R" & $it.index
+    settle f
+    let ps = lv.fpos(pointF(280, lv.itemRect(0).y + 4))
+    f.feed(ekMouseDown, ps.x, ps.y, shift = {ssLeft, ssShift})
+    lv.scrollTo(0, 500_000'f64 * float64(lv.itemHeight))
+    let pe = lv.fpos(pointF(40, lv.viewport.y + 40))
+    let t0 = getMonoTime()
+    f.feed(ekMouseMove, pe.x, pe.y, shift = {ssLeft, ssShift})
+    let ms = (getMonoTime() - t0).inMilliseconds
+    f.feed(ekMouseUp, pe.x, pe.y, shift = {ssShift})
+    check lv.selCount > 400_000
+    check ms < 100
+    lv.releaseResources()

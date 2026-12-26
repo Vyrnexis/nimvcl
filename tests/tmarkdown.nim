@@ -225,3 +225,8 @@ suite "Markdown delimiter and fence regressions":
       let t = getMonoTime()
       discard parseInlineRuns(s.repeat(40_000))
       check (getMonoTime() - t).inMilliseconds < 2000
+
+  test "an escaped backtick does not count for the code span after it":
+    let runs = parseInlineRuns("\\``a`")
+    check runs.len == 2 and runs[0].text == "`"
+    check runs[1].text == "a" and rsCode in runs[1].styles

@@ -19,10 +19,12 @@ note.muted = true                       # follows theme switches
 
 | Name | Type | Description |
 |---|---|---|
-| `caption` (`text`) | string | The text. `&` marks a mnemonic |
+| `caption` (`text`) | string | The text. `&` marks a mnemonic when `showAccelChar` is true |
+| `showAccelChar` | bool | Interpret `&` as a mnemonic (default true). When false, `&` is shown literally |
 | `alignment` | `HAlign` | `taLeft`, `taCenter`, `taRight` |
 | `layout` | `VAlign` | `vaTop`, `vaCenter`, `vaBottom` |
 | `wordWrap` | bool | Wrap at the label width; the height follows the text |
+| `ellipsisPosition` | `EllipsisPosition` | `epNone` (default), `epEndEllipsis` or `epPathEllipsis` (keeps the file name). Ignored with `wordWrap` |
 | `autoSize` | bool | Size to the text. True by default, off when you pass a width or height |
 | `transparent` | bool | Do not paint a background. Otherwise the label is filled with `color` |
 | `color` | Color | Background when not `transparent` |
@@ -44,7 +46,7 @@ Only the common `Control` ones (`setBounds`, `invalidate`, ...).
 
 ## Tips
 
-* Without `wordWrap`, text wider than the label is cut with an ellipsis.
+* Without `wordWrap`, set `ellipsisPosition` to `epEndEllipsis` or `epPathEllipsis` to shorten text that does not fit.
 * `autoSize` needs a shown form to measure text. Before that the label keeps its
   size.
 * In a `form` macro: `Label title: caption = "Title"`.

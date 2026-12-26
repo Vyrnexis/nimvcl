@@ -33,11 +33,12 @@
 ##
 ## Freeing order (UI thread): RenderContext.close, renderer, window.
 
-import std/[os, math, sets]
+import std/[math, sets, strutils]
 import ../graphics/[context, image]
+import ../graphics/geometry
 import ../platform/[window, events]
 import ./component, ./control, ./input, ./timer
-export input
+export input, TaskbarState
 
 type
   CloseAction* = enum caNone, caHide, caFree
@@ -46,10 +47,13 @@ type
   FormPosition* = enum poDesigned, poScreenCenter, poMainFormCenter
   FormStyle* = enum fsNormal, fsStayOnTop
   WindowState* = enum wsNormal, wsMinimized, wsMaximized
+  BorderIcon* = enum biMinimize, biMaximize
+  BorderIcons* = set[BorderIcon]
 
   FormCloseEvent* = proc(sender: Form, action: var CloseAction)
   FormCloseQueryEvent* = proc(sender: Form, canClose: var bool)
   FormDropFilesEvent* = proc(sender: Form, files: seq[string])
+  FormDropTextEvent* = proc(sender: Form, text: string)
 
   Form* = ref object of Container
     fUi: UiRoot
@@ -61,17 +65,27 @@ type
     fPosition: FormPosition
     fBorderStyle: BorderStyle
     fFormStyle: FormStyle
+    fBorderIcons: BorderIcons
+    fOpacity: float32
+    fFullScreen: bool
+    fTaskbarState: TaskbarState  ## kept for a window made later
+    fTaskbarValue: float32
     fIcon: Image                 ## the window icon (nil: the platform's default)
     fWindowState: WindowState    ## requested state (applied when the window is shown)
     fStateNative: bool           ## the platform accepted the last state request
+    fNormalBounds: RectF         ## last bounds while normal (not maximized/full screen)
+    fHasNormalBounds: bool
+    fFirstShown: bool
     fCreated: bool
     fDropActive: bool
-    fDropBatch: seq[string]
+    fDropBatch, fDropLines: seq[string]
+    fDropPos: PointF
     onCreate*: NotifyEvent       ## once, after construction (see `notifyCreated`)
     onShow*, onHide*, onActivate*, onDeactivate*: NotifyEvent
     onClose*: FormCloseEvent
     onCloseQuery*: FormCloseQueryEvent
     onDropFiles*: FormDropFilesEvent
+    onDropText*: FormDropTextEvent
 
 var
   gForms: seq[Form]            # forms that currently own a window
@@ -164,6 +178,23 @@ func ctx*(f: Form): RenderContext = f.fUi.ctx
 func win*(f: Form): PlatformWindow = f.fUi.win
 func hasWindow*(f: Form): bool = f.fUi.win != nil
 
+proc windowOrigin*(f: Form): PointF =
+  ## Where the form's client area is on the screen, in logical px. Wayland does
+  ## not tell; it is (0, 0) there.
+  if not f.hasWindow: return pointF(0, 0)
+  let (x, y) = f.win.position
+  pointF(f.win.toLogical(float32(x)), f.win.toLogical(float32(y)))
+
+func hasNormalBounds*(f: Form): bool = f.fHasNormalBounds
+  ## True once the form has recorded its normal (unmaximized) bounds.
+
+func normalBounds*(f: Form): RectF =
+  ## The last recorded bounds while in `wsNormal` and not full screen.
+  if f.fHasNormalBounds: f.fNormalBounds
+  else: rectF(f.left, f.top, f.width, f.height)
+
+proc recordNormalBounds*(f: Form)
+
 # ------------------------------------------------------------ construction
 
 proc initForm*(f: Form, owner: Component = nil) =
@@ -174,6 +205,8 @@ proc initForm*(f: Form, owner: Component = nil) =
   f.fUi.rootGetsMouse = true
   f.fUi.autoSizeRoot = true
   f.fPosition = poScreenCenter
+  f.fBorderIcons = {biMinimize, biMaximize}
+  f.fOpacity = 1
   Control(f).caption = "Form"
   f.setBounds(0, 0, 640, 480)
 
@@ -193,6 +226,46 @@ method `caption=`*(f: Form, v: string) =
 func position*(f: Form): FormPosition = f.fPosition
 proc `position=`*(f: Form, v: FormPosition) = f.fPosition = v
 
+proc applyBorderIcons(f: Form) =
+  if f.fUi.win != nil and f.fBorderStyle != bsNone and not f.fFullScreen:
+    f.fUi.win.setTitleButtons(biMinimize in f.fBorderIcons,
+                              biMaximize in f.fBorderIcons and f.fBorderStyle == bsSizeable)
+
+func borderIcons*(f: Form): BorderIcons = f.fBorderIcons
+proc `borderIcons=`*(f: Form, v: BorderIcons) =
+  ## Which of the minimise and maximise buttons the title bar has (both by
+  ## default). Windows only: on Linux and macOS the window manager decides, but
+  ## `borderStyle = bsSingle` takes the maximise button away on most of them.
+  if v == f.fBorderIcons: return
+  f.fBorderIcons = v
+  f.applyBorderIcons()
+
+func opacity*(f: Form): float32 = f.fOpacity
+proc `opacity=`*(f: Form, v: float32) =
+  ## 1 (opaque, the default) to 0 (invisible), for the whole window. Ignored
+  ## where the desktop cannot do it.
+  let v = if v >= 0'f32: min(v, 1'f32) else: 0'f32
+  if v == f.fOpacity: return
+  f.fOpacity = v
+  if f.fUi.win != nil: f.fUi.win.setOpacity(v)
+
+func fullScreen*(f: Form): bool = f.fFullScreen
+proc applyFullScreen(f: Form) =
+  let w = f.fUi.win
+  if w == nil or not f.fShown or w.isFullScreen == f.fFullScreen: return
+  if not w.setFullScreen(f.fFullScreen): f.fFullScreen = w.isFullScreen
+proc `fullScreen=`*(f: Form, v: bool) =
+  ## Covers the whole display, without title bar, until set to false again. The
+  ## form gets its old size back. Give the user a key to leave it.
+  if v == f.fFullScreen: return
+  if v: f.recordNormalBounds()
+  f.fFullScreen = v
+  f.applyFullScreen()
+proc handleFullScreen*(f: Form, on: bool) =
+  ## The window entered or left full screen, perhaps by the window manager.
+  f.fFullScreen = on
+  if not on: f.applyBorderIcons()
+
 func borderStyle*(f: Form): BorderStyle = f.fBorderStyle
 proc `borderStyle=`*(f: Form, v: BorderStyle) =
   f.fBorderStyle = v
@@ -200,6 +273,7 @@ proc `borderStyle=`*(f: Form, v: BorderStyle) =
   if w != nil:
     w.setBordered(v != bsNone)
     w.setResizable(v == bsSizeable)
+    f.applyBorderIcons()
 
 func formStyle*(f: Form): FormStyle = f.fFormStyle
 proc `formStyle=`*(f: Form, v: FormStyle) =
@@ -294,6 +368,15 @@ func windowState*(f: Form): WindowState =
     f.nativeState
   else: f.fWindowState
 
+proc recordNormalBounds*(f: Form) =
+  ## Remembers the form's current bounds when it is normal (not maximized,
+  ## minimized, or full screen).
+  if f.fFullScreen or f.windowState != wsNormal: return
+  let x = if f.hasWindow: f.windowOrigin.x else: f.left
+  let y = if f.hasWindow: f.windowOrigin.y else: f.top
+  f.fNormalBounds = rectF(x, y, f.width, f.height)
+  f.fHasNormalBounds = true
+
 proc applyWindowState(f: Form) =
   let w = f.fUi.win
   if w == nil or not f.fShown: return
@@ -304,6 +387,8 @@ proc applyWindowState(f: Form) =
     of wsNormal: w.restore() or f.nativeState == wsNormal
 
 proc `windowState=`*(f: Form, v: WindowState) =
+  if v != wsNormal and f.windowState == wsNormal and not f.fFullScreen:
+    f.recordNormalBounds()
   f.fWindowState = v
   f.applyWindowState()
 
@@ -331,13 +416,17 @@ proc ensureWindow(f: Form) =
   f.fUi.win = w
   try:
     f.fUi.ctx = newRenderContext(w.renderer, w.scale)
-  except IOError:
+  except Exception:
     w.destroy()
     f.fUi.win = nil
     raise
   if f.fBorderStyle == bsSingle: w.setResizable(false)
+  f.applyBorderIcons()
+  if f.fOpacity < 1: w.setOpacity(f.fOpacity)
   f.applyIcon()
   f.applyConstraints()
+  if f.fTaskbarState != tsNone:
+    discard w.setTaskbarProgress(f.fTaskbarState, f.fTaskbarValue)
   f.fUi.useBackbuffer = true      # partial repaints into a persistent target
   gForms.add f
   f.fUi.dirty = true
@@ -415,7 +504,7 @@ proc rescale(f: Form, oldCoord: float32): bool =
   let w = f.fUi.win
   w.refreshScale()
   if abs(w.coordScale - oldCoord) <= 0.001'f32: return false
-  if not w.isMaximized:
+  if not w.isMaximized and not w.isFullScreen:
     w.setLogicalSize(f.width, f.height)
     if f.fBorderStyle == bsSizeable and w.clampToDisplay():
       f.syncMetrics()
@@ -458,7 +547,7 @@ proc handleScaleChange*(f: Form) =
   ## size from it.
   let w = f.fUi.win
   if w == nil: return
-  if f.rescale(w.coordScale) and not w.isMaximized:
+  if f.rescale(w.coordScale) and not w.isMaximized and not w.isFullScreen:
     f.fUi.syncScale()        # the new window size arrives with its resize event
   else:
     f.syncMetrics()
@@ -470,11 +559,18 @@ method doResize*(f: Form) =
     let s = w.coordScale
     let want = (int(round(max(f.width * s, 1'f32))), int(round(max(f.height * s, 1'f32))))
     if w.pointSize != want: w.setLogicalSize(f.width, f.height)
+  if not f.fFullScreen and f.windowState == wsNormal:
+    f.recordNormalBounds()
 
 # ----------------------------------------------------------- show and hide
 
 proc show*(f: Form) =
   if f.fShown: return
+  if not f.fFirstShown:
+    f.fFirstShown = true
+    let owned = f.components
+    for c in owned:
+      if c != nil: c.beforeFormShow()
   f.ensureWindow()
   if gMainForm == nil and not f.fModal: setMainForm(f)
   let w = f.fUi.win
@@ -488,6 +584,7 @@ proc show*(f: Form) =
   f.fUi.hidden = false
   f.fUi.dirty = true
   if f.fWindowState != wsNormal: f.applyWindowState()
+  f.applyFullScreen()            # may have been changed while hidden
   Control(f).notifyVisibility()
   let h = f.onShow
   try:
@@ -512,24 +609,42 @@ method `visible=`*(f: Form, v: bool) =
   if v: f.show() else: f.hide()
 
 proc bringToFront*(f: Form, activationToken: string) =
-  ## Shows `f` if hidden and raises its window. When `activationToken` is
-  ## non-empty, sets `XDG_ACTIVATION_TOKEN` temporarily around show/raise and
-  ## restores or clears it afterwards.
-  let hasToken = activationToken.len > 0
-  let hadPrev = if hasToken: existsEnv("XDG_ACTIVATION_TOKEN") else: false
-  let prev = if hadPrev: getEnv("XDG_ACTIVATION_TOKEN") else: ""
-  if hasToken:
-    putEnv("XDG_ACTIVATION_TOKEN", activationToken)
+  ## Shows `f` if hidden and raises its window. A Wayland compositor lets a
+  ## window take the focus when it has an `activationToken` from the program the
+  ## user clicked in; SDL uses it when the window is shown, not when it already
+  ## was.
+  if activationToken.len > 0: setActivationToken(activationToken)
   try:
     if not f.fShown: f.show()
     if f.fUi.win != nil: f.fUi.win.raiseWindow()
   finally:
-    if hasToken:
-      if hadPrev: putEnv("XDG_ACTIVATION_TOKEN", prev)
-      else: delEnv("XDG_ACTIVATION_TOKEN")
+    if activationToken.len > 0: setActivationToken("")
 
 method bringToFront*(f: Form) =
   f.bringToFront("")
+
+proc flash*(f: Form, on = true): bool {.discardable.} =
+  ## Asks for the user's attention, without taking the focus: the taskbar button
+  ## flashes or is highlighted until the form is activated. `on = false` ends it
+  ## early. False when the form is not shown or the platform cannot do it; does
+  ## nothing while the form is active.
+  if not f.fShown or f.fUi.win == nil or (on and gActive == f): return false
+  f.fUi.win.flash(on)
+
+func taskbarState*(f: Form): TaskbarState = f.fTaskbarState
+func taskbarValue*(f: Form): float32 = f.fTaskbarValue
+
+proc setTaskbarProgress*(f: Form, state: TaskbarState, value = 0'f32): bool {.discardable.} =
+  ## Shows how far a task has come on the form's taskbar button. `value` is
+  ## 0 .. 1 and does not count for `tsNone` (takes the bar away) and
+  ## `tsIndeterminate`. Works on Windows, on macOS (the Dock icon) and on Linux
+  ## desktops whose taskbar supports it, there only for a program with a
+  ## `.desktop` file named after `Application.appId`. False when SDL is older than
+  ## 3.4 or cannot do it. Without a window it is remembered. `ProgressBar.showInTaskbar` does this for you.
+  f.fTaskbarState = state
+  f.fTaskbarValue = if value > 0: min(value, 1'f32) else: 0'f32      # also NaN
+  if f.fUi.win == nil: return false
+  f.fUi.win.setTaskbarProgress(state, f.fTaskbarValue)
 
 proc close*(f: Form) =
   ## Closes the form (see the module comment). No-op while closing or hidden.
@@ -557,6 +672,9 @@ proc close*(f: Form) =
       if f.fModal: f.fModalResult = mrNone
       return
     let wasMain = f == gMainForm and not f.fModal
+    let owned = f.components
+    for c in owned:
+      if c != nil: c.beforeFormClose()
     if f.fModal and f.fModalResult == mrNone: f.fModalResult = mrCancel
     if action == caFree:
       let wasShown = f.fShown
@@ -574,9 +692,8 @@ proc showModal*(f: Form): ModalResult =
   ## Shows the form modally: other forms ignore input and a nested event loop
   ## runs until `modalResult` is set to something other than `mrNone` (or the
   ## form is closed, giving `mrCancel`). Returns the result. Handler errors in
-  ## the nested loop go through `Application.onException`; by default a Defect
-  ## (such as a failed assertion) is only logged, so tests that drive modal
-  ## dialogs should set `Application.reraiseDefects = true`.
+  ## the nested loop are shown and the loop goes on, so tests that drive modal
+  ## dialogs should set `Application.reraiseErrors = true`.
   if f.fModal: return f.fModalResult
   f.fModalResult = mrNone
   f.ensureWindow()
@@ -592,6 +709,8 @@ proc showModal*(f: Form): ModalResult =
     if o != f: o.fUi.cancelInteraction()
   f.fModal = true
   gModals.add f
+  let gates = gGates           # a form opened inside `runModalLoop` gets input
+  gGates = 0
   try:
     if parent != nil and parent.fUi.win != nil: f.fUi.win.setModalFor(parent.fUi.win)
     f.show()
@@ -600,6 +719,7 @@ proc showModal*(f: Form): ModalResult =
     result = f.fModalResult
   finally:
     # always restore the modal state, also when show/onShow/a handler raised
+    gGates = gates
     let i = gModals.find(f)
     if i >= 0: gModals.delete(i)
     f.fModal = false
@@ -650,27 +770,43 @@ proc windowActivated*(f: Form, active: bool) =
     let h = f.onDeactivate
     if h != nil: h(f)
 
+func dropPos*(f: Form): PointF = f.fDropPos
+  ## Where the last files or text were dropped, in the form's coordinates. In
+  ## `onDropFiles` or `onDropText`, `f.controlAtPoint(f.dropPos)` is the control
+  ## under it.
+
 proc handleDropBegin*(f: Form) =
-  ## Begins a file drop batch from the platform event loop.
+  ## Begins a drop from the platform event loop.
   f.fDropActive = true
   f.fDropBatch.setLen(0)
-
-proc handleDropFile*(f: Form, path: string) =
-  ## Records a dropped file path; delivers immediately when no drop batch is open.
-  if path.len == 0: return
-  if f.fDropActive:
-    f.fDropBatch.add path
-  else:
-    let h = f.onDropFiles
-    if h != nil: h(f, @[path])
+  f.fDropLines.setLen(0)
 
 proc handleDropComplete*(f: Form) =
-  ## Finishes a file drop batch and fires `onDropFiles` when files were collected.
+  ## Finishes a drop: fires `onDropFiles` and `onDropText` for what it brought.
   f.fDropActive = false
-  if f.fDropBatch.len == 0: return
   let files = move(f.fDropBatch)
-  let h = f.onDropFiles
-  if h != nil: h(f, files)
+  let lines = move(f.fDropLines)
+  if files.len > 0 and f.onDropFiles != nil: f.onDropFiles(f, files)
+  if lines.len > 0 and f.onDropText != nil: f.onDropText(f, lines.join("\n"))
+
+proc moveDrop(f: Form, pos: PointF) =
+  if f.fUi.win != nil:
+    f.fDropPos = pointF(f.fUi.win.toLogical(pos.x), f.fUi.win.toLogical(pos.y))
+
+proc handleDropFile*(f: Form, path: string, pos = pointF(0, 0)) =
+  ## Records a dropped file path; delivers immediately when no drop is open.
+  ## `pos` is in window points.
+  if path.len == 0: return
+  f.moveDrop(pos)
+  f.fDropBatch.add path
+  if not f.fDropActive: f.handleDropComplete()
+
+proc handleDropText*(f: Form, text: string, pos = pointF(0, 0)) =
+  ## The same for dropped text, which SDL hands over line by line on Linux.
+  if text.len == 0: return
+  f.moveDrop(pos)
+  f.fDropLines.add text
+  if not f.fDropActive: f.handleDropComplete()
 
 proc paintIfDirty*(f: Form): bool =
   ## Layout + paint + present when needed. Returns true if a frame was drawn.

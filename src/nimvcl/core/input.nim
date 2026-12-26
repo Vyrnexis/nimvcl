@@ -54,6 +54,7 @@ type
     useBackbuffer*: bool         ## paint into a persistent per-window texture and
                                  ## repaint only the dirty regions (Form: true;
                                  ## Host and popups: false, they repaint fully)
+    paintFailed*: bool           ## the last frame raised (set by the application's loop)
     lastPaintFull*: bool         ## the last frame repainted everything
     lastPaintRects*: seq[RectF]  ## regions the last partial frame repainted
     keyPreview*: bool
@@ -76,6 +77,7 @@ type
     buttons: set[MouseButton]
     lastPos: PointF
     mouseInside: bool
+    fPressing: bool               # a mouse-down is being delivered
     hoverStale: bool
     layoutPending: bool          ## a container asked for a layout pass
     cursorApplied: bool
@@ -96,7 +98,14 @@ func hovered*(ui: UiRoot): Control = ui.fHovered
 func captured*(ui: UiRoot): Control = ui.fCaptured
 func focusedControl*(ui: UiRoot): Control = ui.fFocused
 
-func inside(a, b: Control): bool =
+func mousePos*(ui: UiRoot): PointF = ui.lastPos
+  ## The last known mouse position in form coordinates.
+func pressing*(ui: UiRoot): bool = ui.fPressing
+  ## Inside `doMouseDown` of a control.
+func leftButtonDown*(ui: UiRoot): bool = mbLeft in ui.buttons
+  ## The left button was pressed in this form and is still down.
+
+func inside*(a, b: Control): bool =
   ## `b` is `a` or one of its descendants.
   b != nil and (a == b or a.isAncestorOf(b))
 
@@ -119,6 +128,15 @@ var debugDirty = -1              # NIMVCL_DEBUG_DIRTY=1: outline the repainted r
 proc debugDirtyOn(): bool =
   if debugDirty < 0: debugDirty = (if getEnv("NIMVCL_DEBUG_DIRTY") == "1": 1 else: 0)
   debugDirty == 1
+
+var dragHook*: proc(ui: UiRoot, pe: PlatformEvent, p: PointF): bool {.nimcall.}
+  ## Set by core/dragdrop.nim during a drag: sees each event first (`p`: form coordinates of a
+  ## mouse event); true when a drag used it.
+var dragPressHook*: proc(c: Control, x, y: float32, automatic: bool) {.nimcall.}
+  ## Set by core/dragdrop.nim: `c` has handled a press of the left button.
+  ## `automatic`: it is `dmAutomatic`, and a drag may start.
+var dragLostHook*: proc(c: Control) {.nimcall.}
+  ## Set by core/dragdrop.nim: `c` and all in it cannot take part in a drag now.
 
 func touches(a, b: RectF): bool =
   ## Overlap or share an edge.
@@ -222,18 +240,30 @@ proc currentFocusTimestamp(ui: UiRoot, changedAt = 0'u64): uint64 =
   elif ui.activeEventTimestamp != 0'u64: ui.activeEventTimestamp
   else: eventTicksNs()
 
+template guarded(failed: var ref Exception, body: untyped) =
+  ## Runs one of several steps that must all run; the first error is kept.
+  try: body
+  except Exception as e:
+    if failed == nil: failed = e
+
 method controlLost*(ui: UiRoot, c: Control) =
+  ## Lets go of `c`. All of it, also when one of the handlers this calls raises:
+  ## the mouse or the keyboard would stay with a removed control otherwise.
+  var failed: ref Exception = nil
+  guarded(failed):
+    if dragLostHook != nil: dragLostHook(c)
   if inside(c, ui.fHovered):
-    ui.hoverStale = true      # callers invalidate the area `c` covered
+    ui.hoverStale = true        # callers invalidate the area `c` covered
     let old = ui.fHovered
     ui.fHovered = nil
-    old.doMouseLeave()
+    guarded(failed): old.doMouseLeave()
     ui.updateCursor()
-  if ui.fDesignCap != nil and inside(c, ui.fDesignCap.scope):
-    let d = ui.fDesignCap
-    ui.fDesignCap = nil
-    ui.buttons = {}
-    d.designCancel()
+  guarded(failed):
+    if ui.fDesignCap != nil and inside(c, ui.fDesignCap.scope):
+      let d = ui.fDesignCap
+      ui.fDesignCap = nil
+      ui.buttons = {}
+      d.designCancel()
   var lostCapture: Control
   if inside(c, ui.fCaptured):
     lostCapture = ui.fCaptured
@@ -245,9 +275,11 @@ method controlLost*(ui: UiRoot, c: Control) =
     let old = ui.fFocused
     ui.fFocused = nil
     ui.focusChangedAt = ui.currentFocusTimestamp()
-    old.doExit()
+    guarded(failed): old.doExit()
     ui.updateTextInput()
-  if lostCapture != nil: lostCapture.captureLost()
+  guarded(failed):
+    if lostCapture != nil: lostCapture.captureLost()
+  if failed != nil: raise failed
 
 # ------------------------------------------------------------------ focus
 
@@ -361,7 +393,7 @@ proc buttonShift(ui: UiRoot): ShiftState =
   if mbRight in ui.buttons: result.incl ssRight
   if mbMiddle in ui.buttons: result.incl ssMiddle
 
-proc hitAt(ui: UiRoot, p: PointF): Control =
+proc mouseTargetAt*(ui: UiRoot, p: PointF): Control =
   ## The mouse target at `p`. A disabled control (or one inside a disabled
   ## container) is hit but takes no input, and what lies below it does not get
   ## it either (VCL): the result is nil there.
@@ -373,7 +405,7 @@ proc hitAt(ui: UiRoot, p: PointF): Control =
 
 proc designFor(ui: UiRoot, p: PointF, h: Control): DesignHook =
   ## The design hook that owns the pointer at `p`, where `h` is the mouse
-  ## target there (`hitAt`); nil: normal routing.
+  ## target there (`mouseTargetAt`); nil: normal routing.
   if ui.fDesignCap != nil: return ui.fDesignCap
   if ui.fCaptured != nil: return nil
   for d in ui.designers:
@@ -389,7 +421,7 @@ proc hoverAt(ui: UiRoot, p: PointF, h: Control): Control =
   if ui.designers.len > 0 and ui.designFor(p, h) != nil: return nil
   h
 
-proc hoverAt(ui: UiRoot, p: PointF): Control = ui.hoverAt(p, ui.hitAt(p))
+proc hoverAt(ui: UiRoot, p: PointF): Control = ui.hoverAt(p, ui.mouseTargetAt(p))
 
 proc addDesigner*(ui: UiRoot, d: DesignHook) =
   ## Attaches a design hook (see core/design.nim). The first one gets the keys.
@@ -412,22 +444,30 @@ proc removeDesigner*(ui: UiRoot, d: DesignHook) =
 
 proc cancelInteraction*(ui: UiRoot) =
   ## Drops mouse capture, pressed state and hover (window deactivated/hidden).
+  ## All of it, also when one of the handlers this calls raises.
+  var failed: ref Exception = nil
+  guarded(failed):
+    if dragLostHook != nil: dragLostHook(ui.root)
   let cap = ui.fCaptured
   let dcap = ui.fDesignCap
   ui.fDesignCap = nil
-  if dcap != nil: dcap.designCancel()
   ui.buttons = {}
   ui.fCaptured = nil
   ui.fPressed = nil
-  ui.setHover(nil)
-  if cap != nil: cap.captureLost()
+  guarded(failed):
+    if dcap != nil: dcap.designCancel()
+  guarded(failed): ui.setHover(nil)
+  ui.updateCursor()             # `setHover` does not get there when a handler raises
+  guarded(failed):
+    if cap != nil: cap.captureLost()
+  if failed != nil: raise failed
 
 proc mouseMove(ui: UiRoot, p: PointF, shift: ShiftState): bool =
   ui.lastPos = p
   ui.mouseInside = true
   let shift = shift + ui.buttonShift
   var target: Control
-  let hit = if ui.fCaptured == nil: ui.hitAt(p) else: nil   # once per event
+  let hit = if ui.fCaptured == nil: ui.mouseTargetAt(p) else: nil   # once per event
   if ui.designers.len > 0:
     let d = ui.designFor(p, hit)
     if d != nil:
@@ -457,7 +497,7 @@ proc mouseDown(ui: UiRoot, p: PointF, button: MouseButton, shift: ShiftState,
                clicks: int): bool =
   ui.lastPos = p
   ui.mouseInside = true
-  let hit = if ui.fCaptured == nil: ui.hitAt(p) else: nil   # once per event
+  let hit = if ui.fCaptured == nil: ui.mouseTargetAt(p) else: nil   # once per event
   if ui.designers.len > 0:
     let d = ui.designFor(p, hit)
     if d != nil:
@@ -494,8 +534,13 @@ proc mouseDown(ui: UiRoot, p: PointF, button: MouseButton, shift: ShiftState,
     return true
   let lp = target.formToClient(p)
   if popupHook != nil: popupHook(target, phRegister, button, p)
-  target.doMouseDown(button, sh, lp.x, lp.y)
+  ui.fPressing = true
+  try: target.doMouseDown(button, sh, lp.x, lp.y)
+  finally: ui.fPressing = false
   if dbl: target.doDblClick()
+  if button == mbLeft and dragPressHook != nil:
+    dragPressHook(target, lp.x, lp.y,
+                  not dbl and target.dragMode == dmAutomatic and ui.fPressed == target)
   true
 
 proc rehover(ui: UiRoot, p: PointF) =
@@ -520,25 +565,30 @@ proc mouseUp(ui: UiRoot, p: PointF, button: MouseButton, shift: ShiftState): boo
   if t == nil: return false
   ui.buttons.excl button
   let lp = t.formToClient(p)
-  t.doMouseUp(button, shift + ui.buttonShift, lp.x, lp.y)
-  if button == mbRight and popupHook != nil and t.root == Control(ui.root):
-    popupHook(t, phMouseUp, button, p)
-  if button == mbLeft:
-    # the handler may have removed, hidden or freed `t`, or closed the form:
-    # `controlLost`/`cancelInteraction` then cleared the pressed control
-    let clicked = ui.fPressed == t
-    ui.fPressed = nil
-    if clicked and t.root == Control(ui.root) and t.isVisible and
-       t.isEnabled and t.clientRect.contains(t.formToClient(p)):
-      t.doClick()
-  if ui.buttons == {}:
-    ui.fCaptured = nil
-    ui.fPressed = nil
-    ui.rehover(p)
+  var raised = true
+  try:
+    t.doMouseUp(button, shift + ui.buttonShift, lp.x, lp.y)
+    if button == mbRight and popupHook != nil and t.root == Control(ui.root):
+      popupHook(t, phMouseUp, button, p)
+    if button == mbLeft:
+      # the handler may have removed, hidden or freed `t`, or closed the form:
+      # `controlLost`/`cancelInteraction` then cleared the pressed control
+      let clicked = ui.fPressed == t
+      ui.fPressed = nil
+      if clicked and t.root == Control(ui.root) and t.isVisible and
+         t.isEnabled and t.clientRect.contains(t.formToClient(p)):
+        t.doClick()
+    raised = false
+  finally:
+    if ui.buttons == {}:            # also when a handler raised: the press is over
+      if raised: ui.hoverStale = true
+      ui.fCaptured = nil
+      ui.fPressed = nil
+  if ui.buttons == {}: ui.rehover(p)
   true
 
 proc mouseWheel(ui: UiRoot, p: PointF, dx, dy: float32, shift: ShiftState): bool =
-  let hit = if ui.fCaptured == nil: ui.hitAt(p) else: nil   # once per event
+  let hit = if ui.fCaptured == nil: ui.mouseTargetAt(p) else: nil   # once per event
   if ui.designers.len > 0:
     let d = ui.designFor(p, hit)
     if d != nil:
@@ -587,7 +637,7 @@ func hasKeyHandler*(ui: UiRoot, id: string): bool =
 
 proc findMnemonic(c: Control, ch: Rune): bool =
   ## Depth-first: the first visible, enabled control that claims `ch`.
-  if not c.visible or not c.enabled: return false
+  if not c.isVisible or not c.isEnabled: return false
   if c.activateMnemonic(ch): return true
   if c of Container:
     for k in Container(c).children:
@@ -646,12 +696,13 @@ proc keyDownIn(ui: UiRoot, key: Key, shift: ShiftState): bool =
       ui.runKeyChain(k, shift)
       return true
   let target = if ui.fFocused != nil: ui.fFocused else: Control(ui.root)
-  if ui.keyPreview and target != Control(ui.root):
+  let wants = target.wantsKey(k, shift)
+  if not wants and ui.keyPreview and target != Control(ui.root):
     ui.root.doKeyDown(k, shift)
     if k == Key(0): return true
   if popupHook != nil: popupHook(target, phRegister, mbLeft, pointF(0, 0))
   target.doKeyDown(k, shift)
-  if k == Key(0): return true
+  if k == Key(0) or wants: return true
   if k == keyTab and shift * {ssCtrl, ssAlt} == {}:
     ui.focusNext(ssShift notin shift)
     return true
@@ -726,6 +777,8 @@ proc handle*(ui: UiRoot, pe: PlatformEvent): bool =
   let prevEventTs = ui.activeEventTimestamp
   ui.activeEventTimestamp = ts
   defer: ui.activeEventTimestamp = prevEventTs
+  if dragHook != nil and ui.win != nil:
+    if dragHook(ui, pe, pointF(ui.win.toLogical(pe.x), ui.win.toLogical(pe.y))): return true
   case pe.kind
   of ekMouseMove, ekMouseDown, ekMouseUp, ekMouseWheel:
     if ui.win == nil: return false
@@ -774,6 +827,12 @@ proc refreshHover*(ui: UiRoot) =
   ## ended, a layout moved controls): hover is re-evaluated before the next
   ## frame.
   ui.hoverStale = true
+
+proc placeMouse*(ui: UiRoot, p: PointF, inside: bool) =
+  ## Where the mouse is after a drag, whose moves the form did not see.
+  if inside: ui.lastPos = p
+  ui.mouseInside = inside
+  ui.refreshHover()
 
 proc resetBackbuffer*(ui: UiRoot) =
   ## The renderer lost its render targets (SDL_EVENT_RENDER_TARGETS_RESET /
@@ -867,6 +926,7 @@ proc paintFrame*(ui: UiRoot, clear, present: bool) =
   except Exception:           # Defects too: the next frame must repaint
     ui.invalidateAll()
     raise
+  ui.paintFailed = false
 
 proc closeContext*(ui: UiRoot) =
   ## Closes the RenderContext (before the renderer is destroyed).

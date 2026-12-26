@@ -91,7 +91,10 @@
 when defined(nimPreviewSlimSystem):
   import std/formatfloat    # `$` of floats
 import std/[algorithm, parseutils, strutils, math]
-import ./common, ./scrolling, ./edit, ./gridmodel, ./rowview
+import ../graphics/context
+import ../core/form
+import ./common, ./scrolling, ./edit, ./gridmodel, ./rowview, ./hint,
+       ./combobox, ./button, ./viewsupport, ./datasource
 export scrolling, gridmodel.AxisSizes
 
 type
@@ -99,6 +102,9 @@ type
     goRangeSelect, goRowSelect, goColSizing, goRowSizing, goEditing, goTabs,
     goThumbTracking, goAlwaysShowEditor, goColMoving
   GridOptions* = set[GridOption]
+
+  GridEditorKind* = enum
+    gekText, gekList, gekCombo, gekCheckBox, gekButton
 
   GridDrawState* = enum gdSelected, gdFocused, gdFixed, gdHot
   GridDrawStates* = set[GridDrawState]
@@ -111,6 +117,9 @@ type
                         rect: RectF, state: GridDrawStates)
   GetEditTextEvent* = proc(sender: Control, col, row: int, value: var string)
   SetEditTextEvent* = proc(sender: Control, col, row: int, value: string)
+  ValidateCellEvent* = proc(sender: Control, col, row: int, value: var string, accept: var bool)
+  GetEditorKindEvent* = proc(sender: Control, col, row: int, kind: var GridEditorKind)
+  GetPickListEvent* = proc(sender: Control, col, row: int, items: var seq[string])
   GridCellEvent* = proc(sender: Control, col, row: int)
   GridIndexEvent* = proc(sender: Control, index: int)
   MeasureColumnEvent* = proc(sender: Control, col: int): float32
@@ -128,16 +137,26 @@ type
     fMoveQuiet: int                    # >0: a count change leaves the notices to its caller
     fOptions: GridOptions
     fCol, fRow, fAnchorCol, fAnchorRow: int
-    fHLines, fVLines, fHotTrack: bool
+    fHLines, fVLines, fHotTrack, fShowClippedHints: bool
     fHotRow: int
     fMouse: PointF
     fDrag: DragMode
     fDragIdx: int
     fDragStart, fDragSize: float32
     fEd: InPlaceEditor
+    fCombo: ComboBox
+    fEditBtn: Button
+    fEditKind: GridEditorKind
+    fComboQuiet: int
+    fPopupClosing: bool
+    fInButtonClick: bool
+    fValidating: bool                  # `validateCell` runs, maybe with a message box open
+    fRefusedClick: bool                # the press that moved the focus here was refused
     fEditing: bool
     fEditCol, fEditRow: int
     fEditOrig: string
+    fEditors: seq[GridEditorKind]
+    fPickLists: seq[seq[string]]
     fDownOnBorder, fMoving: bool
     fMoveFrom, fMoveTo, fMoveRow: int  # goColMoving drag: column, target, header row
     fMoveStarted: bool
@@ -146,6 +165,10 @@ type
     onDrawCell*: DrawCellEvent
     onGetEditText*: GetEditTextEvent
     onSetEditText*: SetEditTextEvent
+    onValidateCell*: ValidateCellEvent
+    onGetEditorKind*: GetEditorKindEvent
+    onGetPickList*: GetPickListEvent
+    onEditButtonClick*: GridCellEvent
     onSelectionChanged*: NotifyEvent
     onFixedCellClick*: GridCellEvent   ## click on a header cell
     onColWidthChanged*: GridIndexEvent
@@ -158,14 +181,41 @@ type
     g: DrawGrid
     isCol: bool
 
+  EditorProxy* = object
+    ## `g.colEditors[c]`.
+    g: DrawGrid
+
+  PickListProxy* = object
+    ## `g.colPickLists[c]`.
+    g: DrawGrid
+
 const CellPad = 6'f32
 const BorderZone = 3'f32
+const EditBtnW = 20'f32
+
+func isCheckedText(s: string): bool =
+  let lo = s.strip().toLowerAscii()
+  lo == "true" or lo == "1" or lo == "yes"
+
+proc checkBoxRect(rect: RectF): RectF =
+  let s = min(CheckSize, max(min(rect.w, rect.h) - 4'f32, 8'f32))
+  rectF(rect.x + floor((rect.w - s) / 2), rect.y + floor((rect.h - s) / 2), s, s)
+
+proc drawCellCheck(g: DrawGrid, c: Canvas, rect: RectF, text: string,
+                   state: GridDrawStates) =
+  let box = checkBoxRect(rect)
+  let t = g.theme
+  let st = if isCheckedText(text): cbChecked else: cbUnchecked
+  drawCheckGlyph(c, box, st, t, g.isEnabled)
+  if gdSelected in state and st == cbChecked and g.isEnabled:
+    c.strokeRoundRect(box, 3'f32, t.selectionText, 1)
 
 # ---------------------------------------------------------------- hooks
 
 method sizeChanged*(g: DrawGrid) {.base.} =
   ## colCount / rowCount changed (subclasses with storage trim it).
-  discard
+  if g.fEditors.len > g.fCols.count: g.fEditors.setLen(g.fCols.count)
+  if g.fPickLists.len > g.fCols.count: g.fPickLists.setLen(g.fCols.count)
 
 method canEditCell*(g: DrawGrid, col, row: int): bool {.base.} =
   goEditing in g.fOptions and col >= g.fFixedCols and row >= g.fFixedRows and
@@ -174,11 +224,49 @@ method canEditCell*(g: DrawGrid, col, row: int): bool {.base.} =
 method cellText*(g: DrawGrid, col, row: int): string {.base.} =
   ## Text of a cell for the editor and for copy: `onGetEditText` (a DrawGrid
   ## stores no text).
-  if g.onGetEditText != nil: g.onGetEditText(g, col, row, result)
+  result = ""
+  let h = g.onGetEditText
+  if h != nil: h(g, col, row, result)
 
 method setCellText*(g: DrawGrid, col, row: int, text: string) {.base.} =
   ## An edit was committed or text was pasted.
-  if g.onSetEditText != nil: g.onSetEditText(g, col, row, text)
+  let h = g.onSetEditText
+  if h != nil: h(g, col, row, text)
+
+method validateCell*(g: DrawGrid, col, row: int, value: var string): bool {.base.} =
+  ## Called before a changed value is stored (editor commit, check box toggle,
+  ## paste, Delete). May adjust `value`. Returns false to refuse the change.
+  result = true
+  let h = g.onValidateCell
+  if h != nil: h(g, col, row, value, result)
+
+method getEditorKind*(g: DrawGrid, col, row: int): GridEditorKind {.base.} =
+  ## Editor kind for cell `(col, row)`: defaults to `colEditors[col]`, then
+  ## calls `onGetEditorKind`.
+  result = if col >= 0 and col < g.fEditors.len: g.fEditors[col] else: gekText
+  let h = g.onGetEditorKind
+  if h != nil: h(g, col, row, result)
+
+method getPickList*(g: DrawGrid, col, row: int): seq[string] {.base.} =
+  ## Pick list items for cell `(col, row)`: defaults to `colPickLists[col]`,
+  ## then calls `onGetPickList`.
+  result = if col >= 0 and col < g.fPickLists.len: g.fPickLists[col] else: @[]
+  let h = g.onGetPickList
+  if h != nil: h(g, col, row, result)
+
+method rowLeaving*(g: DrawGrid, newRow: int): bool {.base.} =
+  ## The current cell is about to move to another row. False keeps it.
+  true
+
+method editEnded*(g: DrawGrid) {.base.} =
+  ## The cell editor closed, stored or not. Base: nothing.
+  discard
+
+method editButtonClick*(g: DrawGrid, col, row: int) {.base.} =
+  ## Called when the `"..."` button of a `gekButton` cell is clicked or
+  ## Ctrl+Enter is pressed in its open editor.
+  let h = g.onEditButtonClick
+  if h != nil: h(g, col, row)
 
 method measureColumn*(g: DrawGrid, col: int): float32 {.base.} =
   ## Width wanted by auto-fit.
@@ -187,7 +275,11 @@ method measureColumn*(g: DrawGrid, col: int): float32 {.base.} =
 
 method drawCell*(g: DrawGrid, canvas: Canvas, col, row: int, rect: RectF,
                  state: GridDrawStates) {.base.} =
-  if g.onDrawCell != nil: g.onDrawCell(g, canvas, col, row, rect, state)
+  let h = g.onDrawCell
+  if h != nil:
+    h(g, canvas, col, row, rect, state)
+  elif gdFixed notin state and g.getEditorKind(col, row) == gekCheckBox:
+    g.drawCellCheck(canvas, rect, g.cellText(col, row), state)
 
 method columnMoved*(g: DrawGrid, fromCol, toCol: int) {.base.} =
   ## A column was moved (sizes and current cell are already updated).
@@ -197,6 +289,10 @@ method columnMoved*(g: DrawGrid, fromCol, toCol: int) {.base.} =
 
 method fixedCellClicked*(g: DrawGrid, col, row: int) {.base.} =
   if g.onFixedCellClick != nil: g.onFixedCellClick(g, col, row)
+
+method colWidthChanged*(g: DrawGrid, col: int) {.base.} =
+  let h = g.onColWidthChanged
+  if h != nil: h(g, col)
 
 # ------------------------------------------------------------ properties
 
@@ -213,7 +309,14 @@ func hotTrack*(g: DrawGrid): bool = g.fHotTrack
 func col*(g: DrawGrid): int = g.fCol
 func row*(g: DrawGrid): int = g.fRow
 func editing*(g: DrawGrid): bool = g.fEditing
-func editor*(g: DrawGrid): Edit = g.fEd.edit
+func editor*(g: DrawGrid): Edit =
+  if g.fEditing and g.fEditKind == gekCombo and g.fCombo != nil: g.fCombo.edit
+  else: g.fEd.edit
+func editKind*(g: DrawGrid): GridEditorKind = g.fEditKind
+func editCombo*(g: DrawGrid): ComboBox = g.fCombo
+func editButton*(g: DrawGrid): Button = g.fEditBtn
+func isSizing*(g: DrawGrid): bool = g.fDrag in {dmColSize, dmRowSize}
+  ## The user is dragging the border of a column or row.
 func editCell*(g: DrawGrid): GridCoord = (g.fEditCol, g.fEditRow)
 
 func colWidth*(g: DrawGrid, c: int): float32 = g.fCols.size(c)
@@ -417,33 +520,167 @@ proc selectionChanged(g: DrawGrid) =
 # ------------------------------------------------------------------ editing
 
 proc positionEditor(g: DrawGrid) =
-  if not g.fEditing or g.fEd.edit == nil: return
+  if not g.fEditing: return
   let a = g.scrollArea
   let r = g.cellRect(g.fEditCol, g.fEditRow)
   let vis = r.intersect(a)
-  if vis.isEmpty:
-    g.fEd.edit.setBounds(-100, -100, 1, 1)
-  else:
-    g.fEd.edit.setBounds(vis.x, vis.y, vis.w, vis.h)
+  case g.fEditKind
+  of gekList, gekCombo:
+    if g.fCombo == nil: return
+    if vis.isEmpty:
+      g.fCombo.setBounds(-100, -100, 1, 1)
+    else:
+      g.fCombo.setBounds(vis.x, vis.y, vis.w, vis.h)
+  of gekButton:
+    if g.fEd.edit == nil or g.fEditBtn == nil: return
+    if vis.isEmpty:
+      g.fEd.edit.setBounds(-100, -100, 1, 1)
+      g.fEditBtn.setBounds(-100, -100, 1, 1)
+    else:
+      let bw = min(EditBtnW, vis.w)
+      let ew = max(vis.w - bw, 0'f32)
+      g.fEd.edit.setBounds(vis.x, vis.y, ew, vis.h)
+      g.fEditBtn.setBounds(vis.x + ew, vis.y, bw, vis.h)
+  of gekText:
+    if g.fEd.edit == nil: return
+    if vis.isEmpty:
+      g.fEd.edit.setBounds(-100, -100, 1, 1)
+    else:
+      g.fEd.edit.setBounds(vis.x, vis.y, vis.w, vis.h)
+  of gekCheckBox:
+    discard
 
-proc endEdit*(g: DrawGrid, commit: bool, refocus = true) =
-  ## Closes the editor, storing the text when `commit` and it changed.
-  if not g.fEditing: return
-  g.fEditing = false
-  let txt = g.fEd.edit.text
+proc activeEditorText(g: DrawGrid): string =
+  if g.fEditKind in {gekList, gekCombo} and g.fCombo != nil: g.fCombo.text
+  else: g.fEd.text
+
+proc hideActiveEditor(g: DrawGrid, refocus: bool) =
+  case g.fEditKind
+  of gekList, gekCombo:
+    if g.fCombo != nil:
+      g.fCombo.closeUp()
+      let target = g.fCombo.focusTarget()
+      let had = g.fCombo.focused or (target != nil and target.focused)
+      g.fCombo.visible = false
+      if refocus and had: g.setFocus()
+  of gekButton:
+    g.fEd.hide(g, refocus)
+    if g.fEditBtn != nil:
+      let had = g.fEditBtn.focused
+      g.fEditBtn.visible = false
+      if refocus and had: g.setFocus()
+  of gekText:
+    g.fEd.hide(g, refocus)
+  of gekCheckBox:
+    discard
+
+proc focusActiveEditor(g: DrawGrid) =
+  case g.fEditKind
+  of gekText, gekButton:
+    if g.fEd.edit != nil and not g.fEd.edit.focused: g.fEd.edit.setFocus()
+  of gekList, gekCombo:
+    if g.fCombo != nil:
+      let target = g.fCombo.focusTarget()
+      if target != nil and not target.focused: target.setFocus()
+  of gekCheckBox:
+    discard
+
+proc selectActiveEditorAll(g: DrawGrid) =
+  case g.fEditKind
+  of gekText, gekButton:
+    if g.fEd.edit != nil: g.fEd.edit.selectAll()
+  of gekCombo:
+    if g.fCombo != nil: g.fCombo.edit.selectAll()
+  of gekList, gekCheckBox:
+    discard
+
+proc endEdit*(g: DrawGrid, commit: bool, refocus = true): bool {.discardable.} =
+  ## Closes the editor, storing the text when `commit` and it changed. Returns
+  ## whether the edit ended (false when `validateCell` refused the value and
+  ## focus stays in the editor; when focus moved to another control the edit is
+  ## cancelled instead so focus is never trapped).
+  if not g.fEditing: return true
+  if g.fValidating: return false       # the handler's message box took the focus
+  g.fRefusedClick = false
+  let txt = g.activeEditorText()
   let c = g.fEditCol
   let r = g.fEditRow
+  let orig = g.fEditOrig
+  var val = txt
+  if commit and txt != orig:
+    var ok = true
+    g.fValidating = true
+    try:
+      ok = g.validateCell(c, r, val)
+    except CatchableError:
+      g.fEditing = false
+      g.hideActiveEditor(refocus)
+      g.invalidate()
+      raise
+    finally:
+      g.fValidating = false
+    if not g.fEditing: return true
+    if not ok:
+      if refocus:
+        g.focusActiveEditor()
+        g.selectActiveEditorAll()
+        g.invalidate()
+        return false
+      # Focus went to another control: cancel so focus is never trapped.
+      g.fEditing = false
+      g.hideActiveEditor(false)
+      g.invalidate()
+      g.editEnded()
+      return true
+  g.fEditing = false
   try:
-    if commit and txt != g.fEditOrig: g.setCellText(c, r, txt)
+    if commit and val != orig: g.setCellText(c, r, val)
   finally:                  # the editor goes away even when onSetEditText raised
-    g.fEd.hide(g, refocus)
+    g.hideActiveEditor(refocus)
     g.invalidate()
+  g.editEnded()
+  true
+
+proc editorLeft(g: DrawGrid) =
+  ## The focus left the editor: to the grid by a press on it, or elsewhere.
+  if not g.endEdit(true, refocus = g.focused): g.fRefusedClick = true
+
+proc triggerEditButton(g: DrawGrid) =
+  if not g.fEditing or g.fEditKind != gekButton: return
+  let c = g.fEditCol
+  let r = g.fEditRow
+  let before = g.cellText(c, r)
+  g.fInButtonClick = true
+  try:
+    g.editButtonClick(c, r)
+  finally:
+    g.fInButtonClick = false
+  if g.fEditing and g.fEditCol == c and g.fEditRow == r and g.fEditKind == gekButton:
+    let after = g.cellText(c, r)
+    if after != before:
+      g.fEditOrig = after
+      if g.fEd.edit != nil:
+        g.fEd.edit.text = after
+        g.fEd.edit.selectAll()
+    if g.fEditBtn.focused: g.fEd.edit.setFocus()   # the keys go on there
+    g.invalidate()
+
+proc toggleCheckCell(g: DrawGrid, col, row: int) =
+  if not g.canEditCell(col, row): return
+  var nextVal = if isCheckedText(g.cellText(col, row)): "false" else: "true"
+  if g.validateCell(col, row, nextVal):
+    g.setCellText(col, row, nextVal)
+  g.invalidate()
 
 proc moveCurrent*(g: DrawGrid, col, row: int, extend = false): bool {.discardable.}
 
 proc editorKey(g: DrawGrid, key: var Key, shift: ShiftState) =
   let r = g.fEditRow
   let c = g.fEditCol
+  if key == keyEnter and shift == {ssCtrl} and g.fEditKind == gekButton:
+    key = Key(0)
+    g.triggerEditButton()
+    return
   var dc, dr = 0
   if key == keyEnter: dr = 1
   elif key == keyDown and shift * {ssCtrl, ssAlt} == {}: dr = 1
@@ -466,42 +703,163 @@ proc editorKey(g: DrawGrid, key: var Key, shift: ShiftState) =
     if nr >= g.fRows.count or nr < g.fFixedRows:
       # Tab at the very first / last cell (like moveTab): commit and leave the
       # grid; the key stays unhandled so focus moves on.
-      g.endEdit(true)
+      if not g.endEdit(true): key = Key(0)
       return
   key = Key(0)
-  g.endEdit(true)
+  if not g.endEdit(true): return
   g.moveCurrent(nc, nr)
 
 proc ensureEditor(g: DrawGrid) =
   g.fEd.ensure(g, proc(cancel: bool) = g.endEdit(not cancel),
     keyHook = proc(k: var Key, sh: ShiftState) =
-      if g.fEditing: g.editorKey(k, sh),
+      if g.fEditing and g.fEditKind in {gekText, gekButton}: g.editorKey(k, sh),
     exitHook = proc() =
-      if g.fEditing and not g.fEd.edit.focused: g.endEdit(true, refocus = false))
+      if g.fEditing and g.fEditKind in {gekText, gekButton} and
+         not g.fInButtonClick and
+         (g.fEditBtn == nil or not g.fEditBtn.focused) and
+         not g.fEd.edit.focused:
+        g.editorLeft())
 
-proc startEdit*(g: DrawGrid, initial = "", useInitial = false): bool {.discardable.} =
+proc ensureEditBtn(g: DrawGrid) =
+  if g.fEditBtn != nil: return
+  let b = newButton(g, "...")
+  b.visible = false
+  b.tabStop = false
+  b.onClick = proc(s: Control) =
+    g.triggerEditButton()
+  b.onKeyDown = proc(s: Control, key: var Key, shift: ShiftState) =
+    if g.fEditing and key notin [keySpace, keyEnter]: g.editorKey(key, shift)
+  b.onExit = proc(s: Control) =
+    if g.fEditing and g.fEditKind == gekButton and not g.fInButtonClick and
+       not g.fEd.edit.focused:
+      g.editorLeft()
+  g.fEditBtn = b
+
+proc startEdit*(g: DrawGrid, initial = "", useInitial = false,
+                openList = true): bool {.discardable.}
+
+proc ensureCombo(g: DrawGrid) =
+  if g.fCombo != nil: return
+  let cb = newComboBox(g, csDropDown)
+  cb.borderStyle = bsNone
+  cb.visible = false
+  cb.tabStop = false
+  cb.autoComplete = false
+  cb.onKeyDown = proc(s: Control, key: var Key, shift: ShiftState) =
+    if g.fEditing and g.fEditKind in {gekList, gekCombo}:
+      g.editorKey(key, shift)
+  cb.onExit = proc(s: Control) =
+    if g.fEditing and g.fEditKind in {gekList, gekCombo} and
+       not cb.droppedDown and not cb.focused and
+       (cb.style != csDropDown or not cb.edit.focused) and
+       not g.fPopupClosing:
+      g.editorLeft()
+  cb.edit.onExit = proc(s: Control) =
+    if g.fEditing and g.fEditKind == gekCombo and
+       not cb.droppedDown and not cb.edit.focused and
+       not g.fPopupClosing:
+      g.editorLeft()
+  cb.onSelect = proc(s: Control) =
+    if g.fComboQuiet > 0 or not g.fEditing or g.fEditKind notin {gekList, gekCombo}:
+      return
+    if not cb.droppedDown:
+      g.fPopupClosing = true
+      try:
+        g.endEdit(true)
+      finally:
+        g.fPopupClosing = false
+      if goAlwaysShowEditor in g.fOptions: g.startEdit(openList = false)
+  cb.onCloseUp = proc(s: Control) =
+    if g.fComboQuiet > 0 or not g.fEditing or g.fEditKind notin {gekList, gekCombo}:
+      return
+    if g.fEditing:
+      let target = cb.focusTarget()
+      if target != nil and g.root of Form:
+        let f = Form(g.root)
+        if f.activeControl == nil or f.activeControl == g:
+          target.setFocus()
+  g.fCombo = cb
+
+proc startEdit*(g: DrawGrid, initial = "", useInitial = false,
+                openList = true): bool {.discardable.} =
   ## Opens the editor on the current cell (`initial` replaces the cell text
-  ## when `useInitial`). False when the cell cannot be edited.
+  ## when `useInitial`). False when the cell cannot be edited or is a check box.
   if g.fEditing: return true
   if not g.canEditCell(g.fCol, g.fRow): return false
+  let kind = g.getEditorKind(g.fCol, g.fRow)
+  if kind == gekCheckBox: return false
+  g.dismissHint()
   g.makeVisible(g.fCol, g.fRow)
-  g.ensureEditor()
   g.fEditCol = g.fCol
   g.fEditRow = g.fRow
   g.fEditOrig = g.cellText(g.fCol, g.fRow)
-  g.fEditing = true
-  let e = g.fEd.edit
-  e.text = if useInitial: initial else: g.fEditOrig
-  e.visible = true
-  g.positionEditor()
-  e.setFocus()
-  if not e.focused:                       # cannot take focus (no window yet)
-    g.fEditing = false
-    e.visible = false
+  g.fEditKind = kind
+  case kind
+  of gekList, gekCombo:
+    let items = g.getPickList(g.fCol, g.fRow)
+    g.ensureCombo()
+    let cb = g.fCombo
+    inc g.fComboQuiet
+    try:
+      cb.style = if kind == gekList: csDropDownList else: csDropDown
+      cb.items = items
+      let txt = if useInitial and kind == gekCombo: initial else: g.fEditOrig
+      cb.text = txt
+      if kind == gekList:
+        let idx = cb.items.indexOf(g.fEditOrig)
+        cb.itemIndex = idx
+    finally:
+      dec g.fComboQuiet
+    g.fEditing = true
+    cb.visible = true
+    g.positionEditor()
+    let target = cb.focusTarget()
+    target.setFocus()
+    if not target.focused:
+      g.fEditing = false
+      cb.visible = false
+      return false
+    if kind == gekCombo:
+      cb.edit.select(cb.edit.text.len, 0)
+    if openList and not useInitial and cb.count > 0:
+      cb.dropDown()
+    g.invalidate()
+    return true
+  of gekButton:
+    g.ensureEditor()
+    g.ensureEditBtn()
+    g.fEditing = true
+    let e = g.fEd.edit
+    e.text = if useInitial: initial else: g.fEditOrig
+    e.visible = true
+    g.fEditBtn.visible = true
+    g.positionEditor()
+    e.setFocus()
+    if not e.focused:
+      g.fEditing = false
+      e.visible = false
+      g.fEditBtn.visible = false
+      return false
+    e.select(e.text.len, 0)
+    g.invalidate()
+    return true
+  of gekText:
+    g.ensureEditor()
+    g.fEditing = true
+    let e = g.fEd.edit
+    e.text = if useInitial: initial else: g.fEditOrig
+    e.visible = true
+    g.positionEditor()
+    e.setFocus()
+    if not e.focused:                     # cannot take focus (no window yet)
+      g.fEditing = false
+      e.visible = false
+      return false
+    e.select(e.text.len, 0)
+    g.invalidate()
+    return true
+  of gekCheckBox:
     return false
-  e.select(e.text.len, 0)
-  g.invalidate()
-  true
 
 proc cancelEdit*(g: DrawGrid) = g.endEdit(false)
 
@@ -522,11 +880,18 @@ proc moveCurrent*(g: DrawGrid, col, row: int, extend = false): bool {.discardabl
     return true
   if g.fEditing:
     g.fMoving = true
-    try: g.endEdit(true)
+    var ended = false
+    try: ended = g.endEdit(true)
     finally: g.fMoving = false
+    if not ended: return false
+    # a handler may have made the grid smaller
+    if nc >= g.fCols.count or nr >= g.fRows.count: return false
   var ok = true
   if g.onSelectCell != nil: g.onSelectCell(g, nc, nr, ok)
   if not ok: return false
+  if nr != g.fRow:
+    if not g.rowLeaving(nr): return false
+    if nc >= g.fCols.count or nr >= g.fRows.count: return false
   g.fCol = nc
   g.fRow = nr
   if not ext:
@@ -534,7 +899,7 @@ proc moveCurrent*(g: DrawGrid, col, row: int, extend = false): bool {.discardabl
     g.fAnchorRow = nr
   g.makeVisible(nc, nr)
   g.selectionChanged()
-  if goAlwaysShowEditor in g.fOptions: g.startEdit()
+  if goAlwaysShowEditor in g.fOptions: g.startEdit(openList = false)
   true
 
 proc selectCell*(g: DrawGrid, col, row: int): bool {.discardable.} =
@@ -581,6 +946,7 @@ proc notifyMoved(g: DrawGrid, was: CurrentCells) =
   g.selectionChanged()
 
 proc `colCount=`*(g: DrawGrid, n: int) =
+  g.dismissHint()
   if g.fEditing: g.endEdit(false)
   let was = g.currentCells
   g.fCols.setCount(n)
@@ -591,6 +957,7 @@ proc `colCount=`*(g: DrawGrid, n: int) =
   g.notifyMoved(was)
 
 proc `rowCount=`*(g: DrawGrid, n: int) =
+  g.dismissHint()
   if g.fEditing: g.endEdit(false)
   let was = g.currentCells
   g.fRows.setCount(n)
@@ -601,33 +968,41 @@ proc `rowCount=`*(g: DrawGrid, n: int) =
   g.notifyMoved(was)
 
 proc `fixedCols=`*(g: DrawGrid, n: int) =
+  g.dismissHint()
   g.fReqFixedCols = max(n, 0)
   g.fFixedCols = min(g.fReqFixedCols, g.fCols.count)
   g.clampCurrent()
+  g.sizeChanged()
   g.refreshContent()
 
 proc `fixedRows=`*(g: DrawGrid, n: int) =
+  g.dismissHint()
   g.fReqFixedRows = max(n, 0)
   g.fFixedRows = min(g.fReqFixedRows, g.fRows.count)
   g.clampCurrent()
+  g.sizeChanged()
   g.refreshContent()
 
 proc `defaultColWidth=`*(g: DrawGrid, w: float32) =
+  g.dismissHint()
   g.fCols.setDefaultSize(w)
   g.refreshContent()
 proc `defaultRowHeight=`*(g: DrawGrid, h: float32) =
+  g.dismissHint()
   g.fRows.setDefaultSize(h)
   g.refreshContent()
 
 proc setColWidth*(g: DrawGrid, c: int, w: float32) =
   if c < 0 or c >= g.fCols.count or g.fCols.size(c) == max(w, 0): return
+  g.dismissHint()
   g.fCols.setSize(c, w)
   g.refreshContent()
   g.positionEditor()
-  if g.onColWidthChanged != nil: g.onColWidthChanged(g, c)
+  g.colWidthChanged(c)
 
 proc setRowHeight*(g: DrawGrid, r: int, h: float32) =
   if r < 0 or r >= g.fRows.count or g.fRows.size(r) == max(h, 0): return
+  g.dismissHint()
   g.fRows.setSize(r, h)
   g.refreshContent()
   g.positionEditor()
@@ -647,6 +1022,7 @@ proc moveColumn*(g: DrawGrid, fromCol, toCol: int) =
   ## `goColMoving` and `onColumnMoved`.
   if fromCol < g.fFixedCols or toCol < g.fFixedCols or fromCol == toCol or
      fromCol >= g.fCols.count or toCol >= g.fCols.count: return
+  g.dismissHint()
   if g.fEditing: g.endEdit(false)
   let lo = min(fromCol, toCol)
   let hi = max(fromCol, toCol)
@@ -656,6 +1032,16 @@ proc moveColumn*(g: DrawGrid, fromCol, toCol: int) =
   sizes.delete(fromCol - lo)
   sizes.insert(moved, toCol - lo)
   for i in lo .. hi: g.fCols.setSize(i, sizes[i - lo])
+  if g.fEditors.len > 0:
+    if g.fEditors.len <= hi: g.fEditors.setLen(hi + 1)
+    let ek = g.fEditors[fromCol]
+    g.fEditors.delete(fromCol)
+    g.fEditors.insert(ek, toCol)
+  if g.fPickLists.len > 0:
+    if g.fPickLists.len <= hi: g.fPickLists.setLen(hi + 1)
+    let pl = g.fPickLists[fromCol]
+    g.fPickLists.delete(fromCol)
+    g.fPickLists.insert(pl, toCol)
   g.fCol = remapColumn(g.fCol, fromCol, toCol)
   g.fAnchorCol = remapColumn(g.fAnchorCol, fromCol, toCol)
   g.refreshContent()
@@ -665,6 +1051,7 @@ proc moveColumn*(g: DrawGrid, fromCol, toCol: int) =
 
 proc resetSizes*(g: DrawGrid) =
   ## Back to the default widths and heights.
+  g.dismissHint()
   g.fCols.resetSizes()
   g.fRows.resetSizes()
   g.refreshContent()
@@ -676,6 +1063,23 @@ proc `[]`*(p: AxisProxy, i: int): float32 =
   if p.isCol: p.g.colWidth(i) else: p.g.rowHeight(i)
 proc `[]=`*(p: AxisProxy, i: int, v: float32) =
   if p.isCol: p.g.setColWidth(i, v) else: p.g.setRowHeight(i, v)
+
+func colEditors*(g: DrawGrid): EditorProxy = EditorProxy(g: g)
+proc `[]`*(p: EditorProxy, c: int): GridEditorKind =
+  if c >= 0 and c < p.g.fEditors.len: p.g.fEditors[c] else: gekText
+proc `[]=`*(p: EditorProxy, c: int, k: GridEditorKind) =
+  if c < 0 or c >= p.g.colCount: return
+  if c >= p.g.fEditors.len: p.g.fEditors.setLen(c + 1)
+  p.g.fEditors[c] = k
+  p.g.invalidate()
+
+func colPickLists*(g: DrawGrid): PickListProxy = PickListProxy(g: g)
+proc `[]`*(p: PickListProxy, c: int): seq[string] =
+  if c >= 0 and c < p.g.fPickLists.len: p.g.fPickLists[c] else: @[]
+proc `[]=`*(p: PickListProxy, c: int, items: openArray[string]) =
+  if c < 0 or c >= p.g.colCount: return
+  if c >= p.g.fPickLists.len: p.g.fPickLists.setLen(c + 1)
+  p.g.fPickLists[c] = @items
 
 proc autoFitColumn*(g: DrawGrid, c: int) =
   ## Sets the width to `measureColumn(c)` (at least `minColWidth`).
@@ -701,6 +1105,66 @@ proc `hotTrack=`*(g: DrawGrid, v: bool) =
   g.fHotRow = -1
   g.invalidate()
 
+func showClippedHints*(g: DrawGrid): bool = g.fShowClippedHints
+  ## Whether clipped cell texts are exposed in a tooltip on hover and keyboard focus.
+
+proc `showClippedHints=`*(g: DrawGrid, v: bool) =
+  g.fShowClippedHints = v
+  if not v: g.dismissHint()
+
+proc isCellTextClipped(g: DrawGrid, text: string, startX, availRight, minX: float32,
+                       f: FontSpec): bool =
+  if text.len == 0: return false
+  if '\n' in text: return true
+  if startX < minX: return true
+  let availW = max(availRight - startX, 0'f32)
+  if availW <= 0: return true
+  if g.canMeasure:
+    let ctx = g.renderCtx
+    ctx.measureDevice(text, f).w > availW * ctx.scale + 0.5'f32
+  else:
+    g.textWidth(text, f) > availW
+
+proc paneClipRect(g: DrawGrid, col, row: int): RectF =
+  let vp = g.viewport
+  let a = g.scrollArea
+  let fw = min(float32(g.fixedW), vp.w)
+  let fh = min(float32(g.fixedH), vp.h)
+  if col < g.fFixedCols and row < g.fFixedRows: rectF(vp.x, vp.y, fw, fh)
+  elif col < g.fFixedCols: rectF(vp.x, a.y, fw, a.h)
+  elif row < g.fFixedRows: rectF(a.x, vp.y, a.w, fh)
+  else: a
+
+proc cellHint*(g: DrawGrid, col, row: int): string =
+  ## Full text for cell `(col, row)` when clipped and eligible for a tooltip
+  ## ("" otherwise). Owner-drawn cells (`onDrawCell != nil`) are skipped.
+  result = ""
+  if not g.fShowClippedHints or g.onDrawCell != nil: return
+  if col < 0 or col >= g.colCount or row < 0 or row >= g.rowCount: return
+  let text = g.cellText(col, row)
+  if text.len == 0: return
+  let cr = g.cellRect(col, row)
+  if cr.w <= 0 or cr.h <= 0: return
+  let isFixed = col < g.fFixedCols or row < g.fFixedRows
+  let vp = g.viewport
+  let minX = if col >= g.fFixedCols: g.scrollArea.x else: vp.x
+  let rightBound = min(cr.right - CellPad, vp.right)
+  let startX = cr.x + CellPad
+  let f = if isFixed: g.font.bold else: g.font
+  if g.isCellTextClipped(text, startX, rightBound, minX, f):
+    result = text
+
+method hasKeyboardHint*(g: DrawGrid): bool = g.fShowClippedHints
+
+method clippedHint*(g: DrawGrid, local: PointF, keyboard: bool): tuple[text: string, anchor: RectF] =
+  result = ("", rectF(0, 0, 0, 0))
+  if not g.fShowClippedHints or g.fEditing or g.fDrag != dmNone: return
+  let coord = if keyboard: (col: g.fCol, row: g.fRow) else: g.cellAt(local)
+  if coord.col < 0 or coord.row < 0: return
+  result.anchor = g.cellRect(coord.col, coord.row).intersect(g.paneClipRect(coord.col, coord.row))
+  if not result.anchor.isEmpty:
+    result.text = g.cellHint(coord.col, coord.row)
+
 proc updateHot(g: DrawGrid) =
   var h = -1
   if g.fHotTrack and g.isEnabled:
@@ -711,6 +1175,7 @@ proc updateHot(g: DrawGrid) =
     g.invalidate()
 
 method contentScrolled*(g: DrawGrid) =
+  g.dismissHint()
   procCall contentScrolled(ScrollingControl(g))
   g.positionEditor()
   g.updateHot()
@@ -720,6 +1185,7 @@ method beforeLayout*(g: DrawGrid) =
   procCall beforeLayout(ScrollingControl(g))
 
 method doResize*(g: DrawGrid) =
+  g.dismissHint()
   procCall doResize(ScrollingControl(g))
   g.positionEditor()
 
@@ -760,8 +1226,10 @@ proc pasteText*(g: DrawGrid, text: string): bool {.discardable.} =
     for r in s.top .. s.bottom:
       for c in s.left .. s.right:
         if g.canEditCell(c, r):
-          g.setCellText(c, r, block0[0][0])
-          changed = true
+          var val = block0[0][0]
+          if g.validateCell(c, r, val):
+            g.setCellText(c, r, val)
+            changed = true
   else:
     var maxC = s.left
     var maxR = s.top
@@ -770,10 +1238,12 @@ proc pasteText*(g: DrawGrid, text: string): bool {.discardable.} =
         let c = s.left + dc
         let r = s.top + dr
         if c < g.fCols.count and r < g.fRows.count and g.canEditCell(c, r):
-          g.setCellText(c, r, v)
-          changed = true
-          maxC = max(maxC, c)
-          maxR = max(maxR, r)
+          var val = v
+          if g.validateCell(c, r, val):
+            g.setCellText(c, r, val)
+            changed = true
+            maxC = max(maxC, c)
+            maxR = max(maxR, r)
     if changed and goRangeSelect in g.fOptions and
        (maxC > s.left or maxR > s.top):
       g.setSelection(s.left, s.top, maxC, maxR)
@@ -787,7 +1257,9 @@ method clearSelectedCells*(g: DrawGrid) {.base.} =
   let s = g.selection
   for r in s.top .. s.bottom:
     for c in s.left .. s.right:
-      if g.canEditCell(c, r) and g.cellText(c, r).len > 0: g.setCellText(c, r, "")
+      if g.canEditCell(c, r) and g.cellText(c, r).len > 0:
+        var val = ""
+        if g.validateCell(c, r, val): g.setCellText(c, r, val)
   g.invalidate()
 
 # ---------------------------------------------------------------- user input
@@ -801,13 +1273,32 @@ method doEnter*(g: DrawGrid) =
   g.invalidate()
   if goAlwaysShowEditor in g.fOptions and not g.fEditing and not g.fMoving and
      g.fDrag == dmNone:
-    g.startEdit()
+    g.startEdit(openList = false)
 
 method doExit*(g: DrawGrid) =
   g.fDrag = dmNone
   g.fMoveStarted = false
+  g.dismissHint()
   g.invalidate()
   procCall doExit(Control(g))
+
+method visibilityChanged*(g: DrawGrid) =
+  procCall visibilityChanged(ScrollingControl(g))
+  if not g.isShowing:
+    if g.fCombo != nil: g.fCombo.closeUp()
+    g.endEdit(true, refocus = false)       # what was typed is kept, as on leaving
+
+method enabledChanged*(g: DrawGrid) =
+  procCall enabledChanged(ScrollingControl(g))
+  if not g.isEnabled:
+    if g.fCombo != nil: g.fCombo.closeUp()
+    g.endEdit(true, refocus = false)
+
+method releaseResources*(g: DrawGrid) =
+  g.dismissHint()
+  g.fEditing = false
+  if g.fCombo != nil: g.fCombo.closeUp()
+  procCall releaseResources(ScrollingControl(g))
 
 method captureLost*(g: DrawGrid) =
   if g.fDrag != dmNone or g.fMoveStarted:
@@ -829,6 +1320,14 @@ proc updateCursor(g: DrawGrid, p: PointF) =
     elif goRowSizing in g.fOptions and g.rowBorderAt(p) >= 0: crSizeNS
     else: crDefault
   if g.cursor != cur: g.cursor = cur
+
+method dragStartsAt*(g: DrawGrid, x, y: float32): bool =
+  ## Only on data cells: the header sorts and moves columns, borders resize.
+  let p = pointF(x, y)
+  if goColSizing in g.fOptions and g.colBorderAt(p) >= 0 or
+     goRowSizing in g.fOptions and g.rowBorderAt(p) >= 0: return false
+  let cell = g.cellAt(p)
+  cell.col >= g.fFixedCols and cell.row >= g.fFixedRows
 
 method doMouseDown*(g: DrawGrid, button: MouseButton, shift: ShiftState,
                     x, y: float32) =
@@ -870,9 +1369,17 @@ method doMouseDown*(g: DrawGrid, button: MouseButton, shift: ShiftState,
             g.fMoveStarted = false
             g.fDragStart = x
           else: g.fixedCellClicked(cell.col, cell.row)
+        elif g.fRefusedClick:              # the editor stays on its cell
+          g.fRefusedClick = false
         else:
           g.fDrag = dmSelect
-          g.moveCurrent(cell.col, cell.row, extend = ssShift in shift)
+          let moved = g.moveCurrent(cell.col, cell.row, extend = ssShift in shift)
+          if moved and ssShift notin shift and
+             g.canEditCell(cell.col, cell.row) and
+             g.getEditorKind(cell.col, cell.row) == gekCheckBox:
+            let box = checkBoxRect(g.cellRect(cell.col, cell.row))
+            if box.contains(p):
+              g.toggleCheckCell(cell.col, cell.row)
   procCall doMouseDown(Control(g), button, shift, x, y)
 
 method doMouseMove*(g: DrawGrid, shift: ShiftState, x, y: float32) =
@@ -929,7 +1436,8 @@ method doMouseUp*(g: DrawGrid, button: MouseButton, shift: ShiftState,
     if wasMove:
       g.invalidate()
       if started: g.moveColumn(g.fMoveFrom, g.fMoveTo)
-      else: g.fixedCellClicked(g.fMoveFrom, g.fMoveRow)   # a plain header click
+      elif g.fMoveFrom < g.fCols.count and g.fMoveRow < g.fRows.count:
+        g.fixedCellClicked(g.fMoveFrom, g.fMoveRow)       # a plain header click
     g.updateCursor(pointF(x, y))
   procCall doMouseUp(Control(g), button, shift, x, y)
 
@@ -986,6 +1494,10 @@ method doKeyDown*(g: DrawGrid, key: var Key, shift: ShiftState) =
     handled = g.moveTab(not ext)
   elif key == keyEnter or key == keyF2:
     handled = g.startEdit()
+  elif key == keySpace and shift * {ssCtrl, ssAlt} == {} and
+       g.canEditCell(g.fCol, g.fRow) and
+       g.getEditorKind(g.fCol, g.fRow) == gekCheckBox:
+    g.toggleCheckCell(g.fCol, g.fRow)
   elif key == keyDelete and goEditing in g.fOptions:
     g.clearSelectedCells()
   elif ctrl and key == 'a'.key: g.selectAll()
@@ -998,7 +1510,9 @@ method doKeyPress*(g: DrawGrid, text: var string) =
   procCall doKeyPress(Control(g), text)
   if text.len > 0 and goEditing in g.fOptions and not g.fEditing and
      text[0] >= ' ' and text[0] != '\x7f' and g.canEditCell(g.fCol, g.fRow):
-    if g.startEdit(text, true): text = ""
+    let kind = g.getEditorKind(g.fCol, g.fRow)
+    if kind in {gekText, gekCombo, gekButton}:
+      if g.startEdit(text, true, openList = false): text = ""
 
 # -------------------------------------------------------------------- paint
 
@@ -1119,8 +1633,10 @@ func parseSizeList(v: string): seq[float32] =
   result = @[]
   for part in v.split({',', ' ', ';'}):
     if part.len == 0: continue
-    try: result.add float32(parseFloat(part))
-    except ValueError: result.add -1
+    var size = -1'f32
+    try: size = float32(parseFloat(part))
+    except ValueError: discard
+    result.add(if size < 1e6: size else: -1)       # also for "inf" and "nan"
 
 func formatSize(f: float32): string =
   if f == float32(int(f)): $int(f) else: $f
@@ -1152,6 +1668,56 @@ proc `rowHeightsText=`*(g: DrawGrid, v: string) =
   for r in 0 ..< g.rowCount:
     g.setRowHeight(r, if r < h.len and h[r] >= 0: h[r] else: g.defaultRowHeight)
 
+const EditorKindNames: array[GridEditorKind, string] = [
+  "gekText", "gekList", "gekCombo", "gekCheckBox", "gekButton"
+]
+
+proc colEditorsText*(g: DrawGrid): string =
+  ## The column editor kinds as text, "gekText, gekList" (what a form file
+  ## stores for `colEditors`); columns after the last one named are `gekText`.
+  var last = min(g.fEditors.len, g.colCount) - 1
+  while last >= 0 and g.fEditors[last] == gekText: dec last
+  result = ""
+  for c in 0 .. last:
+    if c > 0: result.add ", "
+    result.add EditorKindNames[g.fEditors[c]]
+
+proc `colEditorsText=`*(g: DrawGrid, v: string) =
+  ## Sets the editor kind of every column from a comma-separated list; an empty
+  ## or unknown entry means `gekText`. Set it after `colCount`.
+  g.fEditors.setLen(0)
+  var c = 0
+  for part in v.split(','):
+    let name = part.strip()
+    for k in GridEditorKind:
+      if cmpIgnoreCase(name, EditorKindNames[k]) == 0:
+        g.colEditors[c] = k
+    inc c
+  g.invalidate()
+
+proc colPickListsLines*(g: DrawGrid): seq[string] =
+  ## The pick lists as lines of text: one entry per column, its items separated
+  ## by tab characters (what a form file stores for `colPickLists`). Trailing
+  ## empty lists are left out; a tab or line break inside an item is stored as
+  ## a space.
+  result = @[]
+  for c in 0 ..< min(g.fPickLists.len, g.colCount):
+    var items: seq[string] = @[]
+    for it in g.fPickLists[c]:
+      items.add it.multiReplace(("\t", " "), ("\n", " "), ("\r", " "))
+    result.add items.join("\t")
+  while result.len > 0 and result[^1].len == 0: result.setLen(result.len - 1)
+
+proc `colPickListsLines=`*(g: DrawGrid, v: seq[string]) =
+  ## Replaces all column pick lists from `v` (see `colPickListsLines`); entries
+  ## past `colCount` are dropped, so set it after `colCount`.
+  g.fPickLists.setLen(0)
+  for c, line in v:
+    if c >= g.colCount: break
+    if line.len > 0:
+      g.colPickLists[c] = line.split('\t')
+  g.invalidate()
+
 proc initDrawGrid*(g: DrawGrid, owner: Component = nil) =
   g.initScrollingControl(owner)
   g.fBorder = bsSingle
@@ -1164,6 +1730,7 @@ proc initDrawGrid*(g: DrawGrid, owner: Component = nil) =
   g.fOptions = {goThumbTracking, goColSizing}
   g.fHLines = true
   g.fVLines = true
+  g.fShowClippedHints = true
   g.fHotRow = -1
   g.minColWidth = 16
   g.minRowHeight = 8
@@ -1191,7 +1758,17 @@ type
     fSortCol: int
     fSortAsc: bool
     fSortOnHeader: bool
+    fClient: GridClient                # nil: not bound to a data source
+    fDataFields: seq[string]
+    fFieldIdx: seq[int]                # field of each scrolling column
+    fBoundTo: DataRows                 # whose fields those are
+    fDataSync: bool                     # the grid follows its source
+    fFollows: bool                     # false: this class has rows of its own
     onHeaderClick*: GridIndexEvent
+
+  GridClient = ref object of DataClient
+    grid: StringGrid
+    source: DataSource
 
   CellsProxy* = object
     g: StringGrid
@@ -1201,13 +1778,40 @@ type
   AlignProxy* = object
     g: StringGrid
 
-func cellOf(g: StringGrid, col, row: int): string =
-  if row >= 0 and row < g.fData.len and col >= 0 and col < g.fData[row].len:
-    g.fData[row][col]
-  else: ""
+func hasData(g: StringGrid): bool =
+  g.fClient != nil and g.fClient.source != nil and g.fClient.source.isActive
+
+func isDataCell(g: StringGrid, col, row: int): bool =
+  g.hasData and row >= g.fFixedRows and col >= g.fFixedCols
+
+proc cellOf(g: StringGrid, col, row: int): string =
+  result = ""
+  if g.isDataCell(col, row):
+    # read when needed: the grid keeps no copy
+    let i = col - g.fFixedCols
+    let r = row - g.fFixedRows
+    let data = g.fClient.source.data
+    if i < g.fFieldIdx.len and r < data.rowCount():
+      result = data.getField(r, g.fFieldIdx[i]).text
+  else:
+    if row >= 0 and row < g.fData.len and col >= 0 and col < g.fData[row].len:
+      result = g.fData[row][col]
+    if result.len == 0 and g.hasData and row == g.fFixedRows - 1 and
+       col - g.fFixedCols in 0 ..< g.fFieldIdx.len:
+      # the field's name above a column without a title
+      let names = g.fClient.source.data.fieldNames()
+      let f = g.fFieldIdx[col - g.fFixedCols]
+      if f < names.len: result = names[f]
 
 proc putCell(g: StringGrid, col, row: int, v: string) =
   if col < 0 or row < 0 or col >= g.colCount or row >= g.rowCount: return
+  if g.isDataCell(col, row):
+    var value = v
+    var message = ""
+    if col - g.fFixedCols < g.fFieldIdx.len:
+      discard g.fClient.source.storeField(row - g.fFixedRows,
+                                          g.fFieldIdx[col - g.fFixedCols], value, message)
+    return
   if row >= g.fData.len:
     if v.len == 0: return
     g.fData.setLen(row + 1)
@@ -1216,17 +1820,22 @@ proc putCell(g: StringGrid, col, row: int, v: string) =
     g.fData[row].setLen(col + 1)
   g.fData[row][col] = v
 
+proc bindSizes(g: StringGrid)
+
 method sizeChanged*(g: StringGrid) =
   if g.fData.len > g.rowCount: g.fData.setLen(g.rowCount)
   for r in 0 ..< g.fData.len:
     if g.fData[r].len > g.colCount: g.fData[r].setLen(g.colCount)
   if g.fSortCol >= g.colCount: g.fSortCol = -1
   if g.fAligns.len > g.colCount: g.fAligns.setLen(g.colCount)
+  procCall sizeChanged(DrawGrid(g))
+  g.bindSizes()                         # a bound grid has the size of its data
 
 func cells*(g: StringGrid): CellsProxy = CellsProxy(g: g)
 proc `[]`*(p: CellsProxy, col, row: int): string = p.g.cellOf(col, row)
 proc `[]=`*(p: CellsProxy, col, row: int, v: string) =
   if p.g.cellOf(col, row) == v: return
+  p.g.dismissHint()
   p.g.putCell(col, row, v)
   let r = p.g.cellRect(col, row)
   if not r.isEmpty: p.g.invalidate(r)
@@ -1246,6 +1855,7 @@ proc `[]`*(p: LinesProxy, i: int): seq[string] =
 proc `[]=`*(p: LinesProxy, i: int, v: openArray[string]) =
   ## Assigns the first cells of column / row `i`; extra values are ignored,
   ## missing ones are left unchanged.
+  p.g.dismissHint()
   if p.byCol:
     for r in 0 ..< min(v.len, p.g.rowCount): p.g.putCell(i, r, v[r])
   else:
@@ -1261,18 +1871,47 @@ proc `[]=`*(p: AlignProxy, c: int, a: HAlign) =
   p.g.fAligns[c] = a
   p.g.invalidate()
 
+const AlignNames: array[HAlign, string] = ["taLeft", "taCenter", "taRight"]
+
+proc colAlignmentsText*(g: StringGrid): string =
+  ## The column alignments as text, "taLeft, taRight" (what a form file stores
+  ## for `colAlignments`); columns after the last one named are left aligned,
+  ## so "" means that all are.
+  var last = min(g.fAligns.len, g.colCount) - 1
+  while last >= 0 and g.fAligns[last] == taLeft: dec last
+  result = ""
+  for c in 0 .. last:
+    if c > 0: result.add ", "
+    result.add AlignNames[g.fAligns[c]]
+
+proc `colAlignmentsText=`*(g: StringGrid, v: string) =
+  ## Sets the alignment of every column from a comma-separated list; an empty
+  ## or unknown entry means `taLeft`. Set it after `colCount`.
+  g.fAligns.setLen(0)
+  var c = 0
+  for part in v.split(','):
+    let name = part.strip()
+    for a in HAlign:
+      if cmpIgnoreCase(name, AlignNames[a]) == 0: g.colAlignments[c] = a
+    inc c
+  g.invalidate()
+
 func sortColumn*(g: StringGrid): int = g.fSortCol
 func sortAscending*(g: StringGrid): bool = g.fSortAsc
 func sortOnHeaderClick*(g: StringGrid): bool = g.fSortOnHeader
 proc `sortOnHeaderClick=`*(g: StringGrid, v: bool) = g.fSortOnHeader = v
 
 proc clearCells*(g: StringGrid) =
+  g.dismissHint()
   g.fData.setLen(0)
   g.invalidate()
 
 proc insertRow*(g: StringGrid, at: int) =
-  ## Inserts an empty row at `at` (clamped to the scrolling rows).
+  ## Inserts an empty row at `at` (clamped to the scrolling rows). With a
+  ## `dataSource` insert it in the data instead.
+  if g.hasData and not g.fDataSync: return
   let i = min(max(at, g.fixedRows), g.rowCount)
+  g.dismissHint()
   g.endEdit(false)
   let was = g.currentCells
   inc g.fMoveQuiet
@@ -1290,7 +1929,9 @@ proc insertRow*(g: StringGrid, at: int) =
   g.notifyMoved(was)
 
 proc deleteRow*(g: StringGrid, at: int) =
+  if g.hasData and not g.fDataSync: return
   if at < g.fixedRows or at >= g.rowCount: return
+  g.dismissHint()
   g.endEdit(false)
   let was = g.currentCells
   inc g.fMoveQuiet
@@ -1340,7 +1981,8 @@ proc sortByColumn*(g: StringGrid, col: int, ascending = true,
   ## Stable sort of the scrolling rows by column `col` (the fixed rows stay;
   ## row heights follow their rows). The default order is `compareCells`,
   ## with each row's key computed once.
-  if col < 0 or col >= g.colCount: return
+  if col < 0 or col >= g.colCount or g.hasData: return   # the data has its order
+  g.dismissHint()
   g.endEdit(false)
   let first = g.fixedRows
   let n = g.rowCount - first
@@ -1380,13 +2022,16 @@ method setCellText*(g: StringGrid, col, row: int, text: string) =
 
 method clearSelectedCells*(g: StringGrid) =
   ## Only stored cells are visited, so selecting a million rows stays cheap.
-  if g.onGetEditText != nil:
+  if g.onGetEditText != nil or g.hasData:
     procCall clearSelectedCells(DrawGrid(g))
     return
   let s = g.selection
   for r in max(s.top, 0) .. min(s.bottom, g.fData.len - 1):
     for c in max(s.left, 0) .. min(s.right, g.fData[r].len - 1):
-      if g.fData[r][c].len > 0 and g.canEditCell(c, r): g.setCellText(c, r, "")
+      if r < g.fData.len and c < g.fData[r].len and
+         g.fData[r][c].len > 0 and g.canEditCell(c, r):
+        var val = ""
+        if g.validateCell(c, r, val): g.setCellText(c, r, val)
   g.invalidate()
 
 method measureColumn*(g: StringGrid, col: int): float32 =
@@ -1411,6 +2056,10 @@ method drawCell*(g: StringGrid, c: Canvas, col, row: int, rect: RectF,
   if g.onDrawCell != nil:
     g.onDrawCell(g, c, col, row, rect, state)
     return
+  if gdFixed notin state and g.getEditorKind(col, row) == gekCheckBox:
+    let txt = if g.onGetEditText != nil: g.cellText(col, row) else: g.cellOf(col, row)
+    g.drawCellCheck(c, rect, txt, state)
+    return
   var r = rect
   let isHeader = gdFixed in state
   let sorted = isHeader and col == g.fSortCol and row == g.fixedRows - 1 and
@@ -1424,6 +2073,11 @@ method drawCell*(g: StringGrid, c: Canvas, col, row: int, rect: RectF,
 
 method columnMoved*(g: StringGrid, fromCol, toCol: int) =
   let hi = max(fromCol, toCol)
+  if fromCol - g.fFixedCols in 0 ..< g.fFieldIdx.len and
+     toCol - g.fFixedCols in 0 ..< g.fFieldIdx.len:
+    let f = g.fFieldIdx[fromCol - g.fFixedCols]
+    g.fFieldIdx.delete(fromCol - g.fFixedCols)
+    g.fFieldIdx.insert(f, toCol - g.fFixedCols)
   for r in 0 ..< g.fData.len:
     if g.fData[r].len == 0: continue
     if g.fData[r].len <= hi: g.fData[r].setLen(hi + 1)
@@ -1444,8 +2098,163 @@ method fixedCellClicked*(g: StringGrid, col, row: int) =
     if g.fSortOnHeader:
       g.sortByColumn(col, not (g.fSortCol == col and g.fSortAsc))
 
+# --------------------------------------------------------------- data source
+
+proc bindSizes(g: StringGrid) =
+  if not g.hasData or g.fDataSync: return
+  let cols = g.fFixedCols + g.fFieldIdx.len
+  let rows = g.fFixedRows + g.fClient.source.count
+  if g.colCount == cols and g.rowCount == rows: return
+  g.fDataSync = true
+  try:
+    if g.fData.len > g.fFixedRows: g.fData.setLen(g.fFixedRows)
+    g.colCount = cols
+    g.rowCount = rows
+  finally: g.fDataSync = false
+
+proc followIndex(g: StringGrid) =
+  let i = g.fClient.source.index
+  if i < 0 or g.row == g.fFixedRows + i: return
+  let was = g.fDataSync
+  g.fDataSync = true
+  try: g.row = g.fFixedRows + i
+  finally: g.fDataSync = was
+
+proc bindData(g: StringGrid) =
+  ## Takes over the columns and rows of the source.
+  if not g.hasData: return
+  let s = g.fClient.source
+  g.fBoundTo = s.data
+  g.fFieldIdx.setLen(0)
+  if g.fDataFields.len == 0:
+    for i in 0 ..< s.data.fieldNames().len: g.fFieldIdx.add i
+  else:
+    for name in g.fDataFields:
+      let f = s.fieldIndex(name)
+      if f >= 0: g.fFieldIdx.add f
+  g.endEdit(false)
+  g.bindSizes()
+  g.followIndex()
+  g.invalidate()
+
+proc dropData(g: StringGrid) =
+  ## The rows that were shown are gone. A grid that showed none keeps its own,
+  ## as in the designer.
+  g.fFieldIdx.setLen(0)
+  if g.fBoundTo == nil: return
+  g.fBoundTo = nil
+  g.endEdit(false)
+  g.errorText = ""
+  if g.rowCount > g.fFixedRows: g.rowCount = g.fFixedRows
+  g.invalidate()
+
+method dataChanged(c: GridClient, change: DataChange, row: int) =
+  let g = c.grid
+  if not g.hasData:                     # the source lost its data
+    g.dropData()
+    return
+  case change
+  of dcRow: g.invalidate()
+  of dcReset:
+    # another list has other fields; the same one keeps the order of the columns
+    if g.fBoundTo != c.source.data: g.bindData()
+    else:
+      g.endEdit(false)
+      g.bindSizes()
+      g.followIndex()
+      g.invalidate()
+  of dcInserted, dcDeleted:
+    let was = g.fDataSync
+    g.fDataSync = true
+    try:
+      if change == dcInserted: g.insertRow(g.fFixedRows + row)
+      else: g.deleteRow(g.fFixedRows + row)
+    finally: g.fDataSync = was
+    g.bindSizes()                       # when a handler changed more meanwhile
+    g.followIndex()
+
+method indexChanged(c: GridClient) =
+  if c.grid.hasData and not c.grid.fDataSync: c.grid.followIndex()
+
+method flush(c: GridClient): bool = c.grid.endEdit(true)
+
+method sourceFreed(c: GridClient) =
+  c.source = nil
+  c.grid.fClient = nil
+  c.grid.dropData()
+
+method rowLeaving*(g: StringGrid, newRow: int): bool =
+  result = procCall rowLeaving(DrawGrid(g), newRow)
+  if not result or not g.hasData or g.fDataSync: return
+  let s = g.fClient.source
+  g.errorText = ""
+  g.fDataSync = true
+  try: result = s.moveTo(newRow - g.fFixedRows)
+  finally: g.fDataSync = false
+  if g.fClient == nil or g.fClient.source != s: return
+  g.bindSizes()
+  # a handler of the source went to yet another row
+  if s.index != newRow - g.fFixedRows:
+    g.followIndex()
+    result = false
+
+method validateCell*(g: StringGrid, col, row: int, value: var string): bool =
+  result = procCall validateCell(DrawGrid(g), col, row, value)
+  if not result or not g.isDataCell(col, row): return
+  if col - g.fFixedCols >= g.fFieldIdx.len: return false
+  # Stored here, where it can still be refused; `setCellText` then finds it done.
+  var message = ""
+  result = g.fClient.source.storeField(row - g.fFixedRows,
+                                       g.fFieldIdx[col - g.fFixedCols], value, message)
+  g.errorText = message
+
+method editEnded*(g: StringGrid) =
+  if g.hasData: g.errorText = ""
+  procCall editEnded(DrawGrid(g))
+
+method getEditorKind*(g: StringGrid, col, row: int): GridEditorKind =
+  ## A `bool` field has check boxes unless `colEditors` or the event says other.
+  result = procCall getEditorKind(DrawGrid(g), col, row)
+  if result == gekText and g.onGetEditorKind == nil and g.isDataCell(col, row) and
+     col - g.fFixedCols < g.fFieldIdx.len and
+     g.fClient.source.data.fieldKind(g.fFieldIdx[col - g.fFixedCols]) == dkBool:
+    result = gekCheckBox
+
+func dataSource*(g: StringGrid): DataSource =
+  if g.fClient == nil: nil else: g.fClient.source
+proc `dataSource=`*(g: StringGrid, s: DataSource) =
+  ## Shows the rows of `s`, read when they are painted. The current row and
+  ## `s.index` follow each other, and edited cells are stored in the data.
+  if s == g.dataSource or not g.fFollows: return
+  g.endEdit(false)
+  if g.fClient != nil: g.fClient.source.removeClient(g.fClient)
+  g.fClient = nil
+  if s != nil:
+    g.fClient = GridClient(grid: g, source: s)
+    s.addClient(g.fClient)
+  if not g.hasData: g.dropData()
+  g.bindData()
+
+func dataFields*(g: StringGrid): seq[string] = g.fDataFields
+proc `dataFields=`*(g: StringGrid, names: seq[string]) =
+  ## The fields to show, one per scrolling column; empty (default): all.
+  if names == g.fDataFields: return
+  g.fDataFields = names
+  g.bindData()
+
+proc ownRows*(g: StringGrid) =
+  ## For a descendant with rows of its own: `dataSource` does nothing.
+  g.fFollows = false
+
+method releaseResources*(g: StringGrid) =
+  if g.fClient != nil:
+    g.fClient.source.removeClient(g.fClient)
+    g.fClient = nil
+  procCall releaseResources(DrawGrid(g))
+
 proc initStringGrid*(g: StringGrid, owner: Component = nil) =
   g.initDrawGrid(owner)
+  g.fFollows = true
   g.fSortCol = -1
   g.fSortAsc = true
   g.fOptions = {goThumbTracking, goColSizing, goRangeSelect, goEditing, goTabs}
@@ -1475,6 +2284,7 @@ proc cellLines*(g: StringGrid): seq[string] =
 proc `cellLines=`*(g: StringGrid, v: seq[string]) =
   ## Replaces all cells by the rows of `v` (see `cellLines`); text outside the
   ## grid is dropped, so set it after `colCount` and `rowCount`.
+  g.dismissHint()
   g.endEdit(false)
   g.fData.setLen(0)
   for r, line in v:

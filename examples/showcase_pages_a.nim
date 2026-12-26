@@ -1,7 +1,7 @@
 ## Showcase pages 1 to 4: buttons and choices, text input, ranges, lists and trees.
 ## Each `buildXxx` fills the body panel of one page with plain constructors.
 
-import std/[strutils, sequtils, unicode]
+import std/[os, strutils, sequtils, unicode]
 import nimvcl
 import ./showcase_common
 
@@ -233,12 +233,23 @@ proc buildText*(ctx: Showcase, body: Container) =
   let echoBox = newPanel(left, "", 16, 336, 368, 160)
   echoBox.borderStyle = pbSingle
   echoBox.anchors = {akLeft, akTop, akRight, akBottom}
-  let greet = newLabel(echoBox, "", 14, 12, 340, 130)
+  let greet = newLabel(echoBox, "", 14, 12, 340, 102)
   greet.autoSize = false
   greet.wordWrap = true
   greet.font = font(size = 15)
+  let pathLbl = newLabel(echoBox, "/home/user/projects/nimvcl/examples/showcase_pages_a.nim", 14, 114, 340, 20)
+  pathLbl.ellipsisPosition = epPathEllipsis
+  pathLbl.muted = true
+  let rawAmp = newLabel(echoBox, "A & B (showAccelChar = false)", 14, 134, 340, 20)
+  rawAmp.showAccelChar = false
+  rawAmp.muted = true
+  let docsLink = newLinkLabel(echoBox, "Docs: <a href=\"https://nim-lang.org\">nim-lang.org</a>", 14, 134, 340, 20)
+  docsLink.alignment = taRight
+  docsLink.onLinkClick = proc(s: Control, href: string) =
+    greet.caption = "Clicked link: " & href
   proc update(s: Control) =
     var t = "Hello, " & (if name.text.len > 0: name.text else: "stranger") & "!"
+    if name.modified: t.add " (modified)"
     if pass.text.len > 0: t.add "\nPassword length: " & $pass.text.runeLen
     if age.text.len > 0: t.add "\nAge: " & age.text
     t.add "\nQuantity: " & $qty.value
@@ -268,8 +279,12 @@ proc buildText*(ctx: Showcase, body: Container) =
   let pos = newLabel(right, "", 262, 486)
   pos.anchors = {akRight, akBottom}
   pos.muted = true
-  proc count(s: Control) = pos.caption = $memo.lines.count & " lines"
+  proc count(s: Control) =
+    pos.caption = $memo.lines.count & " lines · " &
+                  $(memo.caretPos.line + 1) & ":" & $(memo.caretPos.col + 1)
   memo.onChange = count
+  memo.onSelectionChange = count
+  memo.followEnd = true
   count(nil)
 
 # ============================================================ 3. ranges
@@ -336,18 +351,26 @@ proc buildRanges*(ctx: Showcase, body: Container) =
     bar.position = if bar.position >= bar.max: 0 else: bar.position + 1
   let run = newCheckBox(t, "&Running", false, 16, 154)
   run.hint = "The Timer fires onTimer every 40 ms"
-  run.onChange = proc(s: Control) = tick.enabled = run.checked
+  let task = newCheckBox(t, "Also on the &taskbar button", false, 16, 182)
+  task.hint = "SDL 3.4; on Linux the desktop finds the program by its .desktop file"
+  task.onChange = proc(s: Control) = bar.showInTaskbar = task.checked
   let reset = newButton(t, "Re&set", 140, 148, 90, 32)
   reset.onClick = proc(s: Control) = bar.position = 0
   let step = newButton(t, "&Step", 240, 148, 90, 32)
   step.onClick = proc(s: Control) = bar.stepBy(10)
+  let spinner = newBusyIndicator(t, "Working...", false, 350, 150, 150, 28)
+  spinner.hint = "Animates while active and showing"
+  run.onChange = proc(s: Control) =
+    tick.enabled = run.checked
+    spinner.active = run.checked
   ctx.addHook(2, proc(on: bool) =
     # the animation runs only while this page is visible
     if on and not ctx.shotMode:
       run.checked = true
     elif not on:
       run.checked = false
-    tick.enabled = run.checked)
+    tick.enabled = run.checked
+    spinner.active = run.checked)
   if ctx.shotMode: bar.position = 62
 
   # ---- scrollbar
@@ -359,6 +382,14 @@ proc buildRanges*(ctx: Showcase, body: Container) =
   sb.pageSize = 40
   sb.position = 60
   let sl = newLabel(sc, "", 16, 80)
+  let showToastBtn = newButton(sc, "Show &toast", 418, 72, 112, 32)
+  showToastBtn.anchors = {akTop, akRight}
+  let toast = newToast(sc, "Saved (closes in 3 s)", tkSuccess, 16, 72, 390, 34)
+  toast.anchors = {akLeft, akTop, akRight}
+  toast.duration = 3000
+  toast.visible = false
+  showToastBtn.onClick = proc(s: Control) =
+    toast.show("Saved (closes in 3 s)", tkSuccess)
   proc ssync(s: Control) = sl.caption = "Position " & $int(sb.position) & " of 0 .. 200 (page size 40)"
   sb.onChange = ssync
   ssync(nil)
@@ -390,9 +421,12 @@ proc sizeText(n: int): string =
 proc buildLists*(ctx: Showcase, body: Container) =
   let pages = newPageControl(body)
   pages.align = alClient
+  pages.images = ctx.icons
+  pages.allowTabReorder = true
   ctx.listPages = pages
   # ------------------------------------------------ ListBox
   let lbSheet = newTabSheet(pages, "&ListBox")
+  lbSheet.imageIndex = icFile
   let fruit = ["Apple", "Apricot", "Banana", "Blackberry", "Blueberry", "Cherry",
                "Coconut", "Cranberry", "Date", "Fig", "Grape", "Grapefruit", "Guava",
                "Kiwi", "Lemon", "Lime", "Lychee", "Mango", "Melon", "Nectarine",
@@ -443,6 +477,7 @@ proc buildLists*(ctx: Showcase, body: Container) =
   let root = tree.items.addChild(nil, "nimvcl")
   root.imageIndex = icFolder
   root.selectedIndex = icOpen
+  root.bold = true
   proc dir(parent: TreeNode, text: string): TreeNode =
     result = parent.addChild(text)
     result.imageIndex = icFolder
@@ -490,6 +525,19 @@ proc buildLists*(ctx: Showcase, body: Container) =
     info.caption = "level " & $n.level & ", " & $n.childCount & " children"
     ctx.say "Tree: " & path.caption
   tree.selected = core.children[1]
+  tree.dragMode = dmAutomatic
+  tree.onDragOver = proc(s, src: Control, x, y: float32, st: DragState, accept: var bool) =
+    let dragged = tree.selected
+    let target = tree.nodeAt(pointF(x, y))
+    accept = src == tree and dragged != nil and target != nil and
+             target != dragged and not dragged.isAncestorOf(target)
+  tree.onDragDrop = proc(s, src: Control, x, y: float32) =
+    let dragged = tree.selected
+    let target = tree.dropTarget
+    if src == tree and dragged != nil and target != nil and
+       target != dragged and not dragged.isAncestorOf(target):
+      dragged.moveTo(target, naAddChild)
+      ctx.say "Moved " & dragged.text & " into " & target.text
   let lines = newCheckBox(trSheet, "Show &lines", true, 360, 120)
   lines.onChange = proc(s: Control) = tree.showLines = lines.checked
   let chk = newCheckBox(trSheet, "Check &boxes", false, 360, 150)
@@ -505,6 +553,24 @@ proc buildLists*(ctx: Showcase, body: Container) =
   hintL.autoSize = false
   hintL.wordWrap = true
 
+  let table = newTreeView(trSheet, 360, 300, 434, 186)      # a tree with columns
+  table.anchors = {akLeft, akTop, akRight, akBottom}
+  table.images = ctx.icons
+  table.rowSelect = true
+  table.gridLines = true
+  table.columns.add("Task", 210)
+  table.columns.add("Hours", 80, taRight)
+  table.columns.add("Who", 120)
+  table.nodeLines = @["Release 1.0\t34\tAda", "  Write the manual\t12\tGrace",
+                      "  Test on Windows\t6\tLinus", "Release 1.1\t9\tAda",
+                      "  Printing\t9\tKen"]
+  table.itemImages = @[$icFolder, $icFile, $icFile, $icFolder, $icFile]
+  table.expandAll()
+  table.onColumnClick = proc(s: Control, column: TreeColumn) =
+    let again = table.sortColumn == column.index and table.sortOrder == soAscending
+    table.sortByColumn(column.index, if again: soDescending else: soAscending)
+  if ctx.shotMode: table.sortByColumn(0)
+
   # ------------------------------------------------ ListView
   let lvSheet = newTabSheet(pages, "List&View")
   let lv = newListView(lvSheet, 16, 56, 790, 436)
@@ -513,8 +579,9 @@ proc buildLists*(ctx: Showcase, body: Container) =
   lv.largeImages = ctx.bigIcons
   lv.viewStyle = vsReport
   lv.multiSelect = true
+  lv.allowColumnReorder = true
   lv.readOnly = true
-  lv.columns.add("Name", 220)
+  lv.columns.add("Name", 220).stretch = true
   lv.columns.add("Type", 130)
   lv.columns.add("Size", 110, taRight)
   lv.columns.add("Modified", 120)
@@ -548,3 +615,92 @@ proc buildLists*(ctx: Showcase, body: Container) =
   grid.onChange = proc(s: Control) = lv.gridLines = grid.checked
   let hl = ctx.mutedLabel(lvSheet, "Click a column header to sort.", 520, 20)
   lv.itemIndex = 4
+
+  # ------------------------------------------------ Drag & clipboard
+  let dcSheet = newTabSheet(pages, "&Drag && clipboard")
+  dcSheet.imageIndex = icImage
+  proc teamList(parent: Container, x, y, w, h: float32, items: openArray[string]): ListBox =
+    ## Items can be dragged within the list and to any other list made here.
+    let box = newListBox(parent, x, y, w, h)
+    box.items = items
+    box.dragMode = dmAutomatic
+    box.onDragOver = proc(s, src: Control, x, y: float32, st: DragState, accept: var bool) =
+      accept = src of ListBox and ListBox(src).itemIndex >= 0
+    box.onDragDrop = proc(s, src: Control, x, y: float32) =
+      let source = ListBox(src)
+      let i = source.itemIndex
+      var at = if box.dropTarget >= 0: box.dropTarget else: box.items.len
+      let text = source.items[i]
+      source.items.delete i
+      at = min(at, box.items.len)
+      box.items.insert(at, text)
+      box.itemIndex = at
+      ctx.say text & " moved"
+    box
+  discard newLabel(dcSheet, "Drag names between the lists", 16, 14)
+  discard teamList(dcSheet, 16, 40, 180, 300, ["Ada", "Blaise", "Charles", "Dennis", "Edsger"])
+  discard teamList(dcSheet, 212, 40, 180, 300, ["Grace"])
+  let other = newButton(dcSheet, "&Another window", 16, 354, 160, 32)
+  other.onClick = proc(s: Control) =
+    let w = newForm(nil, 240, 300)
+    w.caption = "Drop here too"
+    w.onClose = proc(s: Form, action: var CloseAction) = action = caFree
+    let l = teamList(w, 12, 12, 216, 276, ["Barbara"])
+    l.anchors = {akLeft, akTop, akRight, akBottom}
+    w.show()
+  discard newLabel(dcSheet, "A picture on the clipboard", 430, 14)
+  let pic = newImageControl(dcSheet, ctx.bigIcons[icImage], 430, 40, 340, 300)
+  pic.proportional = true
+  pic.stretch = true
+  let copyPic = newButton(dcSheet, "&Copy picture", 430, 354, 130, 32)
+  copyPic.onClick = proc(s: Control) =
+    Application.clipboardImage = pic.picture
+    ctx.say "Picture copied"
+  let pastePic = newButton(dcSheet, "&Paste picture", 572, 354, 130, 32)
+  pastePic.onClick = proc(s: Control) =
+    var img = Application.clipboardImage
+    if img == nil:                         # a picture file copied in a file manager
+      for path in Application.clipboardFiles:
+        try:
+          img = loadImage(path)
+          break
+        except ImageError, IOError: discard
+    if img != nil: pic.picture = img
+    ctx.say(if img == nil: "No picture on the clipboard"
+            else: "Pasted " & $img.width & " x " & $img.height)
+
+  # ------------------------------------------------ ShellTreeView and ShellListView
+  let flSheet = newTabSheet(pages, "&Files")
+  flSheet.imageIndex = icFolder
+  let bar = newPanel(flSheet, "", 0, 0, 800, 44)
+  bar.align = alTop
+  bar.borderStyle = pbNone
+  let up = newButton(bar, "&Up", 12, 7, 60, 30)
+  up.hint = "The parent folder (Backspace)"
+  let filter = newEdit(bar, "", 84, 8, 160, 28)
+  filter.placeholder = "Filter: *.nim;*.md"
+  let icons = newCheckBox(bar, "Large &icons", false, 260, 10)
+  let hidden = newCheckBox(bar, "&Hidden files", false, 380, 10)
+  let where = ctx.mutedLabel(flSheet, "", 12, 0, 780, 26)
+  where.align = alBottom
+  let folders = newShellTreeView(flSheet, "", 0, 0, 230, 400)
+  folders.align = alLeft
+  newSplitter(flSheet, alLeft)
+  let files = newShellListView(flSheet)
+  files.align = alClient
+  files.multiSelect = true
+  up.onClick = proc(s: Control) = files.goUp()
+  filter.onChange = proc(s: Control) = files.filter = filter.text
+  icons.onChange = proc(s: Control) =
+    files.viewStyle = if icons.checked: vsIcon else: vsReport
+  hidden.onChange = proc(s: Control) =
+    files.showHidden = hidden.checked
+    folders.showHidden = hidden.checked
+  files.onDirectoryChange = proc(s: Control) = where.caption = files.directory
+  files.onOpenFile = proc(s: Control, path: string) = Application.openFile(path)
+  folders.fileList = files
+  if ctx.shotMode:
+    folders.root = "src"
+    folders.path = "src/nimvcl"
+  ctx.addHook(3, proc(on: bool) =               # reads the disk when it is first seen
+    if on and files.directory.len == 0: folders.path = getHomeDir())

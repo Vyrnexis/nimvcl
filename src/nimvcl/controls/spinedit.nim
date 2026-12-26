@@ -17,7 +17,7 @@
 
 import std/strutils
 import ../core/timer
-import ./[common, edit, rangevalue]
+import ./[common, edit, editbase, rangevalue]
 
 type
   SpinButtons* = ref object of Control
@@ -26,17 +26,12 @@ type
     onPress*: proc(dir: int)
     onRelease*: proc()
 
-  SpinField = ref object of Edit
-    spin: SpinEdit                 ## the inner edit follows the spin edit's `color`
-
-  SpinEdit* = ref object of Container
-    edit*: Edit
+  SpinEdit* = ref object of EditBase
     buttons*: SpinButtons
     fRng: RangeValue
     fInc: int
     repeat: Timer
     repeatDir: int
-    onChange*: NotifyEvent
 
 const
   SpinButtonWidth = 20'f32
@@ -45,6 +40,7 @@ const
 
 # ---------------------------------------------------------- SpinButtons
 
+func isPressed*(b: SpinButtons): bool = b.pressedDir != 0
 func halfAt(b: SpinButtons, y: float32): int =
   if y < b.height / 2: 1 else: -1
 
@@ -87,8 +83,6 @@ method doMouseLeave*(b: SpinButtons) =
   b.hotDir = 0
   b.invalidate()
   procCall doMouseLeave(Control(b))
-
-method colorOwner*(e: SpinField): Control = e.spin
 
 method paint*(b: SpinButtons, c: Canvas) =
   let t = b.theme
@@ -169,11 +163,19 @@ proc syncText(s: SpinEdit) =
 proc moved(s: SpinEdit, changed: bool) =
   s.syncText()               # also restores text the user messed up
   if changed:
+    s.notifyValue()
     let h = s.onChange        # copy: the handler may clear or replace itself
     if h != nil: h(s)
 
 proc `value=`*(s: SpinEdit, v: int) =
   s.moved(s.fRng.setPos(v))
+
+method hasValue*(s: SpinEdit): bool = true
+method valueText*(s: SpinEdit): string = $s.value
+method setValueText*(s: SpinEdit, text: string): bool =
+  var n = 0
+  result = parseWhole(text, n)
+  if result: s.value = n
 
 proc `minValue=`*(s: SpinEdit, v: int) =
   s.moved(s.fRng.setMin(v))
@@ -188,20 +190,26 @@ proc commit*(s: SpinEdit) =
   if ok: s.value = n
   else: s.syncText()
 
+method commitText*(s: SpinEdit) = s.commit()
+method canStep*(s: SpinEdit): bool = true
+method canStepPages*(s: SpinEdit): bool = true
+method selectAllAfterStep*(s: SpinEdit): bool = true
+
 proc stepBy*(s: SpinEdit, dir: int, count = 1) =
   ## Commits pending text, then moves `value` by `dir * count * increment`.
   s.commit()
-  let d = dir * count * s.fInc
-  s.value =                      # saturating: a range up to high(int) cannot overflow
-    if d > 0 and s.fRng.pos > high(int) - d: high(int)
-    elif d < 0 and s.fRng.pos < low(int) - d: low(int)
-    else: s.fRng.pos + d
+  func size(n: int): int = (if n == low(int): high(int) else: abs(n))
+  let d = satMul(satMul(size(dir), size(count)), s.fInc)
+  let back = (dir < 0) != (count < 0)
+  s.value = satAdd(s.fRng.pos, (if back: -d else: d), s.fRng.lo, s.fRng.hi)
+
+method stepValue*(s: SpinEdit, dir: int, count = 1) = s.stepBy(dir, count)
 
 proc repeatTick*(s: SpinEdit) =
   ## One auto-repeat step (the timer's handler); no-op, and the repeat stops,
-  ## when no button is held.
+  ## when no button is held or the value can no longer be edited.
   if s.repeatDir == 0: return
-  if s.buttons.pressedDir == 0:
+  if s.buttons.pressedDir == 0 or s.edit.readOnly or not s.isEnabled:
     s.stopRepeat()
     return
   s.stepBy(s.repeatDir)
@@ -209,24 +217,21 @@ proc repeatTick*(s: SpinEdit) =
 
 method doMouseWheel*(s: SpinEdit, shift: ShiftState, dx, dy: float32,
                      handled: var bool) =
-  if not handled and dy != 0 and s.edit.focused:
+  if not handled and dy != 0 and s.edit.focused and not s.edit.readOnly:
     let n = max(int(abs(dy)), 1)
     s.stepBy(if dy > 0: 1 else: -1, n)
     handled = true
   procCall doMouseWheel(Control(s), shift, dx, dy, handled)
 
-method doExit*(e: SpinField) =
+method onEditExit*(s: SpinEdit) =
   ## The commit lives here, not in `onExit`, which the application may replace.
-  e.spin.stopRepeat()
-  e.spin.commit()
-  procCall doExit(Edit(e))
-  e.spin.invalidate()
+  s.stopRepeat()
+  s.commit()
 
-method doEnter*(e: SpinField) =
-  procCall doEnter(Edit(e))
-  e.spin.invalidate()                 # the focus ring is the spin's
+method onEditEnter*(s: SpinEdit) =
+  s.invalidate()                 # the focus ring is the spin's
 
-proc spinFilter(s: SpinEdit, text: string): string =
+method editFilter*(s: SpinEdit, text: string): string =
   for i, ch in text:
     if ch in {'0'..'9'} or
        (ch == '-' and s.fRng.lo < 0 and i == 0 and s.edit.selStart == 0): result.add ch
@@ -240,10 +245,8 @@ method releaseResources*(s: SpinEdit) =
   if s.repeat != nil: s.repeat.free()
   procCall releaseResources(Container(s))
 
-method focusTarget*(s: SpinEdit): Control = s.edit
-
 proc initSpinEdit*(s: SpinEdit, owner: Component = nil) =
-  s.initContainer(owner)
+  s.initEditBase(owner, borderless = true)
   s.fRng.lo = 0
   s.fRng.hi = 100
   s.fInc = 1
@@ -251,44 +254,18 @@ proc initSpinEdit*(s: SpinEdit, owner: Component = nil) =
   s.repeat = newTimer(nil, RepeatDelayMs)
   s.repeat.onTimer = proc(t: Timer) = s.repeatTick()
   s.padding = spacing(2)
-  let e = SpinField(spin: s)
-  e.initEdit(s)
-  s.insertControl e
-  e.borderStyle = ebNone
-  e.align = alClient
-  e.text = "0"
-  s.edit = e
-  e.onKeyPress = proc(sender: Control, text: var string) =
-    text = s.spinFilter(text)
-  e.onKeyDown = proc(sender: Control, key: var Key, shift: ShiftState) =
-    if (ssCtrl in shift and key == 'v'.key) or
-       (ssShift in shift and key == keyInsert and ssCtrl notin shift):
-      if not e.readOnly:                 # paste keeps the digits only
-        discard e.insertText(s.spinFilter(editClipboardGet()))
-      key = Key(0)
-      return
-    if shift * {ssCtrl, ssAlt, ssSuper} != {}: return
-    if key == keyUp: s.stepBy(1)
-    elif key == keyDown: s.stepBy(-1)
-    elif key == keyPageUp: s.stepBy(1, 10)
-    elif key == keyPageDown: s.stepBy(-1, 10)
-    elif key == keyEnter:
-      s.commit()
-      e.selectAll()
-      return                        # Enter stays available to a default button
-    else: return
-    e.selectAll()
-    key = Key(0)
+  s.edit.text = "0"
   let b = SpinButtons()
   b.initControl(s)
   b.setBounds(0, 0, SpinButtonWidth, s.height)
   b.align = alRight
   b.onPress = proc(dir: int) =
     s.edit.setFocus()
-    s.stepBy(dir)
+    if s.edit.readOnly: return
     s.repeatDir = dir
     s.repeat.interval = RepeatDelayMs
     s.repeat.enabled = true
+    s.stepBy(dir)                  # last: `onChange` may end the press
   b.onRelease = proc() = s.stopRepeat()
   s.insertControl b
   s.buttons = b

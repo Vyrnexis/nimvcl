@@ -15,7 +15,8 @@
 ##
 ## * Lines are UTF-8 without terminators; there is always at least one line.
 ##   Only "\n" separates lines. A "\r" directly before a "\n" is the CRLF
-##   terminator and is stripped; a lone "\r" stays in the line text.
+##   terminator and is stripped; a lone "\r" is a line break as well (see
+##   `LoadReport.loneCr`).
 ##   `lineEnding` (dominant style: LF or CRLF), `mixedEndings` and
 ##   `trailingNewline` are detected on load and used by `toText` / `saveFile`,
 ##   so an untouched file is written back identically (a file with mixed
@@ -48,12 +49,14 @@
 
 import std/syncio
 import std/[strutils, os]
-import ./textutil
+import ./[textutil, textencoding]
 export textutil.snapIndex, textutil.prevBoundary, textutil.nextBoundary,
+       textutil.snapCluster, textutil.prevCluster, textutil.nextCluster,
        textutil.runeCount, textutil.runeColOf, textutil.byteOfRuneCol,
        textutil.wordLeftIn, textutil.wordRightIn, textutil.wordRangeIn,
        textutil.identRangeIn, textutil.CharClass, textutil.charClass,
        textutil.isIdentRune, textutil.endOfInsert
+export textencoding.TextEncoding, textencoding.encodingName
 
 type
   CodePos* = tuple[line, col: int]
@@ -70,7 +73,8 @@ type
     lineEnding*: LineEnding   ## the dominant style
     mixedEndings*: bool       ## both LF and CRLF terminators were present
     trailingNewline*: bool
-    bom*: bool                ## the data started with a UTF-8 BOM (kept on save)
+    bom*: bool                ## the data started with a BOM (kept on save)
+    encoding*: TextEncoding   ## detected or forced encoding of the file
     loneCr*: int              ## lone "\r" characters that were made line breaks
 
   EditKind* = enum
@@ -100,6 +104,7 @@ type
     sels: seq[Selection]
     fTabWidth: int
     fLineEnding: LineEnding
+    fEncoding: TextEncoding
     fMixed: bool
     fReadOnly: bool
     fBom: bool
@@ -209,6 +214,7 @@ func lineLen*(m: CodeModel, i: int): int = m.lines[i].len
 func docEnd*(m: CodeModel): CodePos = (m.lines.high, m.lines[m.lines.high].len)
 func tabWidth*(m: CodeModel): int = m.fTabWidth
 func lineEnding*(m: CodeModel): LineEnding = m.fLineEnding
+func encoding*(m: CodeModel): TextEncoding = m.fEncoding
 func mixedEndings*(m: CodeModel): bool = m.fMixed
 func readOnly*(m: CodeModel): bool = m.fReadOnly
 func hasBom*(m: CodeModel): bool = m.fBom
@@ -599,7 +605,7 @@ proc deleteBackward*(m: CodeModel, word = false): bool =
   var a: CodePos
   if c.col > 0:
     a = (c.line, if word: wordLeftIn(m.lines[c.line], c.col)
-                 else: prevBoundary(m.lines[c.line], c.col))
+                 else: prevCluster(m.lines[c.line], c.col))
   elif c.line > 0: a = (c.line - 1, m.lines[c.line - 1].len)
   else: return false
   m.replace(a, c, "", if word: ekOther else: ekDelBack)
@@ -610,7 +616,7 @@ proc deleteForward*(m: CodeModel, word = false): bool =
   var b: CodePos
   if c.col < m.lines[c.line].len:
     b = (c.line, if word: wordRightIn(m.lines[c.line], c.col)
-                 else: nextBoundary(m.lines[c.line], c.col))
+                 else: nextCluster(m.lines[c.line], c.col))
   elif c.line < m.lines.high: b = (c.line + 1, 0)
   else: return false
   m.replace(c, b, "", if word: ekOther else: ekDelFwd)
@@ -707,9 +713,10 @@ proc memchrNl(p: pointer, n: int): int =
   let r = memchr(p, 10, csize_t(n))
   if r == nil: -1 else: cast[int](r) - cast[int](p)
 
-proc loadLines(m: CodeModel, data: string, off, bytes, loneCr: int, bom: bool): LoadReport =
+proc loadLines(m: CodeModel, data: string, off, bytes, loneCr: int, bom: bool,
+               enc = teUtf8, preInvalid = 0): LoadReport =
   let oldN = m.lines.len
-  var invalid = 0
+  var invalid = preInvalid
   let bad = firstInvalidUtf8(data)
   var fixLines = bad >= 0           # repair line by line below
   var crlf = 0
@@ -735,6 +742,7 @@ proc loadLines(m: CodeModel, data: string, off, bytes, loneCr: int, bom: bool): 
       newLines[i] = repairUtf8(newLines[i], invalid)
   m.lines = move newLines
   m.fBom = bom
+  m.fEncoding = enc
   m.fLineEnding = if crlf > lf: leCRLF else: leLF
   m.fMixed = crlf > 0 and lf > 0
   m.sels = @[sel((0, 0))]
@@ -744,34 +752,71 @@ proc loadLines(m: CodeModel, data: string, off, bytes, loneCr: int, bom: bool): 
   m.breakGroup()
   m.savedStep = 0
   m.fModified = false
-  result = LoadReport(bytes: bytes, bom: bom, loneCr: loneCr, lines: m.lines.len, invalidBytes: invalid,
-                      lineEnding: m.fLineEnding, mixedEndings: m.fMixed,
+  result = LoadReport(bytes: bytes, bom: bom, encoding: enc, loneCr: loneCr, lines: m.lines.len,
+                      invalidBytes: invalid, lineEnding: m.fLineEnding, mixedEndings: m.fMixed,
                       trailingNewline: m.trailingNewline)
   m.fireChanged(0, oldN, m.lines.len)
   m.fireSel()
 
-proc loadText*(m: CodeModel, data: string): LoadReport =
-  ## Replaces the whole document with `data` (raw file bytes): remembers and
-  ## strips a UTF-8 BOM (`hasBom`), detects the line ending style (a lone "\r"
-  ## is a line break like "\n"), repairs invalid UTF-8 (U+FFFD) and clears the
-  ## history.
-  let bom = data.len >= 3 and data[0] == '\xEF' and data[1] == '\xBB' and data[2] == '\xBF'
-  let off = if bom: 3 else: 0
+proc loadText*(m: CodeModel, data: string, encoding: TextEncoding): LoadReport =
+  ## Replaces the whole document with `data` decoded using `encoding`:
+  ## remembers and strips a matching BOM (`hasBom`), detects the line ending
+  ## style (a lone "\r" is a line break like "\n"), replaces invalid bytes and
+  ## unpaired surrogates with U+FFFD, and clears the history.
+  if encoding == teUtf8:
+    let bom = data.len >= 3 and data[0] == '\xEF' and data[1] == '\xBB' and data[2] == '\xBF'
+    let off = if bom: 3 else: 0
+    var lone = 0
+    var cr = data.find('\r', off)
+    while cr >= 0:
+      if cr + 1 >= data.len or data[cr + 1] != '\n': inc lone
+      cr = data.find('\r', cr + 1)
+    if lone == 0: return m.loadLines(data, off, data.len, 0, bom, teUtf8, 0)
+    var fixed = newStringOfCap(data.len)
+    var i = off
+    while i < data.len:
+      if data[i] == '\r':
+        if i + 1 < data.len and data[i + 1] == '\n': fixed.add '\r'
+        else: fixed.add '\n'
+      else: fixed.add data[i]
+      inc i
+    return m.loadLines(fixed, 0, data.len, lone, bom, teUtf8, 0)
+  var preInvalid = 0
+  var bom = false
+  let decoded = decodeText(data, encoding, preInvalid, bom)
   var lone = 0
-  var cr = data.find('\r', off)
+  var cr = decoded.find('\r')
   while cr >= 0:
-    if cr + 1 >= data.len or data[cr + 1] != '\n': inc lone
-    cr = data.find('\r', cr + 1)
-  if lone == 0: return m.loadLines(data, off, data.len, 0, bom)
-  var fixed = newStringOfCap(data.len)
-  var i = off
-  while i < data.len:
-    if data[i] == '\r':
-      if i + 1 < data.len and data[i + 1] == '\n': fixed.add '\r'
+    if cr + 1 >= decoded.len or decoded[cr + 1] != '\n': inc lone
+    cr = decoded.find('\r', cr + 1)
+  if lone == 0: return m.loadLines(decoded, 0, data.len, 0, bom, encoding, preInvalid)
+  var fixed = newStringOfCap(decoded.len)
+  var i = 0
+  while i < decoded.len:
+    if decoded[i] == '\r':
+      if i + 1 < decoded.len and decoded[i + 1] == '\n': fixed.add '\r'
       else: fixed.add '\n'
-    else: fixed.add data[i]
+    else: fixed.add decoded[i]
     inc i
-  m.loadLines(fixed, 0, data.len, lone, bom)
+  m.loadLines(fixed, 0, data.len, lone, bom, encoding, preInvalid)
+
+proc loadText*(m: CodeModel, data: string): LoadReport =
+  ## Replaces the whole document with `data` (raw file bytes): detects the
+  ## encoding (BOM first, then clear UTF-16 pattern, else UTF-8), remembers and
+  ## strips a matching BOM (`hasBom`), detects the line ending style (a lone
+  ## "\r" is a line break like "\n"), repairs invalid sequences (U+FFFD) and
+  ## clears the history.
+  m.loadText(data, detectEncoding(data))
+
+proc setEncoding*(m: CodeModel, e: TextEncoding) =
+  ## Changes the encoding `saveFile` / `saveCopy` write. The text is not
+  ## changed and the document counts as modified until it is saved again.
+  ## UTF-16 is written with a BOM (`hasBom`), the others without one.
+  if e == m.fEncoding: return
+  m.fEncoding = e
+  m.fBom = e in {teUtf16LE, teUtf16BE}
+  m.fModified = true
+  m.savedStep = -1
 
 proc setLineEnding*(m: CodeModel, e: LineEnding) =
   ## Changes the terminator `toText` / `saveFile` write. The document counts as
@@ -789,13 +834,19 @@ proc readTextFile*(path: string): string =
     result = result[3 .. ^1]
 
 proc loadFile*(m: CodeModel, path: string): LoadReport =
-  ## Reads `path` (raises IOError if it cannot be read). A UTF-8 BOM is
-  ## stripped and remembered (`hasBom`).
+  ## Reads `path` (raises IOError if it cannot be read), detects the encoding
+  ## and strips/remembers any matching BOM (`hasBom`).
   m.loadText(readFile(path))
 
+proc loadFile*(m: CodeModel, path: string, encoding: TextEncoding): LoadReport =
+  ## Reads `path` (raises IOError if it cannot be read) and decodes it with
+  ## `encoding`.
+  m.loadText(readFile(path), encoding)
+
 proc setText*(m: CodeModel, s: string) =
-  ## Programmatic replacement (line endings detected like `loadText`).
-  discard m.loadText(s)
+  ## Programmatic replacement by the UTF-8 text `s` (line endings detected like
+  ## `loadText`); the encoding becomes UTF-8.
+  discard m.loadText(s, teUtf8)
 
 proc c_fflush(f: File): cint {.importc: "fflush", header: "<stdio.h>".}
 proc c_ferror(f: File): cint {.importc: "ferror", header: "<stdio.h>".}
@@ -891,6 +942,15 @@ proc saveCopy*(m: CodeModel, path: string, ensureTrailingNewline = false) =
   ## The temporary file has a name of its own and is created by this call
   ## (a file or link already there is never written through or removed).
   ## Raises IOError on failure.
+  let enc = m.fEncoding
+  if enc != teUtf8:
+    for i, l in m.lines:
+      let bad = firstUnencodable(l, enc)
+      if bad >= 0:
+        let col = runeColOf(l, bad) + 1
+        raise newException(IOError,
+          "cannot encode as " & encodingName(enc) &
+          ": unencodable character at line " & $(i + 1) & ", column " & $col)
   let eol = eolString(m.fLineEnding)
   var tmp: string
   var written = 0
@@ -904,13 +964,30 @@ proc saveCopy*(m: CodeModel, path: string, ensureTrailingNewline = false) =
         written += chunk.len
         chunk.setLen 0
     var chunk = newStringOfCap(1 shl 20)
-    if m.fBom: chunk.add "\xEF\xBB\xBF"
-    for i, l in m.lines:
-      if i > 0: chunk.add eol
-      chunk.add l
-      if chunk.len >= (1 shl 20) - 256: f.put chunk
-    if ensureTrailingNewline and not m.trailingNewline and m.docEnd != (0, 0):
-      chunk.add eol
+    if enc == teUtf8:
+      if m.fBom: chunk.add Utf8Bom
+      for i, l in m.lines:
+        if i > 0: chunk.add eol
+        chunk.add l
+        if chunk.len >= (1 shl 20) - 256: f.put chunk
+      if ensureTrailingNewline and not m.trailingNewline and m.docEnd != (0, 0):
+        chunk.add eol
+    else:
+      var head = ""                   # what `detectEncoding` will look at
+      for i, l in m.lines:
+        if i > 0: head.appendEncoded(eol, enc)
+        head.appendEncoded(l, enc)
+        if head.len >= 4096: break
+      # UTF-16 that would not be recognized without its mark gets one
+      if m.fBom or (enc in {teUtf16LE, teUtf16BE} and detectEncoding(head) != enc):
+        chunk.add bomBytes(enc)
+      let eolEnc = encodeText(eol, enc, false)
+      for i, l in m.lines:
+        if i > 0: chunk.add eolEnc
+        chunk.appendEncoded(l, enc)
+        if chunk.len >= (1 shl 20) - 256: f.put chunk
+      if ensureTrailingNewline and not m.trailingNewline and m.docEnd != (0, 0):
+        chunk.add eolEnc
     f.put chunk
     # buffered data is only written here: errors of the flush and the close
     # (a full disk, a size limit) must fail the save, not be dropped
@@ -979,12 +1056,13 @@ func wordRightPos*(m: CodeModel, p: CodePos): CodePos =
   else: (p.line, wordRightIn(m.lines[p.line], p.col))
 
 func prevPos*(m: CodeModel, p: CodePos): CodePos =
-  ## One codepoint left; crosses to the end of the previous line.
-  if p.col > 0: (p.line, prevBoundary(m.lines[p.line], p.col))
+  ## One grapheme cluster left; crosses to the end of the previous line.
+  if p.col > 0: (p.line, prevCluster(m.lines[p.line], p.col))
   elif p.line > 0: (p.line - 1, m.lines[p.line - 1].len)
   else: p
 
 func nextPos*(m: CodeModel, p: CodePos): CodePos =
-  if p.col < m.lines[p.line].len: (p.line, nextBoundary(m.lines[p.line], p.col))
+  ## One grapheme cluster right; crosses to the start of the next line.
+  if p.col < m.lines[p.line].len: (p.line, nextCluster(m.lines[p.line], p.col))
   elif p.line < m.lines.high: (p.line + 1, 0)
   else: p

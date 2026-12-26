@@ -480,6 +480,25 @@ suite "ObjectInspector":
              shift = {ssLeft})
     r.f.feed(ekMouseUp, r.ins.clientToForm(pointF(x0 + 40, y)).x, r.ins.clientToForm(pointF(x0, y)).y)
     check r.ins.splitX == x0 + 40
+    # the mouse shows where the divider is, on both sides of it
+    for (dx, cursor) in [(-5'f32, crSizeWE), (5'f32, crSizeWE), (-12'f32, crDefault)]:
+      let p = r.ins.clientToForm(pointF(r.ins.splitX + dx, y))
+      r.f.feed(ekMouseMove, p.x, p.y)
+      check r.ins.cursor == cursor
+    # a double click fits the longest name
+    r.ins.splitX = 60
+    let p = r.ins.clientToForm(pointF(60, y))
+    r.f.feed(ekMouseDown, p.x, p.y, clicks = 2)
+    r.f.feed(ekMouseUp, p.x, p.y)
+    check r.ins.splitX > 60
+    for i in 0 ..< r.ins.rowCount: check r.ins.rowHint(i) == ""
+    # a narrow inspector does not forget the width
+    let fit = r.ins.splitX
+    let w = r.ins.width
+    r.ins.width = 150
+    check r.ins.splitX < fit
+    r.ins.width = w
+    check r.ins.splitX == fit
 
 suite "ObjectInspector editors":
   test "leaving an unchanged editor does not rewrite the values":
@@ -909,3 +928,25 @@ suite "inspector clipped hints":
     check ins.commitEdit()
     check l.caption == "c\\nd"
     f.freeWindow()
+
+  test "handler names may have letters beyond ASCII, numbers any finite value":
+    let r = rig()
+    let e = newFloatSpinEdit(r.f)
+    r.ins.inspect(e)
+    check r.ins.beginEdit("maxValue")
+    r.ins.editText.text = "1e100"
+    check r.ins.commitEdit() and e.maxValue == 1e100
+    r.ins.tab = itEvents
+    check r.ins.beginEdit("onChange")
+    r.ins.editCombo.text = "klick_ä"
+    check r.ins.commitEdit() and e.handlerNameOf("onChange") == "klick_ä"
+
+  test "the divider stays where a drag past the edge left it":
+    let ins = newObjectInspector()
+    ins.setBounds(0, 0, 300, 400)
+    ins.doMouseDown(mbLeft, {}, ins.splitX, 100)
+    ins.doMouseMove({ssLeft}, 1000, 100)
+    ins.doMouseUp(mbLeft, {}, 1000, 100)
+    check ins.splitX == 220
+    ins.setBounds(0, 0, 600, 400)
+    check ins.splitX == 220

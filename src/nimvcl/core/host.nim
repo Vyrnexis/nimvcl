@@ -59,4 +59,5 @@ proc invalidate*(h: Host) = h.dirty = true
 
 proc close*(h: Host) =
   ## Frees the RenderContext. Call before the renderer is destroyed.
+  h.cancelInteraction()
   h.closeContext()

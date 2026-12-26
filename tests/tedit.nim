@@ -2,10 +2,11 @@
 ## like the loop does.
 
 import std/[unittest, unicode, monotimes, times, importutils, strutils]
-import nimvcl/core/[types, control, form, application, input, timer]
+import sdl3 except Color
+import nimvcl/core/[types, control, form, application, input, timer, theme]
 import nimvcl/platform/[events, window]
-import nimvcl/graphics/context
-import nimvcl/controls/[edit, editmodel]
+import nimvcl/graphics/[context, color]
+import nimvcl/controls/[edit, editmodel, spinedit]
 import nimvcl/dsl/[props, props_std, nfm]
 privateAccess(Edit)
 
@@ -590,6 +591,105 @@ suite "edit":
     e.pasteFromClipboard()
     check e.text == "a b c d"
 
+  test "alignment: caret, hit testing and overflow fallback":
+    let f = newShown()
+    let e = f.mkEdit("Hi", w = 200)
+    f.settle()
+    e.caretPos = 0
+    let xLeft = e.caretPixelX
+    e.alignment = taCenter
+    let xCenter = e.caretPixelX
+    e.alignment = taRight
+    let xRight = e.caretPixelX
+    check xLeft < xCenter and xCenter < xRight
+    # Hit testing agrees with caret
+    for al in [taLeft, taCenter, taRight]:
+      e.alignment = al
+      e.caretPos = 1
+      let cx = e.caretPixelX
+      check e.indexAtPoint(cx) == 1
+    # Line wider than view behaves as left aligned
+    e.text = "this is a very long line that definitely overflows the edit control width"
+    e.caretPos = 0
+    e.alignment = taLeft
+    let ol = e.caretPixelX
+    e.alignment = taCenter
+    check e.caretPixelX == ol
+    e.alignment = taRight
+    check e.caretPixelX == ol
+
+  test "onPaste receives raw clipboard text and can modify or refuse":
+    let f = newShown()
+    let e = f.mkEdit("")
+    var seen = ""
+    e.onPaste = proc(sender: Edit, text: var string, allow: var bool) =
+      seen = text
+      text = text.replace("\n", " / ")
+    clip = "one\ntwo"
+    e.setFocus()
+    f.key('v'.key, {ssCtrl})
+    check seen == "one\ntwo" and e.text == "one / two"
+    e.onPaste = proc(sender: Edit, text: var string, allow: var bool) =
+      allow = false
+    clip = "blocked"
+    f.key(keyInsert, {ssShift})
+    check e.text == "one / two"
+    e.pasteFromClipboard()
+    check e.text == "one / two"
+
+  test "modified tracks user edits and resets on text=":
+    let f = newShown()
+    let e = f.mkEdit("init")
+    check not e.modified
+    e.setFocus()
+    f.typeText("!")
+    check e.modified
+    e.modified = false
+    check not e.modified
+    clip = "x"
+    f.key('v'.key, {ssCtrl})
+    check e.modified
+    var seen: seq[bool]
+    e.onChange = proc(s: Control) = seen.add e.modified
+    e.text = "reset"
+    check not e.modified
+    f.typeText("?")
+    check seen == @[false, true]
+    e.onChange = nil
+    e.selectAll()
+    f.key('x'.key, {ssCtrl})
+    check e.modified
+    e.modified = false
+    f.key('z'.key, {ssCtrl})
+    check e.modified
+    e.modified = false
+    f.key('y'.key, {ssCtrl})
+    check e.modified
+
+  test "hideSelection controls unfocused selection painting":
+    let f = newShown()
+    let e = f.mkEdit("selected")
+    let other = f.mkEdit("other", y = 50)
+    check e.hideSelection
+    e.selectAll()
+    other.setFocus()
+    f.settle()
+    let bg = e.theme.surface
+    proc pxAt(x, y: int): Color =
+      let raw = renderReadPixels(f.win.renderer, nil)
+      doAssert raw != nil
+      let surf = convertSurface(raw, PIXELFORMAT_RGBA32)
+      destroySurface raw
+      defer: destroySurface surf
+      let o = y * surf.pitch + x * 4
+      rgb(int(surf.pixels[o]), int(surf.pixels[o + 1]), int(surf.pixels[o + 2]))
+    let sx = int(e.left + 10)
+    let sy = int(e.top + 4)
+    check pxAt(sx, sy) == bg
+    e.hideSelection = false
+    f.settle()
+    check pxAt(sx, sy) == e.theme.selectionInactive
+
   test "blink timer stops while the form is hidden":
     let f = newShown()
     let e = f.mkEdit("x")
@@ -616,3 +716,82 @@ suite "edit":
     e.onChange = proc(s: Control) = raise newException(ValueError, "boom")
     expect ValueError: e.clear()
     check e.readOnly
+
+suite "primary selection":
+  test "Edit publishes selection, middle-clicks without touching clipboard":
+    var primary = ""
+    let oldGet = editPrimaryGet
+    let oldSet = editPrimarySet
+    editPrimaryGet = proc(): string = primary
+    editPrimarySet = proc(s: string) = primary = s
+    defer:
+      editPrimaryGet = oldGet
+      editPrimarySet = oldSet
+
+    let f = newShown()
+    let e = f.mkEdit("hello world")
+    e.setFocus()
+    f.settle()
+    clip = "normal-clip"
+    f.key(keyHome)
+    f.key(keyRight, {ssShift})
+    f.key(keyRight, {ssShift})
+    check primary == "he"
+    check clip == "normal-clip"
+
+    proc middleClick(f: Form, x, y: float32) =
+      Application.dispatch(PlatformEvent(kind: ekMouseDown, windowId: f.win.id,
+                                         x: x, y: y, button: mbMiddle, clicks: 1))
+      Application.dispatch(PlatformEvent(kind: ekMouseUp, windowId: f.win.id,
+                                         x: x, y: y, button: mbMiddle, clicks: 1))
+
+    # middle-click inserts at click and leaves normal clipboard alone
+    primary = "X\nY"
+    f.middleClick(e.left + 8, e.top + 8)
+    check e.text.contains("X Y")
+    check clip == "normal-clip"
+    # one undo removes the whole middle-click insert
+    f.ctrl('z')
+    check e.text == "hello world"
+
+    # readOnly blocks middle-click paste
+    e.readOnly = true
+    f.middleClick(e.left + 8, e.top + 8)
+    check e.text == "hello world"
+    e.readOnly = false
+
+    # password Edit never publishes to primary selection
+    primary = "untouched"
+    e.password = true
+    f.ctrl('a')
+    check primary == "untouched"
+    e.password = false
+
+    # onPaste can reject or modify middle-click paste
+    var seenPaste = ""
+    e.onPaste = proc(s: Edit, t: var string, allow: var bool) =
+      seenPaste = t
+      t = "OK"
+    primary = "raw"
+    f.middleClick(e.left + 8, e.top + 8)
+    check seenPaste == "raw" and e.text.contains("OK")
+
+    # SpinEdit filters middle-click paste through its digit filter
+    let sp = newSpinEdit(f, 0, 10, 60, 120, 28)
+    sp.edit.text = ""
+    f.settle()
+    primary = "1a2b3"
+    f.middleClick(sp.left + 8, sp.top + 8)
+    check sp.edit.text == "123"
+
+  test "readOnly set in onChange of clear stays":
+    let f = newShown()
+    let e = f.mkEdit("text")
+    e.onChange = proc(s: Control) = e.readOnly = true
+    e.clear()
+    check e.text == "" and e.readOnly
+    e.onChange = nil
+    e.text = "more"
+    e.clear()                               # also when read-only
+    check e.text == "" and e.readOnly
+    f.freeWindow()

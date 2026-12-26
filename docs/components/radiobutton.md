@@ -1,8 +1,8 @@
 # RadioButton
 
-One choice out of several (Delphi `TRadioButton`). There is no `RadioGroup`
-control: radio buttons that share a **parent container** form a group, so put
-them in a `GroupBox` or `Panel`.
+One choice out of several (Delphi `TRadioButton`). Radio buttons
+that share a **parent container** form a group, so put them in a `GroupBox` or
+`Panel`. [RadioGroup](selection-controls.md) makes a group from a list of texts.
 
 ## Quick example
 

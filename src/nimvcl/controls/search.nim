@@ -190,6 +190,17 @@ proc findPrev*(s: Searcher, m: CodeModel, before: CodePos, found: var Match,
         return true
   false
 
+iterator matchesIn*(s: Searcher, line: string): tuple[a, b: int] =
+  ## Every match in one line as byte indices, without empty ones.
+  s.fAborted = false
+  var lm = LineMatch()
+  var c = 0
+  while c <= line.len and s.matchInLine(line, c, lm):
+    if lm.b > lm.a:
+      yield (lm.a, lm.b)
+      c = lm.b
+    else: c = if lm.a >= line.len: line.len + 1 else: nextBoundary(line, lm.a)
+
 iterator matches*(s: Searcher, m: CodeModel, a: CodePos = (0, 0),
                   b: CodePos = (-1, -1)): Match =
   ## Every match inside [a, b] (default: the whole document), in order.
@@ -217,6 +228,15 @@ proc findAll*(s: Searcher, m: CodeModel, limit = 0): seq[Match] =
 
 proc countAll*(s: Searcher, m: CodeModel): int =
   for _ in s.matches(m): inc result
+
+proc replacementForLine*(s: Searcher, line: string, col: int, replacement: string): string =
+  ## Like `replacementFor`, operating directly on a single line string.
+  if not s.opts.regex: return replacement
+  var rm = RegexMatch()
+  if s.re.findAt(line, col, rm) and rm.a == col:
+    return expandReplacement(rm, line, replacement)
+  if rm.aborted: s.fAborted = true
+  replacement
 
 proc replacementFor*(s: Searcher, m: CodeModel, mt: Match, replacement: string): string =
   ## The text that replaces `mt`: `replacement` as is for plain search; for

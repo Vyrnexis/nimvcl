@@ -260,9 +260,9 @@ proc free*(d: var DragScroll) =
 
 proc start*(d: var DragScroll, interval: int, tick: proc(): bool {.closure.}) =
   ## Runs `tick` every `interval` ms until `stop` or until it returns false.
-  ## `tick` is only kept the first time (the timer is reused).
   if d.timer == nil:
     d.timer = newTimer(nil, interval)
-    d.timer.onTimer = proc(t: Timer) =
-      if not tick(): t.enabled = false
+  d.timer.interval = interval
+  d.timer.onTimer = proc(t: Timer) =
+    if not tick(): t.enabled = false
   d.timer.enabled = true

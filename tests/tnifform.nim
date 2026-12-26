@@ -677,3 +677,51 @@ suite "run-time loader hardening":
       check false
     except NfmError as e:
       check "loops back" in e.msg
+
+loadForm GridColumns, "nfm/gridcolumns.nif"
+
+suite "forms: findings of the review":
+  test "column editors and pick lists work in loadForm as in loadNfm":
+    let f = newGridColumns()
+    let g = loadNfmFile(here / "nfm/gridcolumns.nif")
+    let gg = StringGrid(g.findComponent("grid"))
+    check f.grid.colPickListsLines == @["", "a|b|c"]
+    check f.grid.colEditorsText == gg.colEditorsText and gg.colEditorsText.len > 0
+    check gg.colPickListsLines == f.grid.colPickListsLines
+
+  test "numbers out of range are errors with a position, not the end of the program":
+    for text in ["(.nif27)\n(form :F Form (caption \"x\"@999999999999999))",
+                 "(form@1,99999999 :F Form)", "(form~zzzzzz :F Form)",
+                 "(.indexat 99999999999999999999999)\n(form :F Form)",
+                 "(.indexat 0xFFFF_FFFF_FFFF_FFFF)\n(form :F Form)",
+                 "(form@1,99999999,form.nif :F Form)",
+                 "(form@1,2,f.nim:F@zzzzzzzzzzzz Form)", "(form@1,2,f.nim~zzzzzzzz :F Form)"]:
+      try:
+        discard parseNifForm(text, "bad.nif")
+        check false
+      except NfmError as e: check "out of range" in e.msg and e.line in 1 .. 2
+    # what the reader skips in a directive must not hide such a number
+    for text in ["(.nif27 ' ) (form@zzzzzzzzzzzz :F Form)", "(.nif27 # ) (form@zzzzzzzzzzzz :F Form#a#)",
+                 "(.nif27 ' ) (form@zzzzzzzzzzzz :F Form (caption \"it's\"))",
+                 "(.indexat#a# 0xFFFFFFFFFFFFFFFF)\n(form :F Form)",
+                 "(.indexat 0@999999999999999)\n(form :F Form)", "(.nif27", "(.nif27 \"x"]:
+      expect NfmError: discard parseNifForm(text)
+    check parseNifForm("(form@1,2,mainform.nif :Main Form (caption@~3 \"Hi\"@1,~2))").name == "Main"
+    let n = parseNifForm("(.indexat 12)\n(form :F Form (caption#a@bcdefghijk# \"@999999999 #\"))")
+    check n.props[0].value.text == "@999999999 #"
+
+  test "a float64 property takes what a float32 cannot hold":
+    let f = newForm()
+    let e = newFloatSpinEdit(f)
+    e.name = "num"
+    e.maxValue = 1e100
+    let g = loadNfm(formToNfm(f))
+    check FloatSpinEdit(g.findComponent("num")).maxValue == 1e100
+    expect NfmError: discard loadNfm("(form :F Form (width 1.0e100))")
+
+  test "a DockPanel is docked or refused, whatever its name":
+    expect NfmError: discard loadNfm("(form :F Form (object . DockPanel))")
+    const inSite = "(form :F Form (object :site DockSite (object . DockPanel)))"
+    expect NfmError: discard loadNfm(inSite)
+    let g = loadNfm(inSite.replace("(object . DockPanel)", "(object :p DockPanel)"))
+    check DockSite(g.findComponent("site")).panels[0].state == dpDocked

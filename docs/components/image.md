@@ -39,6 +39,9 @@ pic.picture = gradient
 | `scaledImage(img, maxDim)` | Smoothly downscale `img` to fit within `maxDim` × `maxDim` px (aspect-preserving, premultiplied-alpha halving so large icons do not alias); returns `img` unchanged if it already fits |
 | `loadImageScaled(path, maxDim)` | `loadImage(path)` followed by `scaledImage`; keeps `source = path` |
 | `imageFromMemory(bytes)` | Decode from memory (`bytes` can also be a string, as `staticRead` returns, with the `source` to record) |
+| `img.saveToFile(path, quality)` | Write a PNG, JPEG or BMP file; the extension chooses. Raises `ImageError` or `IOError` |
+| `img.encode(format, quality)` | The same bytes in memory: `ifPng` (default), `ifJpeg` (on white, as it has no transparency), `ifBmp` |
+| `img.copy`, `img.flattened(background)` | A separate copy; a copy without transparency |
 | `img.source` | The file path the image came from (what a form file stores) |
 | `newImage(width, height, fill)` | Blank image |
 | `imageFromRgba(w, h, pixels)` | From raw RGBA bytes |

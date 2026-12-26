@@ -24,6 +24,7 @@ attachPopupMenu(area, ctx)                    # right click, Shift+F10, Menu key
 | Name | Type | Description |
 |---|---|---|
 | `caption` | string | `&` mnemonic, `&&` is a literal `&`, `"-"` is a separator |
+| `hint` | string | Shown in a `StatusBar` with `autoHint` while the item is highlighted |
 | `shortcut` | `Shortcut` | Shown right-aligned and fires the item anywhere in the form |
 | `checked` | bool | Check mark |
 | `autoCheck` | bool | A click toggles `checked` |
@@ -38,7 +39,8 @@ attachPopupMenu(area, ctx)                    # right click, Shift+F10, Menu key
 | Event | Description |
 |---|---|
 | `MenuItem.onClick(sender: MenuItem)` | The item was chosen |
-| `PopupMenu.onPopup(sender)` | Just before the popup opens: enable, hide and fill items here |
+| `PopupMenu.onPopup(sender)` | Just before the popup opens: enable, hide and fill items here. `sender.popupComponent` is the control it opens for, so controls can share a menu |
+| `Control.onContextPopup(sender, pos, handled)` | A context menu is asked for. `pos` is in the control's coordinates, `(-1, -1)` from the keyboard. Set `handled = true` to show your own or none; otherwise the control's menu opens, then the parents are asked |
 
 ## Methods
 
@@ -51,7 +53,16 @@ attachPopupMenu(area, ctx)                    # right click, Shift+F10, Menu key
 | `parseShortcut("Ctrl+S")` / `shortcut(...)` | Build a `Shortcut` |
 | `attachPopupMenu(control, menu)` | Bind a popup menu to a control |
 | `popup.popup(form, x, y)` / `popupAt(control)` | Open it by hand |
+| `popup.popupComponent` | The control (or tray icon) it last opened for |
 | `form.menu`, `form.menu = menu` | Get or set the form's main menu |
+
+## The menu of text controls
+
+`Edit`, `Memo`, `CodeEdit` and the edits inside other controls show Undo, Redo,
+Cut, Copy, Paste, Delete and Select All on a right click, when neither they nor
+their parents have a `popupMenu`. To show nothing, set `handled = true` in
+`onContextPopup`. For the same commands in your own menus use
+[`Action.editCommand`](../guide/actions.md).
 
 ## Tips
 

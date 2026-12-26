@@ -80,11 +80,11 @@ proc catIndex(id: string): int =
 proc categoryOf(ci: ClassInfo): string =
   case ci.name
   of "Label", "Button", "CheckBox", "RadioButton", "ToggleSwitch",
-     "SegmentedControl", "Edit", "Memo", "SpinEdit", "ComboBox", "ListBox",
-     "GroupBox", "Panel", "ScrollBox", "TrackBar", "ProgressBar", "ScrollBar",
+     "SegmentedControl", "Edit", "SearchEdit", "ShortcutEdit", "MaskEdit", "Memo", "SpinEdit", "ComboBox", "ListBox",
+     "GroupBox", "Panel", "ScrollBox", "TrackBar", "RangeSlider", "ProgressBar", "ScrollBar",
      "ColorPicker", "ColorSwatchGrid":
     "standard"
-  of "ListView", "ListColumn", "TreeView", "DrawGrid", "StringGrid",
+  of "ListView", "ListColumn", "TreeView", "TreeColumn", "ShellTreeView", "ShellListView", "DrawGrid", "StringGrid", "ValueListEditor",
      "RichView", "CodeEdit", "DiffView", "FindBar", "ObjectInspector":
     "data"
   of "Form", "PageControl", "TabControl", "TabSheet", "Splitter", "Bevel",
@@ -94,8 +94,8 @@ proc categoryOf(ci: ClassInfo): string =
   of "MainMenu", "PopupMenu", "MenuItem", "ToolBar", "ToolButton", "StatusBar",
      "StatusPanel", "ActionList", "Action":
     "menus"
-  of "Timer", "ImageList", "ColorDialog", "FontDialog",
-     "OpenDialog", "SaveDialog", "SelectFolderDialog", "TrayIcon":
+  of "Timer", "Validator", "DataSource", "ImageList", "ColorDialog", "FontDialog",
+     "OpenDialog", "SaveDialog", "SelectFolderDialog", "TaskDialog", "PrintDialog", "FormStorage", "TrayIcon", "Notifier":
     "nonvisual"
   else:
     if ci.abstract: "base"
@@ -135,21 +135,35 @@ const Descriptions = {
   "PageControl": "A tabbed container with one TabSheet per page.",
   "TabSheet": "One page of a PageControl: a container with a caption shown on its tab.",
   "Edit": "A single-line text field with placeholder, password mode, length limit and case conversion.",
+  "SearchEdit": "A search field with magnifier icon, clear button and debounced onSearch event.",
+  "ShortcutEdit": "Records a keyboard shortcut before menu shortcuts, actions or mnemonics run.",
+  "MaskEdit": "A single-line text field constrained by a VCL input mask.",
   "Memo": "A multi-line text editor with undo, word wrap and scroll bars.",
   "SpinEdit": "A number field with up and down buttons and a value range.",
   "ComboBox": "A drop-down list, optionally with an editable text field and auto-completion.",
   "ListBox": "A scrolling list of text items with single, multiple or extended selection.",
   "TrackBar": "A slider that picks an integer within a range, with optional tick marks.",
+  "RangeSlider": "A slider with two thumbs that picks an integer range.",
   "ProgressBar": "Shows the progress of a task as a filled bar, or an indeterminate marquee.",
   "ScrollBar": "A stand-alone horizontal or vertical scroll bar with a range, a page size and a position.",
   "TreeView": "A scrolling tree of nodes with check boxes, icons, in-place rename and fast handling of 100,000 nodes.",
   "ListView": "Items shown as a report with columns, as a list or as icons, with check boxes and sorting arrows.",
   "ListColumn": "One column of a ListView report: caption, width, limits and alignment.",
+  "ShellTreeView": "The folders of the computer as a tree, read as they are opened.",
+  "ShellListView": "The files of a folder with size, type and date, sorted by a click on the header.",
+  "TreeColumn": "One column of a TreeView: caption, width, limits and alignment.",
   "DrawGrid": "A scrolling grid with frozen header cells that you paint yourself: suits big or computed data.",
   "StringGrid": "A DrawGrid that stores text per cell, with in-place editing and sortable columns.",
   "CodeEdit": "A source code editor: syntax highlighting, line numbers, folding, bracket matching, find and replace.",
   "RichView": "A read-only rich document viewer: headings, paragraphs, lists, code blocks, bold, italic and links.",
   "Timer": "Fires `onTimer` at an interval on the UI thread.",
+  "ValueListEditor": "A two-column table of names and values, with an editor kind and pick list per name.",
+  "TimeEdit": "A time field with buttons that step the part at the caret, in 12 or 24 hours.",
+  "DataSource": "Connects controls to rows of data and holds the current row.",
+  "Validator": "Checks one control's value and shows any error at the control.",
+  "TaskDialog": "A rich modal dialog with a main instruction, custom buttons, expandable details and a verification checkbox.",
+  "PrintDialog": "Asks for the printer, paper, copies and pages before a Printer draws them, or for a PDF file.",
+  "FormStorage": "Saves and restores a form's bounds, maximized state, splitters and custom values in an INI file.",
   "ImageList": "A list of equally sized images that other controls refer to by index.",
   "MainMenu": "The menu bar of a form, with drop-down menus, shortcuts and check or radio items.",
   "PopupMenu": "A context menu, attached to a control with `attachPopupMenu`.",
@@ -169,7 +183,8 @@ const Descriptions = {
   "OpenDialog": "A native modal file-open dialog with filter lists and optional multi-selection.",
   "SaveDialog": "A native modal file-save dialog with filter lists.",
   "SelectFolderDialog": "A native modal folder-selection dialog.",
-  "TrayIcon": "A system tray icon with shared ImageList/picture icons and a native menu (Linux StatusNotifierItem + SDL3 fallback)."
+  "TrayIcon": "A system tray icon with shared ImageList/picture icons and a native menu (Linux StatusNotifierItem + SDL3 fallback).",
+  "Notifier": "A non-visual desktop notification component: D-Bus on Linux, toasts on Windows, plain banners on macOS."
 }.toTable
 
 proc moduleOf(name: string): string =
@@ -178,6 +193,9 @@ proc moduleOf(name: string): string =
   of "Control", "Container": "nimvcl/core/control"
   of "Form": "nimvcl/core/form"
   of "Timer": "nimvcl/core/timer"
+  of "Validator": "nimvcl/controls/validator"
+  of "DataSource": "nimvcl/controls/datasource"
+  of "ValueListEditor": "nimvcl/controls/valuelist"
   of "ScrollingControl": "nimvcl/controls/scrolling"
   of "Label": "nimvcl/controls/label"
   of "Button": "nimvcl/controls/button"
@@ -197,14 +215,19 @@ proc moduleOf(name: string): string =
   of "ToolBar", "ToolButton": "nimvcl/controls/toolbar"
   of "TabBase", "TabControl", "PageControl", "TabSheet": "nimvcl/controls/pagecontrol"
   of "Edit": "nimvcl/controls/edit"
+  of "SearchEdit": "nimvcl/controls/searchedit"
+  of "ShortcutEdit": "nimvcl/controls/shortcutedit"
+  of "MaskEdit": "nimvcl/controls/maskedit"
   of "Memo": "nimvcl/controls/memo"
   of "SpinEdit": "nimvcl/controls/spinedit"
   of "ComboBox": "nimvcl/controls/combobox"
   of "ListBox": "nimvcl/controls/listbox"
   of "TrackBar": "nimvcl/controls/trackbar"
+  of "RangeSlider": "nimvcl/controls/rangeslider"
   of "ProgressBar": "nimvcl/controls/progressbar"
   of "ScrollBar": "nimvcl/controls/scrollbar"
-  of "TreeView": "nimvcl/controls/treeview"
+  of "TreeView", "TreeColumn": "nimvcl/controls/treeview"
+  of "ShellTreeView", "ShellListView": "nimvcl/controls/shellviews"
   of "ListView", "ListColumn": "nimvcl/controls/listview"
   of "DrawGrid", "StringGrid": "nimvcl/controls/grids"
   of "CodeEdit": "nimvcl/controls/codeedit"
@@ -215,11 +238,15 @@ proc moduleOf(name: string): string =
   of "ColorPicker", "ColorSwatchGrid", "ColorDialog": "nimvcl/controls/colordialog"
   of "FontDialog": "nimvcl/controls/fontdialog"
   of "FileDialogBase", "OpenDialog", "SaveDialog", "SelectFolderDialog": "nimvcl/controls/dialogs"
+  of "TaskDialog": "nimvcl/controls/taskdialog"
+  of "PrintDialog": "nimvcl/controls/printer"
+  of "FormStorage": "nimvcl/controls/formstorage"
   of "DiffView": "nimvcl/controls/diffview"
   of "FindBar": "nimvcl/controls/findbar"
   of "DockSite", "DockPanel": "nimvcl/controls/docking"
   of "ObjectInspector": "nimvcl/controls/inspector"
   of "TrayIcon": "nimvcl/controls/trayicon"
+  of "Notifier": "nimvcl/controls/notifier"
   else: ""
 
 proc hostOf(name: string): string =
@@ -230,12 +257,13 @@ proc hostOf(name: string): string =
   of "ToolButton": "ToolBar"
   of "StatusPanel": "StatusBar"
   of "ListColumn": "ListView"
+  of "TreeColumn": "TreeView"
   of "MenuItem": "MainMenu"
   of "DockPanel": "DockSite"
   else: ""
 
 proc isLarge(name: string): bool =
-  name in ["Form", "Memo", "ListBox", "TreeView", "ListView", "DrawGrid",
+  name in ["Form", "Memo", "ListBox", "TreeView", "ListView", "ShellTreeView", "ShellListView", "DrawGrid",
            "StringGrid", "CodeEdit", "RichView", "PageControl", "TabControl",
            "ScrollBox", "FlowPanel", "GridPanel", "GroupBox", "Panel", "Frame",
            "ColorPicker", "DiffView", "DockSite", "ObjectInspector"]
@@ -468,6 +496,11 @@ proc buildPreview(name: string, f: Form): bool =
     let b = newTrackBar(f, 16, 64, 320, 32)
     b.max = 100
     b.position = 75
+  of "RangeSlider":
+    let a = newRangeSlider(f, 16, 16, 320, 32)
+    a.min = 0
+    a.max = 100
+    a.setRange(20, 75)
   of "ProgressBar":
     let a = newProgressBar(f, 16, 24, 320, 18)
     a.max = 100
@@ -493,6 +526,11 @@ proc buildPreview(name: string, f: Form): bool =
     root.addChild("nimvcl.nimble")
     root.expand()
     src.expand()
+  of "ShellTreeView":
+    let folders = newShellTreeView(f, "src", 16, 16, 260, 190)
+    folders.path = "src/nimvcl/core"
+  of "ShellListView":
+    newShellListView(f, "src/nimvcl", 16, 16, 390, 190)
   of "ListView":
     let lv = newListView(f, 16, 16, 390, 190)
     lv.viewStyle = vsReport
@@ -888,6 +926,14 @@ volume.frequency = 10                    # tick mark every 10
 volume.position = 40
 volume.onChange = proc(sender: Control) =
   echo "volume ", TrackBar(sender).position""")
+  result["RangeSlider"] = (360, 100, """
+let price = newRangeSlider(form, 16, 16, 240, 32)
+price.min = 0
+price.max = 100
+price.setRange(20, 80)
+price.onChange = proc(sender: Control) =
+  let rs = RangeSlider(sender)
+  echo rs.lowValue, "..", rs.highValue""")
   result["ProgressBar"] = (360, 120, """
 let bar = newProgressBar(form, 16, 16, 260, 18)
 bar.max = 100
@@ -919,6 +965,17 @@ root.expand()
 
 tree.onChange = proc(sender: Control, node: TreeNode) =
   echo "selected ", node.text""")
+  result["ShellTreeView"] = (420, 260, """
+let folders = newShellTreeView(form, "", 16, 16, 240, 220)   # "" = the whole computer
+folders.path = "~"                    # the home folder
+
+folders.onChange = proc(sender: Control, node: TreeNode) =
+  echo "selected ", folders.path""")
+  result["ShellListView"] = (480, 260, """
+let files = newShellListView(form, "~", 16, 16, 420, 200)
+files.filter = "*.txt;*.md"
+files.onOpenFile = proc(sender: Control, path: string) =
+  Application.openFile(path)""")
   result["ListView"] = (480, 260, """
 let lv = newListView(form, 16, 16, 420, 200)
 lv.viewStyle = vsReport
@@ -938,6 +995,14 @@ name.minWidth = 80
 let size = lv.columns.add("Size", 80)
 size.alignment = taRight
 lv.items.add("readme.md", "2 KB")""")
+  result["TreeColumn"] = (480, 260, """
+let tree = newTreeView(form, 16, 16, 420, 200)
+let name = tree.columns.add("Name", 260)   # add returns the TreeColumn
+name.minWidth = 80
+tree.columns.add("Size", 80, taRight)
+let src = tree.items.addChild(nil, "src")
+src.addChild("main.nim").subItems = @["14 KB"]
+src.expand()""")
   result["DrawGrid"] = (480, 220, """
 let big = newDrawGrid(form, 16, 16, 420, 160)
 big.colCount = 50
@@ -1086,6 +1151,12 @@ list.vScrollMode = sbmAuto
 list.wheelLines = 3
 list.onScroll = proc(sender: Control) = echo "scrolled"
 """)
+  result["TextView"] = (420, 200, """
+# TextView is abstract: RichView and DiffView share selecting and copying.
+let view = newRichView(form, 16, 16, 380, 160)
+view.markdown = "Select **this** and copy it."
+let text: TextView = view
+text.selectAll()""")
   result["TabBase"] = (420, 220, """
 # TabBase is abstract: PageControl and TabControl share the tab strip options.
 let pages = newPageControl(form, 16, 16, 380, 160)
@@ -1560,6 +1631,14 @@ TrackBar volume:
   frequency = 10                         # tick mark every 10
   position = 40
   onChange: echo "volume ", self.volume.position""")
+  result["RangeSlider"] = ("", """
+RangeSlider price:
+  left = 16; top = 16; width = 240; height = 32
+  min = 0
+  max = 100
+  lowValue = 20
+  highValue = 80
+  onChange: echo self.price.valueText""")
   result["ProgressBar"] = ("", """
 ProgressBar bar:
   left = 16; top = 16; width = 260; height = 18
@@ -1595,6 +1674,21 @@ init:
   app.addChild("util.nim")
   root.addChild("docs")
   root.expand()""")
+  result["ShellTreeView"] = ("", """
+ShellTreeView folders:
+  left = 16; top = 16; width = 240; height = 220
+  onChange = proc(sender: Control, node: TreeNode) =
+    echo "selected ", self.folders.path
+init:
+  self.folders.path = "~"""")
+  result["ShellListView"] = ("", """
+ShellListView files:
+  left = 16; top = 16; width = 420; height = 200
+  filter = "*.txt;*.md"
+  onOpenFile = proc(sender: Control, path: string) =
+    Application.openFile(path)
+init:
+  self.files.directory = "~"""")
   result["ListView"] = ("", """
 ListView lv:
   left = 16; top = 16; width = 420; height = 200
@@ -1616,6 +1710,16 @@ init:
   let sizeCol = self.lv.columns.add("Size", 80)
   sizeCol.alignment = taRight
   self.lv.items.add("readme.md", "2 KB")""")
+  result["TreeColumn"] = ("", """
+TreeView tree:
+  left = 16; top = 16; width = 420; height = 200
+init:
+  let nameCol = self.tree.columns.add("Name", 260)   # add returns the TreeColumn
+  nameCol.minWidth = 80
+  self.tree.columns.add("Size", 80, taRight)
+  let src = self.tree.items.addChild(nil, "src")
+  src.addChild("main.nim").subItems = @["14 KB"]
+  src.expand()""")
   result["DrawGrid"] = ("", """
 DrawGrid big:
   left = 16; top = 16; width = 420; height = 160
@@ -1784,6 +1888,12 @@ ListBox list:
   vScrollMode = sbmAuto
   wheelLines = 3
   onScroll: echo "scrolled" """)
+  result["TextView"] = ("", """
+# TextView is abstract: RichView and DiffView share selecting and copying.
+RichView notes:
+  left = 16; top = 16; width = 380; height = 160
+  markdown = "Select **this** and copy it."
+""")
   result["TabBase"] = ("", """
 # TabBase is abstract: PageControl and TabControl share the tab strip options.
 PageControl pages:
@@ -2598,6 +2708,7 @@ proc main() =
   if getEnv("SDL_VIDEO_DRIVER").len == 0: putEnv("SDL_VIDEO_DRIVER", "offscreen")
   if getEnv("SDL_RENDER_DRIVER").len == 0: putEnv("SDL_RENDER_DRIVER", "software")
   Application.init()
+  dateSettings = englishDateSettings()
   Application.forceScale = ShotScale
   # the standard classes register themselves when `dsl/props_std` is imported
 

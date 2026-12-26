@@ -859,6 +859,46 @@ suite "window state":
     check not f.win.isMaximized and not f.win.isMinimized
     f.freeWindow()
 
+suite "attention, opacity, full screen":
+  test "flash needs a shown form":
+    let f = newForm(nil, 200, 100)
+    check not f.flash()
+    f.show()
+    f.flash()                  # what it answers depends on the platform
+    f.flash(on = false)
+    f.freeWindow()
+
+  test "opacity is clamped and kept for the window":
+    let f = newForm(nil, 200, 100)
+    check f.opacity == 1
+    f.opacity = 0.5
+    f.show()
+    check f.opacity == 0.5
+    f.opacity = 7
+    check f.opacity == 1
+    f.opacity = -1
+    check f.opacity == 0
+    f.freeWindow()
+
+  test "borderIcons and fullScreen before and after showing":
+    let f = newForm(nil, 200, 100)
+    check f.borderIcons == {biMinimize, biMaximize} and not f.fullScreen
+    f.borderIcons = {biMinimize}
+    f.show()
+    f.borderIcons = {}
+    f.borderStyle = bsSingle
+    check f.borderIcons == {}
+    f.fullScreen = true
+    Application.processMessages()
+    f.fullScreen = false
+    Application.processMessages()
+    check not f.fullScreen
+    f.handleFullScreen(true)              # the window manager did it
+    check f.fullScreen
+    f.handleFullScreen(false)
+    check not f.fullScreen
+    f.freeWindow()
+
 suite "file drop":
   test "batches files between drop begin and complete":
     let f = newForm(nil, 200, 100)
@@ -881,6 +921,30 @@ suite "file drop":
     f.handleDropBegin()
     f.handleDropComplete()
     check batches == @[@["/tmp/solo.txt"]]
+
+  test "dropped text comes in one piece, with its position":
+    let f = newForm(nil, 200, 100)
+    var texts: seq[string]
+    var at: PointF
+    f.onDropText = proc(s: Form, text: string) =
+      texts.add text
+      at = s.dropPos
+    f.onDropFiles = proc(s: Form, files: seq[string]) = at = s.dropPos
+    f.show()
+    let k = f.win.coordScale
+    proc drop(kind: EventKind, text = "", x = 0'f32, y = 0'f32) =
+      Application.dispatch(PlatformEvent(kind: kind, windowId: f.win.id, text: text,
+                                         x: x * k, y: y * k))
+    drop(ekDropBegin)
+    drop(ekDropText, "one", 30, 40)
+    drop(ekDropText, "two", 30, 40)
+    check texts.len == 0
+    drop(ekDropComplete)
+    check texts == @["one\ntwo"]
+    check abs(at.x - 30) < 0.1 and abs(at.y - 40) < 0.1
+    drop(ekDropFile, "/tmp/a", 5, 6)
+    check texts.len == 1 and abs(at.x - 5) < 0.1
+    f.freeWindow()
 
 suite "display clamping":
   test "oversized HiDPI window shrinks and shifts inside usable bounds with borders":

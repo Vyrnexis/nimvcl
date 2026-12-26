@@ -14,8 +14,10 @@
 ##   answer: Cancel, else No, else the only button, else Abort, else
 ##   `mrCancel`.
 ## * `inputQuery(caption, prompt, value: var string): bool` (true = OK, `value`
-##   updated) and `inputBox(caption, prompt, default): string` (the default
-##   when cancelled).
+##   updated), `inputQuery(caption, fields: var seq[InputField], validate): bool`
+##   for several fields with optional validation, `inputPassword(caption, prompt,
+##   value: var string): bool`, and `inputBox(caption, prompt, default): string`
+##   (the default when cancelled).
 ##
 ## File dialogs use SDL's native ones (platform/dialogs.nim), which are
 ## asynchronous and report from any thread; results are marshalled to the UI
@@ -30,12 +32,11 @@
 ##   input of the application's forms is gated) until the dialog reports, then
 ##   returns ok.
 ##
-## Errors inside the handlers of a modal dialog follow `Application.onException`
-## and `Application.reraiseDefects`: by default a Defect (e.g. a failed
-## assertion) is logged and the dialog carries on, so tests that drive dialogs
-## should set `Application.reraiseDefects = true` (and restore it).
+## An error inside a handler of a modal dialog is handled like any other (see
+## `Application.onException`): it is shown and the dialog carries on, so tests
+## that drive dialogs should set `Application.reraiseErrors = true`.
 
-import std/tables
+import std/[tables, os, strutils]
 import ../core/[form, application]
 import ../platform/dialogs
 from ../platform/window import displayUsableBounds, coordScale
@@ -50,15 +51,15 @@ type
   MsgDlgButtons* = set[MsgDlgBtn]
 
 const
-  DlgPad = 20'f32
-  IconSize = 40'f32
-  MaxTextWidth = 360'f32
-  BtnGap = 8'f32
-  BtnHeight = 28'f32
+  DlgPad* = 20'f32
+  IconSize* = 40'f32
+  MaxTextWidth* = 360'f32
+  BtnGap* = 8'f32
+  BtnHeight* = 28'f32
 
 # ------------------------------------------------------------- helpers
 
-func dlgResult(b: MsgDlgBtn): ModalResult =
+func dlgResult*(b: MsgDlgBtn): ModalResult =
   case b
   of mbYes: mrYes
   of mbNo: mrNo
@@ -68,7 +69,7 @@ func dlgResult(b: MsgDlgBtn): ModalResult =
   of mbRetry: mrRetry
   of mbIgnore: mrIgnore
 
-func btnCaption(b: MsgDlgBtn): string =
+func btnCaption*(b: MsgDlgBtn): string =
   case b
   of mbYes: "Yes"
   of mbNo: "No"
@@ -78,7 +79,7 @@ func btnCaption(b: MsgDlgBtn): string =
   of mbRetry: "Retry"
   of mbIgnore: "Ignore"
 
-func orderedButtons(bs: MsgDlgButtons): seq[MsgDlgBtn] =
+func orderedButtons*(bs: MsgDlgButtons): seq[MsgDlgBtn] =
   result = @[]
   for b in [mbYes, mbNo, mbOK, mbAbort, mbRetry, mbIgnore, mbCancel]:
     if b in bs: result.add b
@@ -91,7 +92,7 @@ func escapeButton*(bs: MsgDlgButtons): MsgDlgBtn =
   elif mbAbort in bs: mbAbort
   else: mbCancel
 
-func defaultCaption(t: MsgDlgType): string =
+func defaultCaption*(t: MsgDlgType): string =
   case t
   of mtInformation: "Information"
   of mtWarning: "Warning"
@@ -122,7 +123,7 @@ proc drawDlgIcon*(c: Canvas, r: RectF, t: Theme, kind: MsgDlgType) =
 
 # ------------------------------------------------------------ message form
 
-proc maxFormHeight(f: Form): float32 =
+proc maxFormHeight*(f: Form): float32 =
   ## The height a dialog may take on its display, room for the title bar left.
   if f.win != nil:
     let d = f.win.displayUsableBounds
@@ -310,6 +311,181 @@ proc inputBox*(caption, prompt, default: string): string =
   var v = default
   if inputQuery(caption, prompt, v): v else: default
 
+type
+  InputField* = object
+    prompt*, value*: string
+    password*: bool
+
+  InputValidateProc* = proc(fields: seq[InputField]): string
+
+const
+  InputDlgWidth = 380'f32
+  InputEditHeight = 28'f32
+  InputPromptGap = 6'f32
+  InputFieldGap = 12'f32
+  InputBtnWidth = 88'f32
+
+form MultiInputDlgForm:
+  borderStyle = bsSingle
+  position = poScreenCenter
+  var fieldSpecs: seq[InputField]
+  var promptLbls*: seq[Label]
+  var edits*: seq[Edit]
+  var errorLbl*: Label
+  var okBtn*: Button
+  var cancelBtn*: Button
+  var validateProc: InputValidateProc
+  var initialFocusSet: bool
+  var fieldsBox: ScrollBox
+  proc fit(self: MultiInputDlgForm) =
+    let w = InputDlgWidth
+    let innerW = w - 2 * DlgPad
+    var fy = if self.fieldsBox != nil: 0'f32 else: DlgPad
+    for i in 0 ..< self.edits.len:
+      let p = self.promptLbls[i]
+      let e = self.edits[i]
+      var ph = 20'f32
+      if self.canMeasure:
+        ph = ceil(p.measure(p.caption, p.font, innerW).h)
+      p.setBounds(if self.fieldsBox != nil: 0'f32 else: DlgPad, fy, innerW, ph)
+      fy += ph + InputPromptGap
+      e.setBounds(if self.fieldsBox != nil: 0'f32 else: DlgPad, fy, innerW, InputEditHeight)
+      fy += InputEditHeight
+      if i < self.edits.high:
+        fy += InputFieldGap
+    let fieldsContentH = fy - (if self.fieldsBox != nil: 0'f32 else: DlgPad)
+    var errH = 0'f32
+    if self.errorLbl != nil and self.errorLbl.visible:
+      self.errorLbl.fontColor = self.theme.danger
+      if self.canMeasure:
+        errH = ceil(self.errorLbl.measure(self.errorLbl.caption, self.errorLbl.font, innerW).h)
+      else:
+        errH = 20'f32
+      errH = clamp(errH, 18'f32, max(self.maxFormHeight / 3, 18'f32))
+    let errExtra = if errH > 0: 10'f32 + errH else: 0'f32
+    let maxFieldsH = max(self.maxFormHeight - 2 * DlgPad - errExtra - 20'f32 - BtnHeight, 60'f32)
+    let needsScroll = fieldsContentH > maxFieldsH and self.edits.len > 0
+    var bottomY = DlgPad + fieldsContentH
+    if needsScroll:
+      if self.fieldsBox == nil:
+        self.fieldsBox = newScrollBox(self)
+        for i in 0 ..< self.edits.len:
+          self.promptLbls[i].parent = self.fieldsBox
+          self.edits[i].parent = self.fieldsBox
+      let boxW = innerW + DefaultScrollBarSize
+      self.fieldsBox.setBounds(DlgPad, DlgPad, boxW, maxFieldsH)
+      var sy = 0'f32
+      for i in 0 ..< self.edits.len:
+        let p = self.promptLbls[i]
+        let e = self.edits[i]
+        var ph = 20'f32
+        if self.canMeasure:
+          ph = ceil(p.measure(p.caption, p.font, innerW).h)
+        p.setBounds(0, sy, innerW, ph)
+        sy += ph + InputPromptGap
+        e.setBounds(0, sy, innerW, InputEditHeight)
+        sy += InputEditHeight
+        if i < self.edits.high:
+          sy += InputFieldGap
+      bottomY = DlgPad + maxFieldsH
+    elif self.fieldsBox != nil:
+      self.fieldsBox.setBounds(DlgPad, DlgPad, innerW, fieldsContentH)
+      bottomY = DlgPad + fieldsContentH
+    if self.errorLbl != nil and self.errorLbl.visible:
+      self.errorLbl.setBounds(DlgPad, bottomY + 10'f32, innerW, errH)
+      bottomY += 10'f32 + errH
+    let by = bottomY + 20'f32
+    let formW = if needsScroll: w + DefaultScrollBarSize else: w
+    self.cancelBtn.setBounds(formW - DlgPad - InputBtnWidth, by, InputBtnWidth, BtnHeight)
+    self.okBtn.setBounds(formW - DlgPad - InputBtnWidth * 2 - BtnGap, by, InputBtnWidth, BtnHeight)
+    self.setBounds(self.left, self.top, formW, by + BtnHeight + DlgPad - 4)
+    if not self.initialFocusSet:
+      self.initialFocusSet = true
+      if self.edits.len > 0:
+        self.activeControl = self.edits[0]
+        self.edits[0].selectAll()
+      else:
+        self.activeControl = self.okBtn
+  proc setup(self: MultiInputDlgForm, fields: seq[InputField],
+             validate: InputValidateProc) =
+    self.fieldSpecs = fields
+    self.validateProc = validate
+    self.promptLbls = @[]
+    self.edits = @[]
+    for f in fields:
+      let p = newLabel(self, f.prompt)
+      p.autoSize = false
+      p.wordWrap = true
+      self.promptLbls.add p
+      let e = newEdit(self, f.value)
+      e.autoSelect = true
+      e.password = f.password
+      self.edits.add e
+    self.errorLbl = newLabel(self, "")
+    self.errorLbl.autoSize = false
+    self.errorLbl.wordWrap = true
+    self.errorLbl.visible = false
+    # Created after the edits so Tab walks the fields first, then OK, then Cancel.
+    self.okBtn = newButton(self, "OK")
+    self.okBtn.isDefault = true
+    self.okBtn.modalResult = mrNone
+    self.okBtn.onClick = proc(sender: Control) =
+      let d = MultiInputDlgForm(sender.parent)
+      if d == nil: return
+      var candidate = d.fieldSpecs
+      for i in 0 ..< min(candidate.len, d.edits.len):
+        candidate[i].value = d.edits[i].text
+      let vp = d.validateProc
+      var err = ""
+      if vp != nil:
+        err = vp(candidate)
+        if not d.visible or d.modalResult != mrNone: return   # it closed the dialog
+      if err.len > 0:
+        d.errorLbl.caption = err
+        d.errorLbl.visible = true
+        d.errorLbl.fontColor = d.theme.danger
+        d.fit()
+        d.modalResult = mrNone
+      else:
+        d.errorLbl.caption = ""
+        d.errorLbl.visible = false
+        d.fieldSpecs = candidate
+        d.modalResult = mrOk
+    self.cancelBtn = newButton(self, "Cancel")
+    self.cancelBtn.isCancel = true
+    self.cancelBtn.modalResult = mrCancel
+  onShow: MultiInputDlgForm(sender).fit()
+
+proc newMultiInputDlg*(caption: string, fields: seq[InputField],
+                       validate: InputValidateProc = nil): MultiInputDlgForm =
+  ## The multi-field input dialog form without showing it.
+  result = newMultiInputDlgForm()
+  result.caption = caption
+  result.setup(fields, validate)
+
+proc inputQuery*(caption: string, fields: var seq[InputField],
+                 validate: InputValidateProc = nil): bool =
+  ## Asks for several lines of text (with optional password masking and
+  ## validation). `validate` returns an error message to keep the dialog open,
+  ## or "" to accept. On Cancel `fields` is untouched.
+  result = false
+  let d = newMultiInputDlg(caption, fields, validate)
+  try:
+    if d.showModal() == mrOk:
+      for i in 0 ..< min(fields.len, d.fieldSpecs.len):
+        fields[i].value = d.fieldSpecs[i].value
+      result = true
+  finally:
+    d.freeWindow()
+
+proc inputPassword*(caption, prompt: string, value: var string): bool =
+  ## Asks for a masked password; true (and `value` updated) when OK was pressed.
+  result = false
+  var fields = @[InputField(prompt: prompt, value: value, password: true)]
+  if inputQuery(caption, fields):
+    value = fields[0].value
+    result = true
+
 # -------------------------------------------------------------- file dialogs
 
 type
@@ -320,31 +496,38 @@ type
     filters*: seq[(string, string)]
     multiSelect*: bool
     files*: seq[string]          ## the selection of the last successful run
+    fFilterIndex: int
     running: bool
 
   OpenDialog* = ref object of FileDialogBase
   SaveDialog* = ref object of FileDialogBase
+    defaultExt*: string
+      ## Added to a chosen name without an extension ("txt" or ".txt"). When the
+      ## system tells which file type was selected, that type's own extension is
+      ## added instead. Empty (the default): the name stays as typed.
   SelectFolderDialog* = ref object of FileDialogBase
 
   DoneMsg = object
     token: int
     ok: bool
     files: seq[string]
+    filter: int
 
 var
-  pending: Table[int, FileDialogDoneProc]   # UI thread only
+  pending: Table[int, proc(ok: bool, files: seq[string], filter: int)]   # UI thread only
   pendingOwner: Table[int, FileDialogBase]  # the dialog behind each pending token
   nextToken = 1
 
 proc deliver(msg: DoneMsg) {.nimcall.} =
   ## UI thread: hands a result to its waiting callback.
-  var cb: FileDialogDoneProc
+  var cb: proc(ok: bool, files: seq[string], filter: int)
   pendingOwner.del msg.token
-  if pending.pop(msg.token, cb) and cb != nil: cb(msg.ok, msg.files)
+  if pending.pop(msg.token, cb) and cb != nil: cb(msg.ok, msg.files, msg.filter)
 
-proc platformDone(token: int, ok: bool, files: seq[string]) {.nimcall, gcsafe.} =
+proc platformDone(token: int, ok: bool, files: seq[string],
+                  filter = -1) {.nimcall, gcsafe.} =
   ## Called by the platform layer from ANY thread.
-  runOnUi(DoneMsg(token: token, ok: ok, files: files), deliver)
+  runOnUi(DoneMsg(token: token, ok: ok, files: files, filter: filter), deliver)
 
 proc retirePending() =
   ## Application shutdown: the queued replies are dropped with the UI queue, so
@@ -361,6 +544,10 @@ addShutdownHook(retirePending)
 func fileName*(d: FileDialogBase): string =
   if d.files.len > 0: d.files[0] else: ""
 
+func filterIndex*(d: FileDialogBase): int = d.fFilterIndex - 1
+  ## Which of `filters` the user had selected in the last successful run, from
+  ## 0; -1 when the system does not tell.
+
 func isRunning*(d: FileDialogBase): bool = d.running
 
 proc request(d: FileDialogBase, kind: FileDialogKind): FileDialogRequest =
@@ -369,14 +556,46 @@ proc request(d: FileDialogBase, kind: FileDialogKind): FileDialogRequest =
   let a = activeForm()
   if a != nil and a.hasWindow: result.parent = a.win
 
+method accept(d: FileDialogBase, files: var seq[string]): bool {.base.} = true
+  ## Last changes to a chosen selection; false turns it into a cancel.
+
+func extensionOf(d: SaveDialog): string =
+  ## The extension to add, without the dot.
+  let i = d.filterIndex
+  if i in 0 ..< d.filters.len:
+    for ext in d.filters[i][1].split(';'):
+      if ext.len > 0 and '*' notin ext: return ext.strip(trailing = false, chars = {'.'})
+  d.defaultExt.strip(trailing = false, chars = {'.'})
+
+method accept(d: SaveDialog, files: var seq[string]): bool =
+  let ext = d.extensionOf
+  if d.defaultExt.len == 0 or ext.len == 0 or files.len == 0: return true
+  let name = extractFilename(files[0])
+  if name.len == 0 or name[0] == '.' or splitFile(name).ext.len > 0: return true
+  files[0] = files[0] & "." & ext
+  # the system asked about the name without the extension, not about this one
+  not fileExists(files[0]) or
+    messageDlg(extractFilename(files[0]) & " already exists. Replace it?",
+               mtConfirmation, {mbYes, mbNo}) == mrYes
+
 proc start(d: FileDialogBase, kind: FileDialogKind, onDone: FileDialogDoneProc) =
   if d.running: return
   d.running = true
   let token = nextToken
   inc nextToken
   pendingOwner[token] = d
-  pending[token] = proc(ok: bool, files: seq[string]) =
-    d.running = false
+  pending[token] = proc(ok: bool, files: seq[string], filter: int) =
+    var ok = ok
+    var files = files
+    try:
+      if ok:
+        let before = d.fFilterIndex
+        d.fFilterIndex = if filter in 0 ..< d.filters.len: filter + 1 else: 0
+        ok = d.accept(files)
+        if not ok:
+          files.setLen 0
+          d.fFilterIndex = before
+    finally: d.running = false
     if ok: d.files = files
     if onDone != nil: onDone(ok, files)
   try:

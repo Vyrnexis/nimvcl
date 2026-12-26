@@ -1,0 +1,23 @@
+(.nif27)
+(form :Registered Form
+  (keyPreview (true))
+  (onDropFiles filesDropped)
+  (object :lb ListBox
+    (count 5)
+    (onData rowText)
+    (style lbOwnerDraw)
+    (onDrawItem drawRow))
+  (object :lv ListView
+    (itemsCount 7)
+    (ownerData (true))
+    (onData fillItem))
+  (object :cb ComboBox
+    (placeholder "Search")
+    (maxLength 3))
+  (object :sg StringGrid
+    (colAlignments "taLeft, taRight, , taCenter")
+    (colCount 4))
+  (object :ce CodeEdit
+    (stickyScroll (true))
+    (showMinimap (true))
+    (onHover hovered)))

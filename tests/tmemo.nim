@@ -557,6 +557,178 @@ suite "memo":
     let px = rgb(int(surf.pixels[o]), int(surf.pixels[o + 1]), int(surf.pixels[o + 2]))
     check px == rgb(200, 220, 240)
 
+  test "selText=, insertText and replaceRange":
+    let f = newShown()
+    let m = f.mkMemo("hello world")
+    var ch = 0
+    m.onChange = proc(s: Control) = inc ch
+    m.select(6, 5)
+    m.selText = "nim"
+    check m.text == "hello nim" and ch == 1 and m.canUndo
+    check m.undo() and m.text == "hello world"
+    m.caretPos = (0, 5)
+    ch = 0
+    check m.insertText("!")
+    check m.text == "hello! world" and ch == 1
+    ch = 0
+    check m.replaceRange((0, 0), (0, 6), "hi")
+    check m.text == "hi world" and ch == 1
+    check m.undo() and m.text == "hello! world"
+    # Works when readOnly
+    m.readOnly = true
+    m.select(0, 6)
+    m.selText = "yo"
+    check m.text == "yo world"
+    check m.replaceRange((0, 3), (0, 8), "memo")
+    check m.text == "yo memo"
+    # Respects maxLength
+    m.maxLength = 9
+    m.caretPos = (0, 7)
+    check m.insertText("12345")
+    check m.text == "yo memo12"
+    check not m.insertText("x")
+    # Respects wantReturns = false
+    m.maxLength = 0
+    m.wantReturns = false
+    m.caretPos = (0, 9)
+    check m.insertText("\na\nb")
+    check m.text == "yo memo12 a b"
+
+  test "onSelectionChange fires once per change, never when unchanged":
+    let f = newShown()
+    let m = f.mkMemo("abc\ndef")
+    var sc = 0
+    m.onSelectionChange = proc(s: Control) = inc sc
+    m.caretPos = (0, 0)                      # already at start: no fire
+    check sc == 0
+    m.setFocus()
+    f.key(keyLeft)                           # already at start: no fire
+    check sc == 0
+    f.key(keyRight)                          # moves to (0, 1)
+    check sc == 1
+    m.caretPos = (0, 1)                      # same position: no fire
+    check sc == 1
+    m.select(0, 3)                           # selection changes
+    check sc == 2
+    m.select(0, 3)                           # same selection: no fire
+    check sc == 2
+    f.typeText("x")                          # typing moves caret
+    check sc == 3
+    m.selectAll()
+    check sc == 4
+    m.clearSelection()                       # collapses selection
+    check sc == 5
+    m.caretPos = (0, 0)
+    sc = 0
+    m.text = "new"                           # caret was already (0, 0)
+    check sc == 0
+
+  test "followEnd keeps scrolled to bottom unless user scrolled up":
+    let f = newShown()
+    let m = f.mkMemo(h = 60)
+    m.followEnd = true
+    for i in 1 .. 20:
+      m.lines.add "line " & $i
+    settle(f)
+    check m.maxScrollY > 0
+    check abs(m.scrollPosY - m.maxScrollY) < 1.0
+    m.lines.add "line 21"
+    settle(f)
+    check abs(m.scrollPosY - m.maxScrollY) < 1.0
+    # text= while at end stays at end
+    m.text = m.text & "\nline 22"
+    settle(f)
+    check abs(m.scrollPosY - m.maxScrollY) < 1.0
+    # insertText at end stays at end
+    m.caretPos = (m.lineCount - 1, m.lineAt(m.lineCount - 1).len)
+    m.insertText("\nline 23")
+    settle(f)
+    check abs(m.scrollPosY - m.maxScrollY) < 1.0
+    # Scroll up: appending must not move the view
+    m.scrollTo(0, 0)
+    settle(f)
+    m.lines.add "line 24"
+    settle(f)
+    check m.scrollPosY == 0
+
+  test "alignment: caret, hit testing, wrap and overflow fallback":
+    let f = newShown()
+    let m = f.mkMemo("Hi", w = 240, h = 100)
+    settle(f)
+    m.caretPos = (0, 0)
+    let xLeft = m.caretRect.x
+    m.alignment = taCenter
+    let xCenter = m.caretRect.x
+    m.alignment = taRight
+    let xRight = m.caretRect.x
+    check xLeft < xCenter and xCenter < xRight
+    for al in [taLeft, taCenter, taRight]:
+      m.alignment = al
+      m.caretPos = (0, 1)
+      let cr = m.caretRect
+      check m.posAtPoint(cr.x, cr.y + 2) == (0, 1)
+    # Overflow line behaves as left aligned
+    m.text = "this is a very long line that definitely overflows the memo viewport width"
+    m.caretPos = (0, 0)
+    m.alignment = taLeft
+    let ol = m.caretRect.x
+    m.alignment = taRight
+    check m.caretRect.x == ol
+    # Wrapped lines align per visual line
+    m.wordWrap = true
+    m.text = "alpha beta gamma delta epsilon zeta eta theta iota kappa"
+    settle(f)
+    m.alignment = taRight
+    let rLast = m.posAtPoint(m.viewport.right - 10, m.viewport.y + m.rowHeight + 2)
+    check rLast.line == 0 and rLast.col > 0
+
+  test "modified tracks user edits and resets on text=":
+    let f = newShown()
+    let m = f.mkMemo("init")
+    check not m.modified
+    m.setFocus()
+    f.typeText("!")
+    check m.modified
+    m.modified = false
+    check not m.modified
+    clip = "x"
+    f.key('v'.key, {ssCtrl})
+    check m.modified
+    m.text = "reset"
+    check not m.modified
+    m.selectAll()
+    f.key('x'.key, {ssCtrl})
+    check m.modified
+    m.modified = false
+    f.key('z'.key, {ssCtrl})
+    check m.modified
+    m.modified = false
+    f.key('y'.key, {ssCtrl})
+    check m.modified
+
+  test "hideSelection controls unfocused selection painting":
+    let f = newShown()
+    let m = f.mkMemo("selected", x = 20, y = 20, w = 160, h = 60)
+    let other = f.mkMemo("other", x = 20, y = 100, w = 160, h = 40)
+    check not m.hideSelection
+    m.selectAll()
+    other.setFocus()
+    settle(f)
+    proc pxAt(x, y: int): Color =
+      let raw = renderReadPixels(f.win.renderer, nil)
+      doAssert raw != nil
+      let surf = convertSurface(raw, PIXELFORMAT_RGBA32)
+      destroySurface raw
+      defer: destroySurface surf
+      let o = y * surf.pitch + x * 4
+      rgb(int(surf.pixels[o]), int(surf.pixels[o + 1]), int(surf.pixels[o + 2]))
+    let sx = int(m.left + 10)
+    let sy = int(m.top + 6)
+    check pxAt(sx, sy) == m.theme.selectionInactive
+    m.hideSelection = true
+    settle(f)
+    check pxAt(sx, sy) == m.theme.surface
+
 suite "memo large":
   setup:
     Application.init()

@@ -1115,3 +1115,31 @@ suite "designer: undoable property changes":
     check x.d.redo()
     check x.a.tabOrder == 2 and x.c.tabOrder == 0
     x.done
+
+  test "two controls keep their order when dragged along a FlowPanel":
+    let f = newForm(nil, 500, 300)
+    let fp = newFlowPanel(f)
+    fp.setBounds(0, 0, 400, 100)
+    for nm in ["A", "B", "C", "D"]:
+      let b = newButton(fp, nm)
+      b.name = nm
+      b.setBounds(0, 0, 60, 30)
+    fp.relayout()
+    discard fp.arrangeChildren(fp.clientRect)
+    let d = newFormDesigner(f, attachNow = false)
+    d.snapToGrid = false
+    d.snapLines = false
+    let kids = fp.children
+    d.select([kids[0], kids[1]])
+    let last = pointF(kids[3].left + kids[3].width - 2, kids[3].top + 10)
+    d.designMouseDown(pointF(kids[0].left + 10, kids[0].top + 10), mbLeft, {}, 1)
+    d.designMouseMove(last, {ssLeft})
+    d.designMouseUp(last, mbLeft, {})
+    proc order(): string =
+      for c in fp.children: result.add c.name
+    check order() == "CDAB"
+    check d.undo()
+    check order() == "ABCD"
+    check d.redo()
+    check order() == "CDAB"
+    check d.selection == @[kids[0], kids[1]]          # each of them once

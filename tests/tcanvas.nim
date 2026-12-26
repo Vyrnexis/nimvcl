@@ -537,6 +537,16 @@ suite "text measuring":
         check t.ctx.textCount == before
         check abs(w - t.ctx.measureDevice(s, spec).w) <= 1'f32
 
+  test "text under a tiny zoom is left out, not an error":
+    withTarget(t, 200, 100, 1.0'f32):
+      let c = beginFrame(t.ctx)
+      c.pushTransform(scaling(0.0001, 0.0001))
+      c.textRect("Hello", font(size = 14), rectF(0, 0, 100, 30), clBlack)
+      c.drawText("Hello", font(size = 14), 0, 0, clBlack)
+      c.popTransform()
+      check c.measureText("Hello", font(size = 0.001)).w >= 0
+      c.endFrame()
+
   test "measureText keeps wrapping for tiny positive maxWidth and resolveFont ignores blank family":
     withTarget(t, 200, 100, 1.0'f32):
       let c = beginFrame(t.ctx)

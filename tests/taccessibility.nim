@@ -3,7 +3,7 @@
 
 import std/[unittest, os, parsexml, streams, strutils, sequtils, unicode, importutils]
 import nimvcl/core/[control, form, layout]
-import nimvcl/controls/[common, button, checkbox, edit, label, panel, listbox,
+import nimvcl/controls/[linklabel, richview, codeedit, maskedit, common, button, checkbox, edit, label, panel, listbox,
                         menus, segmentedcontrol, toolbar, inspector, checklistbox,
                         calendar, collapsible, feedback, pathedit, shapes]
 import nimvcl/core/accessibility
@@ -429,6 +429,8 @@ suite "AT-SPI mapping":
     check atspiRoleOf(s.nodeOf(fx.ed)) == 40              # PASSWORD_TEXT
     check atspiRoleOf(s.nodeOf(fx.f)) == 23               # FRAME
     check atspiRoleName(s.nodeOf(fx.chk)) == "check box"
+    for role in A11yRole:
+      check role == arUnknown or atspiRoleName(A11yNode(role: role)) != "unknown"
     let st = atspiStates(s.nodeOf(fx.ed))
     check (st[0] and (1'u32 shl 12)) != 0                 # FOCUSED
     check (st[0] and (1'u32 shl 8)) != 0                  # ENABLED
@@ -452,6 +454,7 @@ suite "AT-SPI mapping":
       check callSignature("org.freedesktop.DBus.Properties", "Set") == "ssv"
       check callSignature("org.a11y.atspi.Accessible", "GetRole") == ""
       check callSignature("org.a11y.atspi.Accessible", "Nope") == "?"
+      check callSignature("org.a11y.atspi.Application", "GetLocale") == "u"
 
   test "introspection XML is well-formed and matches the interfaces":
     let fx = makeFixture()
@@ -885,4 +888,28 @@ suite "newer controls":
     check panel.expanded
     s = buildA11ySnapshot(f)
     check asExpanded in s.nodeOf(panel).states
+    f.freeWindow()
+
+  test "text views, links, masks and editors":
+    let f = newForm(nil, 600, 500)
+    let link = newLinkLabel(f, "See <a href=\"x\">the manual</a>.")
+    let rich = newRichView(f)
+    let code = newCodeEdit(f, "a = 1")
+    let mask = newMaskEdit(f, "000-00")
+    let secret = newMaskEdit(f, "0000")
+    secret.text = "1234"
+    secret.passwordChar = Rune('*')
+    code.readOnly = true
+    f.show()
+    var s = buildA11ySnapshot(f)
+    check s.nodeOf(link).role == arLabel and s.nodeOf(link).name == "See the manual."
+    check s.nodeOf(rich).role == arTextArea and asReadOnly in s.nodeOf(rich).states
+    check s.nodeOf(code).role == arTextArea and asReadOnly in s.nodeOf(code).states
+    check s.nodeOf(mask).role == arTextField and s.nodeOf(mask).value == ""
+    check asPassword in s.nodeOf(secret).states and s.nodeOf(secret).value == ""
+    mask.text = "123"
+    code.readOnly = false
+    s = buildA11ySnapshot(f)
+    check s.nodeOf(mask).value == mask.text and s.nodeOf(mask).value.len > 0
+    check asReadOnly notin s.nodeOf(code).states
     f.freeWindow()

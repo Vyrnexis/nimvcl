@@ -24,7 +24,7 @@ proc produce() {.thread.} =
 
 proc countJob(value: string) = inc calls
 
-proc countReply(token: int, ok: bool, files: seq[string]) {.nimcall, gcsafe.} =
+proc countReply(token: int, ok: bool, files: seq[string], filter = -1) {.nimcall, gcsafe.} =
   inc calls
 
 suite "shutdown and late event producers":

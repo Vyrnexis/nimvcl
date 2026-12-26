@@ -16,14 +16,15 @@
 # saves PNGs, then exits.
 #
 # The code is split in modules: showcase_common (icons, helpers),
-# showcase_pages_a / _b (the nine pages), showcase_frame (a `frame`).
+# showcase_pages_a to _d (the pages), showcase_frame (a `frame`).
 
 import std/os
 import nimvcl
-import ./showcase_common, ./showcase_pages_a, ./showcase_pages_b
+import ./showcase_common, ./showcase_pages_a, ./showcase_pages_b, ./showcase_pages_c,
+       ./showcase_pages_d
 
 const
-  PageIcons = [icButton, icText, icSlider, icList, icData, icLayout, icPaint, icDialog, icCode, icFile]
+  PageIcons = [icButton, icText, icSlider, icList, icData, icLayout, icPaint, icDialog, icCode, icFile, icText, icCode]
   PageSubtitles = [
     "Push buttons, check boxes, radio groups, switches, segmented controls and tool buttons. Hold Alt for & mnemonics.",
     "Edit, SpinEdit, ComboBox and a Memo with multilingual text.",
@@ -34,7 +35,9 @@ const
     "A PaintBox: shapes, gradients, text and animation on the Canvas.",
     "Message and file dialogs, a PopupMenu, hints and a modal Form.",
     "A reusable `frame` in a few lines of the form macro. The main window and the About box are `form`s too.",
-    "RichView: headings, paragraphs, bulleted lists, inline code chips, fenced code blocks and clickable links."]
+    "RichView: headings, paragraphs, bulleted lists, inline code chips, fenced code blocks and clickable links.",
+    "Suggestions, masks, dates, times, validators, cell editors, and fields bound to a list of objects.",
+    "CodeEdit with word wrap and completion, find in a Memo, dialogs that ask, and notifications."]
 
 var gShotMode = false                    ## set by `--shots` before the form is built
 
@@ -177,10 +180,12 @@ form ShowcaseForm:
     view.addSeparator()
     self.toolbarItem = view.addItem("Show &toolbar", proc(s: MenuItem) =
       self.toolbar.visible = s.checked)
+    self.toolbarItem.hint = "Toggle the main toolbar"
     self.toolbarItem.autoCheck = true
     self.toolbarItem.checked = true
     self.statusItem = view.addItem("Show &status bar", proc(s: MenuItem) =
       self.statusBar.visible = s.checked)
+    self.statusItem.hint = "Toggle the bottom status bar"
     self.statusItem.autoCheck = true
     self.statusItem.checked = true
     let help = mm.addItem("&Help")
@@ -195,14 +200,21 @@ form ShowcaseForm:
       b.onMouseEnter = proc(s: Control) = self.say s.hint
       b.onMouseLeave = proc(s: Control) = self.say PageNames[max(self.current, 0)]
       if sepAfter: discard newToolButton(bar, kind = tbsDivider)
+    discard newToolButton(bar, kind = tbsDivider)
+    let ddMenu = newPopupMenu(self)
+    ddMenu.addItem("Light theme", proc(s: MenuItem) = self.setDark(false))
+    ddMenu.addItem("Dark theme", proc(s: MenuItem) = self.setDark(true))
+    let themeBtn = newToolButton(bar, "Theme", tbsDropDown)
+    themeBtn.dropDownMenu = ddMenu
+    themeBtn.hint = "Choose a theme"
 
   proc buildNav(self: ShowcaseForm) =
     let tree = self.nav
     tree.images = self.ctx.icons
     tree.showLines = false
     tree.itemHeight = 28
-    let groups = @[("Controls", @[0, 1, 2, 9]), ("Data", @[3, 4]),
-                   ("Layout and graphics", @[5, 6]), ("Application", @[7, 8])]
+    let groups = @[("Controls", @[0, 1, 2, 9]), ("Data", @[10, 3, 4]),
+                   ("Layout and graphics", @[5, 6]), ("Application", @[7, 11, 8])]
     self.navNodes.setLen(PageNames.len)
     for (g, idx) in groups:
       let gn = tree.items.addChild(nil, g)
@@ -234,9 +246,10 @@ form ShowcaseForm:
   proc buildPages(self: ShowcaseForm) =
     let ctx = self.ctx
     type Builder = proc(ctx: Showcase, body: Container) {.nimcall.}
-    let builders: array[10, Builder] = [buildButtons, buildText, buildRanges, buildLists,
+    let builders: array[12, Builder] = [buildButtons, buildText, buildRanges, buildLists,
                                         buildBigData, buildLayout, buildPainting,
-                                        buildDialogs, buildFormMacro, buildRichView]
+                                        buildDialogs, buildFormMacro, buildRichView, buildDataEntry,
+                                        buildEditorPage]
     for i, b in builders:
       let (page, body) = ctx.newPage(self.content, PageNames[i], PageSubtitles[i])
       self.pages.add page
@@ -246,8 +259,14 @@ form ShowcaseForm:
     self.ctx = newShowcase()
     self.ctx.shotMode = gShotMode
     self.ctx.say = proc(text: string) = self.say(text)
-    self.statusBar.addPanel("Ready", 640)
+    self.statusBar.images = self.ctx.icons
+    self.statusBar.autoHint = true
+    let p0 = self.statusBar.addPanel("Ready", 640)
+    p0.imageIndex = icInfo
     self.statusBar.addPanel("", 130, taCenter)
+    self.statusBar.onPanelClick = proc(sender: StatusBar, panel: StatusPanel) =
+      if panel == self.statusBar.panels[2]:
+        self.setDark(not self.ctx.dark)
     let theme = self.statusBar.addPanel("Light theme", 120, taRight)
     discard theme
     self.statusBar.sizeGrip = true
@@ -266,7 +285,7 @@ proc shoot(f: ShowcaseForm, dir, name: string) =
   echo "wrote ", dir / (name & ".png")
 
 const ShotNames = ["buttons", "text", "ranges", "lists", "bigdata", "layout", "painting",
-                   "dialogs", "formmacro", "richview"]
+                   "dialogs", "formmacro", "richview", "dataentry", "editor"]
 
 proc shots(dir: string) =
   createDir dir
@@ -285,12 +304,38 @@ proc shots(dir: string) =
   f.shoot(dir, "page4b-tree-light")
   f.ctx.listPages.tabIndex = 2
   f.shoot(dir, "page4c-listview-light")
+  f.ctx.listPages.tabIndex = 3
+  f.shoot(dir, "page4d-drag-light")
+  f.ctx.listPages.tabIndex = 4
+  f.shoot(dir, "page4e-files-light")
   f.ctx.listPages.tabIndex = 0
   f.showPage(7)
   f.ctx.popupMenu.popup(f, 360, 470)
   f.shoot(dir, "popupmenu-light")
   f.ctx.popupMenu.close()
+  f.showPage(11)
+  let ed = f.ctx.codeEdit
+  ed.setFocus()
+  ed.gotoLine(11)
+  ed.insertAt(ed.caretPos, "cust")
+  ed.showCompletion()
+  f.shoot(dir, "page12-completion-light")
+  ed.undo()
+  f.ctx.editorPages.tabIndex = 1
+  f.shoot(dir, "page12-tab2-light")
+  f.ctx.editorPages.tabIndex = 0
+  f.showPage(6)
+  f.ctx.paintPages.tabIndex = 1
+  f.shoot(dir, "page7-tab2-light")
+  f.ctx.paintPages.tabIndex = 0
+  f.showPage(10)
+  for i in 1 .. 2:
+    f.ctx.entryPages.tabIndex = i
+    f.shoot(dir, "page11-tab" & $(i + 1) & "-light")
   f.setDark(true)
+  for i in 0 .. 2:
+    f.ctx.entryPages.tabIndex = i
+    f.shoot(dir, "page11-tab" & $(i + 1) & "-dark")
   f.showPage(3)
   f.ctx.listPages.tabIndex = 2
   f.shoot(dir, "page4c-listview-dark")
@@ -306,13 +351,24 @@ proc shots(dir: string) =
   f.shoot(dir, "menu-view-light")
   Application.shutdown()
 
+proc rememberWindow(f: ShowcaseForm) =
+  ## Size, place, splitter and page, from one start to the next.
+  let storage = newFormStorage(f)
+  storage.section = "Showcase"
+  storage.onSave = proc(s: FormStorage) = s["page"] = $f.current
+  storage.onRestore = proc(s: FormStorage) =
+    for i in 0 ..< f.pages.len:
+      if s.get("page") == $i: f.showPage(i)
+
 proc main() =
   let args = commandLineParams()
   if args.len >= 1 and args[0] == "--shots":
     shots(if args.len >= 2: args[1] else: "build/showcase_shots")
   else:
     Application.init()
-    Application.run(newShowcaseForm())
+    let f = newShowcaseForm()
+    f.rememberWindow()
+    Application.run(f)
 
 when isMainModule:
   main()

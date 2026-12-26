@@ -69,7 +69,7 @@ block calendarAndDateEdit:
   de.stepDay(-1000)
   doAssert de.dateIso == "0001-01-01"
   k = keyDown
-  de.edit.onKeyDown(de.edit, k, {})
+  de.edit.doKeyDown(k, {})
   doAssert de.dateIso == "0001-01-01"
 
   # DateEdit keeps exact child count across two save/load cycles
@@ -217,6 +217,107 @@ block calendarWeeksAndDefaultButton:
   doAssert fs.value == 2.5'f32 and hits == 2
   f.freeWindow()
 
+block busyAnimation:
+  var lastTag = 0
+  let savedStart = startTimerImpl
+  startTimerImpl = proc(intervalMs: uint32, tag: int): uint32 =
+    lastTag = tag
+    1'u32
+  defer: startTimerImpl = savedStart
+  let f = newForm(width = 300, height = 100)
+  let p = newPanel(f, "", 0, 0, 200, 60)
+  let b = newBusyIndicator(p, "Working", active = true, 0, 0, 140, 28)
+  doAssert not b.isAnimating
+  f.show()
+  doAssert b.isAnimating and lastTag != 0
+  let p0 = b.phase
+  doAssert dispatchTimer(lastTag)
+  doAssert b.phase == (p0 + 1) mod 8
+  # hiding parent stops timer
+  p.visible = false
+  doAssert not b.isAnimating
+  p.visible = true
+  doAssert b.isAnimating
+  # hiding control stops timer
+  b.visible = false
+  doAssert not b.isAnimating
+  b.visible = true
+  doAssert b.isAnimating
+  # deactivating stops timer
+  b.active = false
+  doAssert not b.isAnimating
+  b.active = true
+  doAssert b.isAnimating
+  # design mode keeps it still
+  b.prepareForDesign()
+  doAssert not b.isAnimating
+  # freeing stops timer and releases registry entry
+  let b2 = newBusyIndicator(p, "Two", active = true, 0, 30, 140, 28)
+  doAssert b2.isAnimating
+  let t2 = lastTag
+  f.freeWindow()
+  doAssert not b2.isAnimating
+  doAssert not dispatchTimer(t2)
+
+block toastAutoDismiss:
+  var lastTag = 0
+  var lastInterval = 0'u32
+  var startCount = 0
+  let savedStart = startTimerImpl
+  startTimerImpl = proc(intervalMs: uint32, tag: int): uint32 =
+    inc startCount
+    lastInterval = intervalMs
+    lastTag = tag
+    1'u32
+  defer: startTimerImpl = savedStart
+  let f = newForm(width = 300, height = 100)
+  let t = newToast(f, "Initial", tkInfo, 0, 0, 200, 36)
+  var dismissed = 0
+  t.onDismiss = proc(s: Control) = inc dismissed
+  t.visible = false
+  f.show()
+  # default duration = 0: no timer
+  t.show("Sticky", tkInfo)
+  doAssert not t.isCountdownRunning and startCount == 0
+  # duration > 0: starts countdown when shown
+  t.duration = 500
+  doAssert t.isCountdownRunning and lastInterval == 500'u32
+  let c1 = startCount
+  # changing message restarts countdown
+  t.message = "Updated"
+  doAssert startCount == c1 + 1 and t.isCountdownRunning
+  # changing duration restarts countdown
+  t.duration = 800
+  doAssert startCount == c1 + 2 and lastInterval == 800'u32
+  # hovering pauses, leaving resumes
+  t.doMouseEnter()
+  doAssert not t.isCountdownRunning
+  t.doMouseLeave()
+  doAssert t.isCountdownRunning
+  # timer expiry dismisses once
+  let fireTag = lastTag
+  doAssert dispatchTimer(fireTag)
+  doAssert not t.visible and dismissed == 1 and not t.isCountdownRunning
+  # showing again restarts countdown
+  let c2 = startCount
+  t.show("Again", tkSuccess)
+  doAssert startCount == c2 + 1 and t.isCountdownRunning
+  # hidden while hovered, then shown again: it counts down
+  t.doMouseEnter()
+  t.visible = false
+  t.show("Once more", tkInfo)
+  doAssert t.isCountdownRunning
+  # design mode disables countdown
+  Component(t).prepareForDesign()
+  doAssert not t.isCountdownRunning
+  # freeing clears timer
+  let t2 = newToast(f, "Two", tkInfo, 0, 40, 200, 36)
+  t2.duration = 400
+  doAssert t2.isCountdownRunning
+  let tag2 = lastTag
+  f.freeWindow()
+  doAssert not t2.isCountdownRunning and not dispatchTimer(tag2)
+
 block toastText:
   let f = newForm(width = 300, height = 100)
   let t = newToast(f, "a message that is much too long for the toast it is shown in", tkInfo,
@@ -283,6 +384,46 @@ block chartLine:
   let at = data + (if h > 0: h - 1 - y else: y) * stride + x * bytes
   # red on a white surface (the edge rows of the line are blended)
   doAssert ord(bmp[at + 2]) > 200 and ord(bmp[at]) < 200 and ord(bmp[at + 1]) < 200
+  f.freeWindow()
+
+block chartPie:
+  let f = newForm(width = 320, height = 200)
+  let ch = newSimpleChart(f, "", ckPie, 0, 0, 320, 200)
+  ch.values = @[3'f32, 0, -2, 1]
+  ch.labels = @["Three", "None", "Below", "One"]
+  doAssert ch.pieAngles(0) == (-90'f32, 270'f32)
+  doAssert ch.pieAngles(1).sweep == 0 and ch.pieAngles(2).sweep == 0
+  doAssert abs(ch.pieAngles(3).start - 180) < 0.01 and abs(ch.pieAngles(3).sweep - 90) < 0.01
+  doAssert ch.pieAngles(9).sweep == 0 and ch.pointRect(1).isEmpty
+  let q = ch.pointRect(3)                          # the quarter at the top left
+  doAssert abs(q.w - 90) < 0.5 and abs(q.h - 90) < 0.5 and abs(q.x - 12) < 0.5
+  doAssert ch.colorOf(0) != ch.colorOf(3)
+  ch.pointColors = @[rgb(200, 0, 0), Color(), Color(), rgb(0, 200, 0)]
+  doAssert ch.pointColorLines == @["#c80000", "", "", "#00c800"]
+  var raised = false
+  try: ch.pointColorLines = @["#fff", "nonsense"]
+  except ValueError: raised = true
+  doAssert raised and ch.pointColors.len == 4
+  f.show()
+  let path = getTempDir() / "nimvcl_chart_pie.png"
+  doAssert f.screenshot(path, full = true)
+  let shot = loadImage(path)
+  removeFile path
+  let s = float32(shot.width) / 320
+  proc at(x, y: float32): Color = shot.getPixel(int(x * s), int(y * s))
+  doAssert at(60, 60) == rgb(0, 200, 0) and at(140, 140) == rgb(200, 0, 0)
+  doAssert at(16, 14) == ch.theme.surface            # outside the circle
+  for values in [@[], @[0'f32], @[-1'f32, -2], @[5'f32], @[3e38'f32, 3e38]]:
+    ch.values = values
+    doAssert f.screenshot(path, full = true)
+  ch.values = newSeq[float32](500)
+  ch.valueLines = block:
+    var v: seq[string] = @[]
+    for i in 1 .. 500: v.add $i
+    v
+  ch.setBounds(0, 0, 30, 12)
+  doAssert f.screenshot(path, full = true)
+  removeFile path
   f.freeWindow()
 
 block collapsibleKeyboard:
@@ -361,3 +502,389 @@ block feedbackShapesAndCharts:
   doAssert ch2.title == "Sales"
   doAssert ch2.labels == @["Q1", "Q2"]
   doAssert ch2.values == @[10'f32, 25'f32]
+
+block emptyDate:
+  let f = newForm(width = 300, height = 100)
+  defer: f.free()
+  f.name = "Dates"
+  let de = newDateEdit(f, "2026-05-14")
+  de.name = "Due"
+  var changes = 0
+  de.onChange = proc(s: Control) = inc changes
+  de.edit.text = ""
+  de.commitText()
+  de.clear()
+  doAssert de.dateIso == "2026-05-14" and not de.isEmpty and changes == 0
+  de.allowEmpty = true
+  de.edit.text = " "
+  de.commitText()
+  doAssert de.isEmpty and de.dateIso == "" and de.edit.text == "" and changes == 1
+  doAssert (de.year, de.month, de.day) == (0, 0, 0)
+  de.edit.text = "nonsense"
+  de.commitText()
+  doAssert de.isEmpty and de.edit.text == "" and changes == 1
+  let g = loadNfm(formToNfm(f))
+  defer: g.free()
+  doAssert DateEdit(g.findComponent("Due")).isEmpty
+  de.stepDay(1)                          # from nothing: today
+  doAssert not de.isEmpty and de.year >= 2026 and changes == 2
+  de.clear()
+  de.allowEmpty = false
+  doAssert not de.isEmpty
+
+type EditBaseValueLog = ref object of ValueLink
+  seen: seq[string]
+
+method valueChanged(l: EditBaseValueLog, c: Control, done: bool) =
+  l.seen.add c.valueText & (if done: "!" else: "")
+
+block editBaseValuesAndReplacedHandlers:
+  let f = newForm(width = 400, height = 200)
+  f.show()
+  defer: f.freeWindow()
+  let other = newEdit(f)
+
+  # Replacing inner edit's onExit/onKeyDown/onChange must not break EditBase controls.
+  let de = newDateEdit(f, "2026-03-10")
+  de.edit.onExit = proc(s: Control) = discard
+  de.edit.onKeyDown = proc(s: Control, k: var Key, sh: ShiftState) = discard
+  let deLog = EditBaseValueLog()
+  de.addValueLink(deLog)
+  de.setFocus()
+  de.edit.text = "2026-04-15"
+  other.setFocus()
+  doAssert de.dateIso == "2026-04-15"
+  doAssert deLog.seen.len >= 1 and deLog.seen[^1] == "2026-04-15!"
+  var k = keyUp
+  de.edit.doKeyDown(k, {})
+  doAssert k == Key(0) and de.dateIso == "2026-04-16"
+
+  let fs = newFloatSpinEdit(f, 1.5)
+  fs.edit.onExit = proc(s: Control) = discard
+  fs.edit.onKeyDown = proc(s: Control, k: var Key, sh: ShiftState) = discard
+  let fsLog = EditBaseValueLog()
+  fs.addValueLink(fsLog)
+  fs.setFocus()
+  fs.edit.text = "3.25"
+  other.setFocus()
+  doAssert fs.value == 3.25
+  doAssert fsLog.seen.len >= 1 and fsLog.seen[^1] == "3.25!"
+  k = keyUp
+  fs.edit.doKeyDown(k, {})
+  doAssert k == Key(0) and abs(fs.value - 3.35) < 0.001
+
+  let sp = newSpinEdit(f, 5)
+  let spLog = EditBaseValueLog()
+  sp.addValueLink(spLog)
+  doAssert sp.hasValue and sp.valueText == "5"
+  doAssert sp.setValueText("12") and sp.value == 12
+  doAssert not sp.setValueText("abc") and sp.value == 12
+  doAssert spLog.seen.len >= 1 and spLog.seen[^1] == "12!"
+
+  let fe = newFileNameEdit(f, "")
+  var feChanges = 0
+  fe.onChange = proc(s: Control) = inc feChanges
+  fe.edit.onChange = proc(s: Control) = discard
+  let feLog = EditBaseValueLog()
+  fe.addValueLink(feLog)
+  doAssert fe.hasValue and fe.setValueText("/tmp/a.txt") and fe.valueText == "/tmp/a.txt"
+  doAssert feChanges == 1 and feLog.seen[^1] == "/tmp/a.txt!"
+
+  let dr = newDirectoryEdit(f, "")
+  var drChanges = 0
+  dr.onChange = proc(s: Control) = inc drChanges
+  dr.edit.onChange = proc(s: Control) = discard
+  let drLog = EditBaseValueLog()
+  dr.addValueLink(drLog)
+  doAssert dr.hasValue and dr.setValueText("/tmp") and dr.valueText == "/tmp"
+  doAssert drChanges == 1 and drLog.seen[^1] == "/tmp!"
+
+  let cal = newCalendarView(f, 2026, 5, 1)
+  let calLog = EditBaseValueLog()
+  cal.addValueLink(calLog)
+  doAssert cal.hasValue and cal.valueText == "2026-05-01"
+  doAssert cal.setValueText("2026-06-07") and cal.dateIso == "2026-06-07"
+  doAssert not cal.setValueText("nope") and cal.dateIso == "2026-06-07"
+  doAssert calLog.seen[^1] == "2026-06-07!"
+
+block calendarRangeAndPaging:
+  dateSettings = englishDateSettings()
+  defer: resetDateSettings()
+  let f = newForm(width = 300, height = 260)
+  defer: f.free()
+  let cal = newCalendarView(f, 2026, 5, 15, 10, 10, 240, 210)
+  cal.firstDayOfWeek = fdMonday
+  doAssert cal.firstDayOfWeek == fdMonday
+  cal.minDate = "2026-05-10"
+  cal.maxDate = "2026-05-20"
+  # Setting min past max moves max along (like SpinEdit).
+  cal.minDate = "2026-06-01"
+  doAssert cal.maxDate == "2026-06-01" and cal.dateIso == "2026-06-01"
+  # Reset to a wider range.
+  cal.minDate = "2026-04-01"
+  cal.maxDate = "2026-07-31"
+  cal.setDate(2026, 5, 15)
+  # Setting max below min moves min along.
+  cal.maxDate = "2026-03-10"
+  doAssert cal.minDate == "2026-03-10" and cal.dateIso == "2026-03-10"
+  cal.minDate = ""
+  cal.maxDate = ""
+  cal.setDate(2026, 5, 15)
+
+  var picks = 0
+  cal.onPick = proc(s: Control) = inc picks
+  var k = keyPageDown
+  cal.doKeyDown(k, {})
+  doAssert k == Key(0) and cal.dateIso == "2026-06-15"
+  k = keyPageUp
+  cal.doKeyDown(k, {})
+  doAssert k == Key(0) and cal.dateIso == "2026-05-15"
+  k = keyPageDown
+  cal.doKeyDown(k, {ssCtrl})
+  doAssert k == Key(0) and cal.dateIso == "2027-05-15"
+  k = keyPageUp
+  cal.doKeyDown(k, {ssCtrl})
+  doAssert k == Key(0) and cal.dateIso == "2026-05-15"
+  k = keyHome
+  cal.doKeyDown(k, {})
+  doAssert k == Key(0) and cal.dateIso == "2026-05-01"
+  k = keyEnd
+  cal.doKeyDown(k, {})
+  doAssert k == Key(0) and cal.dateIso == "2026-05-31"
+  k = keyEnter
+  cal.doKeyDown(k, {})
+  doAssert k == Key(0) and picks == 1
+  # Outside range stays clamped on paging.
+  cal.minDate = "2026-05-10"
+  cal.maxDate = "2026-05-20"
+  cal.setDate(2026, 5, 15)
+  cal.nextMonth()
+  doAssert cal.dateIso == "2026-05-20"
+  cal.prevMonth()
+  doAssert cal.dateIso == "2026-05-10"
+  # Hover and leave do not crash.
+  cal.doMouseMove({}, 120, 100)
+  cal.doMouseLeave()
+
+block dateEditDropDownAndFormat:
+  var custom = englishDateSettings()
+  custom.shortDateFormat = "dd.mm.yyyy"
+  dateSettings = custom
+  defer: resetDateSettings()
+  let f = newForm(width = 400, height = 360)
+  f.show()
+  defer: f.freeWindow()
+  let de = newDateEdit(f, "2026-05-14", 10, 10, 160, 28)
+  de.name = "DropDate"
+  var drops, closes, changes = 0
+  de.onDropDown = proc(s: Control) = inc drops
+  de.onCloseUp = proc(s: Control) = inc closes
+  de.onChange = proc(s: Control) = inc changes
+
+  # Default format is ISO.
+  doAssert de.edit.text == "2026-05-14" and de.dateIso == "2026-05-14"
+  # Empty format uses dateSettings.shortDateFormat while dateIso/valueText stay ISO.
+  de.dateFormat = ""
+  doAssert de.edit.text == "14.05.2026" and de.dateIso == "2026-05-14" and de.valueText == "2026-05-14"
+  # Typing lenient date parses and clamps to minDate/maxDate.
+  de.minDate = "2026-05-10"
+  de.maxDate = "2026-05-20"
+  de.edit.text = "25.05.2026"
+  de.commitText()
+  doAssert de.dateIso == "2026-05-20" and de.edit.text == "20.05.2026"
+  de.edit.text = "1.5.2026"
+  de.commitText()
+  doAssert de.dateIso == "2026-05-10" and de.edit.text == "10.05.2026"
+  # Reset range and open popup with Alt+Down.
+  de.minDate = ""
+  de.maxDate = ""
+  de.dateIso = "2026-05-14"
+  var k = keyDown
+  de.edit.doKeyDown(k, {ssAlt})
+  doAssert k == Key(0) and de.droppedDown and de.calendar != nil and drops == 1
+  doAssert de.calendar.dateIso == "2026-05-14"
+  # Moving in popup does not commit yet; header arrow paging does not close.
+  let cal = de.calendar
+  k = keyRight
+  cal.doKeyDown(k, {})
+  doAssert de.droppedDown and de.dateIso == "2026-05-14" and cal.dateIso == "2026-05-15"
+  cal.doMouseDown(mbLeft, {}, cal.width - 10, 10)
+  doAssert de.droppedDown and cal.dateIso == "2026-06-15"
+  # Enter picks and closes.
+  k = keyEnter
+  cal.doKeyDown(k, {})
+  doAssert not de.droppedDown and de.calendar == nil and closes == 1
+  doAssert de.dateIso == "2026-06-15"
+  # F4 opens and closes without changing date.
+  k = keyF4
+  de.edit.doKeyDown(k, {})
+  doAssert de.droppedDown and drops == 2
+  de.calendar.nextMonth()
+  de.closeUp()
+  doAssert not de.droppedDown and closes == 2 and de.dateIso == "2026-06-15"
+  # Hiding or disabling closes the popup.
+  de.dropDown()
+  doAssert de.droppedDown
+  de.enabled = false
+  doAssert not de.droppedDown
+  de.enabled = true
+  de.dropDown()
+  doAssert de.droppedDown
+  de.visible = false
+  doAssert not de.droppedDown
+  de.visible = true
+  # Round-trip keeps ISO date and format.
+  de.dateFormat = "dd.mm.yyyy"
+  de.minDate = "2026-01-01"
+  de.maxDate = "2026-12-31"
+  let saved = formToNfm(f)
+  let loaded = loadNfm(saved)
+  defer: loaded.free()
+  let de2 = DateEdit(loaded.findComponent("DropDate"))
+  doAssert de2 != nil and de2.dateIso == "2026-06-15" and de2.dateFormat == "dd.mm.yyyy"
+  doAssert de2.minDate == "2026-01-01" and de2.maxDate == "2026-12-31"
+  # Empty date with allowEmpty stays empty after commitText.
+  de.allowEmpty = true
+  de.edit.text = ""
+  de.commitText()
+  doAssert de.isEmpty and de.dateIso == "" and de.valueText == ""
+
+block timeEditBehaviour:
+  let eng = englishDateSettings()
+  dateSettings = eng
+  defer: resetDateSettings()
+  let f = newForm(width = 360, height = 160)
+  f.show()
+  defer: f.freeWindow()
+  let te = newTimeEdit(f, "09:30", 10, 10, 130, 28)
+  te.name = "StartTime"
+  let log = EditBaseValueLog()
+  te.addValueLink(log)
+  var changes = 0
+  te.onChange = proc(s: Control) = inc changes
+
+  doAssert te.hasValue and te.timeIso == "09:30" and te.valueText == "09:30"
+  doAssert (te.hour, te.minute, te.second) == (9, 30, 0)
+  # Lenient parsing via edit text + commitText.
+  for (raw, expected) in [("9", "09:00"), ("930", "09:30"), ("9.45", "09:45"), ("9:30 pm", "21:30")]:
+    te.edit.text = raw
+    te.commitText()
+    doAssert te.timeIso == expected
+  # Stepping hour wraps within day without range.
+  te.timeIso = "23:15"
+  te.edit.caretPos = 1
+  var k = keyUp
+  te.edit.doKeyDown(k, {})
+  doAssert k == Key(0) and te.timeIso == "00:15"
+  doAssert te.edit.selStart == 0 and te.edit.selLength == 2
+  # Stepping minute wraps within day.
+  te.edit.caretPos = 4
+  k = keyDown
+  te.edit.doKeyDown(k, {})
+  doAssert k == Key(0) and te.timeIso == "00:14"
+  doAssert te.edit.selStart == 3 and te.edit.selLength == 2
+  # showSeconds.
+  te.showSeconds = true
+  te.timeIso = "08:05:59"
+  te.edit.caretPos = 7
+  k = keyUp
+  te.edit.doKeyDown(k, {})
+  doAssert te.timeIso == "08:06:00"
+  # 12-hour format and AM/PM stepping.
+  te.showSeconds = false
+  te.timeFormat = "hh:nn am/pm"
+  te.timeIso = "09:15"
+  doAssert te.edit.text == "09:15 AM" and te.timeIso == "09:15"
+  te.edit.caretPos = te.edit.text.len
+  k = keyUp
+  te.edit.doKeyDown(k, {})
+  doAssert te.timeIso == "21:15" and te.edit.text == "09:15 PM"
+  # Range clamping.
+  te.timeFormat = "hh:nn"
+  te.minTime = "08:00"
+  te.maxTime = "18:00"
+  te.timeIso = "22:00"
+  doAssert te.timeIso == "18:00"
+  te.timeIso = "06:00"
+  doAssert te.timeIso == "08:00"
+  # allowEmpty.
+  te.minTime = ""
+  te.maxTime = ""
+  te.allowEmpty = true
+  te.edit.text = ""
+  te.commitText()
+  doAssert te.isEmpty and te.timeIso == "" and te.valueText == ""
+  # Value link notified.
+  doAssert log.seen.len > 0 and changes > 0
+  # Round-trip.
+  te.allowEmpty = false
+  te.timeIso = "14:25"
+  let saved = formToNfm(f)
+  let loaded = loadNfm(saved)
+  defer: loaded.free()
+  let te2 = TimeEdit(loaded.findComponent("StartTime"))
+  doAssert te2 != nil and te2.timeIso == "14:25"
+
+block dateAndTimeKeepWhatTheFormatHides:
+  dateSettings = englishDateSettings()
+  defer: resetDateSettings()
+  let f = newForm(width = 400, height = 300)
+  f.show()
+  defer: f.freeWindow()
+  let de = newDateEdit(f, "1950-03-04", 10, 10, 160, 28)
+  de.dateFormat = "mm/dd/yy"
+  de.edit.setFocus()
+  de.commitText()                          # 50 alone would mean 2050
+  doAssert de.dateIso == "1950-03-04" and de.edit.text == "03/04/50"
+  let te = newTimeEdit(f, "09:30:45", 10, 60, 130, 28)
+  doAssert te.edit.text == "09:30" and te.timeIso == "09:30:45"
+  te.edit.setFocus()
+  te.commitText()
+  doAssert te.second == 45
+  # AM and PM swap within a range, too
+  te.timeFormat = "hh:nn am/pm"
+  te.minTime = "01:00"
+  te.maxTime = "20:00"
+  te.timeIso = "14:00"
+  te.edit.caretPos = te.edit.text.len
+  te.stepTime(1)
+  doAssert te.timeIso == "02:00", te.timeIso
+  te.stepTime(1)
+  doAssert te.timeIso == "14:00", te.timeIso
+  # a read-only edit neither steps nor opens
+  de.edit.readOnly = true
+  de.edit.setFocus()
+  var k = keyUp
+  de.edit.doKeyDown(k, {})
+  de.dropDown()
+  doAssert de.dateIso == "1950-03-04" and not de.droppedDown
+
+block calendarPicksOnRelease:
+  let f = newForm(width = 300, height = 260)
+  defer: f.free()
+  let cal = newCalendarView(f, 2026, 5, 15, 10, 10, 240, 210)
+  cal.firstDayOfWeek = fdMonday            # 1 May 2026 is a Friday
+  var k = keyEnter
+  cal.doKeyDown(k, {})
+  doAssert k == keyEnter                   # nothing to pick: left to a default button
+  var picks = 0
+  cal.onPick = proc(s: Control) = inc picks
+  let cw = (240'f32 - 8) / 7
+  let x = 4 + cw * 4.5'f32
+  cal.doMouseDown(mbLeft, {}, x, 55)
+  doAssert cal.day == 1 and picks == 0
+  cal.doMouseUp(mbLeft, {}, x, 55)
+  doAssert picks == 1
+  cal.doMouseDown(mbLeft, {}, x, 55)
+  cal.captureLost()
+  cal.doMouseUp(mbLeft, {}, x, 55)
+  doAssert picks == 1
+
+block pathPasteKeepsOneLine:
+  let f = newForm(width = 300, height = 100)
+  defer: f.free()
+  let fe = newFileNameEdit(f, "")
+  fe.edit.pasteText("/tmp/a\n")
+  doAssert '\n' notin fe.edit.text
+  let sp = newSpinEdit(f, 5)
+  doAssert not sp.setValueText("99999999999999999999") and sp.value == 5

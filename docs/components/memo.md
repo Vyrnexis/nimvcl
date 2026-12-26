@@ -24,14 +24,18 @@ echo memo.text            # lines joined with "\n"
 | `lines` | `MemoLines` | `add`, `insert(i, s)`, `delete(i)`, `clear`, `[i]`, `count` |
 | `wordWrap` | bool | Wrap at the viewport width; removes horizontal scrolling |
 | `readOnly` | bool | No typing (programmatic edits still work) |
+| `modified` | bool | True after a user edit; false after `text=` or `lines=`. Settable (runtime state, not stored in form files) |
 | `wantTabs` | bool | Tab inserts a tab character (default: moves focus) |
 | `wantReturns` | bool | Enter inserts a line break (default true). When false, every line break, typed, IME or pasted, becomes a space |
+| `followEnd` | bool | Keep scrolled to the end when appending while already at the end (default false) |
 | `scrollBars` | `MemoScrollBars` | `msNone`, `msHorizontal`, `msVertical`, `msBoth` |
 | `maxLength` | int | Limit in characters |
 | `placeholder` | string | Hint while empty |
 | `borderStyle` | `BorderStyle` | `bsSingle` (default) or `bsNone`: no border, no focus ring and square corners, so the control can sit flush in a panel |
+| `alignment` | `HAlign` | `taLeft` (default), `taCenter` or `taRight`. Lines wider than the view behave as left aligned |
+| `hideSelection` | bool | Hide the selection while unfocused (default false). When false, painted in `selectionInactive` |
 | `caretPos` | `MemoPos` | `(line, col)` with a byte column |
-| `selStart`, `selLength`, `selText` | | Selection in the joined text (byte offsets) |
+| `selStart`, `selLength`, `selText` | | Selection in the joined text (byte offsets). Setting `selText` replaces the selection (one undo step, works when `readOnly`) |
 | `color` | Color | Own background: the editor background; default `theme.surface`. Set it and `parentColor` turns off |
 | `font.color` | Color | Text color (VCL `Font.Color`); alpha 0 (the default) uses the theme's text color. `fontColor` is a shortcut |
 
@@ -40,6 +44,7 @@ echo memo.text            # lines joined with "\n"
 | Event | Description |
 |---|---|
 | `onChange` | The text changed |
+| `onSelectionChange` | The caret or selection changed (by user or code) |
 | `onKeyDown`, `onKeyPress` | Key handling |
 
 ## Methods
@@ -47,10 +52,14 @@ echo memo.text            # lines joined with "\n"
 | Method | Description |
 |---|---|
 | `selectAll()`, `select(start, length)`, `clearSelection()` | Selection |
+| `insertText(s)` | Replace the selection or insert at the caret (one undo step, works when `readOnly`) |
+| `replaceRange(first, last, s)` | Replace a `(line, col)` range (one undo step, works when `readOnly`) |
 | `undo()`, `redo()` | History |
 | `copyToClipboard()`, `cutToClipboard()`, `pasteFromClipboard()` | Clipboard |
 | `clear()` | Remove everything |
 | `scrollCaretIntoView()` | Reveal the caret |
+| `find(text, opts)`, `findNext(forward)` | Find and select the next match; false when there is none. F3 and Shift+F3 repeat it |
+| `replaceCurrent(replacement)`, `replaceAll(pattern, replacement, opts)` | Replace the selected match, or all of them in one undo step |
 | `extentsExact` | True when the scroll range is exact (see below) |
 | `measureAll()` | Finish measuring a big text now |
 
@@ -60,6 +69,7 @@ echo memo.text            # lines joined with "\n"
   *pristine* memo (empty text, never edited, nothing added yet) fills that line,
   so the first `add` gives one line, not two. After any edit or add it appends;
   `text = ""` makes the memo pristine again.
+* `FindBar.memo = memo` gives the memo a find and replace bar.
 * Cut, paste and `lines` edits all fire `onChange`, once per operation.
 * With `wantReturns = false` the memo acts like a single-line box: Enter is not
   consumed (a default button gets it) and pasted line breaks become spaces.

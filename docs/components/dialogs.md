@@ -31,6 +31,8 @@ from event handlers, not before `Application.run`.
 | `showMessage(text)` | OK-only message |
 | `messageDlg(text, dlgType, buttons, defaultButton, title)` | Returns the `ModalResult` of the pressed button |
 | `inputQuery(caption, prompt, value: var string): bool` | Text prompt; `value` is updated on OK |
+| `inputQuery(caption, fields: var seq[InputField], validate): bool` | Multi-field prompt with optional password fields and validation callback |
+| `inputPassword(caption, prompt, value: var string): bool` | Masked password prompt; `value` is updated on OK |
 | `inputBox(caption, prompt, default): string` | Returns the text, or `default` when cancelled |
 
 Types:
@@ -129,6 +131,8 @@ if dlg.executeModal():
 | `filterItems` | `seq[string]` | Editable `"Label|ext;ext"` string list for form files and `ObjectInspector` (`OpenDialog`, `SaveDialog`) |
 | `multiSelect` | bool | Allow several files (`OpenDialog`, `SelectFolderDialog`) |
 | `files`, `fileName` | `seq[string]`, string | Result of the last successful run |
+| `filterIndex` | int | Which of `filters` the user had selected in the last successful run, from 0; -1 when the system does not tell |
+| `defaultExt` | string | `SaveDialog`: added to a name typed without an extension, unless the selected file type has its own. If that file exists the user is asked again |
 | `isRunning` | bool | A dialog is open |
 
 ## Events

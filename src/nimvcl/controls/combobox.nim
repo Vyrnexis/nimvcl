@@ -20,6 +20,10 @@
 ## `itemIndex` selects (and shows) an item; -1 clears the selection (and the
 ## text of a csDropDown).
 ##
+## An item can carry a value (`cb.addItem("Ada", value = "17")`, `itemValues`,
+## `selectedValue`), such as a database key, and an object (`itemData`,
+## `setItemData`). Both move with their item; `items=` drops them.
+##
 ## Events
 ## ------
 ## * `onChange`: the text (csDropDown) or the selected item (csDropDownList)
@@ -50,7 +54,7 @@
 import std/[strutils, algorithm]
 import ../graphics/context
 import ../core/[form, popup]
-import ./common, ./listbox, ./edit, ./rowview
+import ./common, ./listbox, ./edit, ./rowview, ./itemdata
 
 type
   ComboStyle* = enum csDropDown, csDropDownList
@@ -65,6 +69,7 @@ type
     ## drop-down `ListBox` is only a view: made when the list opens, filled
     ## from the model and dropped when it closes.
     fItems: seq[string]
+    fData: ItemDataList
     fSorted: bool
     fIndex: int                  # committed item, -1 none
     fLastIndex: int              # the index `onChange` last reported (list style)
@@ -75,6 +80,7 @@ type
     fDropCount: int
     fDropWidth: float32
     fAutoComplete: bool
+    fBorder: BorderStyle
     fPopup: PopupWindow
     fPick: int                   # row picked in the list, -1 none
     fQuiet: int                  # > 0: the edit text is being set by the combo
@@ -98,6 +104,7 @@ func style*(c: ComboBox): ComboStyle = c.fStyle
 func dropDownCount*(c: ComboBox): int = c.fDropCount
 func dropDownWidth*(c: ComboBox): float32 = c.fDropWidth
 func autoComplete*(c: ComboBox): bool = c.fAutoComplete
+func borderStyle*(c: ComboBox): BorderStyle = c.fBorder
 func droppedDown*(c: ComboBox): bool = c.fList != nil
 func popupWindow*(c: ComboBox): PopupWindow = c.fPopup
 func count*(c: ComboBox): int = c.fItems.len
@@ -116,6 +123,13 @@ func dropStyle*(c: ComboBox): ListBoxStyle = c.fDropStyle
 proc `dropStyle=`*(c: ComboBox, v: ListBoxStyle) = c.fDropStyle = v
 func typeAheadTimeout*(c: ComboBox): int = c.fType.timeout
 proc `typeAheadTimeout=`*(c: ComboBox, ms: int) = c.fType.timeout = ms
+
+func placeholder*(c: ComboBox): string = c.fEdit.placeholder
+  ## Muted text shown while the field is empty (`csDropDown` only).
+proc `placeholder=`*(c: ComboBox, v: string) = c.fEdit.placeholder = v
+func maxLength*(c: ComboBox): int = c.fEdit.maxLength
+  ## The most characters the user can type (`csDropDown` only); 0 = no limit.
+proc `maxLength=`*(c: ComboBox, v: int) = c.fEdit.maxLength = v
 
 proc `dropDownCount=`*(c: ComboBox, v: int) = c.fDropCount = max(v, 1)
 proc `dropDownWidth=`*(c: ComboBox, v: float32) = c.fDropWidth = max(v, 0)
@@ -139,9 +153,18 @@ proc arrowRect(c: ComboBox): RectF =
   rectF(c.width - ArrowW, 0, ArrowW, c.height)
 
 proc layoutEdit(c: ComboBox) =
+  let inset = if c.fBorder == bsNone: 0'f32 else: EditInset
   c.fEdit.visible = c.fStyle == csDropDown
-  c.fEdit.setBounds(EditInset, EditInset,
-                    max(c.width - EditInset - ArrowW, 0), max(c.height - 2 * EditInset, 0))
+  c.fEdit.setBounds(inset, inset,
+                    max(c.width - inset - ArrowW, 0), max(c.height - 2 * inset, 0))
+
+proc `borderStyle=`*(c: ComboBox, v: BorderStyle) =
+  ## `bsSingle` (default): rounded border and focus ring; `bsNone`: flat and
+  ## borderless (for embedding inside a grid cell).
+  if v == c.fBorder: return
+  c.fBorder = v
+  c.layoutEdit()
+  c.invalidate()
 
 # --------------------------------------------------------------- selection
 
@@ -180,6 +203,7 @@ proc commit(c: ComboBox, idx: int, clearText, user, force: bool) =
   c.fLastText = newText
   c.showHighlight()
   c.invalidate()
+  if changed: c.notifyValue()
   if changed and c.onChange != nil: c.onChange(c)
   if (user or force) and (changed or force) and c.onSelect != nil: c.onSelect(c)
 
@@ -202,6 +226,7 @@ proc `text=`*(c: ComboBox, v: string) =
     c.fLastText = v
     c.fLastIndex = idx
     c.invalidate()
+    if changed: c.notifyValue()
     if changed and c.onChange != nil: c.onChange(c)
   else:
     c.itemIndex = idx
@@ -215,7 +240,21 @@ proc textEdited(c: ComboBox) =
   c.fLastIndex = idx
   c.fLastText = t
   c.invalidate()
+  c.notifyValue(done = false)
   if c.onChange != nil: c.onChange(c)
+
+method hasValue*(c: ComboBox): bool = true
+method valueText*(c: ComboBox): string =
+  ## The value of the selected item, or the text when the items have no values.
+  if c.fIndex >= 0 and c.fData.hasValues: c.fData.value(c.fIndex) else: c.text
+method setValueText*(c: ComboBox, s: string): bool =
+  let byValue = s.len > 0 and c.fData.hasValues
+  let i = if byValue: c.fData.find(s) else: -1
+  if i >= 0:
+    c.itemIndex = i
+    return true
+  result = c.fStyle == csDropDown or s.len == 0 or (not byValue and c.findItem(s) >= 0)
+  if result and s != c.text: c.text = s
 
 proc userSelect(c: ComboBox, i: int) =
   let n = c.fItems.len
@@ -365,7 +404,12 @@ proc handleKey(c: ComboBox, key: var Key, shift: ShiftState) =
       if i >= 0: c.userSelect(i)
 
 method doKeyDown*(e: ComboEdit, key: var Key, shift: ShiftState) =
-  e.combo.handleKey(key, shift)
+  let c = e.combo
+  let h = c.onKeyDown
+  if h != nil:
+    h(c, key, shift)
+    if key == Key(0): return
+  c.handleKey(key, shift)
   if key != Key(0): procCall doKeyDown(Edit(e), key, shift)
 
 method doKeyPress*(e: ComboEdit, text: var string) =
@@ -388,6 +432,7 @@ method doEnter*(e: ComboEdit) =
 method doExit*(e: ComboEdit) =
   procCall doExit(Edit(e))
   e.combo.invalidate()
+  e.combo.notifyLeft()
 
 method focusTarget*(c: ComboBox): Control =
   if c.fStyle == csDropDown: c.fEdit else: c
@@ -427,7 +472,7 @@ method visibilityChanged*(c: ComboBox) =
 
 method enabledChanged*(c: ComboBox) =
   procCall enabledChanged(Container(c))
-  if not c.enabled: c.closeUp()
+  if not c.enabled or c.inputBlocked: c.closeUp()
 
 method releaseResources*(c: ComboBox) =
   c.closeUp()
@@ -460,22 +505,31 @@ method paint*(c: ComboBox, cv: Canvas) =
     elif foc or c.droppedDown: t.accent
     elif c.fHot: t.borderStrong
     else: t.border
-  cv.fillRoundRect(r, t.radius, bg)
+  let flat = c.fBorder == bsNone
+  if flat:
+    cv.fillRect(r, bg)
+  else:
+    cv.fillRoundRect(r, t.radius, bg)
   let ar = c.arrowRect
-  let btnRect = rectF(ar.x, ar.y + 1, ar.w - 1, ar.h - 2)
+  let btnRect = if flat: ar else: rectF(ar.x, ar.y + 1, ar.w - 1, ar.h - 2)
   if enabled and (c.fHot or c.droppedDown):
-    let hotArea = if c.fStyle == csDropDownList: rectF(1, 1, c.width - 2, c.height - 2)
+    let hotArea = if c.fStyle == csDropDownList:
+                    (if flat: r else: rectF(1, 1, c.width - 2, c.height - 2))
                   else: btnRect
-    cv.fillRoundRect(hotArea, max(t.radius - 1, 1), if c.droppedDown: (if c.ownColor: shade(bg, 0.18'f32) else: t.pressed)
-                                              else: c.rowHover(t, bg))
+    let hotCol = if c.droppedDown: (if c.ownColor: shade(bg, 0.18'f32) else: t.pressed)
+                 else: c.rowHover(t, bg)
+    if flat: cv.fillRect(hotArea, hotCol)
+    else: cv.fillRoundRect(hotArea, max(t.radius - 1, 1), hotCol)
   if c.fStyle == csDropDownList:
-    let ta = rectF(8, 0, max(c.width - ArrowW - 8, 0), c.height)
+    let pad = if flat: 6'f32 else: 8'f32
+    let ta = rectF(pad, 0, max(c.width - ArrowW - pad, 0), c.height)
     cv.textRect(c.text, c.font, ta, c.ink(t, bg, enabled),
                 taLeft, vaCenter)
   cv.drawArrow(pointF(ar.x + ar.w / 2 - 0.5, ar.y + ar.h / 2), 4, adDown,
                if enabled: legible(t.textMuted, bg) else: t.textDisabled)
-  cv.strokeRoundRect(r, t.radius, bc, t.borderWidth)
-  if foc and enabled: drawFocusRing(cv, r, t)
+  if not flat:
+    cv.strokeRoundRect(r, t.radius, bc, t.borderWidth)
+    if foc and enabled: drawFocusRing(cv, r, t)
   procCall paint(Control(c), cv)
 
 # ------------------------------------------------------------------- items
@@ -515,6 +569,7 @@ proc resort(c: ComboBox) =
   for n, o in order:
     c.fItems[n] = old[o]
     if o == cur: c.fIndex = n
+  c.fData.reorder(order)
   c.fLastIndex = c.fIndex
   c.itemsChanged()
 
@@ -522,6 +577,7 @@ proc insert*(c: ComboBox, index: int, s: string) =
   ## Inserts at `index` (clamped); on a `sorted` combo the index is ignored.
   let i = if c.fSorted: c.upperBound(s) else: min(max(index, 0), c.fItems.len)
   c.fItems.insert(s, i)
+  c.fData.insert(i)
   if c.fIndex >= i:
     inc c.fIndex
     c.fLastIndex = c.fIndex
@@ -531,6 +587,7 @@ proc add*(c: ComboBox, s: string) = c.insert(c.fItems.len, s)
 proc delete*(c: ComboBox, i: int) =
   if i < 0 or i >= c.fItems.len: return
   c.fItems.delete i
+  c.fData.delete(i)
   if i < c.fIndex:
     dec c.fIndex
     c.fLastIndex = c.fIndex
@@ -538,15 +595,18 @@ proc delete*(c: ComboBox, i: int) =
   elif i == c.fIndex:                     # the committed item is gone
     c.itemsChanged()
     c.commit(-1, false, false, false)
+    c.refindIndex()                       # another one with the same text
   else:
     c.itemsChanged()
 proc clear*(c: ComboBox) =
   c.fItems.setLen(0)
+  c.fData.clear()
   c.itemsChanged()
   c.commit(-1, false, false, false)
 proc `[]`*(c: ComboBox, i: int): string = c.itemText(i)
 proc `items=`*(c: ComboBox, v: openArray[string]) =
   c.fItems = @v
+  c.fData.clear()
   if c.fSorted: c.fIndex = -1; c.resort()
   c.itemsChanged()
   c.commit(-1, false, false, false)
@@ -555,6 +615,35 @@ proc `sorted=`*(c: ComboBox, v: bool) =
   if v == c.fSorted: return
   c.fSorted = v
   if v: c.resort()
+
+# ---- data of an item
+
+func itemValue*(c: ComboBox, i: int): string = c.fData.value(i)
+  ## The value kept with item `i`, such as the key of a database row; "" for none.
+proc setItemValue*(c: ComboBox, i: int, value: string) =
+  if i in 0 ..< c.fItems.len: c.fData.setValue(i, value)
+func itemData*(c: ComboBox, i: int): RootRef = c.fData.obj(i)
+  ## The object kept with item `i` (the VCL's `Items.Objects`); nil for none.
+proc setItemData*(c: ComboBox, i: int, data: RootRef) =
+  if i in 0 ..< c.fItems.len: c.fData.setObj(i, data)
+
+func itemValues*(c: ComboBox): seq[string] = c.fData.values(c.fItems.len)
+  ## The values of all items, in their order; empty when no item has one.
+proc `itemValues=`*(c: ComboBox, v: seq[string]) = c.fData.setValues(v, c.fItems.len)
+  ## Set it after `items`. Values without an item are ignored.
+
+proc addItem*(c: ComboBox, s: string, value = "", data: RootRef = nil): int {.discardable.} =
+  ## Adds an item with its data and returns its index.
+  result = if c.fSorted: c.upperBound(s) else: c.fItems.len
+  c.add s
+  c.fData.setValue(result, value)
+  c.fData.setObj(result, data)
+
+func selectedValue*(c: ComboBox): string = c.fData.value(c.fIndex)
+  ## The value of the selected item; "" when there is none.
+proc `selectedValue=`*(c: ComboBox, v: string) =
+  ## Selects the first item with this value; without one nothing is selected.
+  c.itemIndex = if v.len == 0: -1 else: c.fData.find(v)
 
 func len*(l: ComboItems): int = l.cb.fItems.len
 func count*(l: ComboItems): int = l.cb.fItems.len
@@ -568,6 +657,7 @@ proc `[]=`*(l: ComboItems, i: int, s: string) =
   if i < 0 or i >= l.cb.fItems.len: return
   l.cb.fItems[i] = s
   if l.cb.fSorted: l.cb.resort() else: l.cb.itemsChanged()
+  l.cb.refindIndex()
 proc indexOf*(l: ComboItems, s: string): int = l.cb.findItem(s)
 iterator items*(l: ComboItems): string =
   for s in l.cb.fItems: yield s

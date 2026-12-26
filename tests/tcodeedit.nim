@@ -22,12 +22,15 @@ echo foo(3)
 
 var
   clip = ""
+  primary = ""
   changes = 0
   moves: seq[CodePos]
   modEvents = 0
 
 editClipboardGet = proc(): string = clip
 editClipboardSet = proc(s: string) = clip = s
+editPrimaryGet = proc(): string = primary
+editPrimarySet = proc(s: string) = primary = s
 
 proc newShown(): Form =
   result = newForm(nil, 640, 480)
@@ -113,7 +116,7 @@ suite "codeedit":
     check e.text == "hello"
     e.markSaved()
     check not e.modified and modEvents >= 2
-    check e.lineCount == 1 and e.encoding == "UTF-8"
+    check e.lineCount == 1 and e.encoding == teUtf8
 
   test "modified= flags the text without a change, false is markSaved":
     let f = newShown()
@@ -613,10 +616,23 @@ suite "codeedit":
     # below the text: the end of the last line
     f.clickAt(e.left + e.gutterWidth + 60, e.top + e.height - 6)
     check e.caretPos == (2, 5)
-    # a middle click does nothing
+    # empty primary selection: a middle click does nothing
+    primary = ""
     f.mouse(ekMouseDown, x5, y5, button = mbMiddle)
     f.mouse(ekMouseUp, x5, y5, button = mbMiddle)
     check e.caretPos == (2, 5)
+    # non-empty primary selection: inserts at click without touching clipboard
+    clip = "keep"
+    primary = "XYZ"
+    let before = e.text
+    f.mouse(ekMouseDown, e.left + 4, y5, button = mbMiddle)     # the gutter
+    f.mouse(ekMouseUp, e.left + 4, y5, button = mbMiddle)
+    check e.text == before
+    f.mouse(ekMouseDown, x5, y5, button = mbMiddle)
+    f.mouse(ekMouseUp, x5, y5, button = mbMiddle)
+    check "XYZ" in e.text and clip == "keep"
+    f.ctrl('z')
+    check "XYZ" notin e.text
 
   test "mouse: right click moves the caret unless inside the selection":
     let f = newShown()
@@ -626,6 +642,7 @@ suite "codeedit":
     f.mouse(ekMouseDown, x1, y1, button = mbRight)
     f.mouse(ekMouseUp, x1, y1, button = mbRight)
     check e.selectedText == "hello"
+    closeAllPopups(f)                       # its edit menu
     let (x2, y2) = f.pt(e, 1, 3)
     f.mouse(ekMouseDown, x2, y2, button = mbRight)
     f.mouse(ekMouseUp, x2, y2, button = mbRight)
@@ -1072,6 +1089,14 @@ suite "codeedit":
     e.findBar.onReplaceAll(e.findBar)
     check e.lines == @["qux bar qux", "qux baz", "bar"]
     check e.findBar.status == "2 replaced"
+    e.findBar.setOptions(true, false, true)
+    e.findBar.onOptionsChange(e.findBar)
+    e.findBar.findEdit.text = "[bad"
+    check e.findBar.status == "Invalid pattern"
+    e.findBar.onReplaceAll(e.findBar)
+    check e.findBar.status == "Invalid pattern" and e.findBar.statusBad
+    e.findBar.setOptions(true, false, false)
+    e.findBar.onOptionsChange(e.findBar)
     e.undo()
     check e.lines == @["qux bar foo", "foo baz", "bar"]
     # programmatic API
@@ -1883,4 +1908,58 @@ suite "codeedit":
     f.key(keyDelete)
     Application.processMessages()
     check e.contentSize.w < 155 * e.charWidth + 100
+    f.freeWindow()
+
+suite "moving folded blocks":
+  test "a collapsed block stays collapsed when it moves":
+    let f = newShown()
+    let e = f.mk("let top = 1\nproc a() =\n  echo 1\n  echo 2\nlet x = 2", "nim")
+    e.folding = true
+    check e.foldMap.collapse(1)
+    e.caretPos = (1, 0)
+    e.moveLineUp()
+    check e.lineAt(0) == "proc a() =" and e.lineAt(3) == "let top = 1"
+    check e.foldMap.collapsedLines == @[0]
+    e.moveLineDown()
+    check e.lineAt(1) == "proc a() =" and e.foldMap.collapsedLines == @[1]
+    e.caretPos = (4, 0)                      # another line over the folded block
+    e.moveLineUp()
+    check e.lineAt(1) == "let x = 2" and e.foldMap.collapsedLines == @[2]
+    f.freeWindow()
+
+suite "without the clipboard":
+  test "deleteSelection and pasteText leave the clipboard alone":
+    let f = newShown()
+    let e = f.mk("one two\nthree four")
+    let (oldGet, oldSet) = (editClipboardGet, editClipboardSet)
+    defer: (editClipboardGet, editClipboardSet) = (oldGet, oldSet)
+    var used = 0
+    editClipboardGet = proc(): string = inc used
+    editClipboardSet = proc(s: string) = inc used
+    check not e.deleteSelection()
+    e.select((0, 0), (0, 4))
+    check e.deleteSelection() and e.text == "two\nthree four"
+    e.undo()
+    check e.text == "one two\nthree four"
+    e.select((0, 0), (0, 3))
+    e.pasteText("1\n2")
+    check e.text == "1\n2 two\nthree four" and e.caretPos == (1, 1)
+    e.undo()
+    check e.text == "one two\nthree four"
+    # several carets: one line each, and only what is selected goes
+    e.caretPos = (0, 0)
+    e.addCaret((1, 0))
+    e.pasteText("a\nb")
+    check e.text == "aone two\nbthree four"
+    check not e.deleteSelection()
+    check e.text == "aone two\nbthree four"
+    f.key(keyRight, {ssShift})
+    check e.deleteSelection() and e.text == "ane two\nbhree four"
+    e.undo()
+    check e.text == "aone two\nbthree four"
+    e.selectAll()
+    e.readOnly = true
+    check not e.deleteSelection()
+    e.pasteText("x")
+    check e.text == "aone two\nbthree four" and used == 0
     f.freeWindow()

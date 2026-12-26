@@ -4,7 +4,7 @@ import std/atomics
 import nimvcl/platform/[dialogs, events, window]
 
 var completions, received: int
-proc done(token: int, ok: bool, files: seq[string]) {.nimcall, gcsafe.} =
+proc done(token: int, ok: bool, files: seq[string], filter = -1) {.nimcall, gcsafe.} =
   inc completions
   received = token
   doAssert not ok and files.len == 0

@@ -494,3 +494,17 @@ suite "combobox":
     c.dropDown()
     check c.dropList != first and c.dropList.itemIndex == 1
     c.closeUp()
+
+  test "the item index follows the text when items change":
+    let f = newShown()
+    let c = mk(f, csDropDown, items = ["alpha", "beta"])
+    c.text = "beta"
+    check c.itemIndex == 1
+    c.items[1] = "gamma"
+    check c.itemIndex == -1 and c.text == "beta"
+    c.items[0] = "beta"
+    check c.itemIndex == 0
+    c.items = ["dup", "dup"]
+    c.itemIndex = 0
+    c.delete(0)
+    check c.itemIndex == (if c.text == "dup": 0 else: -1)

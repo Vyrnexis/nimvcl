@@ -2,9 +2,8 @@
 ## SDL, no drawing.
 ##
 ## * `text` is UTF-8. Every index is a BYTE index and is always snapped to a
-##   codepoint boundary (the caret can never split a rune).
-##   TODO: grapheme clusters (combining marks, ZWJ emoji sequences, flags) are
-##   still several carets; a later pass should move by grapheme.
+##   rune boundary. Caret moves and deletes go by whole grapheme clusters; only
+##   an index set in code (`setCaret`, `select`) can stand inside one.
 ## * The selection is `anchor` .. `caret` (the caret is the moving end).
 ##   `selStart` / `selLength` are the VCL-style view of it.
 ## * `maxLength` counts runes (0 = unlimited). `readOnly` blocks every edit
@@ -21,6 +20,7 @@
 import std/unicode
 import ./textutil
 export textutil.snapIndex, textutil.prevBoundary, textutil.nextBoundary,
+       textutil.snapCluster, textutil.prevCluster, textutil.nextCluster,
        textutil.runeCount
 
 type
@@ -144,11 +144,11 @@ proc selectWord*(m: EditModel, at: int) =
 
 proc moveLeft*(m: EditModel, extend = false) =
   if not extend and m.hasSelection: m.setCaret(m.selStart)
-  else: m.setCaret(prevBoundary(m.fText, m.fCaret), extend)
+  else: m.setCaret(prevCluster(m.fText, m.fCaret), extend)
 
 proc moveRight*(m: EditModel, extend = false) =
   if not extend and m.hasSelection: m.setCaret(m.selEnd)
-  else: m.setCaret(nextBoundary(m.fText, m.fCaret), extend)
+  else: m.setCaret(nextCluster(m.fText, m.fCaret), extend)
 
 proc moveHome*(m: EditModel, extend = false) = m.setCaret(0, extend)
 proc moveEnd*(m: EditModel, extend = false) = m.setCaret(m.fText.len, extend)
@@ -229,20 +229,40 @@ proc deleteRun(m: EditModel, a, b: int, kind: OpKind, newCaret: int): bool =
   true
 
 proc deleteBackward*(m: EditModel, word = false): bool =
-  ## Backspace: the selection, else the rune (or word) before the caret.
+  ## Backspace: the selection, else the cluster (or word) before the caret.
   if m.fReadOnly: return false
   if m.hasSelection: return m.deleteSelection()
   if m.fCaret == 0: return false
-  let a = if word: m.wordLeftOf(m.fCaret) else: prevBoundary(m.fText, m.fCaret)
+  let a = if word: m.wordLeftOf(m.fCaret) else: prevCluster(m.fText, m.fCaret)
   m.deleteRun(a, m.fCaret, (if word: opNone else: opDelBack), a)
 
 proc deleteForward*(m: EditModel, word = false): bool =
-  ## Delete: the selection, else the rune (or word) after the caret.
+  ## Delete: the selection, else the cluster (or word) after the caret.
   if m.fReadOnly: return false
   if m.hasSelection: return m.deleteSelection()
   if m.fCaret >= m.fText.len: return false
-  let b = if word: m.wordRightOf(m.fCaret) else: nextBoundary(m.fText, m.fCaret)
+  let b = if word: m.wordRightOf(m.fCaret) else: nextCluster(m.fText, m.fCaret)
   m.deleteRun(m.fCaret, b, (if word: opNone else: opDelFwd), m.fCaret)
+
+proc replaceAll*(m: EditModel, s: string): bool =
+  ## Replaces all text with `s` as one undo step, keeping the previous caret
+  ## for undo and placing the caret at the end.
+  if m.fReadOnly: return false
+  var t = applyCase(sanitize(s), m.fCharCase)
+  if m.fNumbersOnly:
+    var d = ""
+    for ch in t:
+      if ch in {'0'..'9'}: d.add ch
+    t = d
+  if m.fMaxLength > 0: t = truncateRunes(t, m.fMaxLength)
+  if t == m.fText: return false
+  m.pushUndo()
+  m.fText = t
+  m.fAnchor = t.len
+  m.fCaret = t.len
+  m.lastKind = opNone
+  m.changed()
+  true
 
 proc setText*(m: EditModel, s: string) =
   ## Programmatic assignment: sanitised, case-mapped and truncated to
@@ -259,9 +279,10 @@ proc setText*(m: EditModel, s: string) =
   m.fAnchor = t.len
   if diff: m.changed()
 
-proc clear*(m: EditModel) =
-  ## Removes all text as one undoable step (no-op when read-only or empty).
-  if m.fReadOnly or m.fText.len == 0: return
+proc clear*(m: EditModel, evenReadOnly = false) =
+  ## Removes all text as one undoable step (no-op when empty, or read-only
+  ## without `evenReadOnly`).
+  if (m.fReadOnly and not evenReadOnly) or m.fText.len == 0: return
   m.pushUndo()
   m.fText = ""
   m.fCaret = 0

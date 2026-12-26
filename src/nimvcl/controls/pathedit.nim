@@ -1,24 +1,26 @@
 ## `FileNameEdit`, `DirectoryEdit`, and `FloatSpinEdit`: compound input controls
 ## pairing an `Edit` with browse or numeric step buttons.
 
-import std/[strutils, math]
-import ./common, ./edit, ./button, ./dialogs
+import std/[strutils, math, parseutils]
+import ./common, ./edit, ./editbase, ./button, ./dialogs
 
 const BrowseButtonWidth = 28'f32
 
 # --------------------------------------------------------------- FileNameEdit
 
 type
-  FileNameEdit* = ref object of Container
-    edit*: Edit
+  FileNameBrowseEvent* = proc(sender: FileNameEdit, chosen: var string): bool
+    ## Replaces the file dialog: put the path in `chosen` and return true, or
+    ## return false to cancel.
+  FileNameErrorEvent* = proc(sender: FileNameEdit, message: string)
+  FileNameEdit* = ref object of EditBase
     button*: Button
     dialogTitle*: string
     filter*: string
     saveMode*: bool
     fLastError: string
-    onChange*: NotifyEvent
-    onBrowse*: proc(sender: FileNameEdit, chosen: var string): bool
-    onValidationError*: proc(sender: FileNameEdit, message: string)
+    onBrowse*: FileNameBrowseEvent
+    onValidationError*: FileNameErrorEvent
 
 func lastError*(fe: FileNameEdit): string = fe.fLastError
 
@@ -90,15 +92,23 @@ proc browse*(fe: FileNameEdit): bool {.discardable.} =
     fe.fileName = chosen
   ok
 
+method hasValue*(fe: FileNameEdit): bool = true
+method valueText*(fe: FileNameEdit): string = fe.fileName
+method setValueText*(fe: FileNameEdit, s: string): bool =
+  fe.fileName = s
+  true
+
+method onEditChanged*(fe: FileNameEdit, byCode: bool) =
+  fe.notifyValue(done = byCode)
+  let h = fe.onChange
+  if h != nil: h(fe)
+
 proc initFileNameEdit*(fe: FileNameEdit, owner: Component = nil) =
-  fe.initContainer(owner)
+  fe.initEditBase(owner)
   fe.button = newButton(fe, "...", width = BrowseButtonWidth)
   fe.button.align = alRight
-  fe.button.onClick = proc(s: Control) = discard fe.browse()
-  fe.edit = newEdit(fe)
-  fe.edit.align = alClient
-  fe.edit.onChange = proc(s: Control) =
-    if fe.onChange != nil: fe.onChange(fe)
+  fe.button.onClick = proc(s: Control) =
+    if not fe.edit.readOnly: fe.browse()
 
 proc newFileNameEdit*(parent: Container = nil, fileName = "", left = 0'f32, top = 0'f32,
                       width = 220'f32, height = 28'f32): FileNameEdit {.discardable.} =
@@ -110,12 +120,12 @@ proc newFileNameEdit*(parent: Container = nil, fileName = "", left = 0'f32, top 
 # -------------------------------------------------------------- DirectoryEdit
 
 type
-  DirectoryEdit* = ref object of Container
-    edit*: Edit
+  DirectoryBrowseEvent* = proc(sender: DirectoryEdit, chosen: var string): bool
+    ## Like `FileNameBrowseEvent`, for a folder.
+  DirectoryEdit* = ref object of EditBase
     button*: Button
     dialogTitle*: string
-    onChange*: NotifyEvent
-    onBrowse*: proc(sender: DirectoryEdit, chosen: var string): bool
+    onBrowse*: DirectoryBrowseEvent
 
 func directory*(de: DirectoryEdit): string =
   if de.edit != nil: de.edit.text else: ""
@@ -148,15 +158,23 @@ proc browse*(de: DirectoryEdit): bool {.discardable.} =
     de.directory = chosen
   ok
 
+method hasValue*(de: DirectoryEdit): bool = true
+method valueText*(de: DirectoryEdit): string = de.directory
+method setValueText*(de: DirectoryEdit, s: string): bool =
+  de.directory = s
+  true
+
+method onEditChanged*(de: DirectoryEdit, byCode: bool) =
+  de.notifyValue(done = byCode)
+  let h = de.onChange
+  if h != nil: h(de)
+
 proc initDirectoryEdit*(de: DirectoryEdit, owner: Component = nil) =
-  de.initContainer(owner)
+  de.initEditBase(owner)
   de.button = newButton(de, "...", width = BrowseButtonWidth)
   de.button.align = alRight
-  de.button.onClick = proc(s: Control) = discard de.browse()
-  de.edit = newEdit(de)
-  de.edit.align = alClient
-  de.edit.onChange = proc(s: Control) =
-    if de.onChange != nil: de.onChange(de)
+  de.button.onClick = proc(s: Control) =
+    if not de.edit.readOnly: de.browse()
 
 proc newDirectoryEdit*(parent: Container = nil, directory = "", left = 0'f32, top = 0'f32,
                        width = 220'f32, height = 28'f32): DirectoryEdit {.discardable.} =
@@ -168,29 +186,24 @@ proc newDirectoryEdit*(parent: Container = nil, directory = "", left = 0'f32, to
 # -------------------------------------------------------------- FloatSpinEdit
 
 type
-  FloatSpinEdit* = ref object of Container
-    edit*: Edit
+  FloatSpinEdit* = ref object of EditBase
     upButton*, downButton*: Button
-    fValue, fMin, fMax, fIncrement: float32
+    fValue, fMin, fMax, fIncrement: float64
     fDecimals: int
-    fSyncing: bool
-    onChange*: NotifyEvent
 
-proc formatFloatVal(v: float32, decs: int): string =
+proc formatFloatVal(v: float64, decs: int): string =
   let d = clamp(decs, 0, 6)
-  result = formatFloat(float64(v), ffDecimal, d)
+  result = formatFloat(v, ffDecimal, d)
   if d == 0: result.removeSuffix('.')        # formatFloat gives "1."
 
 proc syncFloatText(fs: FloatSpinEdit) =
   if fs.edit == nil: return
-  fs.fSyncing = true
   fs.edit.text = formatFloatVal(fs.fValue, fs.fDecimals)
-  fs.fSyncing = false
 
-proc isFiniteFloat(v: float32): bool =
+proc isFiniteFloat(v: float64): bool =
   v.classify notin {fcNan, fcInf, fcNegInf}
 
-proc clampFloat(fs: FloatSpinEdit, v: float32): float32 =
+proc clampFloat(fs: FloatSpinEdit, v: float64): float64 =
   ## `v` rounded to `decimals`, never outside the range: next to a limit that
   ## has more decimals it is rounded inwards, or stays as it is when the range
   ## holds no rounded value.
@@ -198,96 +211,100 @@ proc clampFloat(fs: FloatSpinEdit, v: float32): float32 =
   let hi = max(fs.fMin, fs.fMax)
   let factor = pow(10.0, float64(clamp(fs.fDecimals, 0, 6)))
   let inside = clamp(v, lo, hi)
-  result = float32(round(float64(inside) * factor) / factor)
-  if result > hi: result = float32(floor(float64(hi) * factor) / factor)
-  elif result < lo: result = float32(ceil(float64(lo) * factor) / factor)
+  result = round(inside * factor) / factor
+  if result > hi: result = floor(hi * factor) / factor
+  elif result < lo: result = ceil(lo * factor) / factor
   if result < lo or result > hi: result = inside
 
-func value*(fs: FloatSpinEdit): float32 = fs.fValue
+func value*(fs: FloatSpinEdit): float64 = fs.fValue
 
-proc `value=`*(fs: FloatSpinEdit, v: float32) =
+proc `value=`*(fs: FloatSpinEdit, v: float64) =
   if not v.isFiniteFloat():
     fs.syncFloatText()
     return
   let next = fs.clampFloat(v)
-  let changed = abs(next - fs.fValue) > 1e-6'f32
+  let changed = next != fs.fValue
   fs.fValue = next
   fs.syncFloatText()
-  if changed and fs.onChange != nil: fs.onChange(fs)
+  if changed:
+    fs.notifyValue()
+    let h = fs.onChange
+    if h != nil: h(fs)
 
-func minValue*(fs: FloatSpinEdit): float32 = fs.fMin
-proc `minValue=`*(fs: FloatSpinEdit, v: float32) =
+method hasValue*(fs: FloatSpinEdit): bool = true
+method valueText*(fs: FloatSpinEdit): string = $fs.fValue
+method setValueText*(fs: FloatSpinEdit, s: string): bool =
+  var v = 0.0
+  result = s.len > 0 and parseFloat(s, v) == s.len and v.isFiniteFloat()
+  if result: fs.value = v
+
+func minValue*(fs: FloatSpinEdit): float64 = fs.fMin
+proc `minValue=`*(fs: FloatSpinEdit, v: float64) =
   if not v.isFiniteFloat(): return
   fs.fMin = v
+  if fs.fMax < v: fs.fMax = v         # the other limit follows, as in SpinEdit
   fs.value = fs.fValue
 
-func maxValue*(fs: FloatSpinEdit): float32 = fs.fMax
-proc `maxValue=`*(fs: FloatSpinEdit, v: float32) =
+func maxValue*(fs: FloatSpinEdit): float64 = fs.fMax
+proc `maxValue=`*(fs: FloatSpinEdit, v: float64) =
   if not v.isFiniteFloat(): return
   fs.fMax = v
+  if fs.fMin > v: fs.fMin = v
   fs.value = fs.fValue
 
-func increment*(fs: FloatSpinEdit): float32 = fs.fIncrement
-proc `increment=`*(fs: FloatSpinEdit, v: float32) =
-  fs.fIncrement = if v.isFiniteFloat() and v > 0'f32: v else: 0.1'f32
+func increment*(fs: FloatSpinEdit): float64 = fs.fIncrement
+proc `increment=`*(fs: FloatSpinEdit, v: float64) =
+  fs.fIncrement = if v.isFiniteFloat() and v > 0: v else: 0.1
 
 func decimals*(fs: FloatSpinEdit): int = fs.fDecimals
 proc `decimals=`*(fs: FloatSpinEdit, v: int) =
   fs.fDecimals = clamp(v, 0, 6)
   fs.value = fs.fValue               # what is shown is the value
 
-proc commitText*(fs: FloatSpinEdit) =
+method commitText*(fs: FloatSpinEdit) =
   if fs.edit == nil: return
   try:
     let parsed = parseFloat(fs.edit.text.strip())
-    if parsed.classify in {fcNan, fcInf, fcNegInf}:
-      fs.syncFloatText()
-      return
-    let v = float32(parsed)
-    if not v.isFiniteFloat():
-      fs.syncFloatText()
-      return
-    fs.value = v
+    fs.value = parsed                  # restores the text when it is not finite
   except ValueError:
     fs.syncFloatText()
 
+method canStep*(fs: FloatSpinEdit): bool = true
+method canStepPages*(fs: FloatSpinEdit): bool = true
+
 proc step*(fs: FloatSpinEdit, delta: int) =
   fs.commitText()
-  fs.value = fs.fValue + float32(delta) * fs.fIncrement
+  fs.value = fs.fValue + float64(delta) * fs.fIncrement
 
-method focusTarget*(fs: FloatSpinEdit): Control = fs.edit
+method stepValue*(fs: FloatSpinEdit, dir: int, count = 1) =
+  fs.step(dir * count)
+
+method doMouseWheel*(fs: FloatSpinEdit, shift: ShiftState, dx, dy: float32,
+                     handled: var bool) =
+  if not handled and dy != 0 and fs.edit.focused and not fs.edit.readOnly:
+    let n = max(int(abs(dy)), 1)
+    fs.stepValue(if dy > 0: 1 else: -1, n)
+    handled = true
+  procCall doMouseWheel(Control(fs), shift, dx, dy, handled)
 
 proc initFloatSpinEdit*(fs: FloatSpinEdit, owner: Component = nil) =
-  fs.initContainer(owner)
-  fs.fMin = 0'f32
-  fs.fMax = 100'f32
-  fs.fIncrement = 0.1'f32
+  fs.initEditBase(owner)
+  fs.fMin = 0
+  fs.fMax = 100
+  fs.fIncrement = 0.1
   fs.fDecimals = 2
-  fs.fValue = 0'f32
+  fs.fValue = 0
   fs.downButton = newButton(fs, "-", width = 22'f32)
   fs.downButton.align = alRight
-  fs.downButton.onClick = proc(s: Control) = fs.step(-1)
+  fs.downButton.onClick = proc(s: Control) =
+    if not fs.edit.readOnly: fs.step(-1)
   fs.upButton = newButton(fs, "+", width = 22'f32)
   fs.upButton.align = alRight
-  fs.upButton.onClick = proc(s: Control) = fs.step(1)
-  fs.edit = newEdit(fs)
-  fs.edit.align = alClient
-  fs.edit.onExit = proc(s: Control) = fs.commitText()
-  fs.edit.onKeyDown = proc(s: Control, key: var Key, sh: ShiftState) =
-    case key
-    of keyUp:
-      fs.step(1)
-      key = Key(0)
-    of keyDown:
-      fs.step(-1)
-      key = Key(0)
-    of keyEnter:
-      fs.commitText()
-      fs.edit.selectAll()              # Enter stays available to a default button
-    else: discard
+  fs.upButton.onClick = proc(s: Control) =
+    if not fs.edit.readOnly: fs.step(1)
   fs.syncFloatText()
 
-proc newFloatSpinEdit*(parent: Container = nil, value = 0'f32, left = 0'f32, top = 0'f32,
+proc newFloatSpinEdit*(parent: Container = nil, value = 0.0, left = 0'f32, top = 0'f32,
                        width = 120'f32, height = 28'f32): FloatSpinEdit {.discardable.} =
   new result
   result.initFloatSpinEdit(parent)

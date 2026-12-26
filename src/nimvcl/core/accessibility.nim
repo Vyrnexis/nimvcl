@@ -32,9 +32,10 @@ import ../graphics/geometry
 import ./control, ./form, ./input
 import ../controls/[common, button, checkbox, radiobutton, toggleswitch, label,
                     edit, memo, panel, listbox, listview, treeview, grids,
-                    pagecontrol, combobox, trackbar, progressbar, menus, toolbar,
+                    pagecontrol, combobox, trackbar, rangeslider, progressbar, menus, toolbar,
                     statusbar, scrollbar, imagectl, spinedit, segmentedcontrol, checklistbox,
-                    calendar, collapsible, feedback, pathedit, shapes]
+                    calendar, collapsible, feedback, pathedit, searchedit, shortcutedit, shapes,
+                    maskedit, linklabel, richview, codeedit, diffview, completion]
 
 export options, tables
 
@@ -62,6 +63,7 @@ type
     asIndeterminate  ## a grayed (third state) check box
     asPassword       ## the text is masked
     asExpandable     ## can be opened (`asExpanded`) and closed
+    asInvalid        ## has a validation error (`Control.errorText`)
 
   A11yNode* = object
     id*: uint64                ## stable internal id (see module doc)
@@ -281,26 +283,27 @@ proc inferRole(c: Control): A11yRole =
   elif c of ToolButton: arButton
   elif c of ToolBar: arToolBar
   elif c of ClickableControl: arButton
-  elif c of Label: arLabel
+  elif c of Label or c of LinkLabel: arLabel
   elif c of Edit: arTextField
-  elif c of Memo: arTextArea
+  elif c of Memo or c of CodeEdit or c of TextView: arTextArea
   elif c of SpinEdit: arTextField
   elif c of ComboBox: arComboBox
   elif c of ListBox: arList
-  elif c of ListView: arList
+  elif c of ListView or c of CompletionList: arList
   elif c of TreeView: arTree
   elif c of DrawGrid: arTable
   elif c of TabSheet: arTab
   elif c of TabBase: arTabList
   elif c of SegmentedControl: arTabList
   elif c of TrackBar: arSlider
+  elif c of RangeSlider: arSlider
   elif c of ProgressBar: arProgressBar
   elif c of ScrollBar: arScrollBar
   elif c of MainMenu: arMenuBar
   elif c of StatusBar: arStatusBar
   elif c of ImageControl or c of Shape: arImage
-  elif c of FloatSpinEdit or c of DateEdit or c of FileNameEdit or
-       c of DirectoryEdit: arTextField
+  elif c of FloatSpinEdit or c of DateEdit or c of TimeEdit or c of SearchEdit or
+       c of ShortcutEdit or c of FileNameEdit or c of DirectoryEdit: arTextField
   elif c of CalendarView: arCalendar
   elif c of SimpleChart: arChart
   elif c of Toast: arNotification
@@ -313,15 +316,21 @@ proc inferRole(c: Control): A11yRole =
 proc inferValue(c: Control): string =
   if c of Edit:
     let e = Edit(c)
-    if e.passwordChar == Rune(0): e.text else: ""
+    if e.passwordChar != Rune(0): ""
+    elif c of MaskEdit: MaskEdit(c).text       # not the blanks of the mask
+    else: e.text
   elif c of SpinEdit: $SpinEdit(c).value
   elif c of FloatSpinEdit: FloatSpinEdit(c).edit.text
   elif c of DateEdit: DateEdit(c).dateIso
+  elif c of TimeEdit: TimeEdit(c).timeIso
+  elif c of SearchEdit: SearchEdit(c).text
+  elif c of ShortcutEdit: ShortcutEdit(c).text
   elif c of FileNameEdit: FileNameEdit(c).fileName
   elif c of DirectoryEdit: DirectoryEdit(c).directory
   elif c of CalendarView: CalendarView(c).dateIso
   elif c of ComboBox: ComboBox(c).text
   elif c of TrackBar: $TrackBar(c).position
+  elif c of RangeSlider: RangeSlider(c).valueText
   elif c of ProgressBar: $ProgressBar(c).position
   elif c of ScrollBar: $int(ScrollBar(c).position)
   elif c of StatusBar: StatusBar(c).simpleText
@@ -410,11 +419,16 @@ proc inferStates(c: Control, focused: Control): set[A11yState] =
     if e.passwordChar != Rune(0): result.incl asPassword
   elif c of Memo:
     if Memo(c).readOnly: result.incl asReadOnly
+  elif c of CodeEdit:
+    if CodeEdit(c).readOnly: result.incl asReadOnly
+  elif c of TextView: result.incl asReadOnly   # RichView, DiffView
   elif c of CollapsiblePanel:
     result.incl asExpandable
     if CollapsiblePanel(c).expanded: result.incl asExpanded
   elif c of Form:
     if Form(c).isModal: result.incl asModal
+  if c.errorText.len > 0:
+    result.incl asInvalid
 
 # ------------------------------------------------------------------ walking
 
@@ -527,6 +541,7 @@ proc walk(w: var Walk, c: Control, parentIdx: int) =
     n.role = inferRole(c)
     n.name = if c of Toast: Toast(c).message
              elif c of SimpleChart: SimpleChart(c).title
+             elif c of LinkLabel: LinkLabel(c).displayText
              elif c of BusyIndicator or c of CollapsiblePanel: c.caption   # drawn as it is
              else: stripMnemonic(c.caption)
     if n.role in {arTextField, arTextArea, arComboBox, arSlider, arList,
@@ -535,7 +550,9 @@ proc walk(w: var Walk, c: Control, parentIdx: int) =
     if n.name.len == 0: n.name = w.labels.getOrDefault(c, "")
     if n.name.len == 0: n.name = c.hint
     if n.name.len == 0: n.name = c.name
-    n.description = if n.name != c.hint: c.hint else: ""
+    n.description = if c.errorText.len > 0: c.errorText
+                    elif n.name != c.hint: c.hint
+                    else: ""
     n.value = inferValue(c)
     n.activatable = c of ClickableControl
     if c of CollapsiblePanel:
