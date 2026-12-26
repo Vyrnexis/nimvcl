@@ -835,8 +835,10 @@ proc convertNfmFiles*(paths: openArray[string]): seq[NfmConversion] =
   ## ancestor that is not in `paths` stays as it is (a note says so) and is
   ## refused when the form is loaded. Every result is checked to read back as
   ## the same tree. The caller decides what to write: all results without an
-  ## error, or nothing when there is one.
+  ## error, or nothing when there is one. Distinct inputs targeting the same
+  ## output are all errors, even if the caller permits overwriting files.
   var trees = newSeq[NfmNode](paths.len)
+  var outputs = initTable[string, int]()
   var keyIndex = initTable[string, int]()
   var ancestorOf = newSeq[int](paths.len)     # index in `paths` of the ancestor, or -1
   var ancestorName = newSeq[string](paths.len)  # the ancestor as the .nfm names it
@@ -852,6 +854,14 @@ proc convertNfmFiles*(paths: openArray[string]): seq[NfmConversion] =
         r.error = "listed more than once"
       else:
         keyIndex[k] = i
+        let dest = nfmKey(r.outPath)
+        if dest in outputs:
+          let first = outputs[dest]
+          r.error = "conflicting output " & r.outPath & " with " & paths[first]
+          result[first].error = "conflicting output " & r.outPath & " with " & path
+          result.add r
+          continue
+        outputs[dest] = i
         try:
           trees[i] = parseNfm(readFile(path), path)
         except CatchableError as e:

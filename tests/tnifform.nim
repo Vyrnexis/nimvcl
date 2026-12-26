@@ -446,6 +446,17 @@ suite "convertNfmFiles":
     check r[1].error == "its ancestor base.nfm did not convert" and r[1].nif == ""
     check r[0].error == "its ancestor derived.nfm did not convert" and r[0].nif == ""
 
+  when defined(linux):
+    test "conflicting output names fail both inputs and their descendants":
+      let dir = tempDir("collision")
+      defer: removeDir dir
+      for name in ["base.nfm", "base.NFM", "derived.nfm"]:
+        copyFile legacy / name.toLowerAscii, dir / name
+      let r = convertNfmFiles([dir / "derived.nfm", dir / "base.nfm", dir / "base.NFM"])
+      check "ancestor" in r[0].error
+      for i in 1 .. 2:
+        check "conflicting output" in r[i].error and r[i].nif.len == 0
+
   test "bad paths and a file listed twice":
     let dir = tempDir("conv4")
     defer: removeDir dir

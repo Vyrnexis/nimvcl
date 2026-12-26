@@ -803,7 +803,9 @@ converted in the same run (otherwise the ancestor stays as it is, a note says so
 and it is refused when loaded; a form whose ancestor in the run fails to convert
 fails too). It checks that each result reads back to the same tree and exits
 non-zero when a file fails to convert. An existing `.nif` is never overwritten
-(that file is an error) unless `--force` is given. The `.nfm` files are kept;
+unless `--force` is given. The tool rejects symbolic link destinations and
+conflicting outputs such as `a.nfm` and `a.NFM` even with `--force`. It checks
+each write before replacing the destination. The `.nfm` files are kept and
 `--delete` removes them, but only when the run had no error at all, otherwise
 nothing is deleted. NimRAD does the same with Project > Convert Forms
 to NIF.... Then change the file names in the `loadForm` and `loadNfmFile` calls

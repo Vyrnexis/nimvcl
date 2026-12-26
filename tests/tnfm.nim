@@ -702,6 +702,20 @@ suite "tools/nfm2nif":
     check "nothing deleted" in o
     check fileExists(forms / "base.nfm") and fileExists(forms / "derived.nfm")
     check readFile(forms / "base.nif") == "mine"
+    when defined(linux):
+      let other = forms / "base.NFM"
+      copyFile forms / "base.nfm", other
+      let cmd = quoteShell(tool) & " " & quoteShell(forms) & " --force --delete 2>&1"
+      (o, code) = execCmdEx(cmd)
+      check code == 1 and "conflicting output" in o and "nothing deleted" in o
+      check fileExists(forms / "base.nfm") and fileExists(other)
+      check readFile(forms / "base.nif") == "mine"
+      removeFile other
+      # The child's file size limit makes buffered writes fail on flush.
+      (o, code) = execCmdEx("trap '' XFSZ; ulimit -f 0; " & cmd)
+      check code == 1 and "nothing deleted" in o
+      check fileExists(forms / "base.nfm") and fileExists(forms / "derived.nfm")
+      check readFile(forms / "base.nif") == "mine"
     # --force overwrites; --delete removes the .nfm files
     (o, code) = execCmdEx(quoteShell(tool) & " " & quoteShell(forms) & " --force --delete")
     check code == 0
