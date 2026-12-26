@@ -1197,3 +1197,40 @@ suite "sizes and header clicks":
     g.colCount = 2
     g.doMouseUp(mbLeft, {}, 210, 10)
     check clicked == -1
+
+  test "non-finite sizes are ignored on every path":
+    let bad = [NaN.float32, Inf.float32, NegInf.float32]
+    var a = initAxis(4, NaN.float32)
+    check a.total == 0
+    a = initAxis(4, 10)
+    a.setSize(1, 20)
+    for v in bad:
+      a.setSize(1, v)
+      a.setSize(2, v)
+      a.setDefaultSize(v)
+    check a.total == 50 and a.overrideCount == 1 and a.defaultSize == 10
+    check a.indexAt(NaN) == -1
+
+    let f = newShown()
+    let g = newDrawGrid(f, 0, 0, 400, 200)
+    g.colWidths[1] = 80
+    let size = g.contentSize
+    var changes = 0
+    g.onColWidthChanged = proc(s: Control, i: int) = inc changes
+    g.onRowHeightChanged = proc(s: Control, i: int) = inc changes
+    for v in bad:
+      g.colWidths[1] = v
+      g.rowHeights[1] = v
+      g.setColWidth(2, v)
+      g.setRowHeight(2, v)
+      g.defaultColWidth = v
+      g.defaultRowHeight = v
+      g.onMeasureColumn = proc(s: Control, col: int): float32 = v
+      g.minColWidth = v
+      g.autoFitColumn(3)
+    # none of it moved anything, auto-fit with a bad measure and minimum included
+    check changes == 0 and g.contentSize == size
+    check g.colWidthsText == "64, 80, 64, 64, 64" and g.rowHeightsText == ""
+    g.colWidths[0] = 3e30
+    check g.colWidthsText.startsWith("3")           # no int overflow
+

@@ -984,16 +984,19 @@ proc `fixedRows=`*(g: DrawGrid, n: int) =
   g.refreshContent()
 
 proc `defaultColWidth=`*(g: DrawGrid, w: float32) =
+  if not isFiniteSize(w): return
   g.dismissHint()
   g.fCols.setDefaultSize(w)
   g.refreshContent()
 proc `defaultRowHeight=`*(g: DrawGrid, h: float32) =
+  if not isFiniteSize(h): return
   g.dismissHint()
   g.fRows.setDefaultSize(h)
   g.refreshContent()
 
 proc setColWidth*(g: DrawGrid, c: int, w: float32) =
-  if c < 0 or c >= g.fCols.count or g.fCols.size(c) == max(w, 0): return
+  if c < 0 or c >= g.fCols.count or not isFiniteSize(w) or
+     g.fCols.size(c) == max(w, 0): return
   g.dismissHint()
   g.fCols.setSize(c, w)
   g.refreshContent()
@@ -1001,7 +1004,8 @@ proc setColWidth*(g: DrawGrid, c: int, w: float32) =
   g.colWidthChanged(c)
 
 proc setRowHeight*(g: DrawGrid, r: int, h: float32) =
-  if r < 0 or r >= g.fRows.count or g.fRows.size(r) == max(h, 0): return
+  if r < 0 or r >= g.fRows.count or not isFiniteSize(h) or
+     g.fRows.size(r) == max(h, 0): return
   g.dismissHint()
   g.fRows.setSize(r, h)
   g.refreshContent()
@@ -1639,7 +1643,8 @@ func parseSizeList(v: string): seq[float32] =
     result.add(if size < 1e6: size else: -1)       # also for "inf" and "nan"
 
 func formatSize(f: float32): string =
-  if f == float32(int(f)): $int(f) else: $f
+  # the bound keeps `int(f)` in range for huge sizes
+  if f < 1e9 and f == float32(int(f)): $int(f) else: $f
 
 proc axisText(a: AxisSizes): string =
   if a.overrideCount == 0: return ""

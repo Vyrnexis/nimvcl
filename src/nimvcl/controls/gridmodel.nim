@@ -8,8 +8,11 @@
 ## of `setSize` calls followed by queries is cheap. `total` is maintained
 ## incrementally (O(1)) and never triggers a rebuild; the sorted override keys
 ## are kept by insertion, so no re-sort happens either.
+##
+## Sizes are always finite: a NaN or infinite one is ignored (`initAxis`: 0),
+## as it would poison the running total and every offset after it.
 
-import std/[tables, algorithm]
+import std/[tables, algorithm, math]
 
 type
   AxisSizes* = object
@@ -21,8 +24,12 @@ type
     prefix: seq[float64]         # prefix[k] = sum of (size - def) of keys[0 ..< k]
     dirty: bool                  # prefix needs a rebuild
 
+func isFiniteSize*(s: float32): bool =
+  classify(s) notin {fcNan, fcInf, fcNegInf}
+
 func initAxis*(count: int, defaultSize: float32): AxisSizes =
-  AxisSizes(n: max(count, 0), def: max(defaultSize, 0))
+  AxisSizes(n: max(count, 0),
+            def: if isFiniteSize(defaultSize): max(defaultSize, 0) else: 0)
 
 func count*(a: AxisSizes): int = a.n
 func defaultSize*(a: AxisSizes): float32 = a.def
@@ -50,6 +57,7 @@ proc setCount*(a: var AxisSizes, count: int) =
 
 proc setDefaultSize*(a: var AxisSizes, s: float32) =
   ## Overrides keep their own sizes.
+  if not isFiniteSize(s): return
   a.def = max(s, 0)
   a.dirty = true
 
@@ -58,7 +66,7 @@ func size*(a: AxisSizes, i: int): float32 =
   a.over.getOrDefault(i, a.def)
 
 proc setSize*(a: var AxisSizes, i: int, s: float32) =
-  if i < 0 or i >= a.n: return
+  if i < 0 or i >= a.n or not isFiniteSize(s): return
   let v = max(s, 0)
   if v == a.def:
     if a.over.hasKey i:
@@ -144,7 +152,7 @@ func total*(a: AxisSizes): float64 =
 
 proc indexAt*(a: var AxisSizes, pos: float64): int =
   ## The slot containing `pos`; -1 before the first or after the last slot.
-  if a.n == 0 or pos < 0 or pos >= a.total: return -1
+  if a.n == 0 or not (pos >= 0 and pos < a.total): return -1    # NaN too
   var lo = 0
   var hi = a.n - 1
   while lo < hi:                         # largest i with offset(i) <= pos
