@@ -855,7 +855,11 @@ proc convertNfmFiles*(paths: openArray[string]): seq[NfmConversion] =
         r.error = "listed more than once"
       else:
         keyIndex[k] = i
-        let dest = nfmKey(r.outPath)
+        # The output itself may not exist yet. Resolve its directory so two
+        # paths through different directory links cannot overwrite each other.
+        let (folder, file) = splitPath(r.outPath)
+        let dest = try: nfmKey(expandFilename(if folder.len == 0: "." else: folder) / file)
+                   except OSError: nfmKey(r.outPath)
         if dest in outputs:
           let first = outputs[dest]
           r.error = "conflicting output " & r.outPath & " with " & paths[first]

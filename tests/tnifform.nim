@@ -457,6 +457,16 @@ suite "convertNfmFiles":
       for i in 1 .. 2:
         check "conflicting output" in r[i].error and r[i].nif.len == 0
 
+    test "directory aliases cannot hide a conflicting output":
+      let dir = tempDir("alias")
+      defer: removeDir dir
+      createDir(dir / "forms")
+      createSymlink(dir / "forms", dir / "alias")
+      for name in ["base.nfm", "base.NFM"]:
+        copyFile legacy / "base.nfm", dir / "forms" / name
+      let results = convertNfmFiles([dir / "forms/base.nfm", dir / "alias/base.NFM"])
+      for r in results: check "conflicting output" in r.error
+
   test "bad paths and a file listed twice":
     let dir = tempDir("conv4")
     defer: removeDir dir
