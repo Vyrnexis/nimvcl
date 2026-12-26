@@ -3335,7 +3335,8 @@ proc classProblems(classes: seq[ClassInfo], examples: Table[string, Example],
                    dslExamples: Table[string, DslExample]): seq[string] =
   ## What a class still lacks. A newly registered class fails the build until
   ## it is described, placed, and has both examples.
-  var names: seq[string]
+  result = @[]
+  var names: seq[string] = @[]
   for ci in classes:
     names.add ci.name
     if descOf(ci.name).len == 0: result.add ci.name & ": no description"
@@ -3349,6 +3350,7 @@ proc classProblems(classes: seq[ClassInfo], examples: Table[string, Example],
     if name notin names: result.add name & ": DSL example of an unknown class"
 
 proc previewProblems(s: Site): seq[string] =
+  result = @[]
   for ci in s.classes:
     # a PopupMenu is a Control only so that it can own items: nothing to show
     if not ci.abstract and ci.isA(classByName("Control")) and ci.name != "PopupMenu" and
@@ -3357,6 +3359,7 @@ proc previewProblems(s: Site): seq[string] =
 
 proc linkProblems(outDir: string): seq[string] =
   ## Relative `href`s and `src`s of the generated pages that lead nowhere.
+  result = @[]
   var pages = @[outDir / "index.html"]
   for page in walkFiles(outDir / "components" / "*.html"): pages.add page
   for page in pages:
