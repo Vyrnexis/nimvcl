@@ -284,29 +284,12 @@ proc routeKey(owner: Form, pe: PlatformEvent) =
     top.content.doKeyPress(s)
   else: discard
 
-proc resetPopupRenderers*(kind: EventKind, windowId = 0'u32) =
-  ## Applies a render reset/loss event to the matching popup window, or to all
-  ## open popups when `windowId == 0`.
-  let pe = PlatformEvent(kind: kind, windowId: windowId)
-  if windowId != 0'u32:
-    let p = findPopup(windowId)
-    if p != nil: discard p.ui.handle(pe)
-  else:
-    let all = gPopups
-    for p in all:
-      if not p.fClosed: discard p.ui.handle(pe)
-
 proc handlePopupEvent*(pe: PlatformEvent): bool =
   ## Called by `Application.dispatch` first. True when the event belongs to a
   ## popup window or was swallowed because a menu is open; false: deliver it
   ## to the form as usual.
   let p = findPopup(pe.windowId)
   if p != nil:
-    case pe.kind
-    of ekRenderReset, ekRenderDeviceReset, ekRenderDeviceLost:
-      discard p.ui.handle(pe)
-      return true
-    else: discard
     if p.kind == pkTooltip or not p.owner.acceptsInput: return true
     case pe.kind
     of ekMouseMove, ekMouseDown, ekMouseUp, ekMouseWheel, ekWindowMouseLeave,

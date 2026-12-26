@@ -3,7 +3,7 @@
 ## pixel equality of the backbuffer after partial repaints with a fresh full
 ## repaint. Host mode keeps repainting fully.
 
-import std/[unittest, os, importutils]
+import std/[unittest, os, importutils, strutils]
 import sdl3 except Color, Cursor
 import nimvcl
 import nimvcl/controls/edit
@@ -63,6 +63,19 @@ method paint(p: PopupProbe, c: Canvas) =
   c.drawImage(p.img, rectF(0, 0, 20, 20))
   c.draw(p.surf, 24, 0)
   c.drawText("popup", font("sans", 11), 0, 24, clBlack)
+
+proc makeCachedForm(col: Color): tuple[f: Form, probe: CacheProbe] =
+  let f = newForm(nil, 200, 120)
+  let p = CacheProbe(
+    img: newImage(24, 24, col),
+    surf: newRasterSurface(20, 20, rgb(220, 40, 60)),
+  )
+  p.initControl()
+  p.setBounds(10, 10, 180, 90)
+  f.insertControl(p)
+  f.show()
+  f.settle()
+  (f, p)
 
 proc newTile(parent: Container, x, y, w, h: float32, col: Color): Tile =
   result = Tile(col: col)
@@ -292,19 +305,6 @@ suite "partial repaint":
     check peDevLost.kind == ekRenderDeviceLost and peDevLost.windowId == 7'u32
 
   test "targets reset vs device reset vs device lost cache and window isolation":
-    proc makeCachedForm(col: Color): tuple[f: Form, probe: CacheProbe] =
-      let f = newForm(nil, 200, 120)
-      let p = CacheProbe(
-        img: newImage(24, 24, col),
-        surf: newRasterSurface(20, 20, rgb(220, 40, 60)),
-      )
-      p.initControl()
-      p.setBounds(10, 10, 180, 90)
-      f.insertControl(p)
-      f.show()
-      f.settle()
-      (f, p)
-
     let (f1, p1) = makeCachedForm(rgb(20, 180, 90))
     let (f2, p2) = makeCachedForm(rgb(90, 40, 200))
     defer:
@@ -383,6 +383,47 @@ suite "partial repaint":
     check p1.surf.texture != nil
     check p1.surf.totalUploadCount == uploadsBeforeLost + 1'u64
     checkSame(f1, "after targeted device lost recovery")
+
+  test "a lost device that cannot be replaced yet is tried again by each paint":
+    let (f, probe) = makeCachedForm(rgb(20, 180, 90))
+    let tip = PopupProbe(img: newImage(20, 20, rgb(40, 60, 180)),
+                         surf: newRasterSurface(16, 16, rgb(180, 180, 40)))
+    tip.initContainer()
+    tip.setBounds(0, 0, 80, 50)
+    let pop = showPopup(f, tip, rectF(100, 10, 0, 0), kind = pkTooltip)
+    let driver = getEnv("SDL_RENDER_DRIVER")
+    let oldHandler = Application.onException
+    var errors: seq[string]
+    Application.onException = proc(e: ref Exception) = errors.add e.msg
+    defer:
+      Application.onException = oldHandler
+      putEnv("SDL_RENDER_DRIVER", driver)
+      discard setHint("SDL_RENDER_DRIVER", driver.cstring)
+      probe.surf.releaseTexture()
+      tip.surf.releaseTexture()
+      closeAllPopups(f)
+
+    discard setHintWithPriority("SDL_RENDER_DRIVER", "none_such", HINT_OVERRIDE)
+    # one event for every window: a failure in the first must not skip the rest
+    Application.dispatch(PlatformEvent(kind: ekRenderDeviceLost))
+    check errors.len == 0
+    check f.ctx == nil and pop.ui.ctx == nil
+    check f.ui.needsPaint and pop.ui.needsPaint
+    # input keeps working without a renderer
+    f.moveTo(20, 20)
+    f.feed(ekMouseDown, 20, 20)
+    f.feed(ekMouseUp, 20, 20)
+    Application.dispatch(PlatformEvent(kind: ekRenderDeviceLost, windowId: f.win.id))
+    Application.paintForms()
+    check errors.len == 2 and "createRenderer" in errors[0]
+    check f.ui.needsPaint and pop.ui.needsPaint
+
+    discard setHintWithPriority("SDL_RENDER_DRIVER", "software", HINT_OVERRIDE)
+    Application.paintForms()
+    check errors.len == 2
+    check f.ctx != nil and not f.ui.needsPaint and probe.surf.texture != nil
+    check pop.ui.ctx != nil and not pop.ui.needsPaint and tip.surf.texture != nil
+    checkSame(f, "after the late recovery")
 
   test "render reset events invalidate and recover open menu and tooltip popups":
     let f = newForm(nil, 240, 180)

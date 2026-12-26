@@ -47,6 +47,8 @@ type
     root*: Container
     win*: PlatformWindow
     ctx*: RenderContext
+    lostCtx: RenderContext       ## the closed context of a lost render device, until
+                                 ## a paint manages to replace it (`restoreContext`)
     dirty*: bool                 ## the whole tree needs repainting
     dirtyRects*: seq[RectF]      ## partial repaint: regions (form coordinates,
                                  ## device-pixel aligned, disjoint); used when
@@ -867,26 +869,34 @@ proc resetRenderDevice*(ui: UiRoot) =
   if ui.ctx != nil: ui.ctx.resetDevice()
   ui.invalidateAll()
 
+proc restoreContext(ui: UiRoot) =
+  ## Replaces a lost renderer and its context. Raises `IOError` when SDL cannot
+  ## create them now; `lostCtx` then stays set, so the next paint tries again.
+  ui.win.recreateRenderer()
+  let ctx = newRenderContext(ui.win.renderer, ui.win.scale)
+  ctx.maxIdleFrames = ui.lostCtx.maxIdleFrames
+  ctx.textCacheCap = ui.lostCtx.textCacheCap
+  ui.ctx = ctx
+  ui.lostCtx = nil
+
 proc recoverRenderDevice*(ui: UiRoot) =
-  ## The render device was lost (`SDL_EVENT_RENDER_DEVICE_LOST`): tears down
-  ## renderer-bound caches and, for an owned window, recreates the SDL renderer
-  ## and `RenderContext`. For a host-owned renderer (`not ui.win.owned`), drops
-  ## cached GPU resources and marks dirty so the host app can handle recovery.
-  if ui.win != nil and ui.win.owned and ui.win.window != nil:
-    let scale = if ui.ctx != nil: ui.ctx.scale else: ui.win.scale
-    let maxIdle = if ui.ctx != nil: ui.ctx.maxIdleFrames else: DefaultMaxIdleFrames
-    let textCap = if ui.ctx != nil: ui.ctx.textCacheCap else: DefaultTextCacheCap
-    if ui.ctx != nil and ui.ctx.renderer != nil:
-      notifyDeviceReset(ui.ctx.renderer)
-    ui.closeContext()
-    if not ui.win.recreateRenderer():
-      raise newException(IOError, "recreateRenderer: failed to recover lost render device")
-    ui.ctx = newRenderContext(ui.win.renderer, scale)
-    ui.ctx.maxIdleFrames = maxIdle
-    ui.ctx.textCacheCap = textCap
-    ui.invalidateAll()
-  else:
+  ## The render device was lost (`SDL_EVENT_RENDER_DEVICE_LOST`): recreates the
+  ## renderer and `RenderContext` of an owned window. SDL may not be able to do
+  ## that yet, and sends no second event, so every later paint tries again (and
+  ## raises while it fails). A host owns its renderer: only the cached textures
+  ## go, and the host app replaces the renderer.
+  if ui.win == nil or not ui.win.owned:
     ui.resetRenderDevice()
+    return
+  if ui.ctx != nil:
+    let old = ui.ctx
+    notifyDeviceReset(old.renderer)
+    ui.closeContext()
+    ui.lostCtx = old
+  if ui.lostCtx == nil: return      # no context was lost: nothing to replace
+  ui.invalidateAll()
+  try: ui.restoreContext()
+  except CatchableError: discard    # the next paint tries again and reports it
 
 proc paintRegions(ui: UiRoot, cv: Canvas, clear, full: bool,
                   rects: openArray[RectF]) =
@@ -952,6 +962,7 @@ proc paintFrame*(ui: UiRoot, clear, present: bool) =
   ## is set or the backbuffer was just (re)created); the backbuffer is then
   ## copied to the window. Otherwise the tree is drawn straight to the current
   ## target.
+  if ui.lostCtx != nil: ui.restoreContext()
   if ui.ctx == nil: return
   let relaid = ui.layoutPending
   ui.root.layoutIfNeeded()
@@ -978,6 +989,7 @@ proc paintFrame*(ui: UiRoot, clear, present: bool) =
 
 proc closeContext*(ui: UiRoot) =
   ## Closes the RenderContext (before the renderer is destroyed).
+  ui.lostCtx = nil
   if ui.ctx != nil:
     ui.ctx.close()
     ui.ctx = nil

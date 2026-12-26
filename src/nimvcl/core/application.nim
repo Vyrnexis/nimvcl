@@ -47,7 +47,7 @@ when not (defined(gcOrc) or defined(gcArc) or defined(gcAtomicArc)):
   {.error: "nimvcl: runOnUi and the file dialog callbacks hand values to the UI thread by moving them; they are only safe with --mm:orc, --mm:arc or --mm:atomicArc.".}
 import ../graphics/[geometry, image]
 import ../platform/[events, cursors, sdlutil, clipboard]
-from ../platform/window import keyboardFocusId
+from ../platform/window import id, keyboardFocusId
 import ./theme, ./control, ./form, ./timer, ./input, ./popup, ./dragdrop
 import ../private/postgate
 export popup, dragdrop
@@ -537,15 +537,12 @@ proc dispatch*(a: TApplication, pe: PlatformEvent) =
   of ekTimer: discard dispatchTimer(pe.timerId)
   of ekClipboardUpdate: a.checkClipboard()
   of ekRenderReset, ekRenderDeviceReset, ekRenderDeviceLost:
-    if pe.windowId != 0'u32:
-      let p = findPopup(pe.windowId)
-      if p != nil: discard p.ui.handle(pe)
-      else:
-        let f = findForm(pe.windowId)
-        if f != nil: discard f.ui.handle(pe)
-    else:
-      for f in openForms(): discard f.ui.handle(pe)
-      resetPopupRenderers(pe.kind)
+    # windowId 0: every window. Tooltips and windows behind a modal form ignore
+    # input but must still repaint, so this goes around the popup routing.
+    for f in openForms():
+      if pe.windowId in [0'u32, f.win.id]: discard f.ui.handle(pe)
+    for p in openPopups():
+      if pe.windowId in [0'u32, p.ui.win.id]: discard p.ui.handle(pe)
   else:
     if pe.kind == ekWindowFocusGained: a.checkClipboard()
     let po = popupOwnerOf(pe.windowId)
