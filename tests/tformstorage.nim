@@ -4,6 +4,7 @@ import std/[unittest, os, strutils]
 import nimvcl/graphics/geometry
 import nimvcl/core/[types, control, form, application]
 import nimvcl/controls/[common, panel, splitter, formstorage]
+import ./filelimit
 
 proc makeTempDir(tag: string): string =
   result = getTempDir() / ("nimvcl_formstorage_" & tag & "_" & $getCurrentProcessId())
@@ -278,6 +279,62 @@ suite "FormStorage":
         check not fs.save()
       setFilePermissions(real, {fpUserRead, fpUserWrite})
       check "[Other]" in readFile(real)
+
+  test "what is not ours survives a save byte for byte":
+    let dir = makeTempDir("others")
+    defer: removeDir(dir)
+    let iniPath = dir / "o.ini"
+    let f = newForm(nil, 400, 300)
+    f.name = "Main"
+    let fs = newFormStorage(f)
+    fs.fileName = iniPath
+    const Other = "; kept\r\n[Paths]\r\nhome = C:\\Users\\bob\r\n# too\r\njunk\r\n"
+    writeFile(iniPath, "\xEF\xBB\xBF[Main]\r\n; mine\r\nwidth=111\r\nkey.dir=C:\\Users\r\n" &
+                       "other=1\r\n\r\n" & Other)
+    check fs.restore()
+    check fs.get("dir") == "C:\\Users"
+    f.setBounds(0, 0, 420, 300)
+    fs["new"] = "v"
+    check fs.save()
+    let s = readFile(iniPath)
+    check s.startsWith("\xEF\xBB\xBF[Main]\r\n; mine\r\nwidth=420\r\n")
+    check "key.dir=C:\\Users\r\nother=1\r\n" in s and "key.new=v\r\n" in s
+    check s.endsWith("\r\n\r\n" & Other)
+    check s.count("[Main]") == 1 and s.count("width=") == 1
+    check s.count("\n") == s.count("\r\n")
+
+    writeFile(iniPath, "[Paths]\nhome=C:\\x")            # no line end at the end
+    check fs.save()
+    check readFile(iniPath).startsWith("[Paths]\nhome=C:\\x\n\n[Main]\nleft=")
+    writeFile(iniPath, "[Main]")
+    check fs.save()
+    check readFile(iniPath).startsWith("[Main]\nleft=")
+
+    const Wide = "\xFF\xFE[\0a\0]\0"                     # UTF-16: left alone
+    writeFile(iniPath, Wide)
+    check not fs.save()
+    check readFile(iniPath) == Wide
+
+  test "a write that fails at the last moment keeps the old file":
+    when defined(linux):
+      let dir = makeTempDir("full")
+      defer: removeDir(dir)
+      let iniPath = dir / "f.ini"
+      writeFile(iniPath, "[Other]\nx=1\n")
+      let f = newForm(nil, 400, 300)
+      let fs = newFormStorage(f)
+      fs.fileName = iniPath
+      var saved = true
+      withFileLimit 0:
+        saved = fs.save()
+      check not saved
+      check readFile(iniPath) == "[Other]\nx=1\n"
+      var left = 0
+      for _ in walkDir(dir): inc left
+      check left == 1
+      setFilePermissions(iniPath, {fpUserRead, fpUserWrite, fpGroupRead})
+      check fs.save()
+      check getFilePermissions(iniPath) == {fpUserRead, fpUserWrite, fpGroupRead}
 
   test "a splitter on a page that is not shown yet keeps its size":
     let dir = makeTempDir("page")

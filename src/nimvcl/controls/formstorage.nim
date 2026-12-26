@@ -6,24 +6,27 @@
 ## and saves when the form closes. Multiple forms can share one INI file without
 ## overwriting each other's sections. Unreadable, damaged, or missing files
 ## change nothing and never raise.
+##
+## Saving changes only the keys it owns in its own section; every other line,
+## the comments, a UTF-8 byte order mark and the line ends stay as they are. A
+## UTF-16 file is left alone.
 
 import std/[os, math, strutils, tables]
 import ../graphics/geometry
 import ../core/[component, control, form]
 import ../platform/window
+import ../private/safefile
 import ./splitter
+from ./textencoding import Utf8Bom
 
 type
   FormStorageEvent* = proc(sender: FormStorage)
 
-  IniSection = object
-    name: string
-    order: seq[string]
-    values: Table[string, string]
-
   IniDoc = object
-    order: seq[string]
-    sections: Table[string, IniSection]
+    ## The file as it is, so that what is not ours survives a save.
+    bom: bool
+    eol: char                     ## what `lines` are split at
+    lines: seq[string]            ## with the "\r" of a CRLF file
 
   FormStorage* = ref object of Component
     fActive: bool
@@ -34,8 +37,6 @@ type
     fBusy: bool
     onSave*: FormStorageEvent
     onRestore*: FormStorageEvent
-
-var gTmpCounter = 0
 
 # ----------------------------------------------------------------- INI helpers
 
@@ -64,35 +65,16 @@ func unescapeVal(s: string): string =
       of 's': result.add ' '
       of 't': result.add '\t'
       of 'e': result.add '='
-      else: result.add s[i + 1]
+      else: result.add s[i .. i + 1]      # not ours: C:\Users
       i += 2
     else:
       result.add s[i]
       inc i
 
-func ensureSection(doc: var IniDoc, name: string): var IniSection =
-  if name notin doc.sections:
-    doc.order.add name
-    doc.sections[name] = IniSection(
-      name: name,
-      order: @[],
-      values: initTable[string, string]()
-    )
-  doc.sections[name]
-
-proc setIniValue(doc: var IniDoc, section, key, val: string) =
-  let sec = addr doc.ensureSection(section)
-  if key notin sec.values:
-    sec.order.add key
-  sec.values[key] = val
-
-proc parseIni(content: string): IniDoc =
-  result = IniDoc(
-    order: @[],
-    sections: initTable[string, IniSection]()
-  )
+iterator entries(lines: seq[string]): tuple[at: int, section, key, value: string] =
+  ## The section headers (with an empty `key`) and the `key=value` lines.
   var current = ""
-  for rawLine in content.splitLines():
+  for i, rawLine in lines:
     let line = rawLine.strip()
     if line.len == 0 or line[0] == ';' or line[0] == '#':
       continue
@@ -100,7 +82,7 @@ proc parseIni(content: string): IniDoc =
       let closeIdx = line.find(']')
       if closeIdx > 1:
         current = line[1 ..< closeIdx].strip()
-        discard result.ensureSection(current)
+        yield (i, current, "", "")
       continue
     if current.len == 0:
       continue
@@ -108,65 +90,85 @@ proc parseIni(content: string): IniDoc =
     if eqIdx <= 0:
       continue
     let key = unescapeVal(line[0 ..< eqIdx].strip())
-    if key.len == 0:
-      continue
-    let val = unescapeVal(line[eqIdx + 1 .. ^1].strip())
-    result.setIniValue(current, key, val)
+    if key.len > 0:
+      yield (i, current, key, unescapeVal(line[eqIdx + 1 .. ^1].strip()))
 
-func serializeIni(doc: IniDoc): string =
-  result = ""
-  for i, secName in doc.order:
-    if secName notin doc.sections:
-      continue
-    if result.len > 0:
-      result.add "\n"
-    result.add "["
-    result.add secName
-    result.add "]\n"
-    let sec = doc.sections[secName]
-    for key in sec.order:
-      if key in sec.values:
-        result.add escapeVal(key, key = true)
-        result.add "="
-        result.add escapeVal(sec.values[key])
-        result.add "\n"
+proc readSection(doc: IniDoc, section: string):
+    tuple[found: bool, values: Table[string, string]] =
+  result = (false, initTable[string, string]())
+  for e in entries(doc.lines):
+    if e.section == section:
+      result.found = true
+      if e.key.len > 0: result.values[e.key] = e.value
+
+proc updateSection(doc: var IniDoc, section: string,
+                   changes: OrderedTable[string, string]) =
+  ## Rewrites the lines of the keys that changed and adds the new ones after the
+  ## section's last entry, or in a new section at the end.
+  var old = initTable[string, tuple[at: int, value: string]]()
+  var last = -1
+  for e in entries(doc.lines):
+    if e.section == section:
+      last = e.at
+      if e.key.len > 0: old[e.key] = (e.at, e.value)    # the last one counts
+  let cr = if doc.eol == '\n' and doc.lines.len > 1 and doc.lines[0].endsWith("\r"): "\r"
+           else: ""
+  var added: seq[string] = @[]
+  for key, val in changes:
+    let line = escapeVal(key, key = true) & "=" & escapeVal(val)
+    if key notin old:
+      added.add line & cr
+    elif old[key].value != val:
+      doc.lines[old[key].at] = line & (if doc.lines[old[key].at].endsWith("\r"): "\r" else: "")
+  if last >= 0:
+    if added.len == 0: return
+    if last == doc.lines.high:                  # the file does not end a line
+      doc.lines[last].add cr
+      doc.lines.add ""
+    doc.lines[last + 1 ..< last + 1] = added
+  else:
+    if doc.lines.len > 0 and doc.lines[^1].len == 0: discard doc.lines.pop()
+    if doc.lines.len > 0:
+      if not doc.lines[^1].endsWith(cr): doc.lines[^1].add cr
+      if doc.lines[^1].strip().len > 0: doc.lines.add cr
+    doc.lines.add "[" & section & "]" & cr
+    doc.lines.add added
+    doc.lines.add ""
 
 proc readIniSafe(path: string): tuple[ok: bool, doc: IniDoc] =
   ## Not ok: there is no such file, or it cannot be read.
-  result = (false, IniDoc(order: @[], sections: initTable[string, IniSection]()))
+  result = (false, IniDoc(eol: '\n'))
   if path.len == 0:
     return
   try:
     if not fileExists(path):
       return
-    let content = readFile(path)
-    result = (true, parseIni(content))
+    var content = readFile(path)
+    if content.startsWith("\xFF\xFE") or content.startsWith("\xFE\xFF"):
+      return                          # UTF-16: lines added here would ruin it
+    result.doc.bom = content.startsWith(Utf8Bom)
+    if result.doc.bom:
+      content = content.substr(Utf8Bom.len)
+    if '\n' notin content and '\r' in content:
+      result.doc.eol = '\r'
+    result.doc.lines = content.split(result.doc.eol)
+    result.ok = true
   except CatchableError:
-    result = (false, IniDoc(order: @[], sections: initTable[string, IniSection]()))
+    result = (false, IniDoc(eol: '\n'))
 
 proc writeIniAtomic(path: string, doc: IniDoc): bool =
   result = false
   if path.len == 0:
     return false
-  var path = path
-  inc gTmpCounter
-  let suffix = ".tmp." & $getCurrentProcessId() & "." & $gTmpCounter
-  var tmpPath = ""
   try:
-    if symlinkExists(path): path = expandFilename(path)     # keep the link itself
     let dir = parentDir(path)
-    tmpPath = path & suffix
     if dir.len > 0 and not dirExists(dir):
       createDir(dir)
-    writeFile(tmpPath, serializeIni(doc))
-    moveFile(tmpPath, path)
+    var content = if doc.bom: Utf8Bom else: ""
+    content.add doc.lines.join($doc.eol)
+    writeFileAtomic(path, content)
     result = true
   except CatchableError:
-    try:
-      if tmpPath.len > 0 and fileExists(tmpPath):
-        removeFile(tmpPath)
-    except CatchableError:
-      discard
     result = false
 
 # ----------------------------------------------------------- geometry clamping
@@ -337,16 +339,17 @@ proc save*(fs: FormStorage): bool =
     if not readRes.ok and (fileExists(path) or dirExists(path)):
       return false                    # it holds what we cannot read: leave it alone
     var doc = readRes.doc
+    var changes = initOrderedTable[string, string]()
     let st = f.windowState
     if st != wsMinimized:
       if st == wsNormal and not f.fullScreen:
         f.recordNormalBounds()
       let b = f.normalBounds
-      doc.setIniValue(secName, "left", $int(round(b.x)))
-      doc.setIniValue(secName, "top", $int(round(b.y)))
-      doc.setIniValue(secName, "width", $int(round(b.w)))
-      doc.setIniValue(secName, "height", $int(round(b.h)))
-      doc.setIniValue(secName, "maximized", $(st == wsMaximized))
+      changes["left"] = $int(round(b.x))
+      changes["top"] = $int(round(b.y))
+      changes["width"] = $int(round(b.w))
+      changes["height"] = $int(round(b.h))
+      changes["maximized"] = $(st == wsMaximized)
     var splitters: seq[Splitter] = @[]
     collectSplitters(f, splitters)
     for i, sp in splitters:
@@ -356,10 +359,11 @@ proc save*(fs: FormStorage): bool =
         let curSz = if sp.align in {alTop, alBottom}: n.height else: n.width
         let sz = if sp.collapsed and sp.savedSize > 0'f32: sp.savedSize else: curSz
         if sz > 0'f32 or not sp.collapsed:
-          doc.setIniValue(secName, base & ".size", $int(round(sz)))
-      doc.setIniValue(secName, base & ".collapsed", $sp.collapsed)
+          changes[base & ".size"] = $int(round(sz))
+      changes[base & ".collapsed"] = $sp.collapsed
     for k, v in fs.fValues.pairs:
-      doc.setIniValue(secName, "key." & k, v)
+      changes["key." & k] = v
+    doc.updateSection(secName, changes)
     result = writeIniAtomic(path, doc)
   finally:
     fs.fBusy = false
@@ -379,9 +383,11 @@ proc restore*(fs: FormStorage): bool =
     let path = fs.effectiveFileName
     let secName = fs.effectiveSection
     let readRes = readIniSafe(path)
-    if not readRes.ok or secName notin readRes.doc.sections:
+    if not readRes.ok:
       return false
-    let sec = readRes.doc.sections[secName]
+    let sec = readRes.doc.readSection(secName)
+    if not sec.found:
+      return false
     result = true
 
     # Custom values
