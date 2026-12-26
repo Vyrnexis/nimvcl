@@ -837,6 +837,7 @@ proc convertNfmFiles*(paths: openArray[string]): seq[NfmConversion] =
   ## the same tree. The caller decides what to write: all results without an
   ## error, or nothing when there is one. Distinct inputs targeting the same
   ## output are all errors, even if the caller permits overwriting files.
+  result = @[]
   var trees = newSeq[NfmNode](paths.len)
   var outputs = initTable[string, int]()
   var keyIndex = initTable[string, int]()
