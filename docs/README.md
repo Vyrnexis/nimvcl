@@ -145,6 +145,13 @@ quick example, then tables for properties, events and methods.
 | [Changelog](../CHANGELOG.md) | What each release added |
 | `src/nimvcl/**/*.nim` | The module comments are the most detailed reference |
 
+The online Component Reference is generated from the property registry. Build it
+with `nimble gendocs` (into `build/docs_site`). Every registered class needs a
+description, a category, a module, an example in both styles and, if it is
+visual, a preview: `tools/gendocs.nim` fails without them.
+`bash scripts/check_doc_examples.sh` also compiles and starts every example and
+checks the relative links of these pages.
+
 ## Delphi to nimvcl cheat sheet
 
 | Delphi | nimvcl |
