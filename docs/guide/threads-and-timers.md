@@ -108,15 +108,19 @@ clients), import the optional `nimvcl/asyncloop` module. It is not imported by
 `nimvcl` or `nimvcl/prelude`.
 
 ```nim
+import std/asyncdispatch
 import nimvcl
 import nimvcl/asyncloop
 
-proc fetchSomething() {.async.} =
-  await sleepAsync(200)
-  status.caption = "Loaded"
+let form = newForm(nil, 320, 120)
+let status = newLabel(form, "Loading...", 16, 16)
+
+proc fetchSomething(target: Label) {.async.} =
+  await sleepAsync(200)                    # or a socket, an HTTP request...
+  target.caption = "Loaded"                # runs on the UI thread
 
 Application.useAsyncDispatch()
-spawnAsync(fetchSomething())
+spawnAsync(fetchSomething(status))
 Application.run(form)
 ```
 
@@ -138,7 +142,9 @@ Application.run(form)
 
 `Application.onIdle` runs after each batch of events, and
 `Application.addIdleHook(id, hook)` adds named hooks. Both run on the UI
-thread, only when events happened. For a long job on the UI thread, call
+thread, only when events happened. `Application.addLoopHook(id, hook)`
+connects another event source: the `maxWait` of a `LoopHook` limits how long the loop
+may sleep, and its `tick` runs after each wait. For a long job on the UI thread, call
 `Application.processMessages()` now and then. Prefer a worker thread.
 
 [Back to the index](../README.md)

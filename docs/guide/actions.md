@@ -50,7 +50,7 @@ action in the list. Other members:
 | `hint` | string | Tooltip for controls |
 | `enabled`, `visible` | bool | Mirrored by every client |
 | `checked` | bool | Check state (check box, radio button, toggle switch, check tool button, menu item) |
-| `autoCheck` | bool | Executing toggles `checked` |
+| `autoCheck` | bool | Executing toggles `checked` (undone when no handler ran) |
 | `groupIndex` | int | `> 0`: radio group within the list |
 | `shortcut` | Shortcut | Fires anywhere in the form |
 | `secondaryShortcuts` | seq[Shortcut] | More shortcuts that fire the action (clients show only `shortcut`); streamed as a list of strings |
@@ -103,8 +103,8 @@ back later), so it keeps the link: call `free()` when it is gone for good.
 
 ## Updating state on idle
 
-`onUpdate` runs once after each batch of events and right before a menu opens,
-never continuously. Only action lists that exist are visited (they are in a
+`onUpdate` runs after a batch of events, at most every 100 ms
+(`actionUpdateIntervalMs`), and right before a menu opens, never continuously. Only action lists that exist are visited (they are in a
 registry), not every form, and an `onUpdate` handler may add or remove actions
 or lists safely. Use it to compute `enabled` or `checked` from your state:
 
@@ -113,6 +113,9 @@ var dirty = false
 save.onUpdate = proc(a: Action) =
   a.enabled = dirty
 ```
+
+Call `save.update()`, `acts.update()` or `updateActions()` (every active list) when
+you need the new state at once.
 
 ## Shortcut profiles
 

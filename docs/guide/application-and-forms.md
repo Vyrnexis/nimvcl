@@ -13,8 +13,9 @@ main.caption = "My app"
 Application.run(main)       # shows `main`, loops until it closes
 ```
 
-Closing the main form ends the program. You can also call
-`Application.terminate()` from any handler.
+Closing the main form ends the program. The other open forms are closed first, in
+the same way, and one that stays open (its `onCloseQuery` said no) keeps the main
+form open too. You can also call `Application.terminate()` from any handler.
 
 Useful `Application` members:
 
@@ -40,10 +41,31 @@ Useful `Application` members:
 | `withWaitCursor: ...` | Show the wait cursor while the indented code runs |
 | `openUrl(url)` | Open a web address or `mailto:` link in the user's browser or mail program |
 | `openFile(path)` | Open a file or folder in its default application |
-| `processMessages()` | Pump events by hand inside a long loop |
-| `addShutdownHook(hook: proc() {.nimcall.})` | A module-level cleanup that `Application.shutdown` runs after the forms are freed, for state that must not outlive one `init`/`shutdown` cycle |
+| `primarySelection` | The text selected with the mouse on Linux and BSD, which a middle click pastes; text controls handle it themselves |
+| `userZoom` | Zoom of the whole user interface, 0.5 to 3, see [scaling](theming.md#hidpi-and-scaling-contract) |
+| `processMessages(timeoutMs = 0)` | Pump events by hand inside a long loop |
 
 The loop blocks while nothing happens, so an idle app costs no CPU.
+
+The free proc `addShutdownHook(hook: proc() {.nimcall.})` registers a module-level
+cleanup that runs after the forms are freed, for state that must not outlive one
+`init`/`shutdown` cycle.
+
+Offer the same selection as text and HTML. The separate **Paste image**
+button is enabled only when the clipboard holds an image.
+
+```nim
+let copyBtn = newButton(form, "Copy", 16, 16)
+let pasteBtn = newButton(form, "Paste image", 110, 16, 130, 30)
+copyBtn.onClick = proc(sender: Control) =
+  Application.setClipboard ClipboardContent(text: "Total: 42",
+                                            html: "Total: <b>42</b>")
+pasteBtn.onClick = proc(sender: Control) =
+  let img = Application.clipboardImage          # nil when there is none
+  if img != nil: echo img.width, " x ", img.height
+Application.onIdle = proc() =
+  pasteBtn.enabled = Application.clipboardHas(cfImage)
+```
 
 ## Errors
 
@@ -95,6 +117,7 @@ f.icon = loadImage("app.png")       # the window icon (task bar and title bar)
 | `opacity` | 1 (opaque) to 0, for the whole window. Not every desktop can do it |
 | `borderIcons` | Which of `biMinimize` and `biMaximize` the title bar has. Windows only; elsewhere the window manager decides |
 | `onDropFiles(sender, files)`, `onDropText(sender, text)` | Files or text were dropped on the form; `dropPos` is where, and `f.controlAtPoint(f.dropPos)` the control there |
+| `onCreate` | Once, when a form made with the `form` macro, `loadForm` or `loadNfm` is complete, before it has a window. A form built by hand calls `notifyCreated` for it |
 | `onShow`, `onHide`, `onActivate`, `onDeactivate` | `NotifyEvent`s |
 | `onCloseQuery(sender, canClose: var bool)` | Set `canClose = false` to veto closing |
 | `onClose(sender, action: var CloseAction)` | `caHide`, `caFree` or `caNone` (abort) |
@@ -104,7 +127,17 @@ Methods: `show`, `hide`, `close`, `showModal`, `bringToFront` (also
 `XDG_ACTIVATION_TOKEN` around show/raise on Wayland).
 
 `flash()` asks for attention without taking the focus: the taskbar button is
-marked until the user activates the form.
+marked until the user activates the form. `setTaskbarProgress(state, value)` shows a
+task's progress on that button (SDL 3.4, on desktops that support it):
+
+```nim
+form.setTaskbarProgress(tsNormal, 0.4)     # 40%; also tsPaused, tsError, tsIndeterminate
+form.setTaskbarProgress(tsNone)            # takes it away
+```
+
+A [ProgressBar](../components/progressbar.md) with `showInTaskbar = true` does this by
+itself, and [FormStorage](../components/formstorage.md) remembers a form's size and
+place between runs.
 
 Ask before closing:
 
@@ -175,7 +208,8 @@ A button sets the form's `modalResult` before its `onClick` runs, so the handler
 can veto closing by setting `form.modalResult = mrNone` (to validate the input
 first, say). Closing the window gives `mrCancel`. A modal form is centered on the active
 form. For simple questions use the ready-made [dialogs](../components/dialogs.md)
-(`messageDlg`, `inputQuery`).
+(`messageDlg`, `inputQuery`, `inputPassword`) or a
+[TaskDialog](../components/taskdialog.md).
 
 `modalActive()` is true while any modal form, or a form-less modal state such as
 a native file dialog, is open. Use it to hold back work (a timer that opens a

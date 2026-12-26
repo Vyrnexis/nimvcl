@@ -18,6 +18,25 @@ team.onDragDrop = proc(sender, source: Control, x, y: float32) =
   team.items.add names.items[names.itemIndex]
 ```
 
+## Dropping at an item
+
+`ListBox`, `ListView` and `TreeView` mark the item under the mouse once the drag is
+accepted. `dropTarget` is that item in `onDragDrop`: an index (-1: none), or a
+`TreeNode` (nil: none). With this handler the example inserts there and moves the
+name, or copies it with Ctrl:
+
+```nim
+team.onDragDrop = proc(sender, source: Control, x, y: float32) =
+  let name = names.items[names.itemIndex]
+  if team.dropTarget >= 0: team.items.insert(team.dropTarget, name)
+  else: team.items.add name
+  if ssCtrl notin dragShift(): names.items.delete(names.itemIndex)
+```
+
+With `dmAutomatic` these controls and the grids start a drag only on an item or data
+cell, not on a header or in the empty part. Dragging a selected row of a
+multi-select list keeps the selection, so all selected rows can be moved.
+
 ## Starting
 
 | | |
@@ -57,4 +76,7 @@ form works as everywhere else.
 
 Return true from `acceptsDrag` to be a target without an `onDragOver` handler.
 Override `dragOver` and `dragDrop` to mark the item under the mouse, `dragStartsAt`
-to refuse a start in some places, and `dragScroll` to scroll.
+to refuse a start in some places, and `dragScroll` to scroll. Call the base
+`dragOver` and `dragDrop` with `procCall`: they run the handlers.
+
+[Back to the index](../README.md)

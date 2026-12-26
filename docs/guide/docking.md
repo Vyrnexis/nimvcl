@@ -100,6 +100,9 @@ group. A panel that was floating floats again. The close button only exists
 for `closable` panels; `closable` is about the user, so code can still call
 `close()` or `hide()`.
 
+`site.removePanel(panel)` takes a panel out for good: it is freed with its content
+and its name can be used again.
+
 Look up panels with `site.findPanel("inspector")` and `site.panels`. Panel
 properties:
 
@@ -126,9 +129,14 @@ site.onActivate = proc(s: DockSite, p: DockPanel) =
   echo "active: ", p.caption
 site.onClose = proc(s: DockSite, p: DockPanel, allow: var bool) =
   if p.name == "editor": allow = false       # veto
+site.onPanelStateChanged = proc(s: DockSite, p: DockPanel) =
+  echo p.name, " is now ", p.state           # e.g. to check a View menu item
 site.onLayoutChanged = proc(sender: Control) =
   echo "arrangement changed"                 # a good moment to autosave
 ```
+
+`onPanelStateChanged` fires once per change between hidden, docked and floating,
+however many steps the change took; moving a docked panel to another group is none.
 
 `onClose` runs for the close button, Ctrl+F4, the context menu, closing a
 floating window and `panel.close()`. `hide()` does not ask.
@@ -150,10 +158,11 @@ panels with their remembered places, all by panel *name*:
 * a name in the file that no panel has is ignored,
 * a panel the file does not mention is added as a tab of the first group (so a
   newer version of your program can still load an old layout),
-* text that is not a layout returns `false` and changes nothing.
+* text that is not a layout returns `false` and changes nothing;
+  `site.loadLayoutEx(text)` returns `(ok, reason)` instead.
 
-`onDock` and `onUndock` fire for the panels whose state changed, and
-`onLayoutChanged` once.
+`onDock`, `onUndock` and `onPanelStateChanged` fire for the panels whose state
+changed, and `onLayoutChanged` once.
 
 A "reset layout" command is just `loadLayout` of the text you saved after
 building the default layout.

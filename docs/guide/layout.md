@@ -142,7 +142,7 @@ starts at its constructor's default (a panel is 200x100) and is then stretched
 by `align`, so its *first layout* size is its baseline. The natural code works:
 
 ```nim
-let body = newPanel(page)            # no width/height given
+let body = newPanel(form)            # no width/height given
 body.align = alClient
 let edit = newEdit(body, "", 10, 10, 100)
 edit.anchors = {akLeft, akTop, akRight}

@@ -119,9 +119,8 @@ show no handles.
 ## Creating controls
 
 ```nim
-designer.createControl = proc(className: string): Control = ...
-designer.nameControl = proc(d: FormDesigner, c: Control, className: string): string = ...
-designer.beginCreate "Button"
+# Use the factory registered in the first example.
+designer.beginCreate("Edit")
 ```
 
 After `beginCreate`, a click on a container creates a control of its default
@@ -193,7 +192,7 @@ Timers, image lists, menus and the like have no place in the control tree.
 Register them to show a tile on the surface:
 
 ```nim
-let timer = newComponent(surface)
+let timer = newTimer(surface)
 timer.name = "Timer1"
 designer.addNonVisual(timer, 40, 380, kind = "Timer")   # optional icon: Image
 ```

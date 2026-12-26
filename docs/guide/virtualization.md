@@ -16,6 +16,8 @@ nothing. Finding the offset of an item, or the item at an offset, takes O(log M)
 for M measurements; changing a measurement takes O(M).
 
 ```nim
+var scrollY = 240'f32
+let viewHeight = 480'f32
 var idx = initVirtualExtentIndex(10_000_000, 24)    # count, estimated extent
 idx.setMeasurement(5, 80)                           # item 5 turned out taller
 
@@ -38,8 +40,8 @@ it, and `plan.viewportOffset` is the requested offset clamped to the content.
 ## Keeping the content still
 
 When items above the viewport are measured and turn out to differ from the
-estimate, the content would jump. Capture an anchor first and resolve it after
-updating the measurements:
+estimate, the content would jump. Continue with the index and scroll offset above.
+Capture an anchor before updating the measurements and resolve it afterwards.
 
 ```nim
 let anchor = idx.captureAnchor(scrollY)             # which item is at the top, and how far in

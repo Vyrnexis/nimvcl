@@ -44,9 +44,9 @@ menus, and scrollbars, opt in with `withStrongBorders(t)` or the convenience
 constructors `themeLightHighContrast()` and `themeDarkHighContrast()`:
 
 ```nim
-Application.theme = themeLightHighContrast()
-Application.theme = themeDarkHighContrast()
-Application.theme = withStrongBorders(myCustomTheme)
+let custom = themeLight()
+custom.accent = hex"#2563eb"
+Application.theme = withStrongBorders(custom)
 ```
 
 `withStrongBorders` returns a copy of `t` with `border`, `focusRing`,
@@ -177,8 +177,9 @@ let blend  = mixOklch(rgb(255, 0, 0), rgb(0, 0, 255), 0.5)  # shortest way aroun
 The WCAG 2.1 helpers ignore alpha:
 
 ```nim
-let bg = theme.surface
-var fg = theme.text
+let palette = Application.theme
+let bg = palette.surface
+var fg = palette.text
 if contrastRatio(fg, bg) < 4.5:                # AA for body text
   fg = bestContrast(bg)                        # clBlack or clWhite, whichever reads better
 ```

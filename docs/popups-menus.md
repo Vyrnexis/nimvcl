@@ -10,6 +10,24 @@ umbrella must import `menus` and `hint` for shortcuts and hints to be active
 `showPopup(owner, content, anchorRectInForm, placement, kind, parent)` opens a
 borderless window next to an anchor rectangle (owner logical px). `content` is
 a `Container` sized by the caller. It has its own `UiRoot` and `RenderContext`.
+The owner must be shown, otherwise it raises `ValueError`.
+
+```nim
+let pick = newButton(form, "Pick...", 16, 16)
+pick.onClick = proc(sender: Control) =
+  let list = newListBox(nil, 0, 0, 160, 120)
+  list.items = @["Red", "Green", "Blue"]
+  let content = newPanel(nil, "", 0, 0, 160, 120)
+  list.parent = content
+  let popup = showPopup(form, content, sender.clientToForm(sender.clientRect))
+  list.onClick = proc(s: Control) =
+    if list.itemIndex >= 0: pick.caption = list.items[list.itemIndex]
+    closePopup(popup)
+```
+
+`popup.onClosed` runs when it closes, however that happens. For a list that only
+shows while the user goes on typing in the owner, pass `takesFocus = false` and set
+`popup.inputToOwner = true`: keys, text and the mouse input meant for the owner then go there.
 
 * Created with `SDL_CreatePopupWindow` (`WINDOW_POPUP_MENU` for menus,
   `WINDOW_TOOLTIP` for hints), offset relative to the owner window, so it
@@ -46,6 +64,7 @@ a `Container` sized by the caller. It has its own `UiRoot` and `RenderContext`.
 
 One chain per `UiRoot` (forms and hosts share it): `ui.addKeyHandler(id, hook)`
 (`Form.addKeyHandler` forwards to it), `removeKeyHandler`, `hasKeyHandler`.
+A focused control whose `wantsKey` returns true gets a key before everything else.
 Keys the focused control did not use go through, in this order: Tab focus
 traversal, the application's own `ui.onUnhandledKey` hook, the handlers in
 registration order (default/cancel buttons "dialog", menu shortcuts "menus",
@@ -78,8 +97,11 @@ dialogs' `executeModal` uses it.
 ## Menus
 
 See the module comment of `controls/menus.nim`. `form.menu = mainMenu` (or
-`newMainMenu(form)`) puts the bar at the top; `attachPopupMenu(control, menu)`
-gives right-click / Shift+F10 / Menu key. Radio items: `radioItem` plus
+`newMainMenu(form)`) puts the bar at the top; `control.popupMenu = menu` (or
+`attachPopupMenu(control, menu)`) gives right-click / Shift+F10 / Menu key.
+From the control up to the form, `onContextPopup` is asked first and then the menu;
+a text control that nobody answered for shows its edit menu. One menu can serve
+several controls: `popupComponent` is the one it opened for. Radio items: `radioItem` plus
 `groupIndex` (clicking unchecks the others of the group in the same parent).
 
 ## Menu icons and actions
@@ -98,7 +120,11 @@ built (actions refresh their `onUpdate` there).
 
 `Application.showHint`, `Application.hintPause` (600 ms), 100 ms within
 1000 ms of the last hint (`gHintShortPause`, `gHintRecentWindow`). Hides on leave,
-click, wheel, key, focus loss; never while a menu is open.
+click, wheel, key, focus loss; never while a menu is open. The text is the `errorText`
+or else the `hint` of the control, or of the nearest parent that has one. Lists, trees
+and grids also show the full text of a clipped item (`showClippedHints`); a control of
+your own does so by overriding `clippedHint`. A `StatusBar` with `autoHint` shows the
+hints, those of highlighted menu items too.
 
 ## Focus requests
 

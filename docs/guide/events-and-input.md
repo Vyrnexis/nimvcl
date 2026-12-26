@@ -149,6 +149,10 @@ clicks once per press), see [painting](painting.md#custom-controls).
 `onKeyPress` receives typed text (after the keyboard layout and IME). Set
 `text = ""` to swallow it.
 
+A control whose `wantsKey(key, shift)` method returns true gets that key first, before
+`keyPreview`, Tab traversal and shortcuts; `ShortcutEdit` records key combinations
+this way. Override it in a control of your own that needs Tab, for example.
+
 Keys are delivered to the focused control and do not bubble. Keys that nobody
 used go through this chain: Tab focus traversal, `form.ui.onUnhandledKey`, the
 registered key handlers (default/cancel buttons, menu shortcuts, PageControl
@@ -169,6 +173,21 @@ without a mouse-up (the window loses focus or is hidden, or the control is
 hidden, disabled or removed), the control's `captureLost` method runs. Custom
 controls that track a drag override it to reset their state, see
 [painting](painting.md#custom-controls).
+
+## Context menus
+
+A right click, Shift+F10 or the Menu key asks the control for a menu, then its
+parents: first `onContextPopup`, then `popupMenu`. When none of them has one, a text
+control shows its standard edit menu. Set `handled = true` for a menu of your own, or
+for none:
+
+```nim
+let pin = newEdit(form, "", 16, 16)
+pin.onContextPopup = proc(sender: Control, pos: PointF, handled: var bool) =
+  handled = true                 # no edit menu here
+```
+
+`pos` is in the control's client space, or `(-1, -1)` when the keyboard asked.
 
 ## Focus and tab order
 
@@ -237,10 +256,26 @@ let c = shortcut('n', {ssCtrl, ssShift})
 ```
 
 Shortcuts are used by menu items and [actions](actions.md). They fire anywhere
-in the form, even without a visible menu item.
+in the form, even without a visible menu item. Only Ctrl, Alt and Shift count, and a
+combination with Super never fires one.
 
 ## Hints
 
 Set `hint` on any control for a tooltip. See [Hint](../components/hint.md).
+
+## Errors at a control
+
+`errorText` marks a control as wrong: it gets a red frame, and the text replaces its
+hint. Set it to `""` to clear it. Input controls also have their value as text
+(`hasValue`, `valueText`, `setValueText`), so one handler can check any of them:
+
+```nim
+let mail = newEdit(form, "", 16, 16, 200)
+mail.onExit = proc(sender: Control) =
+  sender.errorText = if '@' in sender.valueText: "" else: "Enter an e-mail address"
+```
+
+A [Validator](../components/validator.md) does this without code, and a
+[DataSource](../components/datasource.md) connects the values to your objects.
 
 [Back to the index](../README.md)

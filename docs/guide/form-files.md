@@ -252,7 +252,8 @@ Some setters only accept a value that other properties make valid: `tabIndex`
 needs the `tabs`, `itemIndex` the `items`, `value` the `minValue` / `maxValue`,
 `cells` the `colCount` / `rowCount`, `itemImages` and `checkedItems` the
 `items`, `imageIndex` the `images`. One table, `nimvcl/dsl/propdeps`
-(`propDeps`, `applyOrder`), says which property follows which. The writer
+(`propDeps`, `applyOrder`), says which property follows which; `action` comes before
+all others, so a caption or hint in the file wins over the one of the action. The writer
 (`propsOf` lists the properties in that order), `loadNfm` and the compile-time
 `loadForm` all use it, so a file loads the same whatever order its properties
 are written in, and a hand-written file need not know the rules. A dependency
@@ -513,9 +514,9 @@ let root = loadNfmDesignRoot(readFile("appdata.nif"), owner = form,
 
 Passing an owning `Form` ties the module's lifetime and idle `ActionList`
 updates to that form. A standalone `DataModule` (`owner = nil`) has no owning
-form, so its `ActionList` does not receive automatic idle `onUpdate` calls;
-update its actions explicitly or before opening a menu, and call `dm.free()`
-when done.
+form. Its `ActionList` still updates by itself while one of its actions is linked to
+a control or form-owned menu on an open form; otherwise call `list.update()`. Call
+`dm.free()` when done.
 
 `NfmOptions` (`newNfmOptions(strict = true, handlers = nil)`):
 
@@ -524,6 +525,9 @@ when done.
 | `strict` | `true` (default): an unknown class, property or handler raises `NfmError` with `file:line:col`. `false`: the item is skipped and a line is added to `warnings` |
 | `handlers` | A `HandlerResolver` that binds `onXxx = name`. `nil`: names are only recorded (a designer's view of the form). With a resolver an unknown name is a problem |
 | `baseDir` | The folder image paths are relative to (default: the folder of the form file given to `loadNfm`, else the current folder) |
+| `overrideHandlers` | A second resolver for the handlers of an inherited form, see [Form inheritance](#form-inheritance) |
+| `designMode` | For designers: dock panels stay editable and timers do not run |
+| `referenceObjects` | For designers: existing objects, by name, that a pasted fragment may refer to |
 | `warnings` | Collected problems when not strict; also pictures that could not be loaded (those never raise) |
 
 `notifyHandlers(table)` is a resolver for `NotifyEvent`s. A resolver for other
@@ -624,6 +628,21 @@ as Delphi does: they carry a small flag, the inspector title says `(inherited)`,
 they can be moved, resized and edited but not deleted (`deleteSelection` refuses)
 or renamed. New components can be added anywhere.
 
+## Linked frames
+
+A `Frame` object can take its content from another form file, so that several forms
+share it and follow its changes. Only the differences are in the host:
+
+```
+(object :billing Frame (frameSource "address.nif")
+  (left 12)
+  (override :title Label (caption "Billing")))
+```
+
+`loadForm`, `loadNfm` and `formToNfm` all understand it. See
+[Frame](../components/frame.md#live-linked-frames-framesource-and-override) for a
+complete example and the rules.
+
 ## Converting to the `form` macro
 
 `nfmToFormMacro(text)` returns the `form` macro source for a file:
@@ -676,6 +695,7 @@ Categories (`PropCategory`): `pcLayout`, `pcAppearance`, `pcBehaviour`,
 `pcData`, `pcEvents`.
 
 ```nim
+import nimvcl
 import nimvcl/dsl/props_std
 
 let ci = classByName("Button")                     # nil when unknown

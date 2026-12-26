@@ -4,7 +4,8 @@
 compiler checks. (To keep the tree in a separate text file instead, a real
 `.dfm`, see [Form files](guide/form-files.md): `loadForm MainForm, "MainForm.nif"`
 produces the same kind of typed form.) `frame` does the same for a reusable composite control
-(VCL `TFrame`). Both are exported by `import nimvcl`.
+(VCL `TFrame`). Both are exported by `import nimvcl`; with
+[single-module imports](guide/imports.md) they are in `nimvcl/dsl/formmacro`.
 
 ```nim
 import nimvcl
@@ -54,14 +55,14 @@ Inside a `form`/`frame` block, every statement is one of:
 | `init:` | statements run at the end of construction. May appear several times. Top level only |
 
 `self` is the form (typed) everywhere. Child names and `var` names must be
-unique within a form and must not clash with existing properties
-(`tag`, `name`, `caption`, ...).
+unique within a form. Avoid existing property names, even where the compiler
+only warns about hiding them.
 
 ## What is generated
 
 For `form LoginForm` (and `form LoginForm of Base`, `Base` a `Form` subtype):
 
-```nim
+```text
 type LoginForm* = ref object of Form      # or of Base; one field per named child and var
 proc initLoginForm*(self: LoginForm, owner: Component = nil)
 proc newLoginForm*(owner: Component = nil): LoginForm
@@ -103,6 +104,35 @@ form Order:
     self.billing.street.text = "Main St"   # two independent instances
 ```
 
+## Timers, menus and other components
+
+Components without a window go into the tree like controls when their constructor
+needs only an owner: `Timer`, `PopupMenu`, `MainMenu`, `ActionList`, `Validator`,
+`DataSource`, `OpenDialog` and so on. The enclosing node owns them. Add menu items and
+actions in `init:`.
+
+```nim
+form Clock:
+  caption = "Clock"
+  var seconds: int
+  Label display:
+    left = 16; top = 16
+    caption = "0"
+  Timer tick:
+    interval = 1000
+    onTimer = proc(sender: Timer) =      # not a NotifyEvent: write the proc
+      inc self.seconds
+      self.display.caption = $self.seconds
+    enabled = true
+  PopupMenu context
+  init:
+    self.context.addItem("Reset", proc(s: MenuItem) = self.seconds = 0)
+    self.display.popupMenu = self.context
+```
+
+`ImageList` takes its size first, so create it in `init:`:
+`newImageList(16, 16, owner = self)`.
+
 ## Custom controls as children
 
 Any identifier `T` works as a child type if there is a type `T` and a
@@ -140,6 +170,9 @@ proc newBadge*(parent: Container = nil): Badge =
   `ancestorFile`, `ancestorPath` and `anchorLeftControl`, `anchorLeftSide`,
   `anchorLeftSpace` (also `Top`, `Right`, `Bottom`). Pick
   another name, such as `captionEdit`.
+* A warning, not an error, for a name that hides another member, such as `icon`,
+  `menu`, `text`, `images`, `action` or `show`. The form works, but `form.icon` is then
+  the child.
 * `onChange: ...` on a non-`NotifyEvent` event (e.g. `Form.onClose`) is
   rejected with a hint to write the full `proc`.
 * A value of the wrong type gives the compiler's own type error on the
@@ -157,6 +190,6 @@ proc newBadge*(parent: Container = nil): Badge =
 * The shorthand body is a statement block; a trailing non-void expression
   needs `discard`. (Control constructors themselves are `{.discardable.}`, so
   `newLabel(...)` as a statement needs nothing.)
-* Generated code refers to `Form`, `Frame`, `Container`, `Component`, `Control`,
-  `NotifyEvent`, `placeControl` by name, so `import nimvcl` is required in the
-  module that uses the macros.
+* Without `import nimvcl`, the module that uses the macros imports
+  `nimvcl/dsl/formmacro`, `nimvcl/core/control`, the module of each control, and
+  `nimvcl/controls/frame` for a `frame`.

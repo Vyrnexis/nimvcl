@@ -16,10 +16,15 @@ test and look at it. Roles, names (a `Label` that targets a control names it) an
 values are inferred from the standard controls.
 
 ```nim
+let saveBtn = newButton(form, "&Save", 16, 16)
+saveBtn.onClick = proc(sender: Control) = echo "Save requested"
+form.show()
 let snap = buildA11ySnapshot(form, "MyApp")
-let i = snap.findNode(someId)
-echo snap.nodes[i].role, " ", snap.nodes[i].name
-discard snap.activateNode(someId)       # clicks the control behind a node
+for node in snap.nodes:
+  if node.control == saveBtn and node.isActionable():
+    echo node.role, " ", node.name
+    discard snap.activateNode(node.id)
+    break
 ```
 
 `buildA11ySnapshot(builder, [form1, form2], appName)` covers several forms; each
@@ -46,7 +51,8 @@ registered with `registerA11yProvider`. Remove temporary registrations with
 
 ### Correcting what is inferred
 
-Nothing is stored on the controls. Per-control corrections go into the builder:
+Use the button from the example above. The builder stores the overrides,
+so build a fresh snapshot after setting them.
 
 ```nim
 setA11yMeta(saveBtn, A11yOverride(

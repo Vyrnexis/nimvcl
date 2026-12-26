@@ -1,8 +1,8 @@
 # Imports and the prelude
 
-`import nimvcl` brings in everything: every control, the code editor, the
-docking system and the form macros. It is the easiest start and the slowest to
-compile. For faster builds import only the modules you use.
+`import nimvcl` includes the standard controls, the code editor, docking and
+the `form` and `frame` macros. The [form loader and design tools](#not-in-import-nimvcl)
+have separate imports. For faster builds import only the modules you use.
 
 ## `nimvcl/prelude`
 
@@ -13,7 +13,7 @@ usually needs, without dropping in any component:
 |---|---|
 | `core/control`, `core/form`, `core/application` | `Application` (including `Application.clipboard`), `Form`, `Control`, events, popups |
 | `controls/common` | geometry, colours, fonts, canvas, theme and input types |
-| `controls/dialogs` | `showMessage`, `messageDlg`, `inputQuery`, `inputBox`, `OpenDialog`, `SaveDialog`, `SelectFolderDialog` |
+| `controls/dialogs` | `showMessage`, `messageDlg`, `inputQuery`, `inputPassword`, `inputBox`, `OpenDialog`, `SaveDialog`, `SelectFolderDialog` |
 | `core/timer` | `Timer`, `newTimer` |
 | `graphics/color`, `graphics/font` | `rgb`, `rgba`, `parseColor`, `FontSpec`, ... |
 
@@ -31,18 +31,27 @@ The prelude does not import the stock controls (`Button`, `Edit`, `ListView`,
 ...) or the `dsl` modules (`formload`, `formmacro`): import the module of a
 control you use in code, for example `nimvcl/controls/edit`.
 
-## What it costs
+## Not in `import nimvcl`
 
-`scripts/prelude_cost.sh` times `nim check` of a tiny program (best of several
-runs). On the development machine:
+These are separate because most programs do not need them:
 
-| Program imports | `nim check` |
+| Module | For |
 |---|---|
-| `core/[control, form, application]` + `controls/common` | about 1.26 s |
-| `nimvcl/prelude` | about 1.38 s |
-| `nimvcl` (everything) | about 2.6 s |
+| `nimvcl/dsl/formload` | `loadForm`, see [form files](form-files.md) |
+| `nimvcl/dsl/nfm` | Loading and saving form files at run time |
+| `nimvcl/dsl/props`, `nimvcl/dsl/props_std` | The property registry |
+| `nimvcl/controls/inspector`, `nimvcl/controls/propeditors` | The Object Inspector and its dialogs |
+| `nimvcl/asyncloop` | `std/asyncdispatch` in the event loop, see [threads and timers](threads-and-timers.md#asyncdispatch-integration) |
 
-The prelude adds roughly 0.1 s over core alone. Most of that is
-`controls/dialogs`, which pulls in `label`, `button`, `edit` and `paintbox` for
-its dialog windows; the code editor, grids, list and tree views and the docking
-modules stay out.
+## Measuring import time
+
+Run `bash scripts/prelude_cost.sh 3` from the repository root. It reports
+the fastest of three `nim check` runs in milliseconds for each import set.
+
+- `core` imports `core/[control, form, application]` and `controls/common`.
+- `prelude` imports `nimvcl/prelude`. Its dialogs also need the label, button,
+  edit and paint box modules.
+- `umbrella` imports `nimvcl`, including the code editor, grids, list and tree
+  views and docking.
+
+These timings measure compiler checks. They exclude C compilation and linking.

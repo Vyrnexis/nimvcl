@@ -97,6 +97,9 @@ badge.drawOn(proc(c: Canvas) =
 badge.saveToFile("badge.png")
 ```
 
+A [Printer](../components/printing.md) has a `Canvas` too, so the same drawing proc can
+paint a control, an image and a printed page.
+
 ## Fonts
 
 The bundled fonts are Noto Sans (regular, bold, italic) and Noto Sans Mono.
@@ -115,8 +118,10 @@ drawn, and nothing happens if no such font exists (CJK then shows as empty
 boxes). `cjkFallbackFont()` tells you which file was picked (`""` for none).
 
 For another font, add it yourself: `addFallbackFontFile("/path/to/font.ttf")`.
-Missing files are ignored. (Color emoji fonts are not probed: SDL_ttf cannot
-scale their bitmaps.)
+Missing files are ignored. Canvas text shows emoji in one colour, as SDL_ttf cannot
+scale the bitmaps of a colour font. [RichView](../components/richview.md) shows them
+in colour with the system's emoji font; `setEmojiFont(path)` chooses another, or none
+with `""`.
 
 ### Font families and shipping
 
@@ -308,7 +313,7 @@ What to know:
   `requestLayout()` when the size or position of siblings can change. When
   only a small part changed (a caret, a progress segment), call
   `invalidateRect(r)` (same as `invalidate(r)`) with that rect in the control's
-  client coordinates: see "Partial repainting" below.
+  client coordinates: see [Partial repainting](#partial-repainting).
 * Read colors and metrics from `theme` so your control follows the light and dark
   themes, see [theming](theming.md). Honour the user's choices too: paint the
   background with `color` when `parentColor` is false (`not c.parentColor and
