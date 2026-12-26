@@ -15,11 +15,15 @@
 ##
 ## Usage: `gendocs [--out:<dir>] [--examples:<dir>]`
 ##
+## It fails when a registered class lacks a description, a category, a module,
+## either example or (if it is visual) a preview, and on broken page links.
+##
 ## * `--out:<dir>`       output directory (default `build/docs_site`): a new or
 ##                       empty one, or one an earlier run made
 ## * `--examples:<dir>`  also write every code example, as `<Class>_dsl.nim`
 ##                       (the declarative `form` DSL) and `<Class>_imp.nim` (the
-##                       imperative version), so a script can compile-check both
+##                       imperative version), and `<Class>_mod.nim` (the module
+##                       named on the page), so a script can check them
 
 import std/[os, strutils, algorithm, tables, parseopt]
 import nimvcl
@@ -773,7 +777,8 @@ proc buildPreview(name: string, f: Form): bool =
   else:
     result = false
 
-proc takeShots(outDir: string, classes: seq[ClassInfo]): seq[string] =
+proc takeShots(outDir: string, classes: seq[ClassInfo],
+               problems: var seq[string]): seq[string] =
   ## Renders the light and dark screenshot of every class that has a preview;
   ## returns the names that got one.
   createDir(outDir / "img")
@@ -785,7 +790,7 @@ proc takeShots(outDir: string, classes: seq[ClassInfo]): seq[string] =
     var ok = false
     try: ok = buildPreview(ci.name, f)
     except CatchableError as e:
-      stderr.writeLine "preview of " & ci.name & " failed: " & e.msg
+      problems.add "preview of " & ci.name & " failed: " & e.msg
     if not ok:
       f.close()
       continue
@@ -796,7 +801,7 @@ proc takeShots(outDir: string, classes: seq[ClassInfo]): seq[string] =
       f.syncMetrics()
       discard f.paintIfDirty()
       if not f.screenshot(outDir / "img" / (ci.name & "-" & suffix & ".png")):
-        stderr.writeLine "screenshot of " & ci.name & " failed: " & sdlError()
+        problems.add "screenshot of " & ci.name & " failed: " & sdlError()
         both = false
     if both: result.add ci.name
     f.close()
@@ -1421,26 +1426,245 @@ menu.addItem("Show window", proc(s: MenuItem) = form.bringToFront())
 menu.addItem("Quit", proc(s: MenuItem) = Application.terminate())
 let tray = newTrayIcon(form, tooltip = "My App")
 tray.popupMenu = menu
-tray.show()
+let btn = newButton(form, "Show tray icon", 16, 16, 140, 32)
+btn.onClick = proc(sender: Control) = tray.show()
 """)
+  result["Accordion"] = (360, 220, """
+let acc = newAccordion(form, 16, 16, 320, 180)
+let general = acc.addSection("General", expanded = true)
+newCheckBox(general, "Start with the system", left = 12, top = 40)
+let network = acc.addSection("Network")     # opening one closes the others
+newLabel(network, "Proxy: none", 12, 40)
 
-proc autoExample(ci: ClassInfo): Example =
-  ## A working instantiation plus the first event, for a class without a
-  ## hand-written example.
-  let ctor = "new" & ci.nimType
-  var events: seq[PropInfo]
-  for p in ci.propsOf:
-    if p.kind == pkEvent: events.add p
-  var body: string
-  if ci.isA(classByName("Control")):
-    body = "let c = " & ctor & "(form)\nc.left = 16\nc.top = 16\n"
-  else:
-    body = "let c = " & ctor & "(form)\n"
-  for p in events:
-    if p.params.len == 1 and p.params[0].typeName == "Control" and p.returnType.len == 0:
-      body.add "c." & p.name & " = proc(sender: Control) = echo \"" & p.name & "\"\n"
-      break
-  (420, 200, body)
+network.onToggle = proc(sender: Control) =
+  echo "network open: ", CollapsiblePanel(sender).expanded""")
+  result["BusyIndicator"] = (360, 100, """
+let busy = newBusyIndicator(form, "Working...", active = true, 16, 16, 160, 28)
+
+let btn = newButton(form, "Start / stop", 200, 16, 120, 28)
+btn.onClick = proc(sender: Control) =
+  busy.active = not busy.active""")
+  result["CalendarView"] = (360, 280, """
+let picked = newLabel(form, "Pick a day", 16, 240, 240)
+
+let cal = newCalendarView(form, 2026, 5, 14, 16, 16, 240, 210)
+cal.minDate = "2026-01-01"
+cal.onChange = proc(sender: Control) =
+  picked.caption = CalendarView(sender).dateIso""")
+  result["CheckGroup"] = (360, 180, """
+let days = newCheckGroup(form, "Run on", 16, 16, 240, 110)
+days.columns = 2
+days.items = @["Mon", "Tue", "Wed", "Thu"]
+days.setChecked(0, true)
+days.onChange = proc(sender: Control) =
+  echo "checked: ", CheckGroup(sender).checkedIndices""")
+  result["CheckListBox"] = (360, 220, """
+let parts = newCheckListBox(form, 16, 16, 220, 180)
+parts.items = @["Documentation", "Examples", "Tests"]
+parts.setChecked(1, true)
+parts.onCheckChange = proc(sender: Control) =
+  echo "checked: ", CheckListBox(sender).checkedItems""")
+  result["CollapsiblePanel"] = (360, 220, """
+let panel = newCollapsiblePanel(form, "Connection", true, 16, 16, 320, 120)
+newLabel(panel, "Host:", 12, 44)
+newEdit(panel, "localhost", 80, 40, 220)
+
+panel.onToggle = proc(sender: Control) =
+  echo "open: ", CollapsiblePanel(sender).expanded""")
+  result["DataModule"] = (360, 120, """
+let clock = newLabel(form, "Waiting...", 16, 16, 240)
+
+# a DataModule owns non-visual components; freeing it frees them
+let shared = newDataModule(form)
+shared.onDestroy = proc(sender: DataModule) = echo "released"
+
+var seconds = 0
+let timer = newTimer(shared, 1000)
+timer.onTimer = proc(sender: Timer) =
+  inc seconds
+  clock.caption = "Open for " & $seconds & " s"
+timer.enabled = true""")
+  result["DataSource"] = (360, 160, """
+type Person = object
+  name: string
+  age: int
+
+let people = newDataList(@[Person(name: "Ada", age: 36),
+                           Person(name: "Alan", age: 41)])
+let source = newDataSource(form)
+
+let nameEdit = newEdit(form, "", 16, 16, 220)
+nameEdit.dataSource = source
+nameEdit.dataField = "name"
+let ageSpin = newSpinEdit(form, 0, 16, 56, 100)
+ageSpin.dataSource = source
+ageSpin.dataField = "age"
+source.data = people                     # shows the first row
+
+let prior = newButton(form, "Prior", 16, 104, 90, 30)
+prior.onClick = proc(sender: Control) = discard source.prior()
+let next = newButton(form, "Next", 116, 104, 90, 30)
+next.onClick = proc(sender: Control) = discard source.next()""")
+  result["DateEdit"] = (360, 120, """
+let due = newDateEdit(form, "2026-05-14", 16, 16, 170)
+due.minDate = "2026-01-01"
+due.dateFormat = "dd/MM/yyyy"
+due.onChange = proc(sender: Control) =
+  echo "due: ", DateEdit(sender).dateIso""")
+  result["DirectoryEdit"] = (420, 120, """
+let folder = newDirectoryEdit(form, "", 16, 16, 340)
+folder.placeholder = "Output folder"
+folder.dialogTitle = "Choose the output folder"
+folder.onChange = proc(sender: Control) =
+  echo "folder: ", DirectoryEdit(sender).directory""")
+  result["FileNameEdit"] = (420, 120, """
+let source = newFileNameEdit(form, "", 16, 16, 340)
+source.placeholder = "Source file"
+source.filter = "Nim files|nim\nAll files|*"
+source.onChange = proc(sender: Control) =
+  echo "file: ", FileNameEdit(sender).fileName""")
+  result["FloatSpinEdit"] = (360, 100, """
+let scale = newFloatSpinEdit(form, 1.0, 16, 16, 140)
+scale.minValue = 0.25
+scale.maxValue = 4.0
+scale.increment = 0.25
+scale.onChange = proc(sender: Control) =
+  echo "scale: ", FloatSpinEdit(sender).value""")
+  result["FormStorage"] = (420, 220, """
+let side = newPanel(form, "Drag the splitter")
+side.align = alLeft
+side.width = 160
+newSplitter(form, alLeft)
+let option = newCheckBox(form, "Remember me", left = 200, top = 16)
+
+# restores before the form is first shown, saves when it closes
+let storage = newFormStorage(form)
+storage.section = "FormStorageExample"
+storage.onSave = proc(s: FormStorage) =
+  s["remember"] = $option.checked
+storage.onRestore = proc(s: FormStorage) =
+  option.checked = s.get("remember") == "true"
+""")
+  result["LinkLabel"] = (420, 120, """
+let about = newLinkLabel(form,
+  "Read the <a href=\"https://github.com/Vyrnexis/nimvcl\">documentation</a>.",
+  16, 16)
+about.onLinkClick = proc(sender: Control, href: string) =
+  discard Application.openUrl(href)      # opens only when clicked""")
+  result["MaskEdit"] = (360, 100, """
+let phone = newMaskEdit(form, "(000) 000-0000;1;_", 16, 16, 180)
+phone.onChange = proc(sender: Control) =
+  let e = MaskEdit(sender)
+  if e.isComplete: echo "phone: ", e.text""")
+  result["Notifier"] = (360, 120, """
+let notifier = newNotifier(form)         # connects on the first `notify`
+notifier.onAction = proc(id: uint32, actionKey: string) =
+  if actionKey == "open": form.bringToFront()
+
+let btn = newButton(form, "Notify me", 16, 16, 120, 32)
+btn.onClick = proc(sender: Control) =
+  if notifier.notify("Export finished", "report.pdf is ready.",
+                     actions = [NotifyAction(id: "open", label: "Open")]) == 0:
+    showMessage("Notifications are not available here.")""")
+  result["PrintDialog"] = (360, 120, """
+let dialog = newPrintDialog(form)
+dialog.title = "Print the list"
+
+let btn = newButton(form, "Print...", 16, 16, 110, 32)
+btn.onClick = proc(sender: Control) =
+  let printer = newPrinter("Shopping list")
+  if not dialog.execute(printer): return
+  try:
+    printer.beginDoc()
+    let page = printer.contentRect
+    printer.canvas.drawText("Bread, milk, apples", font(size = 12),
+                            page.x, page.y, clBlack)
+    printer.endDoc()                     # prints, or writes the PDF file
+  except PrintError as e:
+    printer.abort()
+    showMessage(e.msg)""")
+  result["RadioGroup"] = (360, 180, """
+let mode = newRadioGroup(form, "Mode", 16, 16, 240, 110)
+mode.columns = 2
+mode.items = @["Fast", "Balanced", "Thorough"]
+mode.itemIndex = 1
+mode.onChange = proc(sender: Control) =
+  let g = RadioGroup(sender)
+  echo "mode: ", g.items[g.itemIndex]""")
+  result["SearchEdit"] = (360, 100, """
+let search = newSearchEdit(form, "Search fruit", 16, 16, 240)
+search.suggestions = @["apple", "apricot", "banana", "cherry"]
+search.onSearch = proc(sender: Control) =    # after a pause, or on Enter
+  echo "search: ", SearchEdit(sender).text""")
+  result["Shape"] = (360, 160, """
+let badge = newShape(form, skRoundRect, 16, 16, 120, 80)
+badge.fillColor = rgb(59, 130, 246)
+badge.strokeColor = rgb(29, 78, 216)
+badge.strokeWidth = 2
+badge.cornerRadius = 12
+badge.onClick = proc(sender: Control) =
+  badge.shape = if badge.shape == skEllipse: skRoundRect else: skEllipse""")
+  result["ShortcutEdit"] = (360, 100, """
+let keys = newShortcutEdit(form, shortcut("Ctrl+S"), 16, 16, 200)
+keys.requireModifier = true
+keys.onChange = proc(sender: Control) =
+  echo "shortcut: ", ShortcutEdit(sender).text""")
+  result["SimpleChart"] = (440, 260, """
+let chart = newSimpleChart(form, "Builds per day", ckBar, 16, 16, 400, 180)
+chart.addPoint("Mon", 12)
+chart.addPoint("Tue", 18)
+chart.addPoint("Wed", 9)
+
+let btn = newButton(form, "Bar / line", 16, 212, 110, 30)
+btn.onClick = proc(sender: Control) =
+  chart.chartKind = if chart.chartKind == ckBar: ckLine else: ckBar""")
+  result["TaskDialog"] = (360, 120, """
+let ask = newTaskDialog(form)
+ask.caption = "Unsaved changes"
+ask.title = "Save the changes to notes.txt?"
+ask.text = "They are lost if you do not save them."
+ask.mainIcon = tdiWarning
+ask.buttons = @["&Save", "Do&n't save"]
+ask.commonButtons = {mbCancel}
+
+let btn = newButton(form, "Close file...", 16, 16, 130, 32)
+btn.onClick = proc(sender: Control) =
+  if ask.execute(): echo "button ", ask.buttonIndex""")
+  result["TimeEdit"] = (360, 100, """
+let opens = newTimeEdit(form, "09:30", 16, 16, 130)
+opens.minTime = "06:00"
+opens.maxTime = "22:00"
+opens.onChange = proc(sender: Control) =
+  echo "opens at ", TimeEdit(sender).timeIso""")
+  result["Toast"] = (360, 130, """
+let toast = newToast(form, "", tkInfo, 16, 60, 320, 36)
+toast.duration = 3000                    # ms; 0 stays until dismissed
+toast.visible = false
+toast.onDismiss = proc(sender: Control) = echo "dismissed"
+
+let btn = newButton(form, "Save", 16, 16, 90, 30)
+btn.onClick = proc(sender: Control) =
+  toast.show("Project saved", tkSuccess)""")
+  result["Validator"] = (360, 160, """
+let email = newEdit(form, "", 16, 16, 240)
+email.placeholder = "Email address"
+let check = newValidator(form, email)
+check.required = true
+check.kind = vkEmail
+check.validateOn = voExit                # shows the error when focus leaves
+
+let ok = newButton(form, "OK", 16, 64, 90, 30)
+ok.isDefault = true
+ok.onClick = proc(sender: Control) =
+  if validateAll(form): showMessage("Thank you")""")
+  result["ValueListEditor"] = (420, 220, """
+let settings = newValueListEditor(form, 16, 16, 340, 180)
+settings.strings = @["Host=localhost", "Port=8080", "Mode=fast"]
+settings.keyOptions = {koEdit, koUnique}
+settings.itemEditors["Mode"] = gekList
+settings.itemPickLists["Mode"] = @["fast", "safe", "debug"]
+settings.onStringsChange = proc(sender: Control) =
+  echo settings.values["Host"], ":", settings.values["Port"]""")
 
 # The same examples as a declarative `form` (docs/forms.md). `pre` is
 # declared before the form (a `frame`, say), `body` goes inside `form MainForm:`
@@ -2161,32 +2385,298 @@ Button btn:
     dlg.title = "Choose folder"
     if dlg.executeModal(): echo dlg.fileName""")
   result["TrayIcon"] = ("", """
+Button btn:
+  caption = "Show tray icon"
+  left = 16; top = 16; width = 140; height = 32
 init:
   let menu = newPopupMenu(self)
   menu.addItem("Show window", proc(s: MenuItem) = self.bringToFront())
   menu.addItem("Quit", proc(s: MenuItem) = Application.terminate())
   let tray = newTrayIcon(self, tooltip = "My App")
   tray.popupMenu = menu
-  tray.show()""")
+  self.btn.onClick = proc(sender: Control) = tray.show()""")
 
-proc autoDsl(ci: ClassInfo): DslExample =
-  ## A `form` equivalent of `autoExample`: a control becomes a child, anything
-  ## else is created in `init:`.
-  let ts = ci.nimType
-  var ev = ""
-  for p in ci.propsOf:
-    if p.kind == pkEvent and p.params.len == 1 and p.params[0].typeName == "Control" and
-       p.returnType.len == 0:
-      ev = p.name
-      break
-  if ci.isA(classByName("Control")):
-    var b = ts & " c:\n  left = 16; top = 16\n"
-    if ev.len > 0: b.add "  " & ev & ": echo \"" & ev & "\"\n"
-    ("", b)
-  else:
-    var b = "init:\n  let c = new" & ts & "(self)\n"
-    if ev.len > 0: b.add "  c." & ev & " = proc(sender: Control) = echo \"" & ev & "\"\n"
-    ("", b)
+  result["Accordion"] = ("", """
+Accordion acc:
+  left = 16; top = 16; width = 320; height = 180
+init:
+  let general = self.acc.addSection("General", expanded = true)
+  newCheckBox(general, "Start with the system", left = 12, top = 40)
+  let network = self.acc.addSection("Network")   # opening one closes the others
+  newLabel(network, "Proxy: none", 12, 40)
+  network.onToggle = proc(sender: Control) =
+    echo "network open: ", CollapsiblePanel(sender).expanded""")
+  result["BusyIndicator"] = ("", """
+BusyIndicator busy:
+  caption = "Working..."
+  active = true
+  left = 16; top = 16; width = 160; height = 28
+Button toggle:
+  caption = "Start / stop"
+  left = 200; top = 16; width = 120; height = 28
+  onClick: self.busy.active = not self.busy.active""")
+  result["CalendarView"] = ("", """
+Label picked:
+  caption = "Pick a day"
+  left = 16; top = 240; width = 240
+CalendarView cal:
+  left = 16; top = 16; width = 240; height = 210
+  dateIso = "2026-05-14"
+  minDate = "2026-01-01"
+  onChange: self.picked.caption = self.cal.dateIso""")
+  result["CheckGroup"] = ("", """
+CheckGroup days:
+  caption = "Run on"
+  left = 16; top = 16; width = 240; height = 110
+  columns = 2
+  items = @["Mon", "Tue", "Wed", "Thu"]
+  onChange: echo "checked: ", self.days.checkedIndices
+init:
+  self.days.setChecked(0, true)""")
+  result["CheckListBox"] = ("", """
+CheckListBox parts:
+  left = 16; top = 16; width = 220; height = 180
+  items = @["Documentation", "Examples", "Tests"]
+  onCheckChange: echo "checked: ", self.parts.checkedItems
+init:
+  self.parts.setChecked(1, true)""")
+  result["CollapsiblePanel"] = ("", """
+CollapsiblePanel panel:
+  caption = "Connection"
+  left = 16; top = 16; width = 320; height = 120
+  onToggle: echo "open: ", self.panel.expanded
+  Label hostLbl:
+    caption = "Host:"
+    left = 12; top = 44
+  Edit hostEdit:
+    text = "localhost"
+    left = 80; top = 40; width = 220""")
+  result["DataModule"] = ("", """
+Label clock:
+  caption = "Waiting..."
+  left = 16; top = 16; width = 240
+init:
+  # a DataModule owns non-visual components; freeing it frees them
+  let shared = newDataModule(self)
+  shared.onDestroy = proc(sender: DataModule) = echo "released"
+  var seconds = 0
+  let timer = newTimer(shared, 1000)
+  timer.onTimer = proc(sender: Timer) =
+    inc seconds
+    self.clock.caption = "Open for " & $seconds & " s"
+  timer.enabled = true""")
+  result["DataSource"] = ("""
+type Person = object
+  name: string
+  age: int
+""", """
+Edit nameEdit:
+  left = 16; top = 16; width = 220
+  dataField = "name"
+SpinEdit ageSpin:
+  left = 16; top = 56; width = 100
+  dataField = "age"
+Button prior:
+  caption = "Prior"
+  left = 16; top = 104; width = 90; height = 30
+Button next:
+  caption = "Next"
+  left = 116; top = 104; width = 90; height = 30
+init:
+  let source = newDataSource(self)
+  self.nameEdit.dataSource = source
+  self.ageSpin.dataSource = source
+  source.data = newDataList(@[Person(name: "Ada", age: 36),
+                              Person(name: "Alan", age: 41)])
+  self.prior.onClick = proc(sender: Control) = discard source.prior()
+  self.next.onClick = proc(sender: Control) = discard source.next()""")
+  result["DateEdit"] = ("", """
+DateEdit due:
+  left = 16; top = 16; width = 170
+  dateIso = "2026-05-14"
+  minDate = "2026-01-01"
+  dateFormat = "dd/MM/yyyy"
+  onChange: echo "due: ", self.due.dateIso""")
+  result["DirectoryEdit"] = ("", """
+DirectoryEdit folder:
+  left = 16; top = 16; width = 340
+  placeholder = "Output folder"
+  dialogTitle = "Choose the output folder"
+  onChange: echo "folder: ", self.folder.directory""")
+  result["FileNameEdit"] = ("", """
+FileNameEdit source:
+  left = 16; top = 16; width = 340
+  placeholder = "Source file"
+  filter = "Nim files|nim\nAll files|*"
+  onChange: echo "file: ", self.source.fileName""")
+  result["FloatSpinEdit"] = ("", """
+FloatSpinEdit scale:
+  left = 16; top = 16; width = 140
+  minValue = 0.25
+  maxValue = 4.0
+  increment = 0.25
+  value = 1.0
+  onChange: echo "scale: ", self.scale.value""")
+  result["FormStorage"] = ("", """
+Panel side:
+  caption = "Drag the splitter"
+  align = alLeft
+  width = 160
+Splitter split:
+  align = alLeft
+CheckBox option:
+  caption = "Remember me"
+  left = 200; top = 16
+init:
+  # restores before the form is first shown, saves when it closes
+  let storage = newFormStorage(self)
+  storage.section = "FormStorageExample"
+  storage.onSave = proc(s: FormStorage) =
+    s["remember"] = $self.option.checked
+  storage.onRestore = proc(s: FormStorage) =
+    self.option.checked = s.get("remember") == "true" """)
+  result["LinkLabel"] = ("", """
+LinkLabel about:
+  caption = "Read the <a href=\"https://github.com/Vyrnexis/nimvcl\">documentation</a>."
+  left = 16; top = 16
+  onLinkClick = proc(sender: Control, href: string) =
+    discard Application.openUrl(href)    # opens only when clicked""")
+  result["MaskEdit"] = ("", """
+MaskEdit phone:
+  editMask = "(000) 000-0000;1;_"
+  left = 16; top = 16; width = 180
+  onChange:
+    if self.phone.isComplete: echo "phone: ", self.phone.text""")
+  result["Notifier"] = ("", """
+Button btn:
+  caption = "Notify me"
+  left = 16; top = 16; width = 120; height = 32
+init:
+  let notifier = newNotifier(self)       # connects on the first `notify`
+  notifier.onAction = proc(id: uint32, actionKey: string) =
+    if actionKey == "open": self.bringToFront()
+  self.btn.onClick = proc(sender: Control) =
+    if notifier.notify("Export finished", "report.pdf is ready.",
+                       actions = [NotifyAction(id: "open", label: "Open")]) == 0:
+      showMessage("Notifications are not available here.")""")
+  result["PrintDialog"] = ("", """
+Button btn:
+  caption = "Print..."
+  left = 16; top = 16; width = 110; height = 32
+init:
+  let dialog = newPrintDialog(self)
+  dialog.title = "Print the list"
+  self.btn.onClick = proc(sender: Control) =
+    let printer = newPrinter("Shopping list")
+    if not dialog.execute(printer): return
+    try:
+      printer.beginDoc()
+      let page = printer.contentRect
+      printer.canvas.drawText("Bread, milk, apples", font(size = 12),
+                              page.x, page.y, clBlack)
+      printer.endDoc()                   # prints, or writes the PDF file
+    except PrintError as e:
+      printer.abort()
+      showMessage(e.msg)""")
+  result["RadioGroup"] = ("", """
+RadioGroup mode:
+  caption = "Mode"
+  left = 16; top = 16; width = 240; height = 110
+  columns = 2
+  items = @["Fast", "Balanced", "Thorough"]
+  itemIndex = 1
+  onChange: echo "mode: ", self.mode.items[self.mode.itemIndex]""")
+  result["SearchEdit"] = ("", """
+SearchEdit search:
+  placeholder = "Search fruit"
+  left = 16; top = 16; width = 240
+  suggestions = @["apple", "apricot", "banana", "cherry"]
+  onSearch: echo "search: ", self.search.text     # after a pause, or on Enter""")
+  result["Shape"] = ("", """
+Shape badge:
+  shape = skRoundRect
+  left = 16; top = 16; width = 120; height = 80
+  fillColor = rgb(59, 130, 246)
+  strokeColor = rgb(29, 78, 216)
+  strokeWidth = 2
+  cornerRadius = 12
+  onClick:
+    self.badge.shape = if self.badge.shape == skEllipse: skRoundRect else: skEllipse""")
+  result["ShortcutEdit"] = ("", """
+ShortcutEdit keys:
+  shortcut = shortcut("Ctrl+S")
+  left = 16; top = 16; width = 200
+  requireModifier = true
+  onChange: echo "shortcut: ", self.keys.text""")
+  result["SimpleChart"] = ("", """
+SimpleChart chart:
+  title = "Builds per day"
+  left = 16; top = 16; width = 400; height = 180
+Button kind:
+  caption = "Bar / line"
+  left = 16; top = 212; width = 110; height = 30
+  onClick:
+    self.chart.chartKind = if self.chart.chartKind == ckBar: ckLine else: ckBar
+init:
+  self.chart.addPoint("Mon", 12)
+  self.chart.addPoint("Tue", 18)
+  self.chart.addPoint("Wed", 9)""")
+  result["TaskDialog"] = ("", """
+Button btn:
+  caption = "Close file..."
+  left = 16; top = 16; width = 130; height = 32
+init:
+  let ask = newTaskDialog(self)
+  ask.caption = "Unsaved changes"
+  ask.title = "Save the changes to notes.txt?"
+  ask.text = "They are lost if you do not save them."
+  ask.mainIcon = tdiWarning
+  ask.buttons = @["&Save", "Do&n't save"]
+  ask.commonButtons = {mbCancel}
+  self.btn.onClick = proc(sender: Control) =
+    if ask.execute(): echo "button ", ask.buttonIndex""")
+  result["TimeEdit"] = ("", """
+TimeEdit opens:
+  left = 16; top = 16; width = 130
+  timeIso = "09:30"
+  minTime = "06:00"
+  maxTime = "22:00"
+  onChange: echo "opens at ", self.opens.timeIso""")
+  result["Toast"] = ("", """
+Toast toast:
+  left = 16; top = 60; width = 320; height = 36
+  duration = 3000                        # ms; 0 stays until dismissed
+  visible = false
+  onDismiss: echo "dismissed"
+Button save:
+  caption = "Save"
+  left = 16; top = 16; width = 90; height = 30
+  onClick: self.toast.show("Project saved", tkSuccess)""")
+  result["Validator"] = ("", """
+Edit email:
+  placeholder = "Email address"
+  left = 16; top = 16; width = 240
+Button ok:
+  caption = "OK"
+  left = 16; top = 64; width = 90; height = 30
+  isDefault = true
+  onClick:
+    if validateAll(self): showMessage("Thank you")
+init:
+  let check = newValidator(self, self.email)
+  check.required = true
+  check.kind = vkEmail
+  check.validateOn = voExit              # shows the error when focus leaves""")
+  result["ValueListEditor"] = ("", """
+ValueListEditor settings:
+  left = 16; top = 16; width = 340; height = 180
+  strings = @["Host=localhost", "Port=8080", "Mode=fast"]
+  keyOptions = {koEdit, koUnique}
+  onStringsChange:
+    echo self.settings.values["Host"], ":", self.settings.values["Port"]
+init:
+  self.settings.itemEditors["Mode"] = gekList
+  self.settings.itemPickLists["Mode"] = @["fast", "safe", "debug"]""")
 
 proc indentBody(s: string, n: int): string =
   ## Indent every non-blank line by `n` spaces.
@@ -2743,7 +3233,6 @@ proc exampleHtml(name: string, ex: Example, d: DslExample): string =
   ## (site.js adds the buttons; without it both listings are shown).
   let imp = "<pre data-style=\"imperative\"><code class=\"language-nim\">" &
     escHtml(programOf(name, ex)) & "</code></pre>\n"
-  if d.body.len == 0: return imp
   "<div class=\"example\">\n<pre data-style=\"dsl\"><code class=\"language-nim\">" &
     escHtml(dslProgramOf(name, ex, d)) & "</code></pre>\n" & imp & "</div>\n"
 
@@ -2797,9 +3286,7 @@ proc classHtml(s: Site, ci: ClassInfo, examples: Table[string, Example],
   body.add section("Preview", pv)
 
   # example
-  let ex = if ci.name in examples: examples[ci.name] else: autoExample(ci)
-  let dsl = if ci.name in dslExamples: dslExamples[ci.name] else: autoDsl(ci)
-  body.add section("Example", exampleHtml(ci.name, ex, dsl))
+  body.add section("Example", exampleHtml(ci.name, examples[ci.name], dslExamples[ci.name]))
 
   # properties
   var declared, inherited, devents, ievents: seq[PropInfo]
@@ -2841,6 +3328,49 @@ proc classHtml(s: Site, ci: ClassInfo, examples: Table[string, Example],
     body.add section("Descendants", "<p class=\"kids\">" & links.join(" ") & "</p>\n")
 
   pageHtml(s, ci.name & " - nimvcl Component Reference", "../", ci.name, "", body)
+
+# ----------------------------------------------------------- completeness
+
+proc classProblems(classes: seq[ClassInfo], examples: Table[string, Example],
+                   dslExamples: Table[string, DslExample]): seq[string] =
+  ## What a class still lacks. A newly registered class fails the build until
+  ## it is described, placed, and has both examples.
+  var names: seq[string]
+  for ci in classes:
+    names.add ci.name
+    if descOf(ci.name).len == 0: result.add ci.name & ": no description"
+    if moduleOf(ci.name).len == 0: result.add ci.name & ": no module"
+    if categoryOf(ci).len == 0: result.add ci.name & ": no category"
+    if ci.name notin examples: result.add ci.name & ": no imperative example"
+    if ci.name notin dslExamples: result.add ci.name & ": no DSL example"
+  for name in examples.keys:
+    if name notin names: result.add name & ": imperative example of an unknown class"
+  for name in dslExamples.keys:
+    if name notin names: result.add name & ": DSL example of an unknown class"
+
+proc previewProblems(s: Site): seq[string] =
+  for ci in s.classes:
+    # a PopupMenu is a Control only so that it can own items: nothing to show
+    if not ci.abstract and ci.isA(classByName("Control")) and ci.name != "PopupMenu" and
+       s.shotOwner(ci.name).len == 0:
+      result.add ci.name & ": visual class without a preview"
+
+proc linkProblems(outDir: string): seq[string] =
+  ## Relative `href`s and `src`s of the generated pages that lead nowhere.
+  var pages = @[outDir / "index.html"]
+  for page in walkFiles(outDir / "components" / "*.html"): pages.add page
+  for page in pages:
+    let html = readFile(page)
+    for attr in ["href=\"", "src=\""]:
+      var i = html.find(attr)
+      while i >= 0:
+        let start = i + attr.len
+        let stop = html.find('"', start)
+        let target = html[start ..< stop].split('#')[0]
+        if target.len > 0 and "://" notin target and
+           not fileExists(page.parentDir / target):
+          result.add page.relativePath(outDir) & ": broken link " & target
+        i = html.find(attr, stop)
 
 # ------------------------------------------------------------------ output
 
@@ -2893,26 +3423,35 @@ proc main() =
   for ci in site.classes:
     site.byCat[catIndex(categoryOf(ci))].add ci
 
-  prepareOutDir(outDir)
-  site.shots = takeShots(outDir, site.classes)
-
   let examples = exampleTable()
   let dslExamples = dslTable()
+  var problems = classProblems(site.classes, examples, dslExamples)
+  if problems.len > 0:
+    quit "incomplete reference:\n  " & problems.join("\n  ")
+  prepareOutDir(outDir)
+  site.shots = takeShots(outDir, site.classes, problems)
+  problems.add previewProblems(site)
   writeFile(outDir / "style.css", SiteCss)
   writeFile(outDir / "site.js", SiteJs)
   writeFile(outDir / "index.html", indexHtml(site))
   for ci in site.classes:
     writeFile(outDir / "components" / (ci.name & ".html"), classHtml(site, ci, examples, dslExamples))
 
+  problems.add linkProblems(outDir)
   if examplesDir.len > 0:
     createDir(examplesDir)
     for ci in site.classes:
-      let ex = if ci.name in examples: examples[ci.name] else: autoExample(ci)
-      let dsl = if ci.name in dslExamples: dslExamples[ci.name] else: autoDsl(ci)
-      writeFile(examplesDir / (ci.name & "_dsl.nim"), dslProgramOf(ci.name, ex, dsl))
+      let ex = examples[ci.name]
+      writeFile(examplesDir / (ci.name & "_dsl.nim"), dslProgramOf(ci.name, ex, dslExamples[ci.name]))
       writeFile(examplesDir / (ci.name & "_imp.nim"), programOf(ci.name, ex))
-
+      # the class page says this module declares the class
+      writeFile(examplesDir / (ci.name & "_mod.nim"),
+        "import " & moduleOf(ci.name) & "\n" &
+        "when not declared(" & ci.nimType & "):\n" &
+        "  {.error: \"" & moduleOf(ci.name) & " does not declare " & ci.nimType & "\".}\n")
   Application.shutdown()
+  if problems.len > 0:
+    quit "incomplete reference:\n  " & problems.join("\n  ")
   echo "nimvcl ", site.version, ": ", site.classes.len, " class pages, ",
        site.shots.len, " previews (", site.shots.len * 2, " PNGs) -> ", outDir
 
