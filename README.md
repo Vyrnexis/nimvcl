@@ -6,7 +6,7 @@ events, actions, menus, and a `form` macro that works like a `.dfm` checked by
 the compiler. Forms can also live in text form files, in NIF (`.nif`),
 which is what the visual designer edits.
 
-**Status:** version 0.10.1. The API can still change before 1.0; see the
+**Status:** version 0.11.0. The API can still change before 1.0; see the
 [Component Reference](https://vyrnexis.github.io/nimvcl/) and
 [changelog](CHANGELOG.md). Source: <https://github.com/Vyrnexis/nimvcl>.
 
@@ -49,7 +49,7 @@ Run the gallery yourself: `nim c -r examples/showcase.nim`.
   ScrollBar, ScrollBox, Splitter, StatusBar, ToolBar, PageControl and
   TabControl, FlowPanel, GridPanel, PaintBox, Image, Shape, SimpleChart,
   RichView (with `parseMarkdown`), Bevel, live-linked `Frame`, and non-visual
-  `DataModule`. Since 0.10.1: LinkLabel, SearchEdit, ShortcutEdit, MaskEdit,
+  `DataModule`. New in 0.11.0: LinkLabel, SearchEdit, ShortcutEdit, MaskEdit,
   TimeEdit, RangeSlider, ValueListEditor, ShellTreeView, ShellListView,
   TaskDialog, PrintDialog, and the non-visual Printer, FormStorage, DataSource
   and Validator.

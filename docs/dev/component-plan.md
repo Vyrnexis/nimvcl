@@ -216,7 +216,7 @@ An item is finished when:
 
 - One local branch in each repository, one commit per item, packages in the order shown. Packages run in parallel only when they touch different files.
 - Targeted tests while working. After each stage: the full debug and release suites, the warning check, NimRAD's tests, the Windows run, a review, a local tag and a backup (`git bundle`) for another drive.
-- The changelog is written as items are finished. The version stays 0.10.1.
+- The changelog is written as items are finished. All stages were released together as 0.11.0.
 - At the end: push, open the pull requests, fix what CI finds, set the version once, and release nimvcl before NimRAD.
 
 ### Trying it on Linux
