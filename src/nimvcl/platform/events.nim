@@ -25,7 +25,9 @@ type
     ekWindowMouseLeave, ekWindowFocusGained, ekWindowFocusLost,
     ekWindowFullScreenOn, ekWindowFullScreenOff,
     ekDropBegin, ekDropFile, ekDropText, ekDropComplete,
-    ekRenderReset,     ## render targets or the device were lost (no window)
+    ekRenderReset,       ## render target contents were lost (SDL_EVENT_RENDER_TARGETS_RESET; windowId or 0 for all)
+    ekRenderDeviceReset, ## the render device was reset; all textures must be recreated (SDL_EVENT_RENDER_DEVICE_RESET)
+    ekRenderDeviceLost,  ## the render device was lost; the renderer must be recreated (SDL_EVENT_RENDER_DEVICE_LOST)
     ekClipboardUpdate  ## the system clipboard changed, here or in another app (windowId 0)
 
   PlatformEvent* = object
@@ -188,8 +190,12 @@ proc translateRaw(ev: Event): PlatformEvent =
     return PlatformEvent(kind: ekTextEditing, windowId: e.windowID,
       text: (if e.text == nil: "" else: $e.text),
       editStart: int(e.start), editLength: int(e.length))
-  elif t == uint32(EVENT_RENDER_TARGETS_RESET) or t == uint32(EVENT_RENDER_DEVICE_RESET):
-    return PlatformEvent(kind: ekRenderReset)
+  elif t == uint32(EVENT_RENDER_TARGETS_RESET):
+    return PlatformEvent(kind: ekRenderReset, windowId: uint32(ev.render.windowID))
+  elif t == uint32(EVENT_RENDER_DEVICE_RESET):
+    return PlatformEvent(kind: ekRenderDeviceReset, windowId: uint32(ev.render.windowID))
+  elif t == uint32(EVENT_RENDER_DEVICE_LOST):
+    return PlatformEvent(kind: ekRenderDeviceLost, windowId: uint32(ev.render.windowID))
   elif t == uint32(EVENT_WINDOW_CLOSE_REQUESTED): return simple(ekWindowClose)
   elif t == uint32(EVENT_WINDOW_RESIZED): return simple(ekWindowResized)
   elif t == uint32(EVENT_WINDOW_PIXEL_SIZE_CHANGED): return simple(ekWindowPixelSize)

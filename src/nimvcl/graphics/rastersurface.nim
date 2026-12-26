@@ -23,6 +23,8 @@ type
   RasterTex = object
     handle: Texture
     renderer: Renderer
+    prev, next: ptr RasterTex
+    linked: bool
 
   RasterSurfaceObj = object
     width*, height*: int
@@ -39,23 +41,56 @@ type
 
 const RasterOwner = "nimvcl.raster.owner"
 
+var rasterHead: ptr RasterTex   # UI-thread intrusive list of surfaces with a live SDL texture
+
+proc linkRasterTex(slot: ptr RasterTex) {.raises: [].} =
+  if slot == nil or slot.linked: return
+  slot.prev = nil
+  slot.next = rasterHead
+  if rasterHead != nil:
+    rasterHead.prev = slot
+  rasterHead = slot
+  slot.linked = true
+
+proc unlinkRasterTex(slot: ptr RasterTex) {.raises: [].} =
+  if slot == nil or not slot.linked: return
+  if slot.prev != nil:
+    slot.prev.next = slot.next
+  elif rasterHead == slot:
+    rasterHead = slot.next
+  if slot.next != nil:
+    slot.next.prev = slot.prev
+  slot.prev = nil
+  slot.next = nil
+  slot.linked = false
+
 proc forgetTexture(userdata, value: pointer) {.cdecl, raises: [].} =
   # SDL also destroys textures when their renderer is closed. The slot is
   # embedded in a non-copyable ref object and only touched on the UI thread.
   let slot = cast[ptr RasterTex](value)
+  unlinkRasterTex(slot)
   slot.handle = nil
   slot.renderer = nil
 
-proc destroyCached(tex: Texture) =
-  if tex == nil: return
+proc destroyCached(slot: ptr RasterTex) =
+  if slot == nil: return
+  let tex = slot.handle
+  if tex == nil:
+    if slot.linked:
+      assert isMainThread(), "release raster textures on the SDL main thread"
+      unlinkRasterTex(slot)
+    return
   assert isMainThread(), "release raster textures on the SDL main thread"
   # Detach the slot before releasing our reference, even when another
   # consumer holds an SDL texture reference past this surface's lifetime.
+  unlinkRasterTex(slot)
+  slot.handle = nil
+  slot.renderer = nil
   discard clearProperty(getTextureProperties(tex), RasterOwner)
   destroyTexture(tex)
 
 proc `=destroy`(t: RasterTex) =
-  destroyCached(t.handle)
+  destroyCached(cast[ptr RasterTex](unsafeAddr t))
 
 proc `=copy`(a: var RasterTex, b: RasterTex) {.error.}
 proc `=copy`(a: var RasterSurfaceObj, b: RasterSurfaceObj) {.error.}
@@ -190,7 +225,21 @@ proc releaseTexture*(s: RasterSurface) =
   ## Destroys the cached SDL texture (if any) without clearing CPU pixels.
   ## Call on the SDL main thread, preferably before renderer teardown.
   ## Closing the renderer first also invalidates the cached texture.
-  if s != nil: destroyCached(s.gpu.handle)
+  if s != nil: destroyCached(addr s.gpu)
+
+proc invalidateRasterTextures*(renderer: Renderer) =
+  ## Releases cached streaming textures bound to `renderer` (or all renderers
+  ## when `renderer` is nil), keeping CPU pixels intact for full re-upload on
+  ## the next `syncTexture` or `draw`.
+  assert isMainThread(), "invalidate raster textures on the SDL main thread"
+  var cur = rasterHead
+  while cur != nil:
+    let next = cur.next
+    if renderer == nil or cur.renderer == renderer:
+      destroyCached(cur)
+    cur = next
+
+addDeviceResetHook(invalidateRasterTextures)
 
 func texture*(s: RasterSurface): Texture {.inline.} =
   ## The cached SDL streaming texture, or `nil` before first sync / after release.
@@ -377,6 +426,7 @@ proc syncTexture*(s: RasterSurface, renderer: Renderer): bool =
       return false
     s.gpu.handle = tex
     s.gpu.renderer = renderer
+    linkRasterTex(addr s.gpu)
     s.dirtyRects.setLen(0)
     s.uploadedRevision = s.revision
     s.lastUploadCount = 1

@@ -157,6 +157,43 @@ proc dropScratch(ctx: RenderContext) =
   ctx.scratchW = 0
   ctx.scratchH = 0
 
+var deviceResetHooks: seq[proc(r: Renderer) {.nimcall.}]
+
+proc addDeviceResetHook*(hook: proc(r: Renderer) {.nimcall.}) =
+  ## Registers a UI-thread callback invoked when a renderer's textures are
+  ## invalidated (device reset or loss), so external texture caches (such as
+  ## `RasterSurface`) release stale textures bound to that renderer.
+  if hook != nil and hook notin deviceResetHooks:
+    deviceResetHooks.add hook
+
+proc notifyDeviceReset*(renderer: Renderer) =
+  ## Runs all registered device-reset hooks for `renderer`.
+  for h in deviceResetHooks:
+    h(renderer)
+
+proc ensureTextEngine(ctx: RenderContext) =
+  if ctx.engine != nil: return
+  ctx.engine = createRendererTextEngine(ctx.renderer)
+  if ctx.engine == nil:
+    raise newException(IOError, "createRendererTextEngine: " & $getError())
+
+proc resetDevice*(ctx: RenderContext) =
+  ## Drops every GPU texture bound to `ctx.renderer` (cached image textures,
+  ## streaming scratch texture, shaped text objects and the SDL_ttf renderer
+  ## text engine with its internal glyph atlases) and notifies external caches
+  ## after `SDL_EVENT_RENDER_DEVICE_RESET`. CPU-side font handles are kept;
+  ## GPU resources are recreated lazily on the next draw.
+  if ctx == nil or ctx.closed: return
+  ctx.destroyTexts()
+  if ctx.engine != nil:
+    destroyRendererTextEngine(ctx.engine)
+    ctx.engine = nil
+  ctx.destroyTextures()
+  ctx.dropScratch()
+  if ctx.renderer != nil:
+    notifyDeviceReset(ctx.renderer)
+    ctx.engine = createRendererTextEngine(ctx.renderer)
+
 proc flushFontCaches(ctx: RenderContext) =
   ctx.destroyTexts()      # texts first: they reference the fonts
   ctx.destroyFonts()
@@ -299,6 +336,7 @@ proc getText*(ctx: RenderContext, str: string, spec: FontSpec, wrapPx = 0,
   ## pointer stays valid until the next `sweep`, `setScale` or `close`; do not
   ## keep it across frames.
   ctx.checkOpen()
+  ctx.ensureTextEngine()
   let al = if wrapPx > 0: uint8(ord(align)) else: 0'u8
   let fk = ctx.fontKey(spec, al)
   let key: TextKey = (str, fk, int32(max(wrapPx, 0)))

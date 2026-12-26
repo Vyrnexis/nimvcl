@@ -545,6 +545,40 @@ suite "RasterSurface SDL3 sync and draw":
     finally:
       closeSoftTarget(t)
 
+  test "RenderContext.resetDevice invalidates only surfaces on that renderer":
+    var t1 = openSoftTarget(16, 16)
+    var t2 = openSoftTarget(16, 16)
+    try:
+      let s1 = newRasterSurface(16, 16, rgb(15, 200, 90))
+      let s2 = newRasterSurface(16, 16, rgb(200, 90, 15))
+      defer:
+        s1.releaseTexture()
+        s2.releaseTexture()
+      check s1.syncTexture(t1.renderer)
+      check s2.syncTexture(t2.renderer)
+      check s1.texture != nil and s2.texture != nil
+      check not s1.hasDirtyRegions
+      let uploads1 = s1.totalUploadCount
+
+      t1.ctx.resetDevice()
+      check s1.texture == nil
+      check s2.texture != nil
+      check s1.getPixel(4, 4) == rgb(15, 200, 90)
+
+      # Next draw recreates streaming texture and re-uploads full CPU pixels
+      let c = beginFrame(t1.ctx)
+      c.clear clBlack
+      c.draw(s1, 0, 0)
+      c.endFrame()
+      check s1.texture != nil
+      check s1.totalUploadCount == uploads1 + 1'u64
+      let img = readTargetRgba(t1.renderer)
+      defer: destroySurface(img)
+      check surfacePixel(img, 4, 4) == rgb(15, 200, 90)
+    finally:
+      closeSoftTarget(t2)
+      closeSoftTarget(t1)
+
 suite "RasterSurface headless Form and PaintBox":
   setup:
     Application.init()

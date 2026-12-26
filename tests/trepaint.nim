@@ -7,6 +7,7 @@ import std/[unittest, os, importutils]
 import sdl3 except Color, Cursor
 import nimvcl
 import nimvcl/controls/edit
+import nimvcl/graphics/[context, rastersurface, path]
 privateAccess(Edit)
 
 proc feed(f: Form, kind: EventKind, x = 0'f32, y = 0'f32) =
@@ -39,8 +40,29 @@ type
     ## Translucent, anti-aliased rounded shape that paints over its parent.
     col: Color
 
+  CacheProbe = ref object of Control
+    img: Image
+    surf: RasterSurface
+
+  PopupProbe = ref object of Container
+    img: Image
+    surf: RasterSurface
+
 method paint(t: Tile, c: Canvas) =
   c.fillRoundRect(t.clientRect, 12, t.col)
+
+method paint(p: CacheProbe, c: Canvas) =
+  c.drawImage(p.img, rectF(0, 0, 24, 24))
+  c.draw(p.surf, 28, 0)
+  c.drawText("reset probe", font("sans", 12), 0, 28, clBlack)
+  var path = PathData()
+  path.addRect(rectF(0, 48, 20, 12))
+  c.fillPath(path, rgb(30, 120, 200))
+
+method paint(p: PopupProbe, c: Canvas) =
+  c.drawImage(p.img, rectF(0, 0, 20, 20))
+  c.draw(p.surf, 24, 0)
+  c.drawText("popup", font("sans", 11), 0, 24, clBlack)
 
 proc newTile(parent: Container, x, y, w, h: float32, col: Color): Tile =
   result = Tile(col: col)
@@ -254,6 +276,186 @@ suite "partial repaint":
     check f.ui.lastPaintFull
     btn.invalidate()
     checkSame(f, "after the reset")
+
+  test "SDL render events translate with distinct kinds and windowID":
+    var ev: Event
+    ev.render = RenderEvent(`type`: EVENT_RENDER_TARGETS_RESET, windowID: WindowID(42))
+    let peTargets = translate(ev)
+    check peTargets.kind == ekRenderReset and peTargets.windowId == 42'u32
+
+    ev.render = RenderEvent(`type`: EVENT_RENDER_DEVICE_RESET, windowID: WindowID(99))
+    let peDevReset = translate(ev)
+    check peDevReset.kind == ekRenderDeviceReset and peDevReset.windowId == 99'u32
+
+    ev.render = RenderEvent(`type`: EVENT_RENDER_DEVICE_LOST, windowID: WindowID(7))
+    let peDevLost = translate(ev)
+    check peDevLost.kind == ekRenderDeviceLost and peDevLost.windowId == 7'u32
+
+  test "targets reset vs device reset vs device lost cache and window isolation":
+    proc makeCachedForm(col: Color): tuple[f: Form, probe: CacheProbe] =
+      let f = newForm(nil, 200, 120)
+      let p = CacheProbe(
+        img: newImage(24, 24, col),
+        surf: newRasterSurface(20, 20, rgb(220, 40, 60)),
+      )
+      p.initControl()
+      p.setBounds(10, 10, 180, 90)
+      f.insertControl(p)
+      f.show()
+      f.settle()
+      (f, p)
+
+    let (f1, p1) = makeCachedForm(rgb(20, 180, 90))
+    let (f2, p2) = makeCachedForm(rgb(90, 40, 200))
+    defer:
+      p1.surf.releaseTexture()
+      p2.surf.releaseTexture()
+
+    check f1.ctx.textureCount == 1
+    check f1.ctx.textCount >= 1
+    check f1.ctx.fontCount >= 1
+    check p1.surf.texture != nil
+    check f2.ctx.textureCount == 1
+    check p2.surf.texture != nil
+
+    # 1. Targeted RENDER_TARGETS_RESET: only f1 drops backbuffer and repaints;
+    # non-target image/text/raster caches stay intact, and f2 stays clean.
+    let uploadsBeforeTargets = p1.surf.totalUploadCount
+    var ev: Event
+    ev.render = RenderEvent(`type`: EVENT_RENDER_TARGETS_RESET,
+                            windowID: WindowID(f1.win.id))
+    Application.dispatchEvent(ev)
+    check f1.ui.dirty and not f1.win.hasBackbuffer
+    check not f2.ui.needsPaint and f2.win.hasBackbuffer
+    check f1.ctx.textureCount == 1
+    check f1.ctx.textCount >= 1
+    check p1.surf.texture != nil
+    f1.settle()
+    check f1.ui.lastPaintFull
+    check p1.surf.totalUploadCount == uploadsBeforeTargets
+    checkSame(f1, "after targeted targets reset")
+
+    # 2. Targeted RENDER_DEVICE_RESET: invalidates f1's image/text/raster
+    # textures while preserving f1's CPU fonts and leaving f2 completely untouched.
+    let fontsBeforeDevReset = f1.ctx.fontCount
+    let uploadsBeforeDevReset = p1.surf.totalUploadCount
+    let f2UploadsBefore = p2.surf.totalUploadCount
+    ev.render = RenderEvent(`type`: EVENT_RENDER_DEVICE_RESET,
+                            windowID: WindowID(f1.win.id))
+    Application.dispatchEvent(ev)
+    check f1.ui.dirty and not f1.win.hasBackbuffer
+    check f1.ctx.textureCount == 0
+    check f1.ctx.textCount == 0
+    check f1.ctx.fontCount == fontsBeforeDevReset
+    check p1.surf.texture == nil
+    check not f2.ui.needsPaint and f2.ctx.textureCount == 1 and p2.surf.texture != nil
+
+    f1.settle()
+    check f1.ui.lastPaintFull
+    check f1.ctx.textureCount == 1
+    check f1.ctx.textCount >= 1
+    check p1.surf.texture != nil
+    check p1.surf.totalUploadCount == uploadsBeforeDevReset + 1'u64
+    check p2.surf.totalUploadCount == f2UploadsBefore
+    checkSame(f1, "after targeted device reset")
+
+    # 3. Targeted RENDER_DEVICE_LOST: closes old RenderContext, recreates f1's
+    # renderer and RenderContext, invalidates f1's RasterSurface, and preserves f2.
+    let oldCtx = f1.ctx
+    let oldScale = f1.ctx.scale
+    let uploadsBeforeLost = p1.surf.totalUploadCount
+    ev.render = RenderEvent(`type`: EVENT_RENDER_DEVICE_LOST,
+                            windowID: WindowID(f1.win.id))
+    Application.dispatchEvent(ev)
+    check oldCtx.isClosed
+    check f1.ctx != nil and f1.ctx != oldCtx and not f1.ctx.isClosed
+    check f1.ctx.scale == oldScale
+    check f1.win.renderer != nil
+    check f1.ctx.textureCount == 0 and f1.ctx.textCount == 0
+    check p1.surf.texture == nil
+    check f1.ui.dirty
+    check not f2.ui.needsPaint and p2.surf.texture != nil
+
+    f1.settle()
+    check f1.ui.lastPaintFull
+    check f1.ctx.textureCount == 1
+    check f1.ctx.textCount >= 1
+    check p1.surf.texture != nil
+    check p1.surf.totalUploadCount == uploadsBeforeLost + 1'u64
+    checkSame(f1, "after targeted device lost recovery")
+
+  test "render reset events invalidate and recover open menu and tooltip popups":
+    let f = newForm(nil, 240, 180)
+    f.show()
+    f.settle()
+
+    let menuContent = PopupProbe(
+      img: newImage(20, 20, rgb(180, 60, 40)),
+      surf: newRasterSurface(16, 16, rgb(40, 180, 60)),
+    )
+    menuContent.initContainer()
+    menuContent.setBounds(0, 0, 80, 50)
+    let tipContent = PopupProbe(
+      img: newImage(20, 20, rgb(40, 60, 180)),
+      surf: newRasterSurface(16, 16, rgb(180, 180, 40)),
+    )
+    tipContent.initContainer()
+    tipContent.setBounds(0, 0, 80, 50)
+
+    let menuPop = showPopup(f, menuContent, rectF(10, 10, 0, 0), kind = pkMenu)
+    let tipPop = showPopup(f, tipContent, rectF(100, 10, 0, 0), kind = pkTooltip)
+    defer:
+      menuContent.surf.releaseTexture()
+      tipContent.surf.releaseTexture()
+      closeAllPopups(f)
+
+    check not menuPop.ui.needsPaint and menuPop.ui.ctx.textureCount == 1
+    check menuContent.surf.texture != nil
+    check not tipPop.ui.needsPaint and tipPop.ui.ctx.textureCount == 1
+    check tipContent.surf.texture != nil
+
+    # Broadcast RENDER_TARGETS_RESET dirties both popups while keeping textures
+    Application.dispatch(PlatformEvent(kind: ekRenderReset))
+    check menuPop.ui.dirty and tipPop.ui.dirty
+    check menuPop.ui.ctx.textureCount == 1 and tipPop.ui.ctx.textureCount == 1
+    Application.paintForms()
+    check not menuPop.ui.needsPaint and not tipPop.ui.needsPaint
+
+    # Targeted RENDER_DEVICE_RESET for tooltip (even though tooltips ignore input)
+    var ev: Event
+    ev.render = RenderEvent(`type`: EVENT_RENDER_DEVICE_RESET,
+                            windowID: WindowID(tipPop.ui.win.id))
+    Application.dispatchEvent(ev)
+    check tipPop.ui.dirty
+    check tipPop.ui.ctx.textureCount == 0 and tipPop.ui.ctx.textCount == 0
+    check tipContent.surf.texture == nil
+    check not menuPop.ui.needsPaint and menuPop.ui.ctx.textureCount == 1
+    Application.paintForms()
+    check not tipPop.ui.needsPaint and tipPop.ui.ctx.textureCount == 1
+    check tipContent.surf.texture != nil
+
+    # Broadcast RENDER_DEVICE_RESET resets both menu and tooltip popups
+    Application.dispatch(PlatformEvent(kind: ekRenderDeviceReset))
+    check menuPop.ui.dirty and menuPop.ui.ctx.textureCount == 0 and menuContent.surf.texture == nil
+    check tipPop.ui.dirty and tipPop.ui.ctx.textureCount == 0 and tipContent.surf.texture == nil
+    Application.paintForms()
+    check not menuPop.ui.needsPaint and menuPop.ui.ctx.textureCount == 1 and menuContent.surf.texture != nil
+    check not tipPop.ui.needsPaint and tipPop.ui.ctx.textureCount == 1 and tipContent.surf.texture != nil
+
+    # Targeted RENDER_DEVICE_LOST recreates the popup renderer cleanly
+    let oldMenuCtx = menuPop.ui.ctx
+    let menuUploadsBeforeLost = menuContent.surf.totalUploadCount
+    ev.render = RenderEvent(`type`: EVENT_RENDER_DEVICE_LOST,
+                            windowID: WindowID(menuPop.ui.win.id))
+    Application.dispatchEvent(ev)
+    check oldMenuCtx.isClosed
+    check menuPop.ui.ctx != nil and menuPop.ui.ctx != oldMenuCtx and not menuPop.ui.ctx.isClosed
+    check menuPop.ui.win.renderer != nil
+    check menuContent.surf.texture == nil and menuPop.ui.dirty
+    Application.paintForms()
+    check not menuPop.ui.needsPaint and menuPop.ui.ctx.textureCount == 1
+    check menuContent.surf.texture != nil
+    check menuContent.surf.totalUploadCount == menuUploadsBeforeLost + 1'u64
 
   test "popup windows and the form screenshot with popups still work":
     let (f, _, _, _, _, _, _, _) = build()

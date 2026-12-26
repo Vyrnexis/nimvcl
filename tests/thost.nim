@@ -3,15 +3,28 @@
 import std/unittest
 import sdl3 except Color, Cursor
 import nimvcl
+import nimvcl/graphics/[context, rastersurface, path]
 
 type
   Panel = ref object of Container
     clicks: int
     focusable: bool
 
+  HostCachePanel = ref object of Container
+    img: Image
+    surf: RasterSurface
+
 method paint(p: Panel, c: Canvas) = c.fillRect(p.clientRect, rgb(255, 0, 0))
 method doClick(p: Panel) = inc p.clicks
 method canFocus(p: Panel): bool = p.focusable and p.isVisible and p.isEnabled
+
+method paint(p: HostCachePanel, c: Canvas) =
+  c.drawImage(p.img, rectF(0, 0, 20, 20))
+  c.draw(p.surf, 24, 0)
+  c.drawText("host", font("sans", 12), 0, 24, clWhite)
+  var path = PathData()
+  path.addRect(rectF(0, 44, 16, 10))
+  c.fillPath(path, rgb(10, 200, 30))
 
 proc pixel(r: Renderer, x, y: int): (uint8, uint8, uint8) =
   let s = renderReadPixels(r, nil)
@@ -94,3 +107,88 @@ suite "host mode":
     destroyRenderer ren
     destroyWindow win
     quitSdl()
+
+  test "render reset and device loss events in host mode":
+    check initSdl()
+    let win = createWindow("host reset", 200, 120, WINDOW_HIGH_PIXEL_DENSITY)
+    check win != nil
+    let ren = createRenderer(win, nil)
+    check ren != nil
+    let root = newContainer()
+    let panel = HostCachePanel(
+      img: newImage(20, 20, rgb(220, 30, 40)),
+      surf: newRasterSurface(16, 16, rgb(30, 40, 220)),
+    )
+    panel.initContainer()
+    panel.setBounds(10, 10, 160, 80)
+    root.insertControl(panel)
+    let host = newHost(win, ren, root)
+    defer:
+      panel.surf.releaseTexture()
+      host.close()
+      destroyRenderer ren
+      destroyWindow win
+      quitSdl()
+
+    host.paint()
+    check not host.needsPaint
+    check host.ctx.textureCount == 1
+    check host.ctx.textCount >= 1
+    check panel.surf.texture != nil
+
+    # Render reset for another window is ignored
+    var ev: Event
+    ev.render = RenderEvent(`type`: EVENT_RENDER_DEVICE_RESET,
+                            windowID: getWindowID(win) + 100)
+    check not host.handleEvent(ev)
+    check not host.needsPaint
+    check host.ctx.textureCount == 1 and panel.surf.texture != nil
+
+    # Targets reset marks dirty, returns false (app also sees it), preserves caches
+    ev.render = RenderEvent(`type`: EVENT_RENDER_TARGETS_RESET,
+                            windowID: getWindowID(win))
+    check not host.handleEvent(ev)
+    check host.dirty
+    check host.ctx.textureCount == 1 and host.ctx.textCount >= 1 and panel.surf.texture != nil
+    host.paint()
+    check not host.needsPaint
+
+    # Device reset drops image/text/scratch/raster caches and preserves caller's renderer
+    let uploadsBefore = panel.surf.totalUploadCount
+    ev.render = RenderEvent(`type`: EVENT_RENDER_DEVICE_RESET,
+                            windowID: getWindowID(win))
+    check not host.handleEvent(ev)
+    check host.dirty
+    check host.ctx.textureCount == 0
+    check host.ctx.textCount == 0
+    check panel.surf.texture == nil
+    check host.win.renderer == ren
+
+    discard setRenderDrawColor(ren, 0, 0, 0, 255)
+    discard renderClear(ren)
+    host.paint()
+    check host.ctx.textureCount == 1
+    check host.ctx.textCount >= 1
+    check panel.surf.texture != nil
+    check panel.surf.totalUploadCount == uploadsBefore + 1'u64
+    check ren.pixel(15, 15) == (220'u8, 30'u8, 40'u8)
+    check ren.pixel(40, 15) == (30'u8, 40'u8, 220'u8)
+    check ren.pixel(15, 58) == (10'u8, 200'u8, 30'u8)
+
+    # Device lost in host mode clears caches without destroying caller's renderer
+    let uploadsBeforeLost = panel.surf.totalUploadCount
+    ev.render = RenderEvent(`type`: EVENT_RENDER_DEVICE_LOST,
+                            windowID: getWindowID(win))
+    check not host.handleEvent(ev)
+    check host.win.renderer == ren
+    check not host.ctx.isClosed
+    check host.ctx.textureCount == 0 and host.ctx.textCount == 0
+    check panel.surf.texture == nil and host.dirty
+    discard setRenderDrawColor(ren, 0, 0, 0, 255)
+    discard renderClear(ren)
+    host.paint()
+    check host.ctx.textureCount == 1 and panel.surf.texture != nil
+    check panel.surf.totalUploadCount == uploadsBeforeLost + 1'u64
+    check ren.pixel(15, 15) == (220'u8, 30'u8, 40'u8)
+    check ren.pixel(40, 15) == (30'u8, 40'u8, 220'u8)
+    check ren.pixel(15, 58) == (10'u8, 200'u8, 30'u8)

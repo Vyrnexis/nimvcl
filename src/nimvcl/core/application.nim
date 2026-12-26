@@ -536,8 +536,16 @@ proc dispatch*(a: TApplication, pe: PlatformEvent) =
     else: a.requestQuit()
   of ekTimer: discard dispatchTimer(pe.timerId)
   of ekClipboardUpdate: a.checkClipboard()
-  of ekRenderReset:
-    for f in openForms(): f.ui.resetBackbuffer()   # contents lost: repaint fully
+  of ekRenderReset, ekRenderDeviceReset, ekRenderDeviceLost:
+    if pe.windowId != 0'u32:
+      let p = findPopup(pe.windowId)
+      if p != nil: discard p.ui.handle(pe)
+      else:
+        let f = findForm(pe.windowId)
+        if f != nil: discard f.ui.handle(pe)
+    else:
+      for f in openForms(): discard f.ui.handle(pe)
+      resetPopupRenderers(pe.kind)
   else:
     if pe.kind == ekWindowFocusGained: a.checkClipboard()
     let po = popupOwnerOf(pe.windowId)

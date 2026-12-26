@@ -764,6 +764,11 @@ proc syncMetrics*(ui: UiRoot) =
     let s = ui.win.logicalSize
     ui.resize(s.w, s.h)
 
+proc resetBackbuffer*(ui: UiRoot)
+proc resetRenderDevice*(ui: UiRoot)
+proc recoverRenderDevice*(ui: UiRoot)
+proc closeContext*(ui: UiRoot)
+
 proc handle*(ui: UiRoot, pe: PlatformEvent): bool =
   ## Routes one event. Returns true when the UI consumed it: mouse events over
   ## a control (or during capture), keyboard and text events while a control
@@ -818,6 +823,15 @@ proc handle*(ui: UiRoot, pe: PlatformEvent): bool =
   of ekWindowExposed:
     ui.dirty = true
     false
+  of ekRenderReset:
+    ui.resetBackbuffer()
+    false
+  of ekRenderDeviceReset:
+    ui.resetRenderDevice()
+    false
+  of ekRenderDeviceLost:
+    ui.recoverRenderDevice()
+    false
   else: false
 
 # ------------------------------------------------------------------ paint
@@ -838,10 +852,41 @@ proc placeMouse*(ui: UiRoot, p: PointF, inside: bool) =
   ui.refreshHover()
 
 proc resetBackbuffer*(ui: UiRoot) =
-  ## The renderer lost its render targets (SDL_EVENT_RENDER_TARGETS_RESET /
-  ## DEVICE_RESET): drops the backbuffer and repaints everything.
+  ## The renderer lost its render targets (`SDL_EVENT_RENDER_TARGETS_RESET`):
+  ## drops the backbuffer texture and forces a full repaint while preserving
+  ## non-target texture caches.
   if ui.win != nil: ui.win.dropBackbuffer()
   ui.invalidateAll()
+
+proc resetRenderDevice*(ui: UiRoot) =
+  ## The render device was reset (`SDL_EVENT_RENDER_DEVICE_RESET`): drops the
+  ## backbuffer and invalidates all renderer-bound texture caches (images,
+  ## streaming scratch, text engine/atlases and `RasterSurface` textures), then
+  ## forces a full repaint.
+  if ui.win != nil: ui.win.dropBackbuffer()
+  if ui.ctx != nil: ui.ctx.resetDevice()
+  ui.invalidateAll()
+
+proc recoverRenderDevice*(ui: UiRoot) =
+  ## The render device was lost (`SDL_EVENT_RENDER_DEVICE_LOST`): tears down
+  ## renderer-bound caches and, for an owned window, recreates the SDL renderer
+  ## and `RenderContext`. For a host-owned renderer (`not ui.win.owned`), drops
+  ## cached GPU resources and marks dirty so the host app can handle recovery.
+  if ui.win != nil and ui.win.owned and ui.win.window != nil:
+    let scale = if ui.ctx != nil: ui.ctx.scale else: ui.win.scale
+    let maxIdle = if ui.ctx != nil: ui.ctx.maxIdleFrames else: DefaultMaxIdleFrames
+    let textCap = if ui.ctx != nil: ui.ctx.textCacheCap else: DefaultTextCacheCap
+    if ui.ctx != nil and ui.ctx.renderer != nil:
+      notifyDeviceReset(ui.ctx.renderer)
+    ui.closeContext()
+    if not ui.win.recreateRenderer():
+      raise newException(IOError, "recreateRenderer: failed to recover lost render device")
+    ui.ctx = newRenderContext(ui.win.renderer, scale)
+    ui.ctx.maxIdleFrames = maxIdle
+    ui.ctx.textCacheCap = textCap
+    ui.invalidateAll()
+  else:
+    ui.resetRenderDevice()
 
 proc paintRegions(ui: UiRoot, cv: Canvas, clear, full: bool,
                   rects: openArray[RectF]) =

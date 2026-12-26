@@ -150,6 +150,22 @@ proc dropBackbuffer*(w: PlatformWindow) =
   w.bbW = 0
   w.bbH = 0
 
+proc recreateRenderer*(w: PlatformWindow): bool =
+  ## Destroys and recreates the owned SDL renderer after
+  ## `SDL_EVENT_RENDER_DEVICE_LOST`. The `RenderContext` bound to the old
+  ## renderer must be closed BEFORE calling this. Returns false for non-owned
+  ## (host) windows or if SDL cannot create a new renderer.
+  if w == nil or not w.owned or w.window == nil: return false
+  w.dropBackbuffer()
+  if w.renderer != nil:
+    destroyRenderer(w.renderer)
+    w.renderer = nil
+  let r = createRenderer(w.window, nil)
+  if r == nil: return false
+  discard setRenderVSync(r, 1)
+  w.renderer = r
+  true
+
 proc destroy*(w: PlatformWindow) =
   ## Destroys the renderer, then the window (when owned). The RenderContext
   ## bound to the renderer must be closed BEFORE this.
