@@ -79,6 +79,8 @@ type
     popMessage*: proc(conn: DBusConnection): DBusMessage {.cdecl, raises: [].}
     send*: proc(conn: DBusConnection, msg: DBusMessage, serial: ptr uint32): DBusBool {.cdecl, raises: [].}
     flush*: proc(conn: DBusConnection) {.cdecl, raises: [].}
+    getUnixFd: proc(conn: DBusConnection, fd: ptr cint): DBusBool {.cdecl, raises: [].}
+    dispatchStatus: proc(conn: DBusConnection): cint {.cdecl, raises: [].}
     sendWithReplyAndBlock*: proc(conn: DBusConnection, msg: DBusMessage,
                                  timeoutMs: cint, err: Err): DBusMessage {.cdecl, raises: [].}
     registerFallback*: proc(conn: DBusConnection, path: cstring,
@@ -138,6 +140,8 @@ proc loadApi(lib: LibHandle): bool =
     sym("dbus_connection_pop_message", popMessage) and
     sym("dbus_connection_send", send) and
     sym("dbus_connection_flush", flush) and
+    sym("dbus_connection_get_unix_fd", getUnixFd) and
+    sym("dbus_connection_get_dispatch_status", dispatchStatus) and
     sym("dbus_connection_send_with_reply_and_block", sendWithReplyAndBlock) and
     sym("dbus_connection_register_fallback", registerFallback) and
     sym("dbus_connection_unregister_object_path", unregisterPath) and
@@ -184,6 +188,16 @@ proc closeBus*(conn: var DBusConnection) =
     api.connectionClose(conn)
     api.connectionUnref(conn)
     conn = nil
+
+proc busFd*(conn: DBusConnection): cint =
+  ## The connection's socket, to wait on only (`core/fdwatch`); -1 without one.
+  result = -1
+  if conn != nil and api.getUnixFd(conn, addr result) == 0: result = -1
+
+proc busPending*(conn: DBusConnection): bool =
+  ## Messages already read from the socket wait to be handled. Even sending can
+  ## read some, so waiting on `busFd` alone could leave them there for ever.
+  conn != nil and api.dispatchStatus(conn) == DbusDispatchDataRemains
 
 proc openSessionBus*(): DBusConnection =
   ## A connection of its own to the session bus, for `closeBus`; nil without

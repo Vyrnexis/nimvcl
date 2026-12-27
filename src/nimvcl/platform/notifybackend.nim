@@ -29,6 +29,14 @@ method notify*(b: NotifierBackend, appName, appIcon, summary, body: string,
 method poll*(b: NotifierBackend) {.base.} =
   discard
 
+method pollFd*(b: NotifierBackend): cint {.base.} =
+  ## A descriptor that becomes readable when `poll` has work; -1 without one.
+  -1
+
+method hasPending*(b: NotifierBackend): bool {.base.} =
+  ## Input already read from `pollFd` waits for `poll`.
+  false
+
 method close*(b: NotifierBackend) {.base.} =
   discard
 

@@ -13,7 +13,7 @@ when not defined(gcDestructors):
 import nimvcl/graphics/[color, geometry, path, font, image, emoji, context, canvas, rastersurface, imagecanvas]
 import nimvcl/platform/[sdlutil, clipboard, events, window, dbus]
 import nimvcl/core/[types, component, theme, control, layout, input, form,
-                    timer, datamodule, application, host]
+                    timer, datamodule, application, host, fdwatch]
 import nimvcl/controls/[common, label, linklabel, button, checkbox, radiobutton, panel,
                         paintbox, bevel, imagectl, edit, editbase, frame,
                         scrollbar, scrolling, scrollbox, listbox, menus, hint,
@@ -34,7 +34,7 @@ import nimvcl/dsl/formmacro
 
 export color, geometry, path, font, image, emoji, context, canvas, rastersurface, imagecanvas, sdlutil, clipboard, events, window, dbus
 export types, component, theme, control, layout, input, form, timer, datamodule,
-       application, host
+       application, host, fdwatch
 export dialogs except DlgPad, IconSize, MaxTextWidth, BtnGap, BtnHeight, dlgResult,
        btnCaption, orderedButtons, defaultCaption, maxFormHeight   # shared with taskdialog
 export common, label, linklabel, button, checkbox, radiobutton, panel, paintbox, bevel,

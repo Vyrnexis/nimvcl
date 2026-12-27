@@ -20,16 +20,17 @@
 ## via `runOnUi` using an integer item ID lookup table so the `{.cdecl.}`
 ## callback never touches GC-managed Nim state directly.
 
-import std/tables
+import std/[os, tables, times]
 import sdl3 except Color
 from sdl3_image import nil
 import ../platform/[events, sni]
 import ../graphics/image
-import ../core/[component, control, design, form, input, application, timer]
+import ../core/[component, control, design, form, input, application, timer, fdwatch]
 import ./[common, imagelist, menus]
 
 const
   PollIntervalMs = 100
+  MaxMenuIcons = 256
   SeparatorIdBase = 0x40000000'i32   ## menu ids of separators (they have no item id)
 
 # `nim-lang/sdl3` declares `createTray(icon: Surface, ...)` by value instead of
@@ -99,11 +100,15 @@ type
     fMenu: TrayMenu
     fItems: seq[TrayMenuItem]      ## manual items (used while `fPopupMenu == nil`)
     fSni: Sni
-    fPoll: Timer
+    fPoll: Timer                   ## only without `fWatch`, or to follow `fPopupMenu`
+    fWatch: FdWatch                ## answers the desktop as soon as it asks
     fMenuDirty: bool
     onClick*: TrayClickEvent       ## left click on the icon (StatusNotifierItem backend only)
 
+type MenuIconKey = tuple[path: string, changed: times.Time, size: BiggestInt]
+
 var
+  menuIcons: Table[MenuIconKey, seq[byte]]      ## see `menuIconFor`
   itemRegistry: Table[int, TrayMenuItem]
   nextItemId = 1
   nextSeparatorId = SeparatorIdBase
@@ -327,6 +332,20 @@ proc setTooltip*(t: TrayIcon, text: string) =
   if t.fTray != nil:
     setTrayTooltip(t.fTray, if text.len > 0: text.cstring else: nil)
 
+proc menuIconFor(path: string): seq[byte] =
+  ## `loadMenuIconPng`, remembered while the file stays the same: programs rebuild
+  ## a menu for any change in it, and entries often share a default icon.
+  if path.len == 0: return
+  var key = default(MenuIconKey)
+  try:
+    let info = getFileInfo(path)
+    key = (path, info.lastWriteTime, info.size)
+  except OSError: return
+  menuIcons.withValue(key, png): return png[]
+  result = loadMenuIconPng(path)
+  if menuIcons.len >= MaxMenuIcons: menuIcons.clear()
+  menuIcons[key] = result
+
 proc setIcon*(item: TrayMenuItem, iconPath: string) =
   ## Sets the icon of a tray menu item from an image file; "" removes it. A
   ## file that cannot be read shows no icon. Menu item icons appear only with
@@ -336,7 +355,9 @@ proc setIcon*(item: TrayMenuItem, iconPath: string) =
   item.fIconPath = iconPath
   item.fIconImageId = 0
   item.fIconImageGen = 0
-  item.fIconPng = loadMenuIconPng(iconPath)
+  let png = menuIconFor(iconPath)
+  if png == item.fIconPng: return
+  item.fIconPng = png
   if item.fOwner != nil:
     item.fOwner.fMenuDirty = true
 
@@ -418,9 +439,9 @@ proc setEnabled*(item: TrayMenuItem, enabled: bool) =
   ## Enables or disables a tray menu item.
   if item == nil or item.isSeparator:
     return
-  item.enabled = enabled
-  if item.fOwner != nil:
+  if item.enabled != enabled and item.fOwner != nil:
     item.fOwner.fMenuDirty = true
+  item.enabled = enabled
   if item.fHandle != nil:
     setTrayEntryEnabled(item.fHandle, enabled)
 
@@ -428,9 +449,9 @@ proc setChecked*(item: TrayMenuItem, checked: bool) =
   ## Updates the checked state of a checkbox tray menu item.
   if item == nil or item.isSeparator:
     return
-  item.checked = checked
-  if item.fOwner != nil:
+  if item.checked != checked and item.fOwner != nil:
     item.fOwner.fMenuDirty = true
+  item.checked = checked
   if item.fHandle != nil:
     setTrayEntryChecked(item.fHandle, checked)
 
@@ -438,9 +459,9 @@ proc setCaption*(item: TrayMenuItem, caption: string) =
   ## Updates the label of a tray menu item.
   if item == nil or item.isSeparator:
     return
-  item.caption = caption
-  if item.fOwner != nil:
+  if item.caption != caption and item.fOwner != nil:
     item.fOwner.fMenuDirty = true
+  item.caption = caption
   if item.fHandle != nil:
     setTrayEntryLabel(item.fHandle, caption.cstring)
 
@@ -642,6 +663,8 @@ proc refreshMenu*(t: TrayIcon) =
     return
   t.syncPopupMenu()
 
+proc startPolling(t: TrayIcon)
+
 proc `popupMenu=`*(t: TrayIcon, value: PopupMenu) =
   ## Attaches a `PopupMenu` to drive the tray icon's context menu (nil detaches
   ## and restores any manually added `TrayMenuItem`s).
@@ -669,6 +692,7 @@ proc `popupMenu=`*(t: TrayIcon, value: PopupMenu) =
         attachNativeEntry(t.fMenu, item)
   t.fMenuDirty = true
   t.syncMenu()
+  t.startPolling()
 
 # ------------------------------------------------------------- SNI & lifecycle
 
@@ -702,6 +726,24 @@ proc sniAboutToShow(t: TrayIcon): bool =
   t.syncMenu()
   t.fPopupMenu != nil and snapshot(t.fPopupItems) != before
 
+proc startPolling(t: TrayIcon) =
+  ## Also restarts what `Application.shutdown` stopped.
+  if t.fSni == nil: return
+  if not t.fWatch.active:
+    t.fWatch = watchFd(t.fSni.pollFd,
+      proc() =
+        t.poll()
+        if t.fSni.pollFd < 0: t.fWatch.stop(),      # the bus is gone
+      proc(): bool =
+        t.fSni.pollFd >= 0 and (t.fMenuDirty or t.fSni.hasPending))
+  # Nothing announces a change inside a `PopupMenu`, so that one is compared.
+  let ticking = not t.fWatch.active or t.fPopupMenu != nil
+  if ticking and t.fPoll == nil:
+    t.fPoll = newTimer(t, PollIntervalMs)
+    t.fPoll.onTimer = proc (sender: Timer) =
+      t.poll()
+  if t.fPoll != nil: t.fPoll.enabled = ticking
+
 proc showSni(t: TrayIcon): bool =
   let name =
     if Application.appId.len > 0: Application.appId
@@ -720,10 +762,7 @@ proc showSni(t: TrayIcon): bool =
     t.sniMenuClicked(id)
   t.fSni.onAboutToShow = proc (id: int32): bool =
     t.sniAboutToShow()
-  t.fPoll = newTimer(t, PollIntervalMs)
-  t.fPoll.onTimer = proc (sender: Timer) =
-    t.poll()
-  t.fPoll.enabled = true
+  t.startPolling()
   true
 
 proc isInsideDesignScope(c: Control): bool =
@@ -777,8 +816,7 @@ proc show*(t: TrayIcon) =
     return
   t.clearPendingShow()
   if t.fVisible and t.available:
-    if t.fPoll != nil:
-      t.fPoll.enabled = true      # `Application.shutdown` stops all timers
+    t.startPolling()
     if t.fPopupMenu != nil:
       t.syncPopupMenu()
       t.registerLivePopup()
@@ -824,6 +862,7 @@ proc hide*(t: TrayIcon) =
   t.unregisterLivePopup()
   detach(t.fItems)
   detach(t.fPopupItems)
+  t.fWatch.stop()
   if t.fPoll != nil:
     t.fPoll.free()
     if t.fPoll.owner != nil:
@@ -862,8 +901,7 @@ proc `visible=`*(t: TrayIcon, value: bool) =
   if value:
     if t.fVisible and t.available:
       t.clearPendingShow()
-      if t.fPoll != nil:
-        t.fPoll.enabled = true
+      t.startPolling()
       return
     if t.canShowNow():
       t.show()

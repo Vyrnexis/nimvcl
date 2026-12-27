@@ -890,8 +890,9 @@ proc newAtspiBridge*(appName = "nimvcl", connect = true): AtspiBridge =
 
 proc pump*(b: AtspiBridge) =
   ## Answers every pending query without blocking, and runs the actions asked
-  ## for. Call it from `Application.onIdle` or a `Timer`; a handler run here may
-  ## pump again (a modal loop), update or close the bridge.
+  ## for. Call it when `pollFd` can be read (`core/fdwatch`), or from a `Timer`,
+  ## which makes every query of a screen reader wait for the next tick; a handler
+  ## run here may pump again (a modal loop), update or close the bridge.
   when defined(linux):
     if not b.isAvailable: return
     GC_ref(b)                  # a handler may drop the last reference
@@ -911,6 +912,17 @@ proc pump*(b: AtspiBridge) =
     if b.link.conn != nil: api.flush(b.link.conn)
   else:
     discard b
+
+proc pollFd*(b: AtspiBridge): cint =
+  ## The socket to wait on before the next `pump`; -1 when not connected.
+  when defined(linux):
+    if b.isAvailable: busFd(b.link.conn) else: -1.cint
+  else: -1.cint
+
+proc hasPending*(b: AtspiBridge): bool =
+  ## Queries already read from the socket wait for `pump`.
+  when defined(linux): b.isAvailable and busPending(b.link.conn)
+  else: false
 
 proc close*(b: AtspiBridge) =
   ## Leaves the registry and closes the connection. Idempotent.

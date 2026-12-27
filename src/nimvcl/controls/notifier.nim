@@ -11,7 +11,7 @@
 
 import std/[monotimes, times, os, strutils]
 import ../platform/[dbus, notifybackend]
-import ../core/[component, control, timer, application]
+import ../core/[component, control, timer, application, fdwatch]
 when defined(windows): import ../platform/wintoast
 elif defined(macosx): import ../platform/macnotify
 export notifybackend, dbus.dbusAvailable
@@ -34,6 +34,7 @@ type
     fAppIcon: string
     fBackend: NotifierBackend
     fPoll: Timer
+    fWatch: FdWatch
     fOpen: seq[OpenNotif]
     fClosed: bool
     fDesignMode: bool
@@ -54,6 +55,9 @@ method notify*(b: DbusBackend, appName, appIcon, summary, body: string,
 method poll*(b: DbusBackend) =
   if b.inner != nil:
     b.inner.poll()
+
+method pollFd*(b: DbusBackend): cint = b.inner.pollFd
+method hasPending*(b: DbusBackend): bool = b.inner.hasPending
 
 method close*(b: DbusBackend) =
   if b.inner != nil:
@@ -99,10 +103,32 @@ proc stopPolling(n: Notifier) =
   if n.fPoll != nil:
     n.fPoll.enabled = false
 
-proc pruneExpired(n: Notifier) =
-  if n.fOpen.len == 0:
+proc poll*(n: Notifier)
+
+proc updatePolling(n: Notifier) =
+  ## With a watch the timer only forgets notifications the desktop never reported
+  ## as closed. Without one it asks for answers: while a notification is open, and
+  ## on a connection that could be watched elsewhere for as long as it lasts, as
+  ## a notification kept in the desktop's history can still be clicked.
+  let connected = n.fBackend != nil and not n.fClosed and not n.fDesignMode
+  if not connected or (n.fOpen.len == 0 and
+      (n.fWatch.active or n.fBackend.pollFd < 0)):
     n.stopPolling()
     return
+  var ms = PollIntervalMs
+  if n.fWatch.active:
+    var next = n.fOpen[0].expiresAt
+    for item in n.fOpen: next = min(next, item.expiresAt)
+    ms = int(max((next - getMonoTime()).inMilliseconds + 1, 1))
+  if n.fPoll == nil:
+    let self = n
+    n.fPoll = newTimer(nil, ms)
+    n.fPoll.onTimer = proc(sender: Timer) =
+      self.poll()
+  n.fPoll.interval = ms
+  n.fPoll.enabled = true
+
+proc pruneExpired(n: Notifier) =
   let now = getMonoTime()
   var i = 0
   while i < n.fOpen.len:
@@ -110,15 +136,13 @@ proc pruneExpired(n: Notifier) =
       n.fOpen.delete(i)
     else:
       inc i
-  if n.fOpen.len == 0:
-    n.stopPolling()
+  n.updatePolling()
 
 proc removeOpen(n: Notifier, id: uint32) =
   for i in countdown(n.fOpen.high, 0):
     if n.fOpen[i].id == id:
       n.fOpen.delete(i)
-  if n.fOpen.len == 0:
-    n.stopPolling()
+  n.updatePolling()
 
 proc wireBackend(n: Notifier, b: NotifierBackend) =
   let self = n
@@ -131,19 +155,6 @@ proc wireBackend(n: Notifier, b: NotifierBackend) =
     self.removeOpen(id)
     let cb = self.onClosed
     if cb != nil: cb(id, reason)
-
-proc poll*(n: Notifier)
-
-proc ensurePolling(n: Notifier) =
-  if n.fClosed or n.fDesignMode or n.fOpen.len == 0:
-    n.stopPolling()
-    return
-  if n.fPoll == nil:
-    let self = n
-    n.fPoll = newTimer(nil, PollIntervalMs)
-    n.fPoll.onTimer = proc(sender: Timer) =
-      self.poll()
-  n.fPoll.enabled = true
 
 func listenMs(timeoutMs: int32): int64 =
   ## How long to wait for an answer to a notification.
@@ -159,10 +170,24 @@ proc trackOpen(n: Notifier, id: uint32, timeoutMs: int32) =
       break
   if not replaced:
     n.fOpen.add OpenNotif(id: id, expiresAt: exp)
-  n.ensurePolling()
+  n.updatePolling()
+
+proc watchBackend(n: Notifier) =
+  ## Handles answers as they arrive, also to a notification no longer
+  ## tracked: the desktop may keep it in its history.
+  if n.fWatch.active: return
+  let self = n
+  n.fWatch = watchFd(n.fBackend.pollFd,
+    proc() =
+      self.poll()
+      if self.fBackend == nil or self.fBackend.pollFd < 0:
+        self.fWatch.stop()
+        self.updatePolling(),
+    proc(): bool = self.fBackend != nil and self.fBackend.hasPending)
 
 proc ensureBackend(n: Notifier): bool =
   if n.fBackend != nil:
+    n.watchBackend()
     return true
   if n.fClosed or n.fDesignMode:
     return false
@@ -172,6 +197,7 @@ proc ensureBackend(n: Notifier): bool =
     else: newDbusBackend(n.effectiveAppName, n.fAppIcon)
   n.wireBackend(b)
   n.fBackend = b
+  n.watchBackend()
   true
 
 # ------------------------------------------------------------- public API
@@ -191,7 +217,7 @@ proc `appIcon=`*(n: Notifier, value: string) =
   n.fAppIcon = value
 
 func isPolling*(n: Notifier): bool =
-  ## True while the internal poll timer is active (at least one notification open).
+  ## True while the internal timer is active (usually: a notification is open).
   n != nil and n.fPoll != nil and n.fPoll.enabled
 
 func openCount*(n: Notifier): int =
@@ -213,6 +239,7 @@ proc setBackend*(n: Notifier, backend: NotifierBackend) =
   ## Replaces the notification backend (primarily for tests). Closing any
   ## previous backend detaches its callbacks cleanly.
   if n == nil: return
+  n.fWatch.stop()
   if n.fBackend != nil:
     n.fBackend.onAction = nil
     n.fBackend.onClosed = nil
@@ -260,6 +287,7 @@ proc close*(n: Notifier) =
   n.fClosed = true
   n.fOpen.setLen(0)
   n.stopPolling()
+  n.fWatch.stop()
   if n.fBackend != nil:
     let b = n.fBackend
     b.onAction = nil
@@ -280,6 +308,7 @@ method prepareForDesign*(n: Notifier) =
   n.fDesignMode = true
   n.fOpen.setLen(0)
   n.stopPolling()
+  n.fWatch.stop()
   if n.fBackend != nil:
     let b = n.fBackend
     b.onAction = nil

@@ -21,8 +21,9 @@ available, `notify` returns `0` and nothing raises.
   without a Mac and has not been tried on one.
 
 `Notifier` connects lazily on the first `notify` call (never in design mode)
-and polls automatically with an internal `Timer` only while at least one
-notification is open. No manual poll timer is needed. When the last open
+and handles its events by itself, so no manual poll timer is needed. On Linux
+the connection wakes the loop when it has data. Elsewhere an internal `Timer`
+asks for events while at least one notification is open. When the last open
 notification closes (or reaches the upper-bound timeout for daemons that never
 send `NotificationClosed`), the timer stops so idle cost is zero.
 
@@ -69,7 +70,7 @@ available.
 | `newNotifier(appName, appIcon = "")` | Creates a standalone `Notifier` component (lazy connect; never raises if unavailable) |
 | `n.available()` | Returns `true` when desktop notifications can be sent |
 | `n.notify(summary, body, actions = @[], timeoutMs = -1, replacesId = 0)` | Sends a notification and returns its `uint32` id, or `0` on failure / unavailability |
-| `n.poll()` | Calls `onAction` and `onClosed` for what has happened (normally called automatically by the internal timer) |
+| `n.poll()` | Calls `onAction` and `onClosed` for what has happened (normally called automatically) |
 | `n.close()` | Closes the backend connection and stops polling (idempotent) |
 
 ## Tips

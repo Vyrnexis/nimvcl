@@ -2,7 +2,9 @@
 ## Uses a fake `NotifierBackend` and a dead D-Bus address so no real desktop
 ## notification is ever shown.
 
-import std/[unittest, os, strutils, sequtils, tempfiles]
+import std/[unittest, os, options, strutils, sequtils, tempfiles]
+when defined(linux):
+  from std/posix import pipe, write, read, close
 import nimvcl
 import nimvcl/platform/[wintoast, macnotify]
 from nimvcl/controls/notifier {.all.} import listenMs
@@ -21,6 +23,7 @@ type
     lastTimeoutMs: int32
     pendingAction: tuple[active: bool, id: uint32, key: string]
     pendingClosed: seq[tuple[id, reason: uint32]]
+    fd: Option[cint]
 
 method available(b: FakeBackend): bool = b.isAvailable
 
@@ -52,6 +55,8 @@ method poll(b: FakeBackend) =
   for item in closed:
     if b.onClosed != nil:
       b.onClosed(item.id, item.reason)
+
+method pollFd(b: FakeBackend): cint = b.fd.get(-1)
 
 method close(b: FakeBackend) =
   b.closed = true
@@ -123,6 +128,39 @@ suite "Notifier component":
     check not n.isPolling
     f.free()
     check fake.closed
+
+  when defined(linux) and compileOption("threads"):
+    test "a connection that can be watched is asked only when it has data":
+      var p: array[2, cint]
+      require pipe(p) == 0
+      let n = newNotifier("Watched")
+      let fake = FakeBackend(isAvailable: true, fd: some(p[0]))
+      n.setBackend(fake)
+      check n.notify("One", "First", timeoutMs = 5000) != 0
+      for _ in 1 .. 10: Application.processMessages(50)      # over two polls' worth
+      check fake.pollCalls == 0
+      fake.pendingClosed.add (1'u32, 2'u32)
+      var c = 'x'
+      check write(p[1], addr c, 1) == 1
+      for _ in 1 .. 100:
+        if n.openCount == 0: break
+        Application.processMessages(20)
+      check n.openCount == 0 and fake.pollCalls > 0
+      check not n.isPolling
+      n.close()
+      discard close(p[0])
+      discard close(p[1])
+
+  test "a connection that cannot be watched is asked after the last one closed too":
+    let n = newNotifier("Unwatched")
+    let fake = FakeBackend(isAvailable: true, fd: some(9999.cint))   # no such descriptor
+    n.setBackend(fake)
+    let id = n.notify("One", "First")
+    fake.pendingClosed.add (id, 1'u32)
+    n.poll()
+    check n.openCount == 0 and n.isPolling
+    n.close()
+    check not n.isPolling
 
   test "a long notification is listened to until its own timeout":
     check listenMs(5_000) > 5_000

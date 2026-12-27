@@ -106,10 +106,21 @@ connect = false)` builds one that never connects.
 |---|---|
 | `newAtspiBridge(appName = "nimvcl", connect = true)` | Create the bridge; never raises |
 | `update(snapshot)` | Publish a new snapshot; queries are answered from it |
-| `pump()` | Non-blocking: answer pending queries. Call it from `Application.onIdle` or a `Timer` |
+| `pump()` | Non-blocking: answer pending queries. Call it from `Application.onIdle`, a `Timer`, or a `watchFd` handler |
+| `pollFd()` / `hasPending()` | The connection's descriptor (-1 without one) and whether read requests still wait, for `watchFd` |
 | `isAvailable` | Connected to an accessibility bus |
 | `onActivate` | `proc(snap: A11ySnapshot, id: uint64): bool` run by `DoAction`; nil uses `activateNode` |
 | `close()` | Leave the registry and close the connection; safe to call twice |
+
+On Linux [`watchFd`](threads-and-timers.md#watch-a-file-descriptor) answers as soon
+as a query arrives and costs nothing between queries:
+
+```nim
+let watch = watchFd(bridge.pollFd, proc() =
+  bridge.update(buildA11ySnapshot(form, "MyApp"))
+  bridge.pump(),
+  proc(): bool = bridge.hasPending)     # nil where unsupported: use a `Timer`
+```
 
 Assistive technology cannot activate or focus controls of a form that a modal
 dialog blocks.

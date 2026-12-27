@@ -5,6 +5,21 @@ All notable changes to nimvcl are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Before 1.0 the API can still change
 between minor versions.
 
+## [Unreleased]
+
+- `core/fdwatch`: `watchFd(fd, onReady)` runs a handler on the UI thread when a
+  descriptor can be read, without a polling timer (Linux; nil elsewhere).
+- On Linux `TrayIcon` and `Notifier` answer the desktop as soon as it asks instead
+  of ten and five times a second. A tray icon with a `popupMenu` still compares
+  the menu ten times a second.
+- `AtspiBridge`, `Sni`, `DbusNotifier` and `NotifierBackend` have `pollFd` and
+  `hasPending` for `watchFd`. A screen reader reads a window about sixty times
+  faster than with a 100 ms timer.
+- An application without windows, such as one started in the tray, no longer wakes
+  every millisecond (Linux and BSD).
+- Tray menu icons are read from their file again only when it has changed, and
+  setting a caption, state or icon an entry already has does nothing.
+
 ## [0.11.1] - 2026-12-27
 
 - `RichView.selectedLinkBounds()` gives the vertical bounds of the link Enter

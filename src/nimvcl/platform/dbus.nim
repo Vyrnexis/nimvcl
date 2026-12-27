@@ -305,6 +305,14 @@ proc poll*(n: DbusNotifier) =
       if cb != nil: cb(notifId, reason)
   if lost: closeBus(n.conn.p)            # `available` is false from now on
 
+proc pollFd*(n: DbusNotifier): cint =
+  ## The socket to wait on before the next `poll`; -1 when not connected.
+  if n == nil or n.closed: -1.cint else: busFd(n.conn.p)
+
+proc hasPending*(n: DbusNotifier): bool =
+  ## Signals already read from the socket wait for `poll`.
+  n != nil and not n.closed and busPending(n.conn.p)
+
 proc close*(n: DbusNotifier) =
   ## Closes and cleans up the D-Bus connection. Idempotent.
   if n == nil:
