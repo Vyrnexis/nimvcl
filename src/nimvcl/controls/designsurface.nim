@@ -166,6 +166,7 @@ type
     onContextMenu*: DesignContextEvent
     onCopy*, onCut*: DesignControlsEvent
     onPaste*: DesignPasteEvent
+    fLocked: bool
     fSel: seq[Control]
     fTiles: seq[NonVisualTile]
     fMode: DragMode
@@ -219,6 +220,11 @@ func defaultAccepts*(c: Container): bool =
   ## tool bars, dock sites and dock panels.
   c of Panel or c of GroupBox or c of TabSheet or c of TabControl or
     c of ScrollBox or c of ToolBar or c of DockSite or c of DockPanel
+
+func locked*(d: FormDesigner): bool = d.fLocked
+  ## Lock Controls: the mouse, the keyboard and the align and size commands do
+  ## not move, resize or reparent. Selecting, creating, `setProps`, deleting,
+  ## copy and paste and undo stay possible.
 
 func isInternal(c: Control): bool =
   ## Scroll bars of a scrolling control and the drag overlay of a dock site
@@ -1111,6 +1117,7 @@ proc sameParentSel(d: FormDesigner): seq[Control] =
 proc nudge*(d: FormDesigner, dx, dy: float32, resize = false) =
   ## Moves (or with `resize`, resizes) the selection by (`dx`, `dy`) px as one
   ## undo step. Aligned controls only resize along their free edge.
+  if d.fLocked: return
   let sel = d.sameParentSel()
   d.applyAll(sel, proc(c: Control, i: int) =
     if resize:
@@ -1142,7 +1149,8 @@ proc sizeSelection*(d: FormDesigner, width = -1'f32, height = -1'f32) =
   ## Gives each selected control this exact size (a negative value leaves that
   ## dimension), as one undo step. Like `nudge` with `resize`, aligned controls
   ## only take the dimension along their free edge, `alClient` ones none; the
-  ## size honours `constraints` and `minSize`.
+  ## size honours `constraints` and `minSize`. Nothing while `locked`.
+  if d.fLocked: return
   let sel = d.sameParentSel().filterIt(not it.isTile)
   d.applyAll(sel, proc(c: Control, i: int) =
     if c.parent != nil and c.parent of GridPanel: return
@@ -1185,6 +1193,7 @@ proc freeSel(d: FormDesigner): seq[Control] =
 
 proc alignSelection*(d: FormDesigner, edge: AlignEdge) =
   ## Aligns the selected controls to the primary one (one undo step).
+  if d.fLocked: return
   let sel = d.freeSel()
   if sel.len < 2: return
   let p = if d.primary in sel: d.primary else: sel[0]
@@ -1204,6 +1213,7 @@ proc alignSelection*(d: FormDesigner, edge: AlignEdge) =
 
 proc makeSameSize*(d: FormDesigner, width, height: bool) =
   ## Gives the selected controls the primary one's width and/or height.
+  if d.fLocked: return
   let sel = d.freeSel()
   if sel.len < 2: return
   let p = if d.primary in sel: d.primary else: sel[0]
@@ -1216,6 +1226,7 @@ proc makeSameSize*(d: FormDesigner, width, height: bool) =
 
 proc spaceEvenly*(d: FormDesigner, horizontal: bool) =
   ## Spreads three or more controls with equal gaps between the outer two.
+  if d.fLocked: return
   var sel = d.freeSel().filterIt(not it.isTile)
   if sel.len < 3: return
   sel.sort(proc(a, b: Control): int =
@@ -1235,6 +1246,7 @@ proc spaceEvenly*(d: FormDesigner, horizontal: bool) =
 
 proc centerInParent*(d: FormDesigner, horizontal, vertical: bool) =
   ## Centres each selected control in its parent.
+  if d.fLocked: return
   let sel = d.freeSel().filterIt(not it.isTile)
   d.applyAll(sel, proc(c: Control, i: int) =
     let p = c.parent
@@ -1708,6 +1720,12 @@ proc cancelDrag*(d: FormDesigner) =
   d.endDrag()
   d.updateCursor(d.fLast)
 
+proc `locked=`*(d: FormDesigner, v: bool) =
+  if v == d.fLocked: return
+  if v and d.fMode in {dmMove, dmResize}: d.cancelDrag()
+  d.fLocked = v
+  d.scope.invalidate()
+
 proc updateBand(d: FormDesigner, p: PointF, shift: ShiftState) =
   let x0 = min(d.fStart.x, p.x)
   let y0 = min(d.fStart.y, p.y)
@@ -1733,6 +1751,7 @@ proc updateCursor(d: FormDesigner, p: PointF) =
   if d.fCreating.len > 0:
     d.cursor = if d.createDropTarget(p, d.fCreating) == nil: crNo else: crCross
     return
+  if d.fLocked: return
   var h: DesignHandle
   if d.handleAt(p, h):
     d.cursor = handleCursor(h)
@@ -1795,7 +1814,7 @@ method designMouseDown*(d: FormDesigner, p: PointF, button: MouseButton,
     return
   var h: DesignHandle
   if d.handleAt(p, h):
-    d.startResize(h)
+    if not d.fLocked: d.startResize(h)
     return
   let c = d.hit(p)
   if ssShift in shift:
@@ -1825,7 +1844,7 @@ method designMouseMove*(d: FormDesigner, p: PointF, shift: ShiftState) =
   of dmNone:
     d.updateCursor(p)
   of dmMove:
-    if ssLeft notin shift: return
+    if ssLeft notin shift or d.fLocked: return
     if not d.fMoved:
       if abs(p.x - d.fStart.x) < DragThreshold and abs(p.y - d.fStart.y) < DragThreshold:
         return
@@ -2170,7 +2189,8 @@ proc paintOverlay(d: FormDesigner, cv: Canvas) =
     for h in d.visibleHandles(c):
       let hr = d.handleRectOf(c, r, h)
       cv.fillRect(hr, hex"#ffffff")
-      cv.fillRect(hr.inflate(-1), fill)
+      if d.fLocked: cv.frameRect(hr, t.textMuted, 1)      # hollow: locked
+      else: cv.fillRect(hr.inflate(-1), fill)
   # the pending state is also what the next refresh compares against
   let now = d.overlayRects()
   var same = now.len == d.fLastOver.len

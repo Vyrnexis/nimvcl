@@ -116,6 +116,23 @@ show no handles.
 | `snapDistance` | 5 | Reach of the snap lines in px |
 | `minSize` | 4 | Smallest size a resize can produce |
 
+## Lock Controls
+
+With `designer.locked = true` the mouse and the arrow keys still select but
+never move, resize or reparent, the design root included, and `nudge`,
+`alignSelection`, `sizeSelection`, `makeSameSize`, `spaceEvenly` and
+`centerInParent` do nothing. Handles are drawn hollow. Creating controls,
+`setProps`, deleting, copy and paste, z-order, `setTabOrder` and undo stay
+possible.
+
+## Stand-in classes
+
+A form may hold objects of classes only its program has, such as
+`Badge = ref object of Panel`. A designer registers a stand-in with
+`registerStandIn("Badge", classByName("Panel"))` and the form loads with a
+`Panel` that answers `Badge`, labelled with that name on the design surface.
+See [the property registry](form-files.md#stand-in-classes).
+
 ## Creating controls
 
 ```nim
