@@ -31,6 +31,9 @@ type
       ## again, even to the same handler name as the ancestor (the descendant
       ## then means its own `proc name(self: Descendant, ...)`). Written back
       ## by `formToNfm`; run-time only.
+    designClass*: RootRef
+      ## Set only on a designer stand-in for a class the program does not know
+      ## (dsl/props.nim `registerStandIn`); nil otherwise.
     ancestorFile*, ancestorPath*: string
       ## On the root of an inherited form loaded at run time: the `ancestor`
       ## path as the form file wrote it, and the resolved path it was read from.

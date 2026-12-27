@@ -65,7 +65,7 @@ import ../core/[design, layout]
 from ../dsl/nfmsyntax import isReservedFieldName
 from ../dsl/props import Obj, PropValue, PropKind, pkBool, pkInt, pkFloat, pkObject, pkEvent,
                          PropInfo, ClassInfo, pvBool, classOf, classByName, isA, findProp,
-                         propsOf, getProp, setProp, `==`
+                         propsOf, getProp, setProp, noteStored, forgetStored, `==`
 export design, Obj, PropValue
 
 type
@@ -122,6 +122,7 @@ type
     before, after: PropValue
     flagName: string             ## `defaultWhen` bool flag (e.g. `parentFont`, `parentColor`)
     flagBefore, flagAfter: bool
+    noted: bool                  ## this step made a stand-in store the property
     ownedProp: string            ## when `name` is a `defaultWhen` flag, the governed prop
     ownedBefore: PropValue       ## own value before enabling the flag (restored on undo)
 
@@ -561,6 +562,14 @@ func canUndo*(d: FormDesigner): bool = d.fUndo.len > 0
 func canRedo*(d: FormDesigner): bool = d.fRedo.len > 0
 func nonVisuals*(d: FormDesigner): seq[NonVisualTile] = d.fTiles
 
+proc visiblePart(d: FormDesigner, c: Control): RectF =
+  ## `boundsOf` without what scroll boxes and parents cut off.
+  result = d.boundsOf(c)
+  var p = c.parent
+  while p != nil and p != d.scope:
+    result = intersect(result, d.boundsOf(p))
+    p = p.parent
+
 proc overlayRects(d: FormDesigner): seq[RectF] =
   for c in d.fSel:
     if not c.isTile: result.add d.boundsOf(c).inflate(HandleSize + 2)
@@ -914,6 +923,9 @@ proc applyEdit(d: FormDesigner, pe: PropEdit, undone: bool) =
     else:
       q.set(pe.target, nv)
   except CatchableError: return
+  if pe.noted:
+    if undone: forgetStored(pe.target, pe.name)
+    else: noteStored(pe.target, pe.name)
   if d.onPropertyChanged != nil: d.onPropertyChanged(d, pe.target, pe.name, cur, nv)
 
 proc undo*(d: FormDesigner): bool =
@@ -997,7 +1009,7 @@ proc setProps*(d: FormDesigner, targets: openArray[Obj], name: string,
         flagName: (if fp != nil: fp.name else: ""),
         flagBefore: flagBefore, flagAfter: flagAfter,
         ownedProp: (if op != nil: op.name else: ""),
-        ownedBefore: ownedBefore)])
+        ownedBefore: ownedBefore, noted: noteStored(t, name))])
       if d.onPropertyChanged != nil: d.onPropertyChanged(d, t, name, old, nv)
   finally:
     d.endGroup()
@@ -1271,8 +1283,10 @@ proc insertNew*(d: FormDesigner, parent: Container, c: Control,
   ## accept `c`.
   if not d.canAccept(parent, c): return false
   if c.name.len == 0:
-    c.name = if d.nameControl != nil: d.nameControl(d, c, className)
-             else: d.uniqueName(className)
+    let cls = if className.len == 0 and c.designClass != nil: classOf(c).name
+              else: className
+    c.name = if d.nameControl != nil: d.nameControl(d, c, cls)
+             else: d.uniqueName(cls)
   if c.owner == nil:
     let o = if d.componentOwner != nil: d.componentOwner else: Component(d.scope)
     o.insertComponent(c)
@@ -2066,11 +2080,39 @@ proc paintInherited(d: FormDesigner, cv: Canvas, c: Container, t: Theme) =
       cv.line(f.x + 7, f.y + 2, f.x + 7, f.y + 5, hex"#ffffff", 1)
     if k of Container: d.paintInherited(cv, Container(k), t)
 
+proc paintStandIns(d: FormDesigner, cv: Canvas, c: Container, t: Theme) =
+  ## The class name in the top left corner of every stand-in.
+  template label(k: Control) =
+    if k.designClass != nil:
+      let r = d.visiblePart(k)
+      if not r.isEmpty:
+        var f = t.font
+        f.size = f.size * 0.8
+        let name = classOf(k).name
+        let size = cv.measureText(name, f)
+        let flag = if k.inherited: 10'f32 else: 1'f32
+        let chip = rectF(r.x + flag, r.y + 1, size.w + 6, size.h)
+        cv.pushClip(r)
+        cv.fillRect(chip, t.surface.withAlpha(215))
+        cv.textRect(name, f, chip, t.textMuted, taCenter, vaCenter, ellipsis = false)
+        cv.popClip()
+  if c of PageControl:
+    let ap = PageControl(c).activePage
+    if ap != nil and ap.visible:
+      label(Control(ap))
+      d.paintStandIns(cv, ap, t)
+    return
+  for k in c.children:
+    if k.isInternal or not k.visible: continue
+    if k of Container: d.paintStandIns(cv, Container(k), t)
+    label(k)
+
 proc paintOverlay(d: FormDesigner, cv: Canvas) =
   let t = d.scope.theme
   d.paintInherited(cv, d.scope, t)
   if d.fShowGrid and d.hasGrid: d.paintGrid(cv, t)
   if d.fShowHidden: d.paintHidden(cv, d.scope, t)
+  d.paintStandIns(cv, d.scope, t)
   for tl in d.fTiles:
     paintTile(cv, tl, t)
     if tl.component != nil and tl.component.inherited:
