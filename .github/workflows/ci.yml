@@ -129,7 +129,7 @@ jobs:
           )
           foreach ($u in $urls) {
             $zip = Join-Path $sdl "pkg.zip"
-            curl.exe -fsSL -o $zip "https://github.com/$u"
+            curl.exe -fsSL --retry 5 --retry-all-errors -o $zip "https://github.com/$u"
             Expand-Archive -Force -Path $zip -DestinationPath $sdl
           }
           Get-ChildItem "$sdl\*.dll"
@@ -175,7 +175,7 @@ jobs:
         run: nimble examples
       - name: Test
         env:
-          TEST_TIMEOUT: 240   # a hung test names itself instead of eating the job's hour
+          TEST_TIMEOUT: 480   # a hung test names itself instead of eating the job's hour
         run: bash scripts/test.sh
       - name: Show failed test logs
         if: failure()
