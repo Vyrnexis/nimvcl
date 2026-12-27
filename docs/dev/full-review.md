@@ -12,13 +12,12 @@ keeps what is left: decisions, notes for the port, and what was not covered.
 These change behaviour or the public API, so nothing was done yet. Rows 1, 3, 4 and 7
 (`PrintDialog` asks before it replaces a file, keys for `Splitter`, wheel and Page keys
 for `FloatSpinEdit`, `CodeEdit.deleteSelection` and `pasteText`) were agreed on and done
-on 26 December 2026.
+on 26 December 2026. Rows 2 (`Notifier` listens until a notification is closed) and 6
+(`RadioGroup` chooses nothing when its item is gone) followed in 0.11.2 and 0.11.3.
 
 | # | Now | Recommendation |
 |---|---|---|
-| 2 | A `Notifier` stops listening after five minutes for a notification without a time limit | Listen until it is closed, at a slower pace after five minutes |
 | 5 | Screen readers get no role or name for dock tabs, `ColorSwatchGrid`, `Splitter` and the panels of a `StatusBar`, and do not see the single links of a `LinkLabel` or `RichView` | Add a link role and virtual items, together with the roadmap item "Controls describe their own accessibility role" |
-| 6 | `RadioGroup.items =` moves the choice to the last item without an event when the list gets shorter | Set `itemIndex` to -1, as `ComboBox` does |
 | 8 | A saved window position is checked against the screens by NimRAD itself (`onSomeDisplay`), with a copy of nimvcl's scaling rules | Offer that check in nimvcl; `FormStorage` needs the same |
 | 9 | NimRAD sends screen readers a whole new picture of its windows ten times a second | Report changes from the controls, with the roadmap item of row 5 |
 
