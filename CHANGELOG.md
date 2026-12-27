@@ -5,7 +5,7 @@ All notable changes to nimvcl are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Before 1.0 the API can still change
 between minor versions.
 
-## [Unreleased]
+## [0.11.2] - 2026-12-27
 
 - `core/fdwatch`: `watchFd(fd, onReady)` runs a handler on the UI thread when a
   descriptor can be read, without a polling timer (Linux; nil elsewhere).
