@@ -634,6 +634,7 @@ proc resetTabRound(d: FormDesigner) =
   d.fTabDone.setLen 0
 
 proc overlayRects(d: FormDesigner): seq[RectF] =
+  result = @[]
   for c in d.fSel:
     if not c.isTile: result.add d.boundsOf(c).inflate(HandleSize + 2)
   if d.fSel.len == 1 and d.fSel[0] of Splitter:
