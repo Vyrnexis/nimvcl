@@ -5,6 +5,20 @@ All notable changes to nimvcl are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Before 1.0 the API can still change
 between minor versions.
 
+## [0.11.3] - 2026-12-27
+
+### Fixed
+
+- Printing on Windows: when the printer's driver does not take the orientation,
+  paper or number of copies, `Printer.endDoc` raises "The printer does not accept
+  these settings". The document was printed with other settings before. A printer
+  without settings still prints one portrait copy on the paper that is in it.
+- `CodeEdit`: a click, or the mouse over a word, in a line with emoji, combining
+  accents and wide characters side by side hits the character under it, not a
+  neighbour.
+- `RadioGroup`: a shorter list of `items` without the chosen row chooses nothing,
+  as in a `ComboBox`, instead of its last item.
+
 ## [0.11.2] - 2026-12-27
 
 - `core/fdwatch`: `watchFd(fd, onReady)` runs a handler on the UI thread when a

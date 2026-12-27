@@ -115,6 +115,14 @@ block radioAndCheckGroupTest:
   rg.itemIndex = 1
   doAssert rg.itemIndex == 1
   doAssert rgChanges == 4
+  # a shorter list does not choose another item on its own
+  rg.items = @["Fast"]
+  doAssert rg.itemIndex == -1 and rgChanges == 4
+  doAssert not RadioButton(rg.children[0]).checked
+  rg.items = @["Fast", "Balanced", "Thorough"]
+  rg.itemIndex = 1
+  doAssert rgChanges == 5
+  rgChanges = 4
 
   let cg = newCheckGroup(f, "Flags", 200, 10, 180, 120)
   cg.name = "FlagsGroup"

@@ -4,7 +4,7 @@
 import std/[unittest, os, strutils, tempfiles]
 import nimvcl
 import nimvcl/graphics/pdf
-import nimvcl/platform/printing
+import nimvcl/platform/printing {.all.}
 import nimvcl/dsl/[props_std, nfm]
 import ./filelimit
 
@@ -272,6 +272,54 @@ if [ "$1" = -e ]; then echo Office; echo Home_2; else echo "system default desti
       p.resolution = 72
       p.beginDoc()
       expect PrintError: p.endDoc()
+
+suite "settings of a Windows printer":
+  # a stand-in for the driver: the size it tells, and the calls that fail
+  const
+    Size = 220
+    Good = 1'i32                                   # IDOK
+  type Buffer = ptr UncheckedArray[uint8]
+  func short(p: pointer, at: int): int = int(cast[ptr int16](addr cast[Buffer](p)[at])[])
+
+  test "the settings of the job reach the driver, and the rest stays":
+    var modes: seq[uint32] = @[]
+    let job = PrintJob(landscape: true, paperCode: 11, copies: 3)
+    let got = job.driverSettings(proc(output, input: pointer, mode: uint32): int32 =
+      modes.add mode
+      if output == nil: return Size
+      if input == nil:
+        cast[Buffer](output)[Size - 1] = 77          # the driver's own part
+        cast[Buffer](output)[DmFields + 1] = 0x80
+      Good)
+    check modes == @[0'u32, DmOut, DmIn or DmOut] and got.len * 8 >= Size
+    let p = cast[Buffer](addr got[0])
+    check short(p, DmOrientation) == 2 and short(p, DmPaperSize) == 11 and short(p, DmCopies) == 3
+    check p[DmFields] == 3 and p[DmFields + 1] == 0x81 and p[Size - 1] == 77
+
+  test "a driver that fails is an error, not other settings":
+    for bad in [DmOut, DmIn or DmOut]:
+      var message = ""
+      try:
+        discard PrintJob(copies: 1).driverSettings(
+          proc(output, input: pointer, mode: uint32): int32 =
+            (if mode == bad: -1'i32 elif output == nil: Size else: Good))
+      except IOError as e: message = e.msg
+      check message == "The printer does not accept these settings"
+
+  test "without settings only what the printer does anyway is printed":
+    for size in [-1'i32, 0, DmCopies]:
+      check PrintJob(copies: 1).driverSettings(
+        proc(output, input: pointer, mode: uint32): int32 = size).len == 0
+    const (W, H) = (595.28'f32, 841.89'f32)          # A4
+    let page = PdfPage(width: W, height: H)
+    var job = PrintJob(copies: 1, paperCode: 9, pages: @[page, page])
+    check job.printsAsItIs(W, H) and job.printsAsItIs(595, 842)
+    check not job.printsAsItIs(612, 792) and not job.printsAsItIs(H, W)
+    job.copies = 2
+    check not job.printsAsItIs(W, H)
+    job.copies = 1
+    job.landscape = true
+    check not job.printsAsItIs(W, H) and not job.printsAsItIs(H, W)
 
 suite "print dialog":
   setup: Application.init()

@@ -214,8 +214,10 @@ proc rebuildRadioButtons(rg: RadioGroup) =
 func items*(rg: RadioGroup): seq[string] = rg.fItems
 
 proc `items=`*(rg: RadioGroup, v: seq[string]) =
+  ## Replaces the items. The row number of the choice stays; without such a row
+  ## nothing is chosen, as in a `ComboBox`. No `onChange`.
   rg.fItems = v
-  if rg.fItemIndex >= v.len: rg.fItemIndex = v.len - 1
+  if rg.fItemIndex >= v.len: rg.fItemIndex = -1
   rg.rebuildRadioButtons()
 
 func itemIndex*(rg: RadioGroup): int = rg.fItemIndex

@@ -463,8 +463,33 @@ proc hitCol(e: CodeEdit, text: string, sp: RowSpan, x: float32, nearest: bool): 
       w = a
       j = i + 1
     else:
-      j = nextCluster(text, i)
-      w = e.clusterW(text, i, j)
+      # Characters that are not ASCII are drawn and measured as one run (`walkTo`),
+      # which is not as wide as the sum of them: measure it here too.
+      let run = if ch < '\x80': i + 1 else: i        # a letter with a combining mark
+      let runX = if ch < '\x80': cx + a else: cx
+      var runEnd = run
+      while runEnd < stop and text[runEnd] >= '\x80': inc runEnd
+      template xAt(at: int): float32 =
+        if at <= i: cx else: runX + e.measureRun(text[run ..< at])
+      var cuts = @[i]                                # where its characters begin
+      var first = 0
+      while cuts[^1] < runEnd:
+        # some at first, then twice as many: the run can be very long
+        let last = first + max(cuts.len, 32)
+        while cuts.len <= last and cuts[^1] < runEnd:
+          cuts.add min(nextCluster(text, cuts[^1]), runEnd)
+        if x < xAt(cuts[^1]):
+          var lo = first                             # the character begins at or before x
+          var hi = cuts.high                         # and this one after it
+          while hi - lo > 1:
+            let mid = (lo + hi) div 2
+            if x < xAt(cuts[mid]): hi = mid else: lo = mid
+          let left = xAt(cuts[lo])
+          return if not nearest or x - left < (xAt(cuts[hi]) - left) / 2: cuts[lo] else: cuts[hi]
+        first = cuts.high
+      cx = xAt(runEnd)
+      i = runEnd
+      continue
     if x < cx + w:
       return if not nearest or x - cx < w / 2: i else: j
     cx += w

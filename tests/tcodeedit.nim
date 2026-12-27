@@ -585,6 +585,22 @@ suite "codeedit":
     e.tabWidth = 8
     check abs(e.pointOfPos((0, 1)).x - o - 8 * a) < 0.01
 
+  test "a click between emoji and wide characters lands on the right one":
+    # drawn as one run, which is not as wide as its characters one by one
+    let f = newShown()
+    let e = f.mk("")
+    for text in ["世界👩\u200D💻世界x", "👩\u200D💻世👩\u200D💻é世y", "e\u0301世e\u0301界 z",
+                 "世界é".repeat(60) & "end"]:
+      e.text = text
+      settle(f)
+      var col = 0
+      while true:
+        let p = e.pointOfPos((0, col))
+        checkpoint "col " & $col & " of " & text
+        check e.posAtPoint(p.x + 0.1, p.y + 3) == (0, col)
+        if col >= text.len: break
+        col = nextCluster(text, col)
+
   test "mouse: click, shift+click, drag, double and triple click":
     let f = newShown()
     let e = f.mk("hello world\nsecond line\nthird")

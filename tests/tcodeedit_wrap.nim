@@ -261,8 +261,7 @@ suite "word wrap: everything together":
         if e.isLineVisible(l): total += starts.len + 1
       check e.contentH == 8 + float64(total) * float64(e.rowHeight)
       let l = e.topLine
-      # (joined emoji next to other wide characters measure differently as a run)
-      if e.isLineVisible(l) and e.stickyHeaders.len == 0 and "👩" notin e.lineAt(l):
+      if e.isLineVisible(l) and e.stickyHeaders.len == 0:
         for c in [0, e.lineAt(l).len div 2, e.lineAt(l).len]:
           var col = 0                 # the caret stop at or before c
           while col < c and nextCluster(e.lineAt(l), col) <= c:
@@ -270,6 +269,7 @@ suite "word wrap: everything together":
           let p: CodePos = (l, col)
           let at = e.pointOfPos(p)
           if at.y >= 0 and at.y < e.viewport.bottom:
+            checkpoint "col " & $col & " of " & escape(e.lineAt(l))
             check e.posAtPoint(at.x + 0.1, at.y + 2) == p
     f.free()
 
