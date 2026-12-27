@@ -20,7 +20,7 @@
 ## via `runOnUi` using an integer item ID lookup table so the `{.cdecl.}`
 ## callback never touches GC-managed Nim state directly.
 
-import std/tables
+import std/[os, tables, times]
 import sdl3 except Color
 from sdl3_image import nil
 import ../platform/[events, sni]
@@ -30,6 +30,7 @@ import ./[common, imagelist, menus]
 
 const
   PollIntervalMs = 100
+  MaxMenuIcons = 256
   SeparatorIdBase = 0x40000000'i32   ## menu ids of separators (they have no item id)
 
 # `nim-lang/sdl3` declares `createTray(icon: Surface, ...)` by value instead of
@@ -103,7 +104,10 @@ type
     fMenuDirty: bool
     onClick*: TrayClickEvent       ## left click on the icon (StatusNotifierItem backend only)
 
+type MenuIconKey = tuple[path: string, changed: times.Time, size: BiggestInt]
+
 var
+  menuIcons: Table[MenuIconKey, seq[byte]]      ## see `menuIconFor`
   itemRegistry: Table[int, TrayMenuItem]
   nextItemId = 1
   nextSeparatorId = SeparatorIdBase
@@ -327,6 +331,20 @@ proc setTooltip*(t: TrayIcon, text: string) =
   if t.fTray != nil:
     setTrayTooltip(t.fTray, if text.len > 0: text.cstring else: nil)
 
+proc menuIconFor(path: string): seq[byte] =
+  ## `loadMenuIconPng`, remembered while the file stays the same: programs rebuild
+  ## a menu for any change in it, and entries often share a default icon.
+  if path.len == 0: return
+  var key: MenuIconKey
+  try:
+    let info = getFileInfo(path)
+    key = (path, info.lastWriteTime, info.size)
+  except OSError: return
+  menuIcons.withValue(key, png): return png[]
+  result = loadMenuIconPng(path)
+  if menuIcons.len >= MaxMenuIcons: menuIcons.clear()
+  menuIcons[key] = result
+
 proc setIcon*(item: TrayMenuItem, iconPath: string) =
   ## Sets the icon of a tray menu item from an image file; "" removes it. A
   ## file that cannot be read shows no icon. Menu item icons appear only with
@@ -336,7 +354,9 @@ proc setIcon*(item: TrayMenuItem, iconPath: string) =
   item.fIconPath = iconPath
   item.fIconImageId = 0
   item.fIconImageGen = 0
-  item.fIconPng = loadMenuIconPng(iconPath)
+  let png = menuIconFor(iconPath)
+  if png == item.fIconPng: return
+  item.fIconPng = png
   if item.fOwner != nil:
     item.fOwner.fMenuDirty = true
 
@@ -418,9 +438,9 @@ proc setEnabled*(item: TrayMenuItem, enabled: bool) =
   ## Enables or disables a tray menu item.
   if item == nil or item.isSeparator:
     return
-  item.enabled = enabled
-  if item.fOwner != nil:
+  if item.enabled != enabled and item.fOwner != nil:
     item.fOwner.fMenuDirty = true
+  item.enabled = enabled
   if item.fHandle != nil:
     setTrayEntryEnabled(item.fHandle, enabled)
 
@@ -428,9 +448,9 @@ proc setChecked*(item: TrayMenuItem, checked: bool) =
   ## Updates the checked state of a checkbox tray menu item.
   if item == nil or item.isSeparator:
     return
-  item.checked = checked
-  if item.fOwner != nil:
+  if item.checked != checked and item.fOwner != nil:
     item.fOwner.fMenuDirty = true
+  item.checked = checked
   if item.fHandle != nil:
     setTrayEntryChecked(item.fHandle, checked)
 
@@ -438,9 +458,9 @@ proc setCaption*(item: TrayMenuItem, caption: string) =
   ## Updates the label of a tray menu item.
   if item == nil or item.isSeparator:
     return
-  item.caption = caption
-  if item.fOwner != nil:
+  if item.caption != caption and item.fOwner != nil:
     item.fOwner.fMenuDirty = true
+  item.caption = caption
   if item.fHandle != nil:
     setTrayEntryLabel(item.fHandle, caption.cstring)
 

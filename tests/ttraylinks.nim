@@ -2,7 +2,7 @@
 ## Headless-safe under SDL_VIDEO_DRIVER=offscreen SDL_RENDER_DRIVER=software.
 ## Live StatusNotifierItem checks are skipped when no tray host or `gdbus` is present.
 
-import std/[unittest, os, osproc, streams, strutils, monotimes, times, importutils]
+import std/[unittest, os, osproc, streams, strutils, tables, monotimes, times, importutils]
 from sdl3_image import nil
 import nimvcl/core/[control, design, form, input, application]
 import nimvcl/graphics/[color, image]
@@ -32,6 +32,38 @@ proc writeTestPng(name: string, width, height: int, c: Color): string =
   result = getTempDir() / ("nimvcl_traylinks_" & $getCurrentProcessId() & "_" & name)
   let img = newImage(width, height, c)
   doAssert sdl3_image.savePNG(img.surface, result.cstring)
+
+suite "tray menu entry changes":
+  test "a menu icon is read again only when its file changes":
+    Application.init()
+    let png = writeTestPng("cache.png", 32, 32, rgb(255, 0, 0))
+    defer: removeFile(png)
+    let red = menuIconFor(png)
+    check red.len > 0
+    check menuIconFor(png) == red
+    let known = menuIcons.len
+    discard menuIconFor(png)
+    check menuIcons.len == known
+    doAssert sdl3_image.savePNG(newImage(32, 32, rgb(0, 0, 255)).surface, png.cstring)
+    setLastModificationTime(png, getTime() + initDuration(seconds = 5))
+    let blue = menuIconFor(png)
+    check blue.len > 0 and blue != red
+    removeFile(png)
+    check menuIconFor(png).len == 0
+
+  test "setting what an entry already has does not send the menu again":
+    let t = newTrayIcon()
+    privateAccess(TrayIcon)
+    let item = t.addItem("One", nil)
+    t.fMenuDirty = false
+    item.setCaption("One")
+    item.setEnabled(true)
+    item.setChecked(false)
+    item.setIcon("")
+    check not t.fMenuDirty
+    item.setCaption("Two")
+    check t.fMenuDirty and item.caption == "Two"
+    t.destroy()
 
 suite "SNI in-memory image helpers":
   setup:
