@@ -25,7 +25,7 @@ import sdl3 except Color
 from sdl3_image import nil
 import ../platform/[events, sni]
 import ../graphics/image
-import ../core/[component, control, design, form, input, application, timer]
+import ../core/[component, control, design, form, input, application, timer, fdwatch]
 import ./[common, imagelist, menus]
 
 const
@@ -100,7 +100,8 @@ type
     fMenu: TrayMenu
     fItems: seq[TrayMenuItem]      ## manual items (used while `fPopupMenu == nil`)
     fSni: Sni
-    fPoll: Timer
+    fPoll: Timer                   ## only without `fWatch`, or to follow `fPopupMenu`
+    fWatch: FdWatch                ## answers the desktop as soon as it asks
     fMenuDirty: bool
     onClick*: TrayClickEvent       ## left click on the icon (StatusNotifierItem backend only)
 
@@ -662,6 +663,8 @@ proc refreshMenu*(t: TrayIcon) =
     return
   t.syncPopupMenu()
 
+proc startPolling(t: TrayIcon)
+
 proc `popupMenu=`*(t: TrayIcon, value: PopupMenu) =
   ## Attaches a `PopupMenu` to drive the tray icon's context menu (nil detaches
   ## and restores any manually added `TrayMenuItem`s).
@@ -689,6 +692,7 @@ proc `popupMenu=`*(t: TrayIcon, value: PopupMenu) =
         attachNativeEntry(t.fMenu, item)
   t.fMenuDirty = true
   t.syncMenu()
+  t.startPolling()
 
 # ------------------------------------------------------------- SNI & lifecycle
 
@@ -722,6 +726,24 @@ proc sniAboutToShow(t: TrayIcon): bool =
   t.syncMenu()
   t.fPopupMenu != nil and snapshot(t.fPopupItems) != before
 
+proc startPolling(t: TrayIcon) =
+  ## Also restarts what `Application.shutdown` stopped.
+  if t.fSni == nil: return
+  if not t.fWatch.active:
+    t.fWatch = watchFd(t.fSni.pollFd,
+      proc() =
+        t.poll()
+        if t.fSni.pollFd < 0: t.fWatch.stop(),      # the bus is gone
+      proc(): bool =
+        t.fSni.pollFd >= 0 and (t.fMenuDirty or t.fSni.hasPending))
+  # Nothing announces a change inside a `PopupMenu`, so that one is compared.
+  let ticking = not t.fWatch.active or t.fPopupMenu != nil
+  if ticking and t.fPoll == nil:
+    t.fPoll = newTimer(t, PollIntervalMs)
+    t.fPoll.onTimer = proc (sender: Timer) =
+      t.poll()
+  if t.fPoll != nil: t.fPoll.enabled = ticking
+
 proc showSni(t: TrayIcon): bool =
   let name =
     if Application.appId.len > 0: Application.appId
@@ -740,10 +762,7 @@ proc showSni(t: TrayIcon): bool =
     t.sniMenuClicked(id)
   t.fSni.onAboutToShow = proc (id: int32): bool =
     t.sniAboutToShow()
-  t.fPoll = newTimer(t, PollIntervalMs)
-  t.fPoll.onTimer = proc (sender: Timer) =
-    t.poll()
-  t.fPoll.enabled = true
+  t.startPolling()
   true
 
 proc isInsideDesignScope(c: Control): bool =
@@ -797,8 +816,7 @@ proc show*(t: TrayIcon) =
     return
   t.clearPendingShow()
   if t.fVisible and t.available:
-    if t.fPoll != nil:
-      t.fPoll.enabled = true      # `Application.shutdown` stops all timers
+    t.startPolling()
     if t.fPopupMenu != nil:
       t.syncPopupMenu()
       t.registerLivePopup()
@@ -844,6 +862,7 @@ proc hide*(t: TrayIcon) =
   t.unregisterLivePopup()
   detach(t.fItems)
   detach(t.fPopupItems)
+  t.fWatch.stop()
   if t.fPoll != nil:
     t.fPoll.free()
     if t.fPoll.owner != nil:
@@ -882,8 +901,7 @@ proc `visible=`*(t: TrayIcon, value: bool) =
   if value:
     if t.fVisible and t.available:
       t.clearPendingShow()
-      if t.fPoll != nil:
-        t.fPoll.enabled = true
+      t.startPolling()
       return
     if t.canShowNow():
       t.show()

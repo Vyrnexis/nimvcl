@@ -683,6 +683,14 @@ func watcherTrackingActive*(s: Sni): bool =
   ## True when `s` is connected and subscribed to watcher restarts.
   s != nil and s.conn.p != nil and s.watcherTracked
 
+proc pollFd*(s: Sni): cint =
+  ## The socket to wait on before the next `poll`; -1 when not connected.
+  if s == nil: -1.cint else: busFd(s.conn.p)
+
+proc hasPending*(s: Sni): bool =
+  ## Requests already read from the socket wait for `poll`.
+  s != nil and busPending(s.conn.p)
+
 proc close*(s: Sni) =
   ## Drops the connection, which removes the item from the tray. Idempotent.
   if s == nil or s.conn.p == nil: return

@@ -72,7 +72,7 @@ actions into the native tray menu (and keeps them in sync).
 | `addSubmenu(caption, enabled = true, iconPath = "")` | Appends a submenu item |
 | `addSeparator()` / `addSeparator(parent)` | Appends a separator line at top level or inside a submenu |
 | `clearMenu()` / `clearChildren(parent)` | Removes all items (or all items in a submenu) and unregisters their callbacks |
-| `poll()` | Services pending SNI D-Bus requests; runs automatically via an internal 100 ms `Timer` during `Application.run` |
+| `poll()` | Services pending SNI D-Bus requests; runs automatically during `Application.run`: when the connection has data on Linux, or via an internal 100 ms `Timer` where descriptors cannot be watched or a `popupMenu` is linked |
 
 Item update helpers on `TrayMenuItem`: `setCaption(text)`, `setEnabled(bool)`,
 `setChecked(bool)`, `setIcon(path)`.
