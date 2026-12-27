@@ -705,6 +705,7 @@ proc pump(a: TApplication, timeoutMs: int) =
   # unwound since, say from an idle hook) must not wait for another event
   if a.runPendingQuit(): return     # the loop re-checks whether the app is over
   let waitMs = a.effectiveWaitMs(timeoutMs)
+  if waitMs != 0 and openForms().len == 0: ensureWakeWindow()
   var pe: PlatformEvent
   if waitPlatformEvent(pe, waitMs):
     a.safeDispatch(pe)

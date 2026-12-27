@@ -48,6 +48,7 @@ type
 var
   evWake, evTimer: uint32   # registered user event types (0 until initEvents)
   sdlInitialised = false
+  wakeWindow: Window       ## see `ensureWakeWindow`
   ttfInitialised = false
   wakePending: Atomic[bool]  # a wake event is queued and not yet translated
 
@@ -77,6 +78,14 @@ proc initPlatform*() =
   sdlInitialised = true
   openPosts()
 
+proc ensureWakeWindow*() =
+  ## Gives an application without windows (a tray icon) a hidden one. SDL can only
+  ## sleep until an event when it has a window to wake; without one it looks for
+  ## events every millisecond. The window is never shown and has no renderer.
+  when defined(posix) and not defined(macosx):
+    if wakeWindow == nil and sdlInitialised and hasDisplay():
+      wakeWindow = createWindow("", 1, 1, WINDOW_HIDDEN)
+
 proc quitPlatform*() =
   ## Quits SDL_ttf and SDL; a later `initPlatform` starts them again.
   closePosts()
@@ -86,6 +95,7 @@ proc quitPlatform*() =
   if sdlInitialised:
     quitSdl()
     clearTimers()
+    wakeWindow = nil           # `quitSdl` destroyed it
     sdlInitialised = false
     evWake = 0
     evTimer = 0
