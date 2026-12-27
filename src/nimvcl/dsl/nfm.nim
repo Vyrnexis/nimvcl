@@ -31,7 +31,7 @@
 ## `formToNfm`, `nfmToFormMacro`.
 
 import std/syncio
-import std/[strutils, tables, os, sets, hashes, math]
+import std/[strutils, tables, os, sets, hashes, math, sequtils]
 import ../graphics/[color, image]
 import ../core/[component, control, form, timer, datamodule]
 import ../controls/[common, frame, menus, listview, actions, flowpanel, docking, inspector, toolbar, checkbox, button, radiobutton, toggleswitch, trayicon]
@@ -93,6 +93,7 @@ type
     ## How `loadNfm` treats problems and handlers.
     frameStack: seq[string]
     snapshot: bool
+    standIns: Table[string, ClassInfo]   ## classes of live objects, ahead of the registry
     strict*: bool                 ## true: unknown classes/properties/handlers raise `NfmError`; false: they are skipped and listed in `warnings`
     baseDir*: string              ## image paths of the file (`picture = 'images/a.png'`) are relative to this folder; "" = the folder of the form file (or the current one)
     overrideHandlers*: HandlerResolver
@@ -114,6 +115,10 @@ proc notifyHandlers*(table: Table[string, NotifyEvent]): HandlerResolver =
     if eventType == "NotifyEvent" and table.hasKey(handler):
       HandlerBox[NotifyEvent](fn: table[handler])
     else: nil
+
+proc findClass(opt: NfmOptions, name: string): ClassInfo =
+  result = opt.standIns.getOrDefault(name)
+  if result == nil: result = classByName(name)
 
 proc problem(opt: NfmOptions, file: string, line, col: int, msg: string) =
   if opt.strict: raise nfmError(file, line, col, msg)
@@ -335,7 +340,7 @@ proc buildTree(node: NfmNode, parent, rootOwner: Obj, file: string, opt: NfmOpti
       pendingOverrides.add PendingOverride(frame: instance, node: node, local: local,
                                            file: file, baseDir: host.parentDir())
     return
-  var ci = classByName(node.className)
+  var ci = opt.findClass(node.className)
   if ci == nil:
     opt.problem(file, node.line, node.col,
                 "unknown class `" & node.className & "` (not registered with registerClass)")
@@ -364,6 +369,16 @@ proc buildTree(node: NfmNode, parent, rootOwner: Obj, file: string, opt: NfmOpti
   for c in node.children:
     buildTree(c, obj, rootOwner, file, opt, byName, built, pendingOverrides, partialRoot)
 
+proc took(info: PropInfo, o: Obj, given: PropValue): bool =
+  ## Whether `o` has the value it was just given. The base of a stand-in may
+  ## limit it (`position` 500 under its own `max` of 100) where the real class
+  ## would not.
+  let now = info.get(o)
+  case info.kind
+  of pkImage, pkImages: true                    # a path is never changed
+  of pkFloat: float32(now.f) == float32(given.f)     # most are stored as float32
+  else: now == given
+
 proc applyProps(b: Built, file: string, opt: NfmOptions,
                 byName: Table[string, Obj], baseDir: string) =
   # a file written before a property depended on another (`tabIndex` ahead of
@@ -386,6 +401,15 @@ proc applyProps(b: Built, file: string, opt: NfmOptions,
       else: Component(b.obj).designTop = v
       continue
     let info = b.ci.findProp(p.name)
+    # what a stand-in's base cannot take is kept for saving, not reported
+    template keep() =
+      keepProp(b.obj, p)
+      if b.node.inherited and p.name.isEventProp and
+         p.name notin Component(b.obj).handlerOverrides:
+        Component(b.obj).handlerOverrides.add p.name
+    if info == nil and b.ci.isStandIn:
+      keep()
+      continue
     if info == nil:
       opt.problem(file, p.line, p.col,
                   "class `" & b.ci.name & "` has no property `" & p.name & "`")
@@ -408,14 +432,20 @@ proc applyProps(b: Built, file: string, opt: NfmOptions,
                         "no handler `" & p.value.text & "` for the event `" & p.name &
                         "` (" & info.typeName & ")")
       else:
-        info.set(b.obj, convertValue(info, p.value, file, byName, opt, baseDir))
+        let given = convertValue(info, p.value, file, byName, opt, baseDir)
+        info.set(b.obj, given)
+        if b.ci.isStandIn and not info.took(b.obj, given): keep()
+        else: dropKept(b.obj, p.name)
+      noteStored(b.obj, p.name)
     except NfmError as e:
       # a value of the wrong type: skipped with a warning unless strict
-      if opt.strict: raise
-      opt.warnings.add e.msg
+      if b.ci.isStandIn and info.kind != pkEvent: keep()
+      elif opt.strict: raise
+      else: opt.warnings.add e.msg
     except PropError, ValueError:
       let e = getCurrentException()
-      opt.problem(file, p.line, p.col, "property `" & p.name & "`: " & e.msg)
+      if b.ci.isStandIn and info.kind != pkEvent: keep()
+      else: opt.problem(file, p.line, p.col, "property `" & p.name & "`: " & e.msg)
 
 proc markInherited(o: Obj, seen: var HashSet[Obj]) =
   if seen.containsOrIncl(o): return
@@ -439,7 +469,7 @@ proc overlay(n: NfmNode, o: Obj, fileName: string, owner: Component, opt: NfmOpt
         continue
       let co = byName[c.name]
       let ci = classOf(co)
-      let want = classByName(c.className)
+      let want = opt.findClass(c.className)
       if ci == nil or want == nil or ci != want:
         opt.problem(fileName, c.line, c.col,
                     "`" & c.name & "` is a `" & (if ci == nil: "?" else: ci.name) &
@@ -478,7 +508,7 @@ proc applyOverrides(pendingOverrides: seq[PendingOverride], opt: NfmOptions,
         opt.problem(po.file, item.line, item.col, "missing frame child " & item.name)
         continue
       let ci = classOf(target)
-      let want = classByName(item.className)
+      let want = opt.findClass(item.className)
       if ci == nil or want == nil or ci != want:
         opt.problem(po.file, item.line, item.col,
                     "`" & item.name & "` is a `" & (if ci == nil: "?" else: ci.name) &
@@ -528,6 +558,7 @@ proc linkedFrameImpl(node: NfmNode, parent, rootOwner: Obj, file: string,
       let inert = newNfmOptions(strict = opt.strict)
       inert.designMode = true
       inert.snapshot = true
+      inert.standIns = opt.standIns
       inert.frameStack = opt.frameStack
       var originals = initTable[string, Obj]()
       var defaults: seq[Built] = @[]
@@ -843,6 +874,7 @@ proc ownProps(o: Obj, ctx: SaveCtx): seq[NfmProp] =
   ## An object reference is written only when its target is part of the saved
   ## tree (`ctx.scope`, when set): a deleted component another one still points
   ## at would make a file that cannot be loaded.
+  result = @[]
   let ci = classOf(o)
   if o of Component:
     let c = Component(o)
@@ -854,29 +886,52 @@ proc ownProps(o: Obj, ctx: SaveCtx): seq[NfmProp] =
     if p.kind != pkEvent: ordered.add p
   for p in ci.propsOf:
     if p.kind == pkEvent: ordered.add p
+  # a stand-in also writes what it was told to store at the default, unless
+  # another property decides the value
+  proc pinned(q: PropInfo, base: PropInfo): bool =
+    if not isNotedStored(o, q.name): return false
+    if base.skipWhen != nil and base.skipWhen(o): return false
+    if base.defaultWhen.len > 0:
+      let flag = ci.findProp(base.defaultWhen)
+      if flag != nil and flag.get(o).b: return false
+    true
+  let kept = keptProps(o)           # none for an ordinary object
+  template takeKept(prop: string) =
+    ## writes the entry read from the file in the place of the property
+    var taken = false
+    for k in kept:
+      if k.name == prop:
+        result.add k
+        taken = true
+    if taken: continue
   for p in ordered:
-    if p.name == "name" or not p.stored: continue
+    takeKept(p.name)
+    let explicit = pinned(p, p)
+    if p.name == "name" or not (p.stored or explicit): continue
     let source = actionSource(o, p, ctx)
-    if source == inheritedValue: continue
+    if source == inheritedValue and not explicit: continue
     case p.kind
     of pkCollection: continue
     of pkImage:
       let v = p.get(o)
       if v.image != nil and v.image.source.len > 0:
         result.add NfmProp(name: p.name, value: toNfmValue(p, v))
+      elif explicit:
+        result.add NfmProp(name: p.name, value: nfmString(""))
     of pkImages:
       let v = p.get(o)
-      if v.imgs.len > 0:
+      if v.imgs.len > 0 or explicit:
         result.add NfmProp(name: p.name, value: toNfmValue(p, v))
     of pkFont, pkSpacing, pkConstraints:
       for s in subProps(p):
-        if not isDefault(o, s):
+        takeKept(s.name)
+        if not isDefault(o, s) or pinned(s, p):
           result.add NfmProp(name: s.name, value: toNfmValue(s, s.get(o)))
     of pkEvent:
       let h = handlerNameOf(o, p.name)
       if h.len > 0: result.add NfmProp(name: p.name, value: nfmIdent(h))
     of pkObject:
-      if source == clientOverride or not isDefault(o, p):
+      if source == clientOverride or explicit or not isDefault(o, p):
         let v = p.get(o)
         if v.obj == nil:
           result.add NfmProp(name: p.name, value: nfmIdent("nil"))
@@ -887,8 +942,14 @@ proc ownProps(o: Obj, ctx: SaveCtx): seq[NfmProp] =
         elif objectName(v.obj).len > 0 and (not ctx.scoped or v.obj in ctx.scope):
           result.add NfmProp(name: p.name, value: toNfmValue(p, v))
     else:
-      if source == clientOverride or not isDefault(o, p):
+      if source == clientOverride or explicit or not isDefault(o, p):
         result.add NfmProp(name: p.name, value: toNfmValue(p, p.get(o)))
+  if ci.isStandIn:
+    # once written, kept written: changing back to the base's default stays
+    for r in result:
+      if not kept.anyIt(it.name == r.name): noteStored(o, r.name)
+    for k in kept:                    # unknown ones last, as read
+      if not result.anyIt(it.name == k.name): result.add k
 
 proc diffProps(o, anc: Obj, ctx: SaveCtx): seq[NfmProp] =
   ## What `o` sets differently from its ancestor's counterpart `anc`: changed or
@@ -1002,6 +1063,15 @@ proc objectToNfm*(o: Obj, rootName = ""): string =
   if n == nil: raise newException(PropError, "object is not of a registered class")
   writeNifForm(n)
 
+proc gatherStandIns(o: Obj, into: var Table[string, ClassInfo],
+                    seen: var HashSet[Obj]) =
+  if seen.containsOrIncl(o): return
+  let ci = classOf(o)
+  if ci.isStandIn: into[ci.name] = ci
+  for k in kidsOf(o): gatherStandIns(k, into, seen)
+  if o of Component:
+    for x in Component(o).components: gatherStandIns(Obj(x), into, seen)
+
 proc formToNfmNode*(f: Component, kids: openArray[Obj], rootName = "",
                     rootAlias: Obj = nil): NfmNode =
   ## The syntax tree `formToNfm` writes, for a form whose children are not
@@ -1032,6 +1102,10 @@ proc formToNfmNode*(f: Component, kids: openArray[Obj], rootName = "",
   if f.ancestorPath.len > 0:
     let ancOpt = newNfmOptions(strict = false)
     ancOpt.designMode = true
+    # the ancestor must build the same stand-ins even after `removeStandIns`
+    var seenStandIns = initHashSet[Obj]()
+    gatherStandIns(Obj(f), ancOpt.standIns, seenStandIns)
+    for k in kids: gatherStandIns(k, ancOpt.standIns, seenStandIns)
     anc = loadRoot(parseCached(f.ancestorPath), nil, ancOpt, f.ancestorPath)
     ctx.inheriting = true
     ctx.ancAliases[anc] = nm

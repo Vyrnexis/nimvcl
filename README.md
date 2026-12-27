@@ -6,7 +6,7 @@ events, actions, menus, and a `form` macro that works like a `.dfm` checked by
 the compiler. Forms can also live in text form files, in NIF (`.nif`),
 which is what the visual designer edits.
 
-**Status:** version 0.11.3. The API can still change before 1.0; see the
+**Status:** version 0.11.4. The API can still change before 1.0; see the
 [Component Reference](https://vyrnexis.github.io/nimvcl/) and
 [changelog](CHANGELOG.md). Source: <https://github.com/Vyrnexis/nimvcl>.
 
@@ -100,7 +100,8 @@ built on nimvcl, is [NimRAD](https://github.com/Vyrnexis/NimRAD).
   with editors for colours, fonts, pictures, image lists, string lists and
   collections (and hooks for a context menu and for "differs from the
   ancestor" rows), and `FormDesigner` for selecting, moving, resizing, creating
-  and undoing on a design surface.
+  and undoing on a design surface, with Lock Controls, a click-to-number tab
+  order mode and stand-ins for classes only the designed program has.
 
 ## Example
 

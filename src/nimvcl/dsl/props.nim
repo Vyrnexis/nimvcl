@@ -62,6 +62,7 @@ import std/[macros, tables, strutils, hashes]
 import ../graphics/[color, font, image]
 import ../core/[types, component, control]
 import ./propdeps
+from ./nfmsyntax import NfmProp
 
 type
   Obj* = RootRef
@@ -151,6 +152,8 @@ type
     parent*: ClassInfo
     props*: seq[PropInfo]                ## own properties, in registration order
     abstract*: bool
+    standIn: bool                        ## made by `registerStandIn`
+    component: bool                      ## instances are `Component`s
     defaultEvent*: string                ## the event a double click on the object in a designer creates a handler for (`"onClick"`); "" inherits the parent's
     matches*: proc(o: Obj): bool {.closure.}
     create*: proc(owner: Component, parent: Obj): Obj {.closure.}
@@ -165,10 +168,22 @@ type
     propsCache: seq[PropInfo]
     propsStamp: int                      ## `registryStamp` the cache was built for
 
+  KeptProp = object
+    prop: NfmProp
+    info: PropInfo                      ## the property of the base that could not take the value; nil: unknown to it
+    was: PropValue                      ## its value then; once it changes the new value is saved
+
+  StandInTag = ref object of RootObj
+    ## What one stand-in object carries in `Component.designClass`.
+    cls: ClassInfo
+    stored: seq[string]                 ## properties written even at the base class's default
+    kept: seq[KeptProp]                 ## form file entries written back as read
+
 var
   classTable: Table[string, ClassInfo]
   classList: seq[ClassInfo]
   aliasTable: Table[string, string]
+  standInTable: Table[string, ClassInfo]    ## by name; not part of `classList`
   registryStamp = 1       ## bumped whenever a property list or an ordering changes
   classOfCache: Table[pointer, ClassInfo]   ## by the run-time type of the object
 
@@ -448,6 +463,7 @@ proc registerClassInfo*(ci: ClassInfo) =
     raise newException(PropError, "class " & ci.name & " is already registered")
   classTable[ci.name] = ci
   classList.add ci
+  standInTable.del(ci.name)               # the real class takes over
   classOfCache.clear()
 
 proc classByName*(name: string): ClassInfo =
@@ -455,6 +471,46 @@ proc classByName*(name: string): ClassInfo =
   ## also works); nil when unknown.
   if classTable.hasKey(name): return classTable[name]
   if aliasTable.hasKey(name): return classTable.getOrDefault(aliasTable[name])
+  return standInTable.getOrDefault(name)
+
+proc registerStandIn*(name: string, base: ClassInfo): ClassInfo =
+  ## A class called `name` that only a designer knows, such as a user's
+  ## `Badge = ref object of Panel`: its objects are built and behave like
+  ## `base` (the nearest creatable ancestor of an abstract one) and keep the
+  ## name, and whatever a form file says about them that the base cannot take,
+  ## so that saving loses nothing. A stand-in of the same name and base is
+  ## returned as it is; one with another base is replaced. Raises `PropError`
+  ## when `name` is a registered class, or `base` cannot stand in.
+  if classTable.hasKey(name) or aliasTable.hasKey(name):
+    raise newException(PropError, "class " & name & " is registered already")
+  var b = base
+  while b != nil and b.abstract: b = b.parent
+  var maker = b
+  while maker != nil and maker.create == nil: maker = maker.parent
+  if maker == nil or not b.component:
+    raise newException(PropError, "no creatable component class to stand in for " & name)
+  let old = standInTable.getOrDefault(name)
+  if old != nil and old.parent == b: return old
+  let ci = newClassInfo(name, b.nimType, b)
+  ci.standIn = true
+  ci.component = true
+  ci.protoParent = b.protoParent
+  ci.matches = proc(o: Obj): bool =
+    o of Component and Component(o).designClass != nil and
+      StandInTag(Component(o).designClass).cls == ci
+  let create = maker.create
+  ci.create = proc(owner: Component, parent: Obj): Obj =
+    result = create(owner, parent)
+    Component(result).designClass = StandInTag(cls: ci)
+  standInTable[name] = ci
+  ci
+
+proc removeStandIns*() =
+  ## Forgets every stand-in class (another project is opened). Objects built
+  ## from one keep their class.
+  standInTable.clear()
+
+func isStandIn*(ci: ClassInfo): bool = ci != nil and ci.standIn
 
 proc addCollection*(ci: ClassInfo, name, childClass: string, ops: CollectionOps,
                     cat = pcData) =
@@ -475,6 +531,9 @@ proc classOf*(o: Obj): ClassInfo =
   ## The most derived registered class `o` is an instance of (a user subclass
   ## of `Panel` answers `Panel`); nil when none matches.
   if o == nil: return nil
+  # a stand-in has the run-time type of its base, so it is tagged per object
+  if o of Component and Component(o).designClass != nil:
+    return StandInTag(Component(o).designClass).cls
   # the first word of a ref object is its run-time type: the answer only
   # depends on it, so it is looked up once per type
   let key = cast[ptr pointer](o)[]
@@ -701,6 +760,82 @@ proc modProp*(ci: ClassInfo, name: string): PropInfo =
   result.subs = @[]
   ci.addProp(result)
 
+# ------------------------------------------------------- stand-in objects
+
+func standInTag(o: Obj): StandInTag =
+  result = nil
+  if o != nil and o of Component and Component(o).designClass != nil:
+    result = StandInTag(Component(o).designClass)
+
+proc storedName(tag: StandInTag, name: string): string =
+  ## One element of a set (`font.style.fsBold`) is saved as the whole set.
+  let dot = name.rfind('.')
+  if dot > 0:
+    let parent = tag.cls.findProp(name[0 ..< dot])
+    if parent != nil and parent.kind == pkSet: return name[0 ..< dot]
+  name
+
+proc isNotedStored*(o: Obj, name: string): bool =
+  let tag = standInTag(o)
+  tag != nil and tag.storedName(name) in tag.stored
+
+proc noteStored*(o: Obj, name: string): bool {.discardable.} =
+  ## A stand-in writes `name` from now on even at the base class's default,
+  ## which the real class need not share. True when that was not so before;
+  ## does nothing for other objects.
+  let tag = standInTag(o)
+  result = false
+  if tag == nil: return
+  let n = tag.storedName(name)
+  if n notin tag.stored:
+    tag.stored.add n
+    result = true
+
+proc forgetStored*(o: Obj, name: string) =
+  ## Takes `name` of a stand-in back to "written when not default", for a
+  ## "revert to default" command.
+  let tag = standInTag(o)
+  if tag == nil: return
+  let i = tag.stored.find(tag.storedName(name))
+  if i >= 0: tag.stored.delete i
+
+proc dropKept*(o: Obj, name: string) =
+  let tag = standInTag(o)
+  if tag == nil: return
+  for i in countdown(tag.kept.high, 0):
+    if tag.kept[i].prop.name == name: tag.kept.delete i
+
+proc keepProp*(o: Obj, p: NfmProp) =
+  ## Keeps a form file entry that the base class of the stand-in `o` cannot
+  ## take, replacing one of the same name; `keptProps` gives it back.
+  let tag = standInTag(o)
+  if tag == nil: return
+  var k = KeptProp(prop: p, info: tag.cls.findProp(p.name))
+  if k.info != nil: k.was = k.info.get(o)
+  for x in tag.kept.mitems:
+    if x.prop.name == p.name:
+      x = k
+      return
+  tag.kept.add k
+
+proc keptProps*(o: Obj): seq[NfmProp] =
+  ## The entries to write back, in the order read; one whose property was
+  ## changed since is left out.
+  result = @[]
+  let tag = standInTag(o)
+  if tag == nil: return
+  for k in tag.kept:
+    if k.info == nil or k.info.get(o) == k.was: result.add k.prop
+
+proc unknownProps*(o: Obj): seq[tuple[name, value: string]] =
+  ## The properties and events of the stand-in `o` that its base class cannot
+  ## take, as text (a handler name for an event, elements joined by ", " for a
+  ## set or list).
+  result = @[]
+  for p in keptProps(o):
+    let v = p.value
+    result.add (p.name, if v.items.len > 0: v.items.join(", ") else: v.text)
+
 # ------------------------------------------------------------ object access
 
 proc defaultEventOf*(o: Obj): string =
@@ -738,6 +873,7 @@ proc setProp*(o: Obj, name: string, v: PropValue) =
   ## Sets a property by name (`"font.size"` works). Raises `PropError` for an
   ## unknown property or a value of the wrong kind.
   requireProp(o, name).set(o, v)
+  noteStored(o, name)
 
 proc enumValue*(p: PropInfo, name: string): int =
   ## Ordinal of the enum value (or set element) called `name`; -1 when unknown.
@@ -917,6 +1053,7 @@ macro registerClass*(args: varargs[untyped]): untyped =
   let o = ident"o"
   stmts.add quote do:
     `ci`.matches = proc(`o`: Obj): bool = `o` of `cls`
+    `ci`.component = `cls` is Component
   if abstract:
     stmts.add quote do:
       `ci`.abstract = true

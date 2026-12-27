@@ -731,6 +731,28 @@ so an IDE can build a handler stub from `params` without its own table. Every
 | `PropInfo.params`, `PropInfo.returnType` | of an event: the handler's parameters (`name`, `typeName` as written, e.g. `var CloseAction`) and result type, from the event's proc type |
 | `subProps(prop)` | the virtual sub-properties of a composite or a set |
 
+### Stand-in classes
+
+A designer that does not contain the program's own classes registers a stand-in
+for each, giving its nearest registered base:
+
+```nim
+let badge = registerStandIn("Badge", classByName("Panel"))
+```
+
+Objects of it are built and behave like a `Panel`, `classOf` answers `badge`,
+and saving loses nothing:
+
+* what the file says is written again, also a value equal to the base class's
+  default, and so is a property changed back to that default later
+  (`forgetStored(obj, name)` drops it again, for a "revert to default");
+* properties and events the base lacks, and values it cannot take, are kept as
+  written, also with `strict = true`; `unknownProps(obj)` lists them.
+
+`removeStandIns()` forgets the classes; objects already built keep theirs.
+`isStandIn(ci)` tells them apart. `registerStandIn` raises `PropError` for the
+name of a registered class and for a base that is not a `Component`.
+
 ### Registering your own classes
 
 `registerClass` registers a class without touching its module. The default

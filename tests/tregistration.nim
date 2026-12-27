@@ -55,7 +55,7 @@ const
     ("bookkeeping of the form file and the designer", @[
       "Component.handlerNames", "Component.handlerOverrides", "Component.inherited",
       "Component.ancestorFile", "Component.ancestorPath", "Component.actionLink",
-      "Component.designLeft", "Component.designTop",
+      "Component.designLeft", "Component.designTop", "Component.designClass",
       "Control.designRect", "Control.designBase", "Control.designBaseSet",
       "Container.designSet", "Container.designSize",
       "Frame.sourceNif", "Frame.sourceChildren", "Frame.sourceDefaults"]),

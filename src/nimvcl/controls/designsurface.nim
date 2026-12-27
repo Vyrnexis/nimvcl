@@ -65,7 +65,7 @@ import ../core/[design, layout]
 from ../dsl/nfmsyntax import isReservedFieldName
 from ../dsl/props import Obj, PropValue, PropKind, pkBool, pkInt, pkFloat, pkObject, pkEvent,
                          PropInfo, ClassInfo, pvBool, classOf, classByName, isA, findProp,
-                         propsOf, getProp, setProp, `==`
+                         propsOf, getProp, setProp, noteStored, forgetStored, `==`
 export design, Obj, PropValue
 
 type
@@ -124,6 +124,7 @@ type
     flagBefore, flagAfter: bool
     ownedProp: string            ## when `name` is a `defaultWhen` flag, the governed prop
     ownedBefore: PropValue       ## own value before enabling the flag (restored on undo)
+    noted: bool                  ## this step made a stand-in store the property
 
   AnchorBackup = object
     owner: Control
@@ -165,6 +166,11 @@ type
     onContextMenu*: DesignContextEvent
     onCopy*, onCut*: DesignControlsEvent
     onPaste*: DesignPasteEvent
+    onTabOrderModeChanged*: DesignNotify
+      ## `tabOrderMode` changed, by the setter or by Esc.
+    fLocked, fTabOrderMode: bool
+    fTabContainer: Container      ## where the clicks of this numbering round are
+    fTabDone: seq[Control]        ## numbered in this round, in click order
     fSel: seq[Control]
     fTiles: seq[NonVisualTile]
     fMode: DragMode
@@ -218,6 +224,14 @@ func defaultAccepts*(c: Container): bool =
   ## tool bars, dock sites and dock panels.
   c of Panel or c of GroupBox or c of TabSheet or c of TabControl or
     c of ScrollBox or c of ToolBar or c of DockSite or c of DockPanel
+
+func locked*(d: FormDesigner): bool = d.fLocked
+  ## Lock Controls: the mouse, the keyboard and the align and size commands do
+  ## not move, resize or reparent. Selecting, creating, `setProps`, deleting,
+  ## copy and paste and undo stay possible.
+func tabOrderMode*(d: FormDesigner): bool = d.fTabOrderMode
+  ## Badges show the tab order, and left clicks number the controls of a
+  ## container 0, 1, 2... Esc ends it.
 
 func isInternal(c: Control): bool =
   ## Scroll bars of a scrolling control and the drag overlay of a dock site
@@ -561,7 +575,66 @@ func canUndo*(d: FormDesigner): bool = d.fUndo.len > 0
 func canRedo*(d: FormDesigner): bool = d.fRedo.len > 0
 func nonVisuals*(d: FormDesigner): seq[NonVisualTile] = d.fTiles
 
+# -------------------------------------------------------------- tab order
+
+type TabBadge = object
+  c: Control
+  rect: RectF                   ## scope coordinates
+  text: string
+
+proc visiblePart(d: FormDesigner, c: Control): RectF =
+  ## `boundsOf` without what scroll boxes and parents cut off.
+  result = d.boundsOf(c)
+  var p = c.parent
+  while p != nil and p != d.scope:
+    result = intersect(result, d.boundsOf(p))
+    p = p.parent
+
+proc inTabOrder(d: FormDesigner, c: Control): bool =
+  ## Tab visits `c`, or something in it.
+  result = false
+  if not c.visible or c.isInternal or c.isInactiveTabSheet or c.nestedFrameChild():
+    return false
+  if c.focusTarget.canFocus: return true
+  if c of Container and d.isDesignContainer(c):
+    for ch in Container(c).children:
+      if d.inTabOrder(ch): return true
+
+proc tabSiblings(d: FormDesigner, p: Container): seq[Control] =
+  ## The children of `p` that take part, by `tabOrder`, then child index.
+  result = @[]
+  for ch in p.children:
+    if d.inTabOrder(ch): result.add ch
+  result.sort(proc(a, b: Control): int = cmp(a.tabOrder, b.tabOrder))  # stable
+
+proc addBadges(d: FormDesigner, p: Container, prefix: string,
+               into: var seq[TabBadge]) =
+  if p of PageControl:          # pages are not numbered, their controls are
+    let ap = PageControl(p).activePage
+    if ap != nil and ap.visible: d.addBadges(ap, prefix, into)
+    return
+  for i, c in d.tabSiblings(p):
+    let text = prefix & $i
+    let r = d.visiblePart(c)
+    if not r.isEmpty:
+      let w = max(18'f32, 8 * float32(text.len) + 8)
+      # astride the top right corner, to cover little of the control's text
+      let x = clamp(r.right - w + 7, 0, max(d.scope.width - w, 0))
+      let y = max(r.y - 7, 0)
+      into.add TabBadge(c: c, rect: rectF(x, y, w, 16), text: text)
+    if c of Container and d.isDesignContainer(c):
+      d.addBadges(Container(c), text & ".", into)
+
+proc tabBadges(d: FormDesigner): seq[TabBadge] =
+  result = @[]
+  if d.fTabOrderMode: d.addBadges(d.scope, "", result)
+
+proc resetTabRound(d: FormDesigner) =
+  d.fTabContainer = nil
+  d.fTabDone.setLen 0
+
 proc overlayRects(d: FormDesigner): seq[RectF] =
+  result = @[]
   for c in d.fSel:
     if not c.isTile: result.add d.boundsOf(c).inflate(HandleSize + 2)
   if d.fSel.len == 1 and d.fSel[0] of Splitter:
@@ -575,6 +648,7 @@ proc overlayRects(d: FormDesigner): seq[RectF] =
     result.add d.fLayoutCue.inflate(4)
   for g in d.fGuides: result.add g.inflate(2)
   if d.fBand.w > 0 or d.fBand.h > 0: result.add d.fBand.inflate(2)
+  for b in d.tabBadges(): result.add b.rect.inflate(1)
 
 proc syncTiles(d: FormDesigner) =
   ## Keeps `designLeft`/`designTop` of the tiles' components at the tile position.
@@ -914,12 +988,16 @@ proc applyEdit(d: FormDesigner, pe: PropEdit, undone: bool) =
     else:
       q.set(pe.target, nv)
   except CatchableError: return
+  if pe.noted:
+    if undone: forgetStored(pe.target, pe.name)
+    else: noteStored(pe.target, pe.name)
   if d.onPropertyChanged != nil: d.onPropertyChanged(d, pe.target, pe.name, cur, nv)
 
 proc undo*(d: FormDesigner): bool =
   ## Reverts the last operation. False when there is nothing to undo.
   if d.fUndo.len == 0: return false
   let op = d.fUndo.pop()
+  d.resetTabRound()
   for i in countdown(op.items.high, 0):
     let it = op.items[i]
     if it.hasBefore:
@@ -939,6 +1017,7 @@ proc undo*(d: FormDesigner): bool =
 proc redo*(d: FormDesigner): bool =
   if d.fRedo.len == 0: return false
   let op = d.fRedo.pop()
+  d.resetTabRound()
   for i in 0 .. op.items.high:
     let it = op.items[i]
     if it.hasAfter:
@@ -997,7 +1076,7 @@ proc setProps*(d: FormDesigner, targets: openArray[Obj], name: string,
         flagName: (if fp != nil: fp.name else: ""),
         flagBefore: flagBefore, flagAfter: flagAfter,
         ownedProp: (if op != nil: op.name else: ""),
-        ownedBefore: ownedBefore)])
+        ownedBefore: ownedBefore, noted: noteStored(t, name))])
       if d.onPropertyChanged != nil: d.onPropertyChanged(d, t, name, old, nv)
   finally:
     d.endGroup()
@@ -1099,6 +1178,7 @@ proc sameParentSel(d: FormDesigner): seq[Control] =
 proc nudge*(d: FormDesigner, dx, dy: float32, resize = false) =
   ## Moves (or with `resize`, resizes) the selection by (`dx`, `dy`) px as one
   ## undo step. Aligned controls only resize along their free edge.
+  if d.fLocked: return
   let sel = d.sameParentSel()
   d.applyAll(sel, proc(c: Control, i: int) =
     if resize:
@@ -1130,7 +1210,8 @@ proc sizeSelection*(d: FormDesigner, width = -1'f32, height = -1'f32) =
   ## Gives each selected control this exact size (a negative value leaves that
   ## dimension), as one undo step. Like `nudge` with `resize`, aligned controls
   ## only take the dimension along their free edge, `alClient` ones none; the
-  ## size honours `constraints` and `minSize`.
+  ## size honours `constraints` and `minSize`. Nothing while `locked`.
+  if d.fLocked: return
   let sel = d.sameParentSel().filterIt(not it.isTile)
   d.applyAll(sel, proc(c: Control, i: int) =
     if c.parent != nil and c.parent of GridPanel: return
@@ -1153,6 +1234,7 @@ proc setTabOrder*(d: FormDesigner, controls: openArray[Control]) =
                         after: pl, hasTab: true, tabBefore: c.tabOrder, tabAfter: i)
     c.tabOrder = i
   d.record op
+  d.refresh()
 
 proc bringToFront*(d: FormDesigner) =
   ## Raises the selection above its siblings (one undo step).
@@ -1173,6 +1255,7 @@ proc freeSel(d: FormDesigner): seq[Control] =
 
 proc alignSelection*(d: FormDesigner, edge: AlignEdge) =
   ## Aligns the selected controls to the primary one (one undo step).
+  if d.fLocked: return
   let sel = d.freeSel()
   if sel.len < 2: return
   let p = if d.primary in sel: d.primary else: sel[0]
@@ -1192,6 +1275,7 @@ proc alignSelection*(d: FormDesigner, edge: AlignEdge) =
 
 proc makeSameSize*(d: FormDesigner, width, height: bool) =
   ## Gives the selected controls the primary one's width and/or height.
+  if d.fLocked: return
   let sel = d.freeSel()
   if sel.len < 2: return
   let p = if d.primary in sel: d.primary else: sel[0]
@@ -1204,6 +1288,7 @@ proc makeSameSize*(d: FormDesigner, width, height: bool) =
 
 proc spaceEvenly*(d: FormDesigner, horizontal: bool) =
   ## Spreads three or more controls with equal gaps between the outer two.
+  if d.fLocked: return
   var sel = d.freeSel().filterIt(not it.isTile)
   if sel.len < 3: return
   sel.sort(proc(a, b: Control): int =
@@ -1223,6 +1308,7 @@ proc spaceEvenly*(d: FormDesigner, horizontal: bool) =
 
 proc centerInParent*(d: FormDesigner, horizontal, vertical: bool) =
   ## Centres each selected control in its parent.
+  if d.fLocked: return
   let sel = d.freeSel().filterIt(not it.isTile)
   d.applyAll(sel, proc(c: Control, i: int) =
     let p = c.parent
@@ -1271,8 +1357,10 @@ proc insertNew*(d: FormDesigner, parent: Container, c: Control,
   ## accept `c`.
   if not d.canAccept(parent, c): return false
   if c.name.len == 0:
-    c.name = if d.nameControl != nil: d.nameControl(d, c, className)
-             else: d.uniqueName(className)
+    let cls = if className.len == 0 and c.designClass != nil: classOf(c).name
+              else: className
+    c.name = if d.nameControl != nil: d.nameControl(d, c, cls)
+             else: d.uniqueName(cls)
   if c.owner == nil:
     let o = if d.componentOwner != nil: d.componentOwner else: Component(d.scope)
     o.insertComponent(c)
@@ -1694,6 +1782,37 @@ proc cancelDrag*(d: FormDesigner) =
   d.endDrag()
   d.updateCursor(d.fLast)
 
+proc numberNext(d: FormDesigner, c: Control) =
+  ## A click in tab order mode: `c` gets the next number of its container; the
+  ## controls not clicked yet keep their order after the clicked ones.
+  if c.parent != d.fTabContainer:
+    d.resetTabRound()
+    d.fTabContainer = c.parent
+  if c in d.fTabDone: return
+  d.fTabDone.add c
+  let sibs = d.tabSiblings(c.parent)
+  d.setTabOrder(d.fTabDone.filterIt(it in sibs) &
+                sibs.filterIt(it notin d.fTabDone))
+  d.refresh()
+
+proc `locked=`*(d: FormDesigner, v: bool) =
+  if v == d.fLocked: return
+  if v and d.fMode in {dmMove, dmResize}: d.cancelDrag()
+  d.fLocked = v
+  d.scope.invalidate()
+
+proc `tabOrderMode=`*(d: FormDesigner, v: bool) =
+  if v == d.fTabOrderMode: return
+  if v:
+    if d.fMode == dmCreate: d.endDrag()
+    elif d.fMode != dmNone: d.cancelDrag()
+    if d.fCreating.len > 0: d.cancelCreate()
+  d.fTabOrderMode = v
+  d.resetTabRound()
+  d.cursor = crArrow
+  d.refresh()
+  if d.onTabOrderModeChanged != nil: d.onTabOrderModeChanged(d)
+
 proc updateBand(d: FormDesigner, p: PointF, shift: ShiftState) =
   let x0 = min(d.fStart.x, p.x)
   let y0 = min(d.fStart.y, p.y)
@@ -1716,9 +1835,14 @@ proc updateBand(d: FormDesigner, p: PointF, shift: ShiftState) =
 
 proc updateCursor(d: FormDesigner, p: PointF) =
   d.cursor = crArrow
+  if d.fTabOrderMode:
+    let c = d.hit(p)
+    if d.tabBadges().anyIt(it.c == c or it.rect.contains(p)): d.cursor = crHand
+    return
   if d.fCreating.len > 0:
     d.cursor = if d.createDropTarget(p, d.fCreating) == nil: crNo else: crCross
     return
+  if d.fLocked: return
   var h: DesignHandle
   if d.handleAt(p, h):
     d.cursor = handleCursor(h)
@@ -1752,6 +1876,19 @@ proc switchTabAt(d: FormDesigner, c: Control, p: PointF): Control =
       d.refresh()
   nil
 
+proc tabClick(d: FormDesigner, p: PointF) =
+  let badges = d.tabBadges()
+  for i in countdown(badges.high, 0):        # the topmost badge wins
+    if badges[i].rect.contains(p):
+      d.numberNext(badges[i].c)
+      return
+  let c = d.hit(p)
+  # tab headers still switch pages, to reach the controls on the others
+  if d.switchTabAt(c, p) != nil:
+    d.refresh()
+    return
+  if badges.anyIt(it.c == c): d.numberNext(c)
+
 method designMouseDown*(d: FormDesigner, p: PointF, button: MouseButton,
                         shift: ShiftState, clicks: int) =
   if d.fMode != dmNone: return      # a second button during a drag changes nothing
@@ -1768,6 +1905,9 @@ method designMouseDown*(d: FormDesigner, p: PointF, button: MouseButton,
       d.onContextMenu(d, c, d.scope.clientToForm(p))
     return
   if button != mbLeft: return
+  if d.fTabOrderMode:
+    d.tabClick(p)
+    return
   if d.fCreating.len > 0:
     d.fCreateTarget = d.createDropTarget(p, d.fCreating)
     d.fMode = dmCreate
@@ -1781,7 +1921,7 @@ method designMouseDown*(d: FormDesigner, p: PointF, button: MouseButton,
     return
   var h: DesignHandle
   if d.handleAt(p, h):
-    d.startResize(h)
+    if not d.fLocked: d.startResize(h)
     return
   let c = d.hit(p)
   if ssShift in shift:
@@ -1811,7 +1951,7 @@ method designMouseMove*(d: FormDesigner, p: PointF, shift: ShiftState) =
   of dmNone:
     d.updateCursor(p)
   of dmMove:
-    if ssLeft notin shift: return
+    if ssLeft notin shift or d.fLocked: return
     if not d.fMoved:
       if abs(p.x - d.fStart.x) < DragThreshold and abs(p.y - d.fStart.y) < DragThreshold:
         return
@@ -1908,7 +2048,8 @@ method designKeyDown*(d: FormDesigner, key: var Key, shift: ShiftState): bool =
       return true
     return true
   if key == keyEscape:
-    if d.fCreating.len > 0: d.cancelCreate()
+    if d.fTabOrderMode: d.tabOrderMode = false
+    elif d.fCreating.len > 0: d.cancelCreate()
     else: d.selectParent()
     return true
   let step = if ctrl and d.hasGrid: d.grid else: 1'f32
@@ -2066,11 +2207,50 @@ proc paintInherited(d: FormDesigner, cv: Canvas, c: Container, t: Theme) =
       cv.line(f.x + 7, f.y + 2, f.x + 7, f.y + 5, hex"#ffffff", 1)
     if k of Container: d.paintInherited(cv, Container(k), t)
 
+proc paintStandIns(d: FormDesigner, cv: Canvas, c: Container, t: Theme) =
+  ## The class name in the top left corner of every stand-in.
+  template label(k: Control) =
+    if k.designClass != nil:
+      let r = d.visiblePart(k)
+      if not r.isEmpty:
+        var f = t.font
+        f.size = f.size * 0.8
+        let name = classOf(k).name
+        let size = cv.measureText(name, f)
+        let flag = if k.inherited: 10'f32 else: 1'f32
+        let chip = rectF(r.x + flag, r.y + 1, size.w + 6, size.h)
+        cv.pushClip(r)
+        cv.fillRect(chip, t.surface.withAlpha(215))
+        cv.textRect(name, f, chip, t.textMuted, taCenter, vaCenter, ellipsis = false)
+        cv.popClip()
+  if c of PageControl:
+    let ap = PageControl(c).activePage
+    if ap != nil and ap.visible:
+      label(Control(ap))
+      d.paintStandIns(cv, ap, t)
+    return
+  for k in c.children:
+    if k.isInternal or not k.visible: continue
+    if k of Container: d.paintStandIns(cv, Container(k), t)
+    label(k)
+
+proc paintTabBadges(d: FormDesigner, cv: Canvas, t: Theme) =
+  var f = t.font
+  f.size = f.size * 0.9
+  f.style = {fsBold}
+  for b in d.tabBadges():
+    let done = b.c.parent == d.fTabContainer and b.c in d.fTabDone
+    cv.fillRoundRect(b.rect, 4, if done: t.accent else: t.surface)
+    cv.strokeRoundRect(b.rect, 4, if done: t.accent else: t.borderStrong, 1)
+    cv.textRect(b.text, f, b.rect, if done: t.accentText else: t.text,
+                taCenter, vaCenter, ellipsis = false)
+
 proc paintOverlay(d: FormDesigner, cv: Canvas) =
   let t = d.scope.theme
   d.paintInherited(cv, d.scope, t)
   if d.fShowGrid and d.hasGrid: d.paintGrid(cv, t)
   if d.fShowHidden: d.paintHidden(cv, d.scope, t)
+  d.paintStandIns(cv, d.scope, t)
   for tl in d.fTiles:
     paintTile(cv, tl, t)
     if tl.component != nil and tl.component.inherited:
@@ -2128,7 +2308,9 @@ proc paintOverlay(d: FormDesigner, cv: Canvas) =
     for h in d.visibleHandles(c):
       let hr = d.handleRectOf(c, r, h)
       cv.fillRect(hr, hex"#ffffff")
-      cv.fillRect(hr.inflate(-1), fill)
+      if d.fLocked: cv.frameRect(hr, t.textMuted, 1)      # hollow: locked
+      else: cv.fillRect(hr.inflate(-1), fill)
+  d.paintTabBadges(cv, t)
   # the pending state is also what the next refresh compares against
   let now = d.overlayRects()
   var same = now.len == d.fLastOver.len
@@ -2159,6 +2341,8 @@ proc detach*(d: FormDesigner) =
   d.fAttached = false
   d.endDrag()
   d.fCreating = ""
+  d.fTabOrderMode = false
+  d.resetTabRound()
   d.fSel = @[]
   d.fLastOver.setLen 0
   d.scope.invalidate()
