@@ -125,6 +125,19 @@ never move, resize or reparent, the design root included, and `nudge`,
 `setProps`, deleting, copy and paste, z-order, `setTabOrder` and undo stay
 possible.
 
+## Tab order
+
+`designer.tabOrderMode = true` shows a badge on every control Tab can reach
+(and on containers holding such controls) with its position in its container:
+`0`, `1`, ...; inside the container at position 2, `2.0`, `2.1`. Left clicks
+number the controls of a container as in Delphi: the first one clicked becomes
+0, the next 1, and the others keep their order after them. A click in another
+container starts it at 0. Each click is one undo step; undo and redo restart
+the counting. Badges numbered in the current round use the accent colour. The
+mouse does not drag, resize, create or select meanwhile (the right button works
+as usual, and tab headers still switch pages). Esc or setting the property to
+false ends the mode; `onTabOrderModeChanged` reports both.
+
 ## Stand-in classes
 
 A form may hold objects of classes only its program has, such as

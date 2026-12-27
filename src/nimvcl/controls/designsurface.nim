@@ -122,9 +122,9 @@ type
     before, after: PropValue
     flagName: string             ## `defaultWhen` bool flag (e.g. `parentFont`, `parentColor`)
     flagBefore, flagAfter: bool
-    noted: bool                  ## this step made a stand-in store the property
     ownedProp: string            ## when `name` is a `defaultWhen` flag, the governed prop
     ownedBefore: PropValue       ## own value before enabling the flag (restored on undo)
+    noted: bool                  ## this step made a stand-in store the property
 
   AnchorBackup = object
     owner: Control
@@ -166,7 +166,11 @@ type
     onContextMenu*: DesignContextEvent
     onCopy*, onCut*: DesignControlsEvent
     onPaste*: DesignPasteEvent
-    fLocked: bool
+    onTabOrderModeChanged*: DesignNotify
+      ## `tabOrderMode` changed, by the setter or by Esc.
+    fLocked, fTabOrderMode: bool
+    fTabContainer: Container      ## where the clicks of this numbering round are
+    fTabDone: seq[Control]        ## numbered in this round, in click order
     fSel: seq[Control]
     fTiles: seq[NonVisualTile]
     fMode: DragMode
@@ -225,6 +229,9 @@ func locked*(d: FormDesigner): bool = d.fLocked
   ## Lock Controls: the mouse, the keyboard and the align and size commands do
   ## not move, resize or reparent. Selecting, creating, `setProps`, deleting,
   ## copy and paste and undo stay possible.
+func tabOrderMode*(d: FormDesigner): bool = d.fTabOrderMode
+  ## Badges show the tab order, and left clicks number the controls of a
+  ## container 0, 1, 2... Esc ends it.
 
 func isInternal(c: Control): bool =
   ## Scroll bars of a scrolling control and the drag overlay of a dock site
@@ -568,6 +575,13 @@ func canUndo*(d: FormDesigner): bool = d.fUndo.len > 0
 func canRedo*(d: FormDesigner): bool = d.fRedo.len > 0
 func nonVisuals*(d: FormDesigner): seq[NonVisualTile] = d.fTiles
 
+# -------------------------------------------------------------- tab order
+
+type TabBadge = object
+  c: Control
+  rect: RectF                   ## scope coordinates
+  text: string
+
 proc visiblePart(d: FormDesigner, c: Control): RectF =
   ## `boundsOf` without what scroll boxes and parents cut off.
   result = d.boundsOf(c)
@@ -575,6 +589,49 @@ proc visiblePart(d: FormDesigner, c: Control): RectF =
   while p != nil and p != d.scope:
     result = intersect(result, d.boundsOf(p))
     p = p.parent
+
+proc inTabOrder(d: FormDesigner, c: Control): bool =
+  ## Tab visits `c`, or something in it.
+  result = false
+  if not c.visible or c.isInternal or c.isInactiveTabSheet or c.nestedFrameChild():
+    return false
+  if c.focusTarget.canFocus: return true
+  if c of Container and d.isDesignContainer(c):
+    for ch in Container(c).children:
+      if d.inTabOrder(ch): return true
+
+proc tabSiblings(d: FormDesigner, p: Container): seq[Control] =
+  ## The children of `p` that take part, by `tabOrder`, then child index.
+  result = @[]
+  for ch in p.children:
+    if d.inTabOrder(ch): result.add ch
+  result.sort(proc(a, b: Control): int = cmp(a.tabOrder, b.tabOrder))  # stable
+
+proc addBadges(d: FormDesigner, p: Container, prefix: string,
+               into: var seq[TabBadge]) =
+  if p of PageControl:          # pages are not numbered, their controls are
+    let ap = PageControl(p).activePage
+    if ap != nil and ap.visible: d.addBadges(ap, prefix, into)
+    return
+  for i, c in d.tabSiblings(p):
+    let text = prefix & $i
+    let r = d.visiblePart(c)
+    if not r.isEmpty:
+      let w = max(18'f32, 8 * float32(text.len) + 8)
+      # astride the top right corner, to cover little of the control's text
+      let x = clamp(r.right - w + 7, 0, max(d.scope.width - w, 0))
+      let y = max(r.y - 7, 0)
+      into.add TabBadge(c: c, rect: rectF(x, y, w, 16), text: text)
+    if c of Container and d.isDesignContainer(c):
+      d.addBadges(Container(c), text & ".", into)
+
+proc tabBadges(d: FormDesigner): seq[TabBadge] =
+  result = @[]
+  if d.fTabOrderMode: d.addBadges(d.scope, "", result)
+
+proc resetTabRound(d: FormDesigner) =
+  d.fTabContainer = nil
+  d.fTabDone.setLen 0
 
 proc overlayRects(d: FormDesigner): seq[RectF] =
   for c in d.fSel:
@@ -590,6 +647,7 @@ proc overlayRects(d: FormDesigner): seq[RectF] =
     result.add d.fLayoutCue.inflate(4)
   for g in d.fGuides: result.add g.inflate(2)
   if d.fBand.w > 0 or d.fBand.h > 0: result.add d.fBand.inflate(2)
+  for b in d.tabBadges(): result.add b.rect.inflate(1)
 
 proc syncTiles(d: FormDesigner) =
   ## Keeps `designLeft`/`designTop` of the tiles' components at the tile position.
@@ -938,6 +996,7 @@ proc undo*(d: FormDesigner): bool =
   ## Reverts the last operation. False when there is nothing to undo.
   if d.fUndo.len == 0: return false
   let op = d.fUndo.pop()
+  d.resetTabRound()
   for i in countdown(op.items.high, 0):
     let it = op.items[i]
     if it.hasBefore:
@@ -957,6 +1016,7 @@ proc undo*(d: FormDesigner): bool =
 proc redo*(d: FormDesigner): bool =
   if d.fRedo.len == 0: return false
   let op = d.fRedo.pop()
+  d.resetTabRound()
   for i in 0 .. op.items.high:
     let it = op.items[i]
     if it.hasAfter:
@@ -1173,6 +1233,7 @@ proc setTabOrder*(d: FormDesigner, controls: openArray[Control]) =
                         after: pl, hasTab: true, tabBefore: c.tabOrder, tabAfter: i)
     c.tabOrder = i
   d.record op
+  d.refresh()
 
 proc bringToFront*(d: FormDesigner) =
   ## Raises the selection above its siblings (one undo step).
@@ -1720,11 +1781,36 @@ proc cancelDrag*(d: FormDesigner) =
   d.endDrag()
   d.updateCursor(d.fLast)
 
+proc numberNext(d: FormDesigner, c: Control) =
+  ## A click in tab order mode: `c` gets the next number of its container; the
+  ## controls not clicked yet keep their order after the clicked ones.
+  if c.parent != d.fTabContainer:
+    d.resetTabRound()
+    d.fTabContainer = c.parent
+  if c in d.fTabDone: return
+  d.fTabDone.add c
+  let sibs = d.tabSiblings(c.parent)
+  d.setTabOrder(d.fTabDone.filterIt(it in sibs) &
+                sibs.filterIt(it notin d.fTabDone))
+  d.refresh()
+
 proc `locked=`*(d: FormDesigner, v: bool) =
   if v == d.fLocked: return
   if v and d.fMode in {dmMove, dmResize}: d.cancelDrag()
   d.fLocked = v
   d.scope.invalidate()
+
+proc `tabOrderMode=`*(d: FormDesigner, v: bool) =
+  if v == d.fTabOrderMode: return
+  if v:
+    if d.fMode == dmCreate: d.endDrag()
+    elif d.fMode != dmNone: d.cancelDrag()
+    if d.fCreating.len > 0: d.cancelCreate()
+  d.fTabOrderMode = v
+  d.resetTabRound()
+  d.cursor = crArrow
+  d.refresh()
+  if d.onTabOrderModeChanged != nil: d.onTabOrderModeChanged(d)
 
 proc updateBand(d: FormDesigner, p: PointF, shift: ShiftState) =
   let x0 = min(d.fStart.x, p.x)
@@ -1748,6 +1834,10 @@ proc updateBand(d: FormDesigner, p: PointF, shift: ShiftState) =
 
 proc updateCursor(d: FormDesigner, p: PointF) =
   d.cursor = crArrow
+  if d.fTabOrderMode:
+    let c = d.hit(p)
+    if d.tabBadges().anyIt(it.c == c or it.rect.contains(p)): d.cursor = crHand
+    return
   if d.fCreating.len > 0:
     d.cursor = if d.createDropTarget(p, d.fCreating) == nil: crNo else: crCross
     return
@@ -1785,6 +1875,19 @@ proc switchTabAt(d: FormDesigner, c: Control, p: PointF): Control =
       d.refresh()
   nil
 
+proc tabClick(d: FormDesigner, p: PointF) =
+  let badges = d.tabBadges()
+  for i in countdown(badges.high, 0):        # the topmost badge wins
+    if badges[i].rect.contains(p):
+      d.numberNext(badges[i].c)
+      return
+  let c = d.hit(p)
+  # tab headers still switch pages, to reach the controls on the others
+  if d.switchTabAt(c, p) != nil:
+    d.refresh()
+    return
+  if badges.anyIt(it.c == c): d.numberNext(c)
+
 method designMouseDown*(d: FormDesigner, p: PointF, button: MouseButton,
                         shift: ShiftState, clicks: int) =
   if d.fMode != dmNone: return      # a second button during a drag changes nothing
@@ -1801,6 +1904,9 @@ method designMouseDown*(d: FormDesigner, p: PointF, button: MouseButton,
       d.onContextMenu(d, c, d.scope.clientToForm(p))
     return
   if button != mbLeft: return
+  if d.fTabOrderMode:
+    d.tabClick(p)
+    return
   if d.fCreating.len > 0:
     d.fCreateTarget = d.createDropTarget(p, d.fCreating)
     d.fMode = dmCreate
@@ -1941,7 +2047,8 @@ method designKeyDown*(d: FormDesigner, key: var Key, shift: ShiftState): bool =
       return true
     return true
   if key == keyEscape:
-    if d.fCreating.len > 0: d.cancelCreate()
+    if d.fTabOrderMode: d.tabOrderMode = false
+    elif d.fCreating.len > 0: d.cancelCreate()
     else: d.selectParent()
     return true
   let step = if ctrl and d.hasGrid: d.grid else: 1'f32
@@ -2126,6 +2233,17 @@ proc paintStandIns(d: FormDesigner, cv: Canvas, c: Container, t: Theme) =
     if k of Container: d.paintStandIns(cv, Container(k), t)
     label(k)
 
+proc paintTabBadges(d: FormDesigner, cv: Canvas, t: Theme) =
+  var f = t.font
+  f.size = f.size * 0.9
+  f.style = {fsBold}
+  for b in d.tabBadges():
+    let done = b.c.parent == d.fTabContainer and b.c in d.fTabDone
+    cv.fillRoundRect(b.rect, 4, if done: t.accent else: t.surface)
+    cv.strokeRoundRect(b.rect, 4, if done: t.accent else: t.borderStrong, 1)
+    cv.textRect(b.text, f, b.rect, if done: t.accentText else: t.text,
+                taCenter, vaCenter, ellipsis = false)
+
 proc paintOverlay(d: FormDesigner, cv: Canvas) =
   let t = d.scope.theme
   d.paintInherited(cv, d.scope, t)
@@ -2191,6 +2309,7 @@ proc paintOverlay(d: FormDesigner, cv: Canvas) =
       cv.fillRect(hr, hex"#ffffff")
       if d.fLocked: cv.frameRect(hr, t.textMuted, 1)      # hollow: locked
       else: cv.fillRect(hr.inflate(-1), fill)
+  d.paintTabBadges(cv, t)
   # the pending state is also what the next refresh compares against
   let now = d.overlayRects()
   var same = now.len == d.fLastOver.len
@@ -2221,6 +2340,8 @@ proc detach*(d: FormDesigner) =
   d.fAttached = false
   d.endDrag()
   d.fCreating = ""
+  d.fTabOrderMode = false
+  d.resetTabRound()
   d.fSel = @[]
   d.fLastOver.setLen 0
   d.scope.invalidate()
