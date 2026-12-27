@@ -138,6 +138,24 @@ Application.run(form)
   limit the loop's wait time directly. On Windows (IOCP), the loop wakes roughly
   every 15 ms while `hasPendingOperations()` is true.
 
+## Watch a file descriptor
+
+`watchFd(fd, onReady)` runs `onReady` on the UI thread when a socket, pipe or
+D-Bus connection can be read, so it needs no polling timer (Linux). It returns
+nil where that is not supported or `fd` cannot be watched; use a `Timer` there.
+
+```nim
+let watch = watchFd(fd, proc() = readEverything(fd))
+# ...
+watch.stop()                 # before closing fd
+```
+
+The handler should read all it can without blocking; it is called again while
+data is left. Pass `pending`, a `proc(): bool`, when a library reads ahead into its
+own queue, as libdbus does: the loop does not sleep while it returns true. A
+watch ends by itself after the other side hangs up and the data is read, and
+`Application.shutdown` stops every watch. Call it only on the UI thread.
+
 ## Idle work
 
 `Application.onIdle` runs after each batch of events, and
