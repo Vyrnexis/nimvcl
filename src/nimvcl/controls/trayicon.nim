@@ -336,7 +336,7 @@ proc menuIconFor(path: string): seq[byte] =
   ## `loadMenuIconPng`, remembered while the file stays the same: programs rebuild
   ## a menu for any change in it, and entries often share a default icon.
   if path.len == 0: return
-  var key: MenuIconKey
+  var key = default(MenuIconKey)
   try:
     let info = getFileInfo(path)
     key = (path, info.lastWriteTime, info.size)

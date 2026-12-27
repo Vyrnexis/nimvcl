@@ -86,7 +86,7 @@ when defined(linux) and compileOption("threads"):
         if ioctlInt(w.fd, FIONREAD, addr left) != 0 or left <= 0: w.stop()
 
   proc watchLoop(epfd: cint) {.thread.} =
-    var events: array[16, EpollEvent]
+    var events = default(array[16, EpollEvent])
     while true:
       let n = epoll_wait(epfd, addr events[0], cint(events.len), -1)
       if n < 0:
@@ -100,6 +100,7 @@ when defined(linux) and compileOption("threads"):
 
   proc snapshot(): seq[FdWatch] =
     ## The callbacks may start and stop watches, so never call one from `watches`.
+    result = @[]
     for w in watches.values: result.add w
 
   proc beforeWait(timeoutMs: int): int =
