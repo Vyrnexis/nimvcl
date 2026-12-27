@@ -69,6 +69,7 @@ view.onLinkClick = proc(sender: Control, href: string) =
 | `maxBlocks` | Drop the oldest blocks above this number; `0` keeps all (default) |
 | `scrollToEnd()` | Shows the end |
 | `setMarker()`, `clearMarker()`, `hasMarker` | The marker line below what is there now |
+| `selectedLinkBounds()` | `Option[Slice[float64]]` with the top and bottom of the link Enter would open, including wrapped lines. Returns `none` when no link is in the viewport. |
 | `linkAt(x, y)` | Returns the `href` at client coordinates `(x, y)`, or `""` |
 
 ## Selecting text
@@ -160,6 +161,15 @@ Emoji are shown in colour when the system has a colour emoji font: Noto Color
 Emoji on Linux, Segoe UI Emoji on Windows, Apple Color Emoji on macOS.
 `setEmojiFont(path)` uses another font, and `setEmojiFont("")` turns them off.
 Other controls draw the plain symbols of the text font.
+
+## Links inside a scrolling page
+
+When a page scrolls around a full-height `RichView`, use `selectedLinkBounds()`
+on focus and after keyboard navigation to reveal just the link in the page.
+The bounds are in document coordinates. Subtract `scrollPosY` from each end
+to get offsets from the viewport top, then add the viewport’s position in
+the page. Query again after scrolling or reflow. If the previous link has
+scrolled away, Enter targets the first visible link.
 
 ## Tips
 

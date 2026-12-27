@@ -12,7 +12,7 @@
 ## out and the text on screen stays where it is. `followEnd` keeps the end in
 ## view while the user is there, and `maxBlocks` drops the oldest blocks.
 
-import std/[deques, strutils]
+import std/[deques, options, strutils]
 import ../graphics/[context, image, emoji]
 import ./[common, scrolling, textutil, textview, richdoc, markdown]
 export richdoc, textview
@@ -564,6 +564,15 @@ proc currentLink(r: RichView): LinkPos =
   ## The link Enter opens and the focus ring marks: `fLink` while it is in view,
   ## else the first one that is. `blk` is -1 without one.
   if r.isLink(r.fLink) and r.inView(r.fLink): r.fLink else: r.viewLink(1)
+
+proc selectedLinkBounds*(r: RichView): Option[Slice[float64]] =
+  ## Top and bottom of the link Enter would open, in content coordinates.
+  ## Includes all wrapped lines. Returns none when no link is in the viewport.
+  ## Subtract scrollPosY to get offsets from the top of the viewport.
+  r.ensureLayout()
+  let p = r.currentLink()
+  if p.blk < 0: return none(Slice[float64])
+  result = some(r.linkBounds(p))
 
 proc revealLink(r: RichView, p: LinkPos) =
   let b = r.linkBounds(p)

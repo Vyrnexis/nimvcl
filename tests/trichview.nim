@@ -1,6 +1,6 @@
 ## RichView unit tests.
 
-import std/[monotimes, os, strutils, times, unittest]
+import std/[monotimes, options, os, strutils, times, unittest]
 import nimvcl
 import nimvcl/dsl/[props_std, nfm]
 import nimvcl/controls/richview
@@ -307,6 +307,35 @@ suite "RichView runs and keyboard":
     check not rv.hasMarker
     check f.paintIfDirty()
 
+  test "selected link bounds follow Enter across wrapping, scrolling and replacement":
+    check rv.selectedLinkBounds().isNone()
+    rv.markdown = "[First](one)"
+    let first = rv.selectedLinkBounds().get()
+    check first.b > first.a
+    rv.appendBlock RichBlock(runs: @[RichRun(text: "wrapped ".repeat(10),
+      styles: {rsLink}, href: "two")])
+    rv.setFocus()
+    f.press(keyRight)
+    let wrapped = rv.selectedLinkBounds().get()
+    check wrapped.a >= first.b
+    check wrapped.b - wrapped.a > first.b - first.a
+    rv.appendBlocks numbered(1, 50)
+    rv.appendBlock RichBlock(runs: @[RichRun(text: "Last", styles: {rsLink}, href: "last")])
+    f.press(keyRight)
+    let last = rv.selectedLinkBounds().get()
+    check last.a > wrapped.b
+    check last.a >= rv.scrollPosY
+    check last.b <= rv.scrollPosY + float64(rv.viewport.h) + 1
+    # Home leaves the remembered link offscreen. Enter now opens the first one.
+    f.press(keyHome)
+    check rv.selectedLinkBounds().get() == first
+    var hit = ""
+    rv.onLinkClick = proc(s: Control, href: string) = hit = href
+    f.press(keyEnter)
+    check hit == "one"
+    rv.markdown = "Plain text"
+    check rv.selectedLinkBounds().isNone()
+
   test "keys scroll without links and stop at near ones":
     rv.appendBlocks numbered(1, 100)
     check rv.canFocus()
@@ -327,6 +356,7 @@ suite "RichView runs and keyboard":
     rv.appendBlock RichBlock(runs: @[RichRun(text: "far", styles: {rsLink}, href: "far")])
     var hits: seq[string]
     rv.onLinkClick = proc(s: Control, href: string) = hits.add href
+    check rv.selectedLinkBounds().isNone()
     f.press(keyEnter)                      # none in view
     check hits.len == 0
     f.press(keyDown)
