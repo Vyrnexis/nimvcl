@@ -369,6 +369,16 @@ proc buildTree(node: NfmNode, parent, rootOwner: Obj, file: string, opt: NfmOpti
   for c in node.children:
     buildTree(c, obj, rootOwner, file, opt, byName, built, pendingOverrides, partialRoot)
 
+proc took(info: PropInfo, o: Obj, given: PropValue): bool =
+  ## Whether `o` has the value it was just given. The base of a stand-in may
+  ## limit it (`position` 500 under its own `max` of 100) where the real class
+  ## would not.
+  let now = info.get(o)
+  case info.kind
+  of pkImage, pkImages: true                    # a path is never changed
+  of pkFloat: float32(now.f) == float32(given.f)     # most are stored as float32
+  else: now == given
+
 proc applyProps(b: Built, file: string, opt: NfmOptions,
                 byName: Table[string, Obj], baseDir: string) =
   # a file written before a property depended on another (`tabIndex` ahead of
@@ -422,8 +432,10 @@ proc applyProps(b: Built, file: string, opt: NfmOptions,
                         "no handler `" & p.value.text & "` for the event `" & p.name &
                         "` (" & info.typeName & ")")
       else:
-        info.set(b.obj, convertValue(info, p.value, file, byName, opt, baseDir))
-      dropKept(b.obj, p.name)
+        let given = convertValue(info, p.value, file, byName, opt, baseDir)
+        info.set(b.obj, given)
+        if b.ci.isStandIn and not info.took(b.obj, given): keep()
+        else: dropKept(b.obj, p.name)
       noteStored(b.obj, p.name)
     except NfmError as e:
       # a value of the wrong type: skipped with a warning unless strict

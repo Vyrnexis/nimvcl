@@ -108,6 +108,27 @@ suite "stand-ins":
     check "(color (rgb 0x010203))" in saved
     f.free()
 
+  test "a value the base limits is saved as it was read":
+    discard registerStandIn("Gauge", classByName("ProgressBar"))
+    let text = """(.nif27)
+(form :F Form
+  (width 400)
+  (height 300)
+  (object :g Gauge
+    (left 10)
+    (top 10)
+    (width 120)
+    (height 20)
+    (position 500)))
+"""
+    check roundTrip(text) == text
+    let f = load(text)
+    let g = ProgressBar(f.findComponent("g"))
+    check g.position == 100
+    g.position = 40
+    check "(position 40)" in formToNfm(f)
+    f.free()
+
   test "a property once written stays written at the base default":
     let f = load(formText)
     let b = Panel(f.findComponent("badge1"))
