@@ -5,6 +5,17 @@ All notable changes to nimvcl are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Before 1.0 the API can still change
 between minor versions.
 
+## [0.11.4] - 2026-12-27
+
+- `registerStandIn` / `removeStandIns` / `isStandIn` (`dsl/props`): a designer
+  can load a form with classes only its program has, as their registered base,
+  and save it without losing anything; `unknownProps` lists what the base cannot
+  take.
+- `FormDesigner.locked`: Lock Controls.
+- `FormDesigner.tabOrderMode`: badges with the tab order, numbered by clicking;
+  `onTabOrderModeChanged`.
+- `Component.designClass` marks a stand-in object.
+
 ## [0.11.3] - 2026-12-27
 
 ### Fixed
