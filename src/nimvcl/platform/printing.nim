@@ -18,6 +18,51 @@ type
                                   ## file puts it, instead of asking
     pages*: seq[PdfPage]
 
+# ------------------------------------------------ settings of a Windows printer
+# Here and not below, so that every system can test them with a driver that fails.
+
+type
+  DriverCall = proc(output, input: pointer, mode: uint32): int32
+    ## `DocumentPropertiesW` for one printer.
+
+const
+  Refused = "The printer does not accept these settings"
+  DmOut = 2'u32
+  DmIn = 8'u32
+  # byte offsets in DEVMODEW
+  DmFields = 72
+  DmOrientation = 76
+  DmPaperSize = 78
+  DmCopies = 86
+
+proc driverSettings(job: PrintJob, ask: DriverCall): seq[uint64] =
+  ## The driver's settings with those of `job` put in; empty when it has none.
+  ## Raises `IOError` when it has some but does not take ours: the document would
+  ## come out on another paper, turned, or in another number.
+  result = @[]
+  let size = ask(nil, nil, 0)
+  if size < DmCopies + sizeof(int16): return
+  result = newSeq[uint64](size div 8 + 1)             # aligned for the fields
+  if ask(addr result[0], nil, DmOut) < 0: raise newException(IOError, Refused)
+  let bytes = cast[ptr UncheckedArray[uint8]](addr result[0])
+  template put(offset, bit, value: int) =
+    cast[ptr int16](addr bytes[offset])[] = int16(value)
+    let fields = cast[ptr uint32](addr bytes[DmFields])
+    fields[] = fields[] or uint32(bit)
+  put DmOrientation, 1, (if job.landscape: 2 else: 1)
+  if job.paperCode > 0: put DmPaperSize, 2, job.paperCode
+  put DmCopies, 0x100, clamp(job.copies, 1, 999)
+  if ask(addr result[0], addr result[0], DmIn or DmOut) < 0:
+    raise newException(IOError, Refused)
+
+func printsAsItIs(job: PrintJob, width, height: float32): bool =
+  ## Whether a printer without settings prints `job` right: one upright copy on
+  ## the paper that is in it, `width` by `height` points.
+  const Off = 6'f32                                   # A4 and Letter differ by 17
+  result = job.copies <= 1 and not job.landscape
+  for page in job.pages:
+    if abs(page.width - width) > Off or abs(page.height - height) > Off: result = false
+
 when defined(windows):
   import std/widestrs
   import sdl3
@@ -43,13 +88,8 @@ when defined(windows):
 
   const
     EnumLocal = 2'u32 or 4'u32    # PRINTER_ENUM_LOCAL, PRINTER_ENUM_CONNECTIONS
-    DmOut = 2'u32
-    DmIn = 8'u32
-    # byte offsets in DEVMODEW
-    DmFields = 72
-    DmOrientation = 76
-    DmPaperSize = 78
-    DmCopies = 86
+    LogPixelsX = 88.cint
+    LogPixelsY = 90.cint
     PhysicalWidth = 110.cint
     PhysicalHeight = 111.cint
     PhysicalOffsetX = 112.cint
@@ -103,26 +143,14 @@ when defined(windows):
     var buf = newSeq[Utf16Char](size)
     if GetDefaultPrinterW(addr buf[0], addr size) != 0: result = $cast[WideCString](addr buf[0])
 
-  proc deviceMode(job: PrintJob, name: WideCString): seq[uint64] =
-    ## The printer's settings with ours put in; empty when it has none.
-    result = @[]
+  proc deviceMode(job: PrintJob, printer: string, name: WideCString): seq[uint64] =
+    ## See `driverSettings`.
     var h: Handle = nil
-    if OpenPrinterW(name, addr h, nil) == 0: return
+    if OpenPrinterW(name, addr h, nil) == 0:
+      raise newException(IOError, "Cannot open the printer " & printer)
     defer: discard ClosePrinter(h)
-    let size = DocumentPropertiesW(nil, h, name, nil, nil, 0)
-    if size < DmCopies + sizeof(int16): return          # a broken driver
-    result = newSeq[uint64](size div 8 + 1)
-    if DocumentPropertiesW(nil, h, name, addr result[0], nil, DmOut) < 0: return @[]
-    let bytes = cast[ptr UncheckedArray[uint8]](addr result[0])
-    template put(offset, bit, value: int) =
-      cast[ptr int16](addr bytes[offset])[] = int16(value)
-      let fields = cast[ptr uint32](addr bytes[DmFields])
-      fields[] = fields[] or uint32(bit)
-    put DmOrientation, 1, (if job.landscape: 2 else: 1)
-    if job.paperCode > 0: put DmPaperSize, 2, job.paperCode
-    put DmCopies, 0x100, clamp(job.copies, 1, 999)
-    if DocumentPropertiesW(nil, h, name, addr result[0], addr result[0], DmIn or DmOut) < 0:
-      return @[]
+    job.driverSettings(proc(output, input: pointer, mode: uint32): int32 =
+      DocumentPropertiesW(nil, h, name, output, input, mode))
 
   proc drawPage(dc: Handle, page: PdfPage): bool =
     let img = imageFromMemory(page.png)
@@ -143,11 +171,16 @@ when defined(windows):
     let name = newWideCString(printer)
     let title = newWideCString(job.title)
     let output = newWideCString(job.outputFile)
-    var mode = job.deviceMode(name)
+    var mode = job.deviceMode(printer, name)
     let dc = CreateDCW(newWideCString("WINSPOOL"), name, nil,
                        if mode.len > 0: addr mode[0] else: nil)
     if dc == nil: raise newException(IOError, "Cannot open the printer " & printer)
     defer: discard DeleteDC(dc)
+    template points(size, dpi: cint): float32 =
+      float32(GetDeviceCaps(dc, size)) * 72 / float32(max(GetDeviceCaps(dc, dpi), 1))
+    if mode.len == 0 and not job.printsAsItIs(points(PhysicalWidth, LogPixelsX),
+                                              points(PhysicalHeight, LogPixelsY)):
+      raise newException(IOError, Refused)
     var info = DocInfo(size: cint(sizeof(DocInfo)), docName: title)
     if job.outputFile.len > 0: info.output = output
     if StartDocW(dc, addr info) <= 0:
