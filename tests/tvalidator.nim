@@ -248,6 +248,24 @@ suite "Validator":
     e.free()
     check ve.control == nil and ve.isValid
 
+  test "a callback cannot leave an error on a different or disabled control":
+    let f = newForm()
+    defer: f.free()
+    let first = newEdit(f, "first")
+    let other = newEdit(f, "other")
+    let v = newValidator(f, first)
+    v.onValidate = proc(sender: Validator, value: string, msg: var string) =
+      sender.control = other
+      msg = "error for first"
+    check v.validate()
+    check v.isValid and other.errorText == "" and first.errorText == ""
+    v.onValidate = proc(sender: Validator, value: string, msg: var string) =
+      sender.enabled = false
+      raise newException(ValueError, "interrupted")
+    expect ValueError:
+      discard v.validate()
+    check v.isValid and other.errorText == ""
+
   test "design mode checks nothing":
     let f = newForm(nil, 400, 300)
     let e = newEdit(f, "", 10, 10, 100, 28)

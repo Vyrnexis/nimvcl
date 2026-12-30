@@ -194,7 +194,8 @@ proc validate*(v: Validator): bool =
   ## disabled / unlinked).
   if v.fDesigning or not v.fEnabled or v.fControl == nil:
     return true
-  let text = v.fControl.valueText
+  let target = v.fControl
+  let text = target.valueText
   var err = v.checkBuiltIn(text)
   if err.len > 0:
     if v.fMessage.len > 0: err = v.fMessage
@@ -202,13 +203,17 @@ proc validate*(v: Validator): bool =
     return false
   let h = v.onValidate        # copy: handler may clear/replace itself or free control
   if h != nil:
+    # A callback can detach this validator or move it to another control.
+    template stillLinked: bool =
+      v.fControl == target and v.fEnabled and not v.fDesigning
     var customMsg = ""
     try:
       h(v, text, customMsg)
     except CatchableError:
-      # Keep state consistent if the handler raises.
-      v.setResult(false, if v.fMessage.len > 0: v.fMessage else: "Validation failed")
+      if stillLinked:
+        v.setResult(false, if v.fMessage.len > 0: v.fMessage else: "Validation failed")
       raise
+    if not stillLinked: return true
     if customMsg.len > 0:
       v.setResult(false, customMsg)
       return false
