@@ -708,13 +708,14 @@ method paint*(t: TabBase, c: Canvas) =
       selR = r
       continue
     c.pushClip(t.place(rectF(r.x - 1, 0, r.w + 2, h)))
-    let fill = if t.fHotTab == i and en: t.rowHover(th, tabBg) else: tabBg
+    let tabEn = en and t.tabEnabled(i)
+    let fill = if t.fHotTab == i and tabEn: t.rowHover(th, tabBg) else: tabBg
     c.fillRoundRect(t.place(rectF(r.x, r.y, r.w, r.h + 6)), th.radius, fill)
     c.strokeRoundRect(t.place(rectF(r.x, r.y, r.w, r.h + 6)), th.radius, th.border, 1)
     c.popClip()
-    let ink = if t.hasFontColor: t.ink(th, fill, en)
-              elif en: legible(th.textMuted, fill) else: th.textDisabled
-    t.drawTabContent(c, i, r, ink, en, 1)
+    let ink = if t.hasFontColor: t.ink(th, fill, tabEn)
+              elif tabEn: legible(th.textMuted, fill) else: th.textDisabled
+    t.drawTabContent(c, i, r, ink, tabEn, 1)
     c.pushClip(t.place(rectF(r.x - 1, 0, r.w + 2, h)))
     t.drawTabClose(c, i, fill, ink)
     c.popClip()
@@ -724,8 +725,9 @@ method paint*(t: TabBase, c: Canvas) =
     c.fillRoundRect(full, th.radius, bodyBg)
     c.strokeRoundRect(full, th.radius, th.borderStrong, 1)
     c.popClip()
-    let selInk = t.ink(th, bodyBg, en)
-    t.drawTabContent(c, t.fIndex, selR, selInk, en, 0)
+    let selEn = en and t.tabEnabled(t.fIndex)
+    let selInk = t.ink(th, bodyBg, selEn)
+    t.drawTabContent(c, t.fIndex, selR, selInk, selEn, 0)
     t.drawTabClose(c, t.fIndex, bodyBg, selInk)
     if t.focused:
       drawFocusRing(c, t.place(rectF(selR.x, selR.y, selR.w, selR.h)), th)
