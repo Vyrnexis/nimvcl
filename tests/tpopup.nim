@@ -174,6 +174,22 @@ suite "popup windows":
     let e = showPopup(f, newProbe(), rectF(10, 100, 0, 0))
     check not a.isOpen and not d.isOpen and menuChain(f) == @[e]
 
+  test "invalid submenu parents do not replace the live menu chain":
+    let f = newShown()
+    let r = rectF(100, 100, 0, 0)
+    let old = showPopup(f, newProbe(), r)
+    let root = showPopup(f, newProbe(), r)
+    let tip = showPopup(f, newProbe(), r, kind = pkTooltip)
+    for invalid in [old, tip]:
+      expect ValueError:
+        discard showPopup(f, newProbe(), r, parent = invalid)
+      check menuChain(f) == @[root]
+    let child = showPopup(f, newProbe(), r, parent = root)
+    child.onClosed = proc(p: PopupWindow) = root.closePopup()
+    expect ValueError:
+      discard showPopup(f, newProbe(), r, parent = root)
+    check menuChain(f).len == 0
+
   test "Esc closes the topmost popup only (key sent to the owner or to a popup)":
     let f = newShown()
     let a = showPopup(f, newProbe(), rectF(100, 100, 0, 0))

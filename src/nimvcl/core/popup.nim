@@ -184,6 +184,7 @@ proc showPopup*(owner: Form, content: Container, anchorRectInForm: RectF,
   ## next to `anchorRectInForm` (owner logical px). Menus: with `parent`, the
   ## popups above `parent` are closed and the new one extends the chain;
   ## without, any open chain of `owner` is replaced. The owner must be shown.
+  ## A submenu requires an open menu parent belonging to the same owner.
   ## A menu without `takesFocus` leaves the keyboard focus with the owner
   ## (Wayland's input method keeps feeding it text): use it for lists that
   ## narrow while the user types in the owner (code completion). Keys and text
@@ -192,11 +193,15 @@ proc showPopup*(owner: Form, content: Container, anchorRectInForm: RectF,
     raise newException(ValueError, "showPopup: the owner form is not shown")
   if parent != nil and parent.owner != owner:
     raise newException(ValueError, "showPopup: `parent` belongs to another form")
+  if parent != nil and not parent.isOpen:
+    raise newException(ValueError, "showPopup: `parent` popup is closed")
   case kind
   of pkMenu:
     if parent != nil:
       let chain = menuChain(owner)
       let i = chain.find(parent)
+      if i < 0:
+        raise newException(ValueError, "showPopup: parent is not in the menu chain")
       for j in countdown(chain.high, i + 1): closePopup(chain[j])
     else:
       for p in menuChain(owner): closePopup(p)
@@ -204,6 +209,8 @@ proc showPopup*(owner: Form, content: Container, anchorRectInForm: RectF,
   # an onClosed handler of those popups may have closed the owner
   if not owner.hasWindow or not owner.visible:
     raise newException(ValueError, "showPopup: the owner form was closed meanwhile")
+  if parent != nil and not parent.isOpen:
+    raise newException(ValueError, "showPopup: the parent popup was closed meanwhile")
   let ow = owner.win
   let size = sizeF(max(content.width, 1), max(content.height, 1))
   var bounds = rectF(0, 0, 0, 0)
@@ -216,7 +223,7 @@ proc showPopup*(owner: Form, content: Container, anchorRectInForm: RectF,
   let r = placePopup(anchorRectInForm, size, bounds, placement)
   # A submenu is a child of the popup below it (xdg_popup needs the topmost
   # popup as parent); its offset is relative to that popup.
-  let sdlParent = if parent != nil and parent.isOpen: parent.ui.win else: ow
+  let sdlParent = if parent != nil: parent.ui.win else: ow
   let (offX, offY) =
     if sdlParent == ow: (r.x, r.y) else: (r.x - parent.bounds.x, r.y - parent.bounds.y)
   let w = createPlatformPopup(sdlParent, offX, offY, r.w, r.h,
