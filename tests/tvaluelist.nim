@@ -181,3 +181,16 @@ suite "ValueListEditor: review cases":
     v.stretchValue = false
     v.width = 200
     check v.colWidth(0) + v.colWidth(1) > v.viewport.w
+
+  test "a viewport with no space left keeps the minimum value width":
+    let f = newForm(nil)
+    let v = newValueListEditor(f)
+    v.name = "list"
+    v.width = 0
+    check v.colWidth(1) == v.minColWidth
+    v.height = 24
+    v.width = 10
+    let back = ValueListEditor(loadNfm(formToNfm(f)).findComponent("list"))
+    check back.colWidth(1) == v.colWidth(1)
+    v.width = 400
+    check abs(v.colWidth(0) + v.colWidth(1) - v.viewport.w) < 1

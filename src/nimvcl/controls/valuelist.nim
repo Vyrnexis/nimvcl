@@ -68,7 +68,7 @@ proc applyTitles(v: ValueListEditor) =
 proc fitValueColumn(v: ValueListEditor) =
   if not v.fStretch or v.fAutoSizing or v.colCount < 2: return
   let avail = v.viewport.w
-  if avail <= 0: return
+  # Even a fully obscured viewport must drop the previous stretched width.
   let vw = max(avail - v.colWidth(0), v.minColWidth)
   v.fAutoSizing = true
   try:
