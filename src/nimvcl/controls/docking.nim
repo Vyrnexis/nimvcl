@@ -1897,6 +1897,10 @@ method doMouseMove*(s: DockSplit, shift: ShiftState, x, y: float32) =
       s.invalidate()
     else:
       let k = s.fDragGap
+      if k + 1 >= s.fWeights.len:
+        s.endGapDrag()
+        s.invalidate()
+        return
       let pos = if s.fOrient == orHorizontal: x else: y
       let pair = s.fDragSizes[0] + s.fDragSizes[1]
       if pair <= 0: return               # a split without room: no NaN weights
