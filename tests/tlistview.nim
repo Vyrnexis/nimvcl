@@ -1451,6 +1451,17 @@ suite "listview clipped hints":
     check lv.selectedIndices == @[1]
     lv.releaseResources()
 
+  test "plain empty click clears multi-selection while Ctrl preserves it":
+    let f = newShown()
+    let lv = mkList(f, vsReport, 3, 340, 200)
+    lv.multiSelect = true
+    lv.selectAll()
+    let p = lv.fpos(pointF(30, 150))
+    f.click(p.x, p.y, {ssCtrl})
+    check lv.selectedIndices == @[0, 1, 2]
+    f.click(p.x, p.y)
+    check lv.selectedIndices.len == 0
+
   test "rubber-band selection: empty space, Ctrl toggle, Shift add, Escape restore":
     let f = newShown()
     let lv = mkList(f, vsReport, 3, 340, 200)
