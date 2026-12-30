@@ -7,6 +7,17 @@ const source = staticRead("nfm/componentlinks.nif")
 
 suite "component relationships":
   Application.init()
+  test "ownership cycles are rejected before detaching the component":
+    let root = newComponent()
+    let child = newComponent(root)
+    let leaf = newComponent(child)
+    expect ValueError: child.insertComponent(child)
+    expect ValueError: leaf.insertComponent(child)
+    check child.owner == root and root.componentCount == 1
+    check leaf.owner == child and leaf.componentCount == 0
+    root.insertComponent(leaf)
+    check leaf.owner == root and child.componentCount == 0
+
   test "compiled form honours forward actions, overrides and property lists":
     let f = newComponentLinks()
     defer: f.free()

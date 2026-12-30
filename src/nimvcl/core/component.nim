@@ -76,7 +76,13 @@ proc removeComponent*(owner, c: Component)
 
 proc insertComponent*(owner, c: Component) =
   ## Makes `owner` the owner of `c` (removing it from a previous owner).
+  ## Raises `ValueError` before moving `c` if this would create an ownership cycle.
   if c == nil or c.owner == owner: return
+  var ancestor = owner
+  while ancestor != nil:
+    if ancestor == c:
+      raise newException(ValueError, "insertComponent: would create an ownership cycle")
+    ancestor = ancestor.owner
   if c.owner != nil: removeComponent(c.owner, c)
   c.owner = owner
   if owner != nil: owner.components.add c

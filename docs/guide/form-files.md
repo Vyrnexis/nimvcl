@@ -217,6 +217,10 @@ A `shortcut` is written as the string `shortcut("...")` takes. The grid sizes of
 
 ### Non-visual components
 
+Component ownership forms a tree. `insertComponent` raises `ValueError` if
+the proposed owner is the component itself or one of its descendants.
+The existing owner stays unchanged.
+
 Components that are not controls (`Timer`, `ImageList`, `PopupMenu`,
 `ActionList`) are written as objects of the component that owns them, as Delphi
 writes them inside the form, after the owner's controls:
