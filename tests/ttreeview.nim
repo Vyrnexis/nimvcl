@@ -327,6 +327,19 @@ suite "treeview":
     tv.items.clear()
     check tv.selected == nil
 
+  test "double-clicking outside the label respects rowSelect":
+    let f = newShown()
+    let tv = mkTree(f)
+    let s = sample(tv)
+    tv.rowSelect = false
+    let r = tv.nodeRect(s.beta)
+    let p = tv.clientToForm(pointF(r.right - 20, r.y + r.h / 2))
+    f.click(p.x, p.y, clicks = 2)
+    check not s.beta.expanded
+    tv.rowSelect = true
+    f.click(p.x, p.y, clicks = 2)
+    check s.beta.expanded
+
   test "mouse: expander, double click, onClick":
     let f = newShown()
     let tv = mkTree(f)

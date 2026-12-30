@@ -1831,7 +1831,8 @@ method dragDrop*(tv: TreeView, source: Control, x, y: float32) =
 method doDblClick*(tv: TreeView) =
   tv.cancelSlow()
   let n = tv.fDownNode
-  if n != nil and n.fTree == tv and tv.fDownPart in {thIcon, thLabel, thRow} and
+  if n != nil and n.fTree == tv and
+     (tv.fDownPart in {thIcon, thLabel} or (tv.fRowSelect and tv.fDownPart == thRow)) and
      n.hasChildren:
     if n.fExpanded: tv.doCollapse(n) else: tv.doExpand(n)
   procCall doDblClick(Control(tv))
