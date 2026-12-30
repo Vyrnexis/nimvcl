@@ -7,9 +7,39 @@ between minor versions.
 
 ## [Unreleased]
 
+## [0.11.5] - 2026-12-31
+
+### Added
+
+- Left mouse-down events now carry `ssTriple` on the third and subsequent
+  presses ([#43](https://github.com/Vyrnexis/nimvcl/issues/43)). Only the
+  second press triggers `onDblClick`. Handler signatures are unchanged.
+  Recompile binary consumers because `ShiftState` now occupies two bytes.
+
+### Fixed
+
+- Cutting a folded block keeps its hidden lines on the clipboard. Copying
+  a selection resets whole-line paste mode. Search stops if a callback
+  changes the document.
+- Menus, tabs and toolbars respect disabled states. Lists, trees and grids
+  handle selection, double clicks and cancelled drags more consistently.
+- Designer operations preserve selection and mouse capture across callbacks.
+  Component ownership rejects cycles. Timer and window cleanup handle
+  failed starts, modal resets and closed windows.
+- Form files retain editor language, encoding, line endings and value-list
+  column widths. The NIF writer preserves dotted names and digit separators
+  and reports invalid values, inheritance and linked frames before saving.
+- Property lookup and default values stay current after registration changes.
+- Rendering validates pixel buffers and refreshes cached textures after
+  image edits or surface resizes.
 - `Image.saveToFile` now reports delayed write failures and replaces regular
   files atomically. This requires write access to the containing directory.
   Other hard links keep the previous contents.
+
+### Performance
+
+- Search scans lines without copying them. Regex compilation avoids repeatedly
+  copying earlier alternatives.
 
 ## [0.11.4] - 2026-12-27
 
