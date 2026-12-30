@@ -343,6 +343,9 @@ proc fromPV*[T](v: PropValue, t: typedesc[T]): T =
         raise kindError("an integer", v)
       n = int(v.f)
     else: raise kindError("an integer", v)
+    when T is SomeUnsignedInt:
+      if n < 0:
+        raise newException(PropError, "whole number " & $n & " out of range for " & $T)
     when sizeof(T) < sizeof(int):
       if n < int(low(T)) or n > int(high(T)):
         raise newException(PropError, "whole number " & $n & " out of range for " & $T)

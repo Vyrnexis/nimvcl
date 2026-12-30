@@ -398,3 +398,8 @@ suite "design-time properties registered":
     check withBit(0b101'i64, 64, true) == 0b101'i64
     check withBit(0b101'i64, -1, false) == 0b101'i64
     check withBit(0b101'i64, 64, false) == 0b101'i64
+
+  test "unsigned integers reject negative property values":
+    expect PropError: discard fromPV(pvInt(-1), uint)
+    expect PropError: discard fromPV(pvInt(-5), uint64)
+    check fromPV(pvInt(42), uint) == 42'u
