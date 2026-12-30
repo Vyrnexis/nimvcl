@@ -122,7 +122,7 @@ caret first unless it lands inside the selection.
 | `replaceRange(a, b, text, keepSelection = false)`, `insertAt(pos, text)` | Edit from outside the way the user would: one undo step, repaint, `onChange`. The caret ends after the new text, or with `keepSelection` the selection stays (shifted along with the text). Returns false when read-only or nothing changes |
 | `beginUndoGroup()`, `endUndoGroup()` | Make every edit in between one undo step (they nest) |
 | `touched(follow = true)` | After you changed `model` directly: resync, repaint and fire `onChange`, `onCaretMove`, `onModifiedChanged` |
-| `undo()`, `redo()`, `cutToClipboard()`, `copyToClipboard()`, `pasteFromClipboard()`, `selectAll()` | Without a selection copy and cut take the whole line |
+| `undo()`, `redo()`, `cutToClipboard()`, `copyToClipboard()`, `pasteFromClipboard()`, `selectAll()` | Without a selection copy and cut take the whole line, including any rows folded under it |
 | `deleteSelection()`, `pasteText(text)` | Delete and paste without touching the clipboard; one undo step each, also with several carets. `deleteSelection` returns false when nothing is selected |
 | `indent()`, `outdent()`, `toggleComment()`, `duplicateLine()`, `deleteLine()`, `moveLineUp()`, `moveLineDown()` | Line commands; one undo step each |
 | `foldAll()`, `unfoldAll()`, `foldCaret()`, `unfoldCaret()`, `toggleFold(line)` | Folding; `isFolded(line)`, `canFold(line)`, `isLineVisible(line)` |

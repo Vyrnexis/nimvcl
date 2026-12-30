@@ -2270,23 +2270,29 @@ proc multiPaste(e: CodeEdit, clip: string) =
     (sl.startPos, sl.endPos, t, insertionEnd(sl.startPos, t)))
 
 
+proc blockEnd(e: CodeEdit, first, last: int): int =
+  # Whole-line commands must include the same hidden rows as Cut.
+  result = last
+  for ln in first .. last:
+    if e.isCollapsed(ln): result = max(result, e.fFold.foldEnd(ln))
+
 proc copyToClipboard*(e: CodeEdit) =
-  ## Copies the selection, or the whole line when nothing is selected. With
+  ## Copies the selection, or the whole line including collapsed rows. With
   ## several carets: their selections, one per line.
   if e.fExtraCarets.len > 0 and e.multiCopy(): return
   let m = e.fModel
   if m.hasSelection: editClipboardSet(m.selectedText)
   else:
-    e.fLineClip = m.line(m.caret.line) & "\n"
+    let first = m.caret.line
+    let last = e.blockEnd(first, first)
+    e.fLineClip = m.textBetween((first, 0), (last, m.lineLen(last))) & "\n"
     editClipboardSet(e.fLineClip)
 
 proc deleteLine*(e: CodeEdit) =
   ## Deletes the selected lines (the caret line without a selection) and the
   ## markers on them.
   let (f, l) = selectedLines(e.fModel)
-  var last = l
-  for ln in f .. l:
-    if e.isCollapsed(ln): last = max(last, e.fFold.foldEnd(ln))
+  let last = e.blockEnd(f, l)
   if deleteLines(e.fModel, f, last):
     e.fDesiredX = -1
     e.touched()
@@ -2333,7 +2339,7 @@ proc pasteText*(e: CodeEdit, s: string) =
     let c = m.caret
     m.withGroup:
       discard m.replaceInGroup((c.line, 0), (c.line, 0), s)
-      m.setCaret((c.line + 1, c.col))
+      m.setCaret((c.line + s.count('\n'), c.col))
   else:
     discard m.typeText(s)
   e.touched()
@@ -2364,9 +2370,7 @@ proc toggleComment*(e: CodeEdit) =
 
 proc duplicateLine*(e: CodeEdit) =
   let (f, l) = selectedLines(e.fModel)
-  var last = l
-  for ln in f .. l:
-    if e.isCollapsed(ln): last = max(last, e.fFold.foldEnd(ln))
+  let last = e.blockEnd(f, l)
   if duplicateLines(e.fModel, f, last):
     e.fDesiredX = -1
     e.touched()
@@ -2378,9 +2382,7 @@ proc moveLines(e: CodeEdit, up: bool) =
   let lastReal = if m.trailingNewline: m.lineCount - 2 else: m.lineCount - 1
   l = min(l, lastReal)
   if l < f: return
-  for ln in f .. l:
-    if e.isCollapsed(ln): l = max(l, e.fFold.foldEnd(ln))
-  l = min(l, lastReal)
+  l = min(e.blockEnd(f, l), lastReal)
   var nf = -1
   var nl = -1
   if up:

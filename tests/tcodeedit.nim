@@ -289,6 +289,20 @@ suite "codeedit":
     f.key(keyInsert, {ssShift})
     check e.canUndo
 
+  test "cut and paste preserve all lines of a collapsed block":
+    let f = newShown()
+    let original = "proc a() =\n  echo 1\n  echo 2\nlet x = 2"
+    let e = f.mk(original, "nim")
+    e.folding = true
+    check e.foldMap.collapse(0)
+    e.caretPos = (0, 2)
+    e.cutToClipboard()
+    check clip == "proc a() =\n  echo 1\n  echo 2\n"
+    check e.text == "let x = 2"
+    e.pasteFromClipboard()
+    check e.text == original
+    check e.caretPos == (3, 2)
+
   test "Ctrl+Shift+D duplicates, Ctrl+Shift+K deletes lines":
     let f = newShown()
     let e = f.mk("a\nb\nc")
