@@ -94,6 +94,7 @@ objects:
   `false` or `float` and whose content has that shape. Any other content is a
   group of sub-properties (see below).
 * **Numbers** are NIF numbers and keep their text (`007`, `-0.25`, `1E5`).
+  A single underscore may separate adjacent digits, as in `1_000.2_5`.
   NIF only knows an upper-case `E` as exponent mark; a float whose text has a
   lower-case `e` (such as `1.5e-05`, which is how Nim prints small floats) is
   written `(float "1.5e-05")` so that the text stays exactly the same, and so is

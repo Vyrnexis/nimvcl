@@ -239,7 +239,12 @@ proc colorDigits(c: string): string =
     result = c[1 .. ^1]
 
 proc isFloatText(s: string): bool =
-  ## The text of a float: `-`? digits (`.` digits)? ((`e`|`E`) (`+`|`-`)? digits)?
+  ## Decimal digits may be separated by one underscore, as in NIF atoms.
+  if '_' in s:
+    for i, ch in s:
+      if ch == '_' and (i == 0 or i == s.high or
+          s[i - 1] notin Digits or s[i + 1] notin Digits): return false
+    return isFloatText(s.replace("_", ""))
   var i = 0
   if i < s.len and s[i] == '-': inc i
   var n = 0
