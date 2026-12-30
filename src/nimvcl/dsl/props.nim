@@ -698,7 +698,9 @@ proc makeSub(parent: PropInfo, sub: string): PropInfo =
   result = PropInfo(name: parent.name & "." & sub, kind: subKindOf(parent.kind, sub),
                     category: parent.category, typeName: "float32", stored: false,
                     declaredIn: parent.declaredIn)
-  if result.kind == pkSet: result.enumNames = fontStyleNames()
+  if result.kind == pkSet:
+    result.enumNames = fontStyleNames()
+    result.typeName = "set[FontStyle]"
   if result.kind == pkString: result.typeName = "string"
   if result.kind == pkColor: result.typeName = "Color"
   result.get = proc(o: Obj): PropValue = getSub(parent.get(o), sub)

@@ -403,3 +403,7 @@ suite "design-time properties registered":
     expect PropError: discard fromPV(pvInt(-1), uint)
     expect PropError: discard fromPV(pvInt(-5), uint64)
     check fromPV(pvInt(42), uint) == 42'u
+
+  test "font style metadata names the set type":
+    let fs = classByName("Panel").findProp("font.style")
+    check fs != nil and fs.kind == pkSet and fs.typeName == "set[FontStyle]"
