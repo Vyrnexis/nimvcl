@@ -293,6 +293,27 @@ end
     n.children[0] = nil
     expect NfmError: discard writeNifForm(n)
 
+  test "linked frames must be readable after saving":
+    let n = newNfmNode("F", "Form")
+    let frame = newNfmNode("pane", "Frame")
+    n.children.add frame
+    let item = newNfmNode("button", "Button")
+    item.inherited = true
+    frame.overrides.add item
+    expect NfmError: discard writeNifForm(n)
+    frame.frameSource = "pane.nfm"
+    expect NfmError: discard writeNifForm(n)
+    frame.frameSource = "pane.nif"
+    check parseNifForm(writeNifForm(n)).children[0].overrides[0].name == "button"
+    frame.children.add item
+    expect NfmError: discard writeNifForm(n)
+    frame.children.setLen(0)
+    frame.overrides.add item
+    expect NfmError: discard writeNifForm(n)
+    frame.overrides.setLen(1)
+    item.name = ""
+    expect NfmError: discard writeNifForm(n)
+
   test "a float keeps its kind and text":
     for t in ["1", "-3", "0", "1.5", "-0.25", "1E5", "2.5E+3", "1.5e-05", "1e5",
               "1_000.2_5E1_0", "-1_2.3", "1_0e-2"]:

@@ -389,6 +389,14 @@ proc readProp(c: var NifCtx, s: Sx, prefix: string, props: var seq[NfmProp]) =
       c.fail(sub.pos, "the property `" & name & "` takes one value, got " & describe(sub))
     c.readProp(sub, name & ".", props)
 
+proc frameError(n: NfmNode, isRoot: bool): string =
+  if (n.frameSource.len > 0 or n.overrides.len > 0) and n.children.len > 0:
+    return "a linked Frame accepts overrides, not local children"
+  if n.overrides.len > 0 and n.frameSource.len == 0 and
+     (isRoot or not n.inherited or n.className != "Frame"):
+    return "override requires a frameSource"
+  result = ""
+
 proc readObject(c: var NifCtx, s: Sx, isRoot, inheritedTree: bool): NfmNode =
   ## `s` is `(form|object|inherited name Class props... children...)`.
   let (l, k) = c.pm.lineCol(s.pos)
@@ -449,11 +457,8 @@ proc readObject(c: var NifCtx, s: Sx, isRoot, inheritedTree: bool): NfmNode =
       c.fail(e.pos, "`(form` is only allowed as the root object")
     else:
       c.readProp(e, "", result.props)
-  if (result.frameSource.len > 0 or result.overrides.len > 0) and result.children.len > 0:
-    c.fail(s.pos, "a linked Frame accepts overrides, not local children")
-  if result.overrides.len > 0 and result.frameSource.len == 0 and
-     not (result.inherited and result.className == "Frame"):
-    c.fail(s.pos, "override requires a frameSource")
+  let problem = frameError(result, isRoot)
+  if problem.len > 0: c.fail(s.pos, problem)
 
 proc stripBom(text: string): string =
   if text.len >= 3 and text[0] == '\xEF' and text[1] == '\xBB' and text[2] == '\xBF':
@@ -780,7 +785,22 @@ proc writeNifForm*(root: NfmNode): string =
       if top in ["object", "inherited", "form", "override", "frameSource"]:
         raise newException(NfmError, "a property called `" & top & "` cannot be written " &
                            "as NIF (the reader would take it for an object)")
-    for item in n.overrides: checkNode(item, depth + 1, true)
+    if n.frameSource.len > 0:
+      if depth == 1 or n.inherited or n.className != "Frame" or n.name.len == 0:
+        raise newException(NfmError, "frameSource requires a named Frame instance")
+      let path = n.frameSource.replace('\\', '/')
+      if path.isAbsolute or not path.toLowerAscii().endsWith(".nif"):
+        raise newException(NfmError, "frameSource expects a relative .nif path")
+    let problem = frameError(n, depth == 1)
+    if problem.len > 0: raise newException(NfmError, problem)
+    if isOverride and (n.name.len == 0 or n.children.len > 0 or
+                       n.overrides.len > 0 or n.frameSource.len > 0):
+      raise newException(NfmError, "override requires a named child and properties only")
+    for i, item in n.overrides:
+      checkNode(item, depth + 1, true)
+      for j in 0 ..< i:
+        if n.overrides[j].name == item.name:
+          raise newException(NfmError, "duplicate override for " & item.name)
     for ch in n.children: checkNode(ch, depth + 1)
   checkNode(root, 1)
   for p in root.props:
