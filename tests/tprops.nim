@@ -419,3 +419,19 @@ suite "design-time properties registered":
   test "a modifier cannot promote a sub-property":
     let btnCls = classByName("Button")
     expect PropError: discard modProp(btnCls, "font.size")
+
+  test "a replacement is listed once and resolves to the new property":
+    let tmp = newClassInfo("DupTest", "Panel", classByName("Panel"))
+    let p1 = propInfo[Panel, int]("dupX", pcData, "int",
+      proc(c: Panel): int = 1, proc(c: Panel, v: int) = discard)
+    let p2 = propInfo[Panel, int]("dupX", pcData, "int",
+      proc(c: Panel): int = 2, proc(c: Panel, v: int) = discard)
+    tmp.addProp(p1)
+    tmp.addProp(p2)
+    check tmp.findProp("dupX") == p2
+    var foundCount = 0
+    for p in tmp.propsOf:
+      if p.name == "dupX":
+        inc foundCount
+        check p == p2
+    check foundCount == 1

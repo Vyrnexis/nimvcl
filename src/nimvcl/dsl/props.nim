@@ -458,7 +458,13 @@ proc newClassInfo*(name, nimType: string, parent: ClassInfo): ClassInfo =
             level: (if parent == nil: 1 else: parent.level + 1))
 
 proc addProp*(ci: ClassInfo, p: PropInfo) =
+  ## Re-registering a property replaces it in its original position.
   p.declaredIn = ci
+  for i in 0 ..< ci.props.len:
+    if ci.props[i].name == p.name:
+      ci.props[i] = p
+      inc registryStamp
+      return
   ci.props.add p
   inc registryStamp
 
