@@ -262,6 +262,17 @@ end
     leaf.children.add newNfmNode("", "Panel")
     expect NfmError: discard writeNifForm(deep)
 
+  test "scalar values must write as one atom of the expected kind":
+    for (kind, text) in [(nvInt, ""), (nvInt, "1.5"), (nvInt, "0b102"),
+                         (nvInt, "1) (extra 2"), (nvBool, "list"),
+                         (nvFloat, "1__2"), (nvColor, "#ok")]:
+      let n = newNfmNode("F", "Form")
+      n.add "x", NfmValue(kind: kind, text: text)
+      expect NfmError: discard writeNifForm(n)
+    for text in ["-0xFF", "0b101", "0o12", "1_000", "999999999999999999999"]:
+      let n = parseNifForm("(form :F Form (x " & text & "))")
+      check sameNode(parseNifForm(writeNifForm(n)), n)
+
   test "a float keeps its kind and text":
     for t in ["1", "-3", "0", "1.5", "-0.25", "1E5", "2.5E+3", "1.5e-05", "1e5",
               "1_000.2_5E1_0", "-1_2.3", "1_0e-2"]:

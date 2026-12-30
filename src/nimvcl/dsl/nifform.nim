@@ -605,22 +605,36 @@ proc classText(s: string): string =
                        "(use letters, digits and `_`, not starting with a digit)")
   identText(s)
 
+proc isIntegerText(s: string): bool =
+  # Check a single signed atom without converting it to a machine-sized int.
+  if s.len == 0 or s[0] notin Digits + {'-'} or
+      not s.allCharsInSet(HexDigits + {'-', 'x', 'o', '_'}): return false
+  var r = openFromBuffer(s, "")
+  var tok = default(ExpandedToken)
+  r.next(tok)
+  result = tok.tk == IntLit and tok.data.len == s.len
+
 proc valueText(v: NfmValue): string =
   case v.kind
-  of nvInt: result = v.text
+  of nvInt:
+    if not isIntegerText(v.text): raise newException(NfmError, "invalid integer: " & v.text)
+    result = v.text
   of nvFloat:
+    if not isFloatText(v.text): raise newException(NfmError, "invalid float: " & v.text)
     # NIF floats have a `.` or an upper-case `E`: the text of anything else (a
     # lower-case `e`, no `.` as in `1`) stays exact as `(float "1.5e-05")`
     if isBareFloat(v.text): result = v.text
     else: result = "(float " & strLit(v.text) & ")"
-  of nvBool: result = "(" & v.text & ")"
+  of nvBool:
+    if v.text notin ["true", "false"]: raise newException(NfmError, "invalid boolean: " & v.text)
+    result = "(" & v.text & ")"
   of nvString: result = strLit(v.text)
   of nvIdent: result = valueIdentText(v.text)
   of nvColor:
     let d = colorDigits(v.text)
     if d.len == 6: result = "(rgb 0x" & d & ")"
     elif d.len == 8: result = "(rgba 0x" & d & ")"
-    else: raise newException(ValueError, "not a colour: " & v.text)
+    else: raise newException(NfmError, "not a colour: " & v.text)
   of nvSet:
     result = "(set"
     for e in v.items: result.add " " & valueIdentText(e)
