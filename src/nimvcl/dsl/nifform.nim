@@ -689,7 +689,8 @@ proc propText(ps: seq[Segs], s: Sx): string =
   for k in s.kids: result.add " " & propText(ps, k)
   result.add ")"
 
-proc writeProps(o: var string, props: seq[NfmProp], ancestor: string, indent: string) =
+proc writeProps(o: var string, props: seq[NfmProp], ancestor: string, depth: int) =
+  let indent = repeat("  ", depth)
   var ps: seq[Segs]
   if ancestor.len > 0:
     ps.add (@["ancestor"], nfmString(ancestor))
@@ -702,11 +703,21 @@ proc writeProps(o: var string, props: seq[NfmProp], ancestor: string, indent: st
       while j < ps.len and ps[j].segs.len > 1 and ps[j].segs[0] == ps[i].segs[0]: inc j
     # A root group called ancestor is metadata, even when all its leaves
     # are ordinary properties. Keep these names flat.
-    var bad = indent.len == 2 and ps[i].segs[0] == "ancestor" and ps[i].segs.len > 1
-    let tops = buildLevel(ps, i, j, 0)
-    for t in tops:
-      if ambiguous(t): bad = true
-    if bad:
+    var flat = depth == 1 and ps[i].segs[0] == "ancestor" and ps[i].segs.len > 1
+    for k in i ..< j:
+      let v = ps[k].value
+      let compound = v.kind in {nvBool, nvColor, nvSet, nvList} or
+                     (v.kind == nvFloat and not isBareFloat(v.text))
+      let available = maxNifDepth - depth - ord(compound)
+      if available < 1:
+        raise newException(NfmError, "the property exceeds the NIF nesting limit")
+      if ps[k].segs.len > available: flat = true
+    var tops: seq[Sx] = @[]
+    if not flat:
+      tops = buildLevel(ps, i, j, 0)
+      for t in tops:
+        if ambiguous(t): flat = true
+    if flat:
       # nesting would read back as a value: write each prop flat, with the
       # dots of its name escaped (`(font\2Ecolor "x")`)
       for k in i ..< j:
@@ -716,18 +727,19 @@ proc writeProps(o: var string, props: seq[NfmProp], ancestor: string, indent: st
       for t in tops: o.add "\n" & indent & propText(ps, t)
     i = j
 
-proc writeObject(o: var string, n: NfmNode, tag: string, indent: string) =
+proc writeObject(o: var string, n: NfmNode, tag: string, depth: int) =
+  let indent = repeat("  ", depth - 1)
   o.add indent & "(" & tag & " " & (if n.name.len > 0: nameText(n.name) else: ".") &
         " " & classText(n.className)
   if n.frameSource.len > 0:
     o.add "\n" & indent & "  (frameSource " & valueText(nfmString(n.frameSource)) & ")"
-  writeProps(o, n.props, n.ancestor, indent & "  ")
+  writeProps(o, n.props, n.ancestor, depth)
   for item in n.overrides:
     o.add "\n"
-    writeObject(o, item, "override", indent & "  ")
+    writeObject(o, item, "override", depth + 1)
   for ch in n.children:
     o.add "\n"
-    writeObject(o, ch, (if ch.inherited: "inherited" else: "object"), indent & "  ")
+    writeObject(o, ch, (if ch.inherited: "inherited" else: "object"), depth + 1)
   o.add ")"
 
 proc writeNifForm*(root: NfmNode): string =
@@ -735,7 +747,9 @@ proc writeNifForm*(root: NfmNode): string =
   ## line with two spaces per level, properties before child objects. Raises
   ## `NfmError` for a tree that has no NIF form (see the format notes in
   ## docs/guide/form-files.md).
-  proc checkNames(n: NfmNode) =
+  proc checkNames(n: NfmNode, depth: int) =
+    if depth > maxNifDepth or (depth == maxNifDepth and n.frameSource.len > 0):
+      raise newException(NfmError, "the form is nested too deeply")
     for p in n.props:
       if not isDottedIdent(p.name):
         raise newException(NfmError, "`" & p.name & "` cannot be written as a property " &
@@ -744,9 +758,9 @@ proc writeNifForm*(root: NfmNode): string =
       if top in ["object", "inherited", "form", "override", "frameSource"]:
         raise newException(NfmError, "a property called `" & top & "` cannot be written " &
                            "as NIF (the reader would take it for an object)")
-    for item in n.overrides: checkNames(item)
-    for ch in n.children: checkNames(ch)
-  checkNames(root)
+    for item in n.overrides: checkNames(item, depth + 1)
+    for ch in n.children: checkNames(ch, depth + 1)
+  checkNames(root, 1)
   for p in root.props:
     if p.name == "ancestor":
       raise newException(NfmError, "a property called `ancestor` on the root object " &
@@ -754,7 +768,7 @@ proc writeNifForm*(root: NfmNode): string =
   if root.ancestor.len > 0 and not root.inherited:
     raise newException(NfmError, "a root object with an `ancestor` must be `inherited`")
   result = "(.nif27)\n"
-  writeObject(result, root, "form", "")
+  writeObject(result, root, "form", 1)
   result.add "\n"
 
 # ---------------------------------------------------------------- dispatch

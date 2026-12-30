@@ -189,7 +189,10 @@ Delphi); the same goes for `color`.
 
 In the object tree a property keeps a dotted name (`font.size`, `a.b.c`): the
 reader flattens a group back to the dotted names in file order, and the writer
-nests a dotted name by its prefix, at any depth (`a.b.c` is `(a (b (c 1)))`).
+nests a dotted name by its prefix (`a.b.c` is `(a (b (c 1)))`).
+The reader and writer allow 256 nested tags including the form. The writer
+uses flat names for longer paths and for root properties such as `ancestor.x`.
+It raises `NfmError` if the objects and values alone exceed the limit.
 Neighbouring properties with the same prefix share one group, others get their
 own (`font.size`, `width`, `font.style` stays in that order). The writer never
 produces anything ambiguous: where a sub-property would read back as a value (for

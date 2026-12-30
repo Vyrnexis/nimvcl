@@ -248,6 +248,20 @@ end
       let n = parseNifForm("(form :F Form " & base & " (ancestor\\2Ex 1))")
       check sameNode(parseNifForm(writeNifForm(n)), n)
 
+  test "dotted paths remain readable beyond the tag nesting limit":
+    let n = newNfmNode("F", "Form")
+    n.add repeat("a.", 4096) & "x", nfmInt(1)
+    n.add repeat("b.", 254) & "x", nfmBool(true)
+    check sameNode(parseNifForm(writeNifForm(n)), n)
+    let deep = parseNifForm("(form :F Form " & repeat("(object . Panel ", 255) & repeat(")", 256))
+    var leaf = deep
+    while leaf.children.len > 0: leaf = leaf.children[0]
+    leaf.add "x", nfmInt(1)
+    expect NfmError: discard writeNifForm(deep)
+    leaf.props.setLen(0)
+    leaf.children.add newNfmNode("", "Panel")
+    expect NfmError: discard writeNifForm(deep)
+
   test "a float keeps its kind and text":
     for t in ["1", "-3", "0", "1.5", "-0.25", "1E5", "2.5E+3", "1.5e-05", "1e5",
               "1_000.2_5E1_0", "-1_2.3", "1_0e-2"]:
