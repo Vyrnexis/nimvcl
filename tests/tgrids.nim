@@ -1194,6 +1194,9 @@ suite "sizes and header clicks":
     check clicked == 3
     clicked = -1
     g.doMouseDown(mbLeft, {}, 210, 10)
+    g.doMouseUp(mbLeft, {}, 210, 65)
+    check clicked == -1
+    g.doMouseDown(mbLeft, {}, 210, 10)
     g.colCount = 2
     g.doMouseUp(mbLeft, {}, 210, 10)
     check clicked == -1

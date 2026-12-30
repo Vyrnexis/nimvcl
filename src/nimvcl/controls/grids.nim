@@ -1441,7 +1441,9 @@ method doMouseUp*(g: DrawGrid, button: MouseButton, shift: ShiftState,
       g.invalidate()
       if started: g.moveColumn(g.fMoveFrom, g.fMoveTo)
       elif g.fMoveFrom < g.fCols.count and g.fMoveRow < g.fRows.count:
-        g.fixedCellClicked(g.fMoveFrom, g.fMoveRow)       # a plain header click
+        let cell = g.cellAt(pointF(x, y))
+        if cell.col == g.fMoveFrom and cell.row == g.fMoveRow:
+          g.fixedCellClicked(g.fMoveFrom, g.fMoveRow)     # a plain header click
     g.updateCursor(pointF(x, y))
   procCall doMouseUp(Control(g), button, shift, x, y)
 
