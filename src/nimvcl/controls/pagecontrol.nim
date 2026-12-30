@@ -1013,7 +1013,12 @@ proc syncPages(p: PageControl) =
       if at >= 0: p.fIndex = at
       else:
         lost = p.fActive != nil
-        p.fIndex = clamp(p.fIndex, 0, n - 1)
+        var nextIdx = clamp(p.fIndex, 0, n - 1)
+        if not p.selectable(nextIdx):
+          var cand = p.nextSelectable(nextIdx, 1)
+          if cand < 0: cand = p.nextSelectable(nextIdx, -1)
+          if cand >= 0: nextIdx = cand
+        p.fIndex = nextIdx
         p.fActive = p.sheetAt(p.fIndex)
     p.showActive()
   finally:

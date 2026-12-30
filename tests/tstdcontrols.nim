@@ -586,6 +586,14 @@ suite "standard controls":
     lay f
     (pc, shs, eds)
 
+  test "removing the active page skips hidden replacements":
+    let f = newShown()
+    let (pc, sheets, _) = pages(f)
+    sheets[1].tabVisible = false
+    sheets[0].free()
+    lay f
+    check pc.activePage == sheets[2]
+
   test "pagecontrol: only the active sheet is visible":
     let f = newShown()
     let (pc, shs, eds) = pages(f)
