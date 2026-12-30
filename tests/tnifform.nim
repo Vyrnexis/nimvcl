@@ -314,6 +314,14 @@ end
     item.name = ""
     expect NfmError: discard writeNifForm(n)
 
+  test "a missing directive argument is reported before the form":
+    for tag in [".indexat", ".unusedname"]:
+      try:
+        discard parseNifForm("(.nif27)\n(" & tag & " ) (form :F Form)", "sample.nif")
+        fail()
+      except NfmError as e:
+        check "sample.nif:2:1" in e.msg and tag in e.msg
+
   test "a float keeps its kind and text":
     for t in ["1", "-3", "0", "1.5", "-0.25", "1E5", "2.5E+3", "1.5e-05", "1e5",
               "1_000.2_5E1_0", "-1_2.3", "1_0e-2"]:

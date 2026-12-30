@@ -492,6 +492,12 @@ proc checkDirectives(c: var NifCtx): int =
           c.fail(first, "the index position is out of range")
       else: c.fail(result, "unexpected `" & s[result] & "` in a directive")
     if result >= s.len: c.fail(start, "the directive has no end")
+    # The vendor reader consumes the closing parenthesis as the missing
+    # argument and then skips the whole form looking for another one.
+    if isIndex or s.continuesWith("(.unusedname", start):
+      let directive = s[start + 1 ..< result].strip()
+      if directive in [".indexat", ".unusedname"]:
+        c.fail(start, directive & " needs an argument")
     inc result
 
 proc checkNumbers(c: var NifCtx) =
