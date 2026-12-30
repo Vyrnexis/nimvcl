@@ -300,6 +300,12 @@ suite "treeview":
     check tv.selCount == 3 and tv.selected == s.a3
     f.tap keySpace, {ssCtrl}
     check tv.selCount == 4
+    tv.extendedSelect = false
+    f.tap keySpace
+    check not tv.isSelected(s.a3)
+    f.tap keySpace
+    check tv.isSelected(s.a3)
+    tv.extendedSelect = true
     # collapsing deselects hidden descendants and moves the focus to the node
     s.alpha.collapse()
     check tv.selected == s.alpha and tv.isSelected(s.alpha)

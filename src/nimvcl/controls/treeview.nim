@@ -1903,9 +1903,9 @@ method doKeyDown*(tv: TreeView, key: var Key, shift: ShiftState) =
     key = Key(0)
     tv.beginEdit(f)
   elif key == keySpace and f != nil and
-       (tv.fCheckboxes or (tv.fMulti and ssCtrl in shift)):
+       (tv.fCheckboxes or (tv.fMulti and (ssCtrl in shift or not tv.fExtended))):
     key = Key(0)
-    if ssCtrl in shift and tv.fMulti: tv.selectNode(f, shToggle)
+    if tv.fMulti and (ssCtrl in shift or not tv.fCheckboxes): tv.selectNode(f, shToggle)
     else: tv.toggleCheck(f)
   elif tv.fMulti and tv.fExtended and ssCtrl in shift and key == 'a'.key:
     key = Key(0)
