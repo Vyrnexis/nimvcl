@@ -1354,6 +1354,17 @@ suite "handlers that raise in the input path":
     check f.ui.captured == nil and f.ui.focusedControl == nil
     check not f.ui.leftButtonDown
 
+  test "hiding a sibling preserves a designer's mouse capture":
+    let scope = newPanel(f, "", 0, 0, 100, 100)
+    let sibling = newButton(f, "B", 120, 10, 80, 30)
+    f.ui.addDesigner(DesignHook(scope: scope))
+    f.feed(ekMouseDown, 30, 20)
+    check f.ui.leftButtonDown
+    sibling.visible = false
+    check f.ui.leftButtonDown
+    scope.visible = false
+    check not f.ui.leftButtonDown
+
   test "cancelInteraction ends the press when a designer raises":
     f.ui.addDesigner(RaisingDesigner(scope: f))
     f.feed(ekMouseDown, 30, 20)

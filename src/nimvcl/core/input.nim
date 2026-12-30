@@ -271,7 +271,7 @@ method controlLost*(ui: UiRoot, c: Control) =
     lostCapture = ui.fCaptured
     ui.fCaptured = nil
   if inside(c, ui.fPressed): ui.fPressed = nil
-  if ui.fCaptured == nil and ui.buttons != {}:
+  if ui.fCaptured == nil and ui.fDesignCap == nil and ui.buttons != {}:
     ui.buttons = {}              # nothing left to release
   if inside(c, ui.fFocused):
     let old = ui.fFocused
