@@ -665,6 +665,17 @@ suite "listview":
     Application.processMessages(10)
     check not lv.isEditing
 
+  test "double-clicking a checkbox does not activate its item":
+    let f = newShown()
+    let lv = mkList(f, vsReport, 3)
+    lv.checkboxes = true
+    var hits = 0
+    lv.onItemDblClick = proc(s: Control, index, column: int) = inc hits
+    let r = lv.checkRect(0)
+    let p = lv.fpos(pointF(r.x + r.w / 2, r.y + r.h / 2))
+    f.click(p.x, p.y, clicks = 2)
+    check hits == 0
+
   test "onItemDblClick: items only (with the report column), not header or empty area":
     let f = newShown()
     let lv = mkList(f, vsReport, 3)

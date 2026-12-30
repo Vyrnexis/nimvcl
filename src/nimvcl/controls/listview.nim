@@ -2008,8 +2008,8 @@ method doDblClick*(lv: ListView) =
   if lv.onItemDblClick != nil:
     let p = lv.lastMousePos
     if not (lv.headerHeight > 0 and lv.headerRect.contains(p)):
-      let i = lv.itemAt(p)
-      if i >= 0: lv.onItemDblClick(lv, i, lv.reportColumnAtX(p.x))
+      let (i, part) = lv.hitTestAt(p)
+      if i >= 0 and part != lhCheck: lv.onItemDblClick(lv, i, lv.reportColumnAtX(p.x))
 
 proc moveFocus(lv: ListView, target: int, shift: ShiftState) =
   ## Keyboard navigation to item `target` (already clamped).
