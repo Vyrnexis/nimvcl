@@ -2066,7 +2066,11 @@ method doMouseDown*(g: DockTabs, button: MouseButton, shift: ShiftState, x, y: f
 
 method doMouseMove*(g: DockTabs, shift: ShiftState, x, y: float32) =
   g.updateHot(x, y)
-  if g.fPressTab >= 0 and ssLeft in shift:
+  if ssLeft notin shift:
+    if gDrag != nil and gDrag.source == g: cancelDrag()
+    g.fPressTab = -1
+    g.fPressClose = -1
+  elif g.fPressTab >= 0:
     let ps = g.panels
     if gDrag == nil and g.fPressTab < ps.len:
       let dx = x - g.fPressPos.x

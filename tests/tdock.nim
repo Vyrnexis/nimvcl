@@ -216,6 +216,16 @@ suite "docking":
     # the overlay is gone afterwards
     check site.groups.len == 4
 
+  test "moving without a held button cancels a tab drag":
+    let ide = buildIde()
+    let a = ide.palette.tabPoint
+    ide.f.down(a)
+    ide.f.moveTo(pointF(a.x + 20, a.y + 40))
+    check dragging()
+    ide.palette.group.doMouseMove({}, 30, 10)
+    check not dragging() and not ide.site.guidesVisible
+    ide.f.up(a)
+
   test "drag shows guides while in progress and Esc cancels":
     let ide = buildIde()
     let site = ide.site
