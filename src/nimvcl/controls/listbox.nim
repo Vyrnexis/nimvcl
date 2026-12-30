@@ -872,7 +872,14 @@ method doMouseDown*(lb: ListBox, button: MouseButton, shift: ShiftState,
                     x, y: float32) =
   lb.dismissHint()
   lb.fDeferSelectIdx = -1
-  if button == mbLeft:
+  if button == mbRight:
+    let i = lb.indexAt(pointF(x, y))
+    if i >= 0 and not lb.selected(i):
+      let v = lb.fVer
+      lb.applyClick(i, {})
+      lb.makeVisible(i)
+      lb.notifyUser(v)
+  elif button == mbLeft:
     let i = lb.indexAt(pointF(x, y))
     if i >= 0:
       if lb.dragMode == dmAutomatic and lb.fMulti and lb.selected(i) and

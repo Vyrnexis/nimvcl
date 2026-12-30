@@ -44,6 +44,16 @@ suite "listbox":
   teardown:
     for f in openForms(): f.freeWindow()
 
+  test "right-click keeps selected rows or selects the context target":
+    let f = newShown()
+    let lb = mkList(f, 5)
+    lb.multiSelect = true
+    lb.setSelection([1, 2])
+    for i in [2, 3]:
+      f.feed(ekMouseDown, rowX, rowY(i), button = mbRight)
+      f.feed(ekMouseUp, rowX, rowY(i), button = mbRight)
+      check lb.selectedIndices == (if i == 2: @[1, 2] else: @[3])
+
   test "setSelection: one onChange, focus, single mode":
     let f = newShown()
     let lb = mkList(f, 30)
