@@ -467,8 +467,11 @@ proc textureFor*(ctx: RenderContext, img: Image): Texture =
 proc drawPixels*(ctx: RenderContext, pixels: seq[uint8], x, y, w, h: int) =
   ## Draws `w` x `h` RGBA pixels at a place in the target, one to one. All calls
   ## share one texture: SDL draws what is waiting before it is written again.
+  ## Empty rectangles, unrepresentable pitches and short buffers draw nothing.
   ctx.checkOpen()
-  if w <= 0 or h <= 0: return
+  if w <= 0 or h <= 0 or w > high(cint) div 4 or h > high(cint): return
+  # SDL reads a full rectangle. Divide before multiplying to avoid overflow.
+  if h > pixels.len div (w * 4): return
   let (cw, ch) = (cint(w), cint(h))
   if ctx.scratch == nil or ctx.scratchW < cw or ctx.scratchH < ch:
     let (tw, th) = (max(ctx.scratchW, cw), max(ctx.scratchH, ch))

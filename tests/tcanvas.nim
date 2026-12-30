@@ -345,6 +345,20 @@ suite "canvas state":
       c.endFrame()
       check t.ctx.textCount <= 8
 
+  test "drawPixels ignores incomplete buffers and overflowing pitches":
+    withTarget(t, 20, 20, 1.0):
+      let c = beginFrame(t.ctx)
+      c.clear rgb(10, 20, 30)
+      t.ctx.drawPixels(@[], 0, 0, 1, 1)
+      t.ctx.drawPixels(@[255'u8, 0, 0, 255], 0, 0, 1, 2)
+      t.ctx.drawPixels(@[], 0, 0, high(int), high(int))
+      c.endFrame()
+      let raw = renderReadPixels(t.renderer, nil)
+      let s = convertSurface(raw, PIXELFORMAT_RGBA32)
+      destroySurface(raw)
+      check (s.pixels[0], s.pixels[1], s.pixels[2]) == (10'u8, 20'u8, 30'u8)
+      destroySurface(s)
+
   test "texture is re-uploaded when the image changes":
     withTarget(t, 20, 20, 1.0):
       let img = newImage(4, 4, rgb(255, 0, 0))
