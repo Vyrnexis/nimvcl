@@ -489,6 +489,14 @@ suite "main menu":
       Application.processMessages(20)
     check chainLen(x.f) == 2
 
+  test "pressing the open heading again closes its menu":
+    let x = build()
+    let r = x.mm.itemRect(0)
+    x.mm.doMouseDown(mbLeft, {}, r.x + 5, r.y + 5)
+    check x.mm.openIndex == 0
+    x.mm.doMouseDown(mbLeft, {}, r.x + 5, r.y + 5)
+    check x.mm.openIndex == -1 and chainLen(x.f) == 0
+
   test "disabled menu bars ignore navigation and shortcuts":
     let x = build()
     x.mm.enabled = false

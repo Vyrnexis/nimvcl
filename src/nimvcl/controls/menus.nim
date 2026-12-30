@@ -1315,8 +1315,10 @@ method doMouseDown*(m: MainMenu, button: MouseButton, shift: ShiftState,
         m.fPressed = m.fDrop != nil
     elif i >= 0 and not m.fRoot[i].fDisabled:
       if m.fRoot[i].hasSubmenu:
-        m.openDropdown(i)
-        m.fPressed = m.fDrop != nil
+        if m.fOpen == i: m.closeMenus()
+        else:
+          m.openDropdown(i)
+          m.fPressed = m.fDrop != nil
       else: m.fRoot[i].click()
   procCall doMouseDown(Control(m), button, shift, x, y)
 
