@@ -1079,7 +1079,7 @@ macro registerClass*(args: varargs[untyped]): untyped =
   stmts.add quote do:
     let `ci` = newClassInfo(`nameLit`, `typeLit`,
                             (if `parentLit`.len > 0: classByName(`parentLit`) else: nil))
-    if `parentLit`.len > 0 and `ci`.parent == nil:
+    if `parentLit`.len > 0 and (`ci`.parent == nil or `ci`.parent.standIn):
       raise newException(PropError, "registerClass " & `nameLit` &
                          ": parent class " & `parentLit` & " is not registered")
   let o = ident"o"

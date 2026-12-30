@@ -461,3 +461,11 @@ suite "design-time properties registered":
     lpCls.addProp(lp)
     check defaultOf(lpCls, lp) == pvInt(37)
     check isDefault(lo, "lateX")
+
+  test "a stand-in cannot be a registered base class":
+    let si = registerStandIn("TempStandInBase", classByName("Panel"))
+    check si != nil and si.isStandIn
+    type SubOfStandIn = ref object of Panel
+    expect PropError:
+      registerClass(SubOfStandIn, parent = TempStandInBase, abstract = true)
+    removeStandIns()
