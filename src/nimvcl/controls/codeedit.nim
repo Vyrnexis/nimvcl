@@ -2250,6 +2250,7 @@ proc multiCopy(e: CodeEdit): bool =
   ## Copies the selections joined by newlines; false when none has one.
   let t = e.multiTexts
   if t.len == 0: return false
+  e.fLineClip = ""
   editClipboardSet(t.join("\n"))
   true
 
@@ -2281,7 +2282,9 @@ proc copyToClipboard*(e: CodeEdit) =
   ## several carets: their selections, one per line.
   if e.fExtraCarets.len > 0 and e.multiCopy(): return
   let m = e.fModel
-  if m.hasSelection: editClipboardSet(m.selectedText)
+  if m.hasSelection:
+    e.fLineClip = ""
+    editClipboardSet(m.selectedText)
   else:
     let first = m.caret.line
     let last = e.blockEnd(first, first)
@@ -2304,6 +2307,7 @@ proc cutToClipboard*(e: CodeEdit) =
     return
   let m = e.fModel
   if m.hasSelection:
+    e.fLineClip = ""
     editClipboardSet(m.selectedText)
     discard m.deleteSelection()
     e.fDesiredX = -1

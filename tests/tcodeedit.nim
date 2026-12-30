@@ -303,6 +303,17 @@ suite "codeedit":
     check e.text == original
     check e.caretPos == (3, 2)
 
+  test "copying the same bytes as a selection cancels line paste":
+    let f = newShown()
+    let e = f.mk("abc\nxyz")
+    e.caretPos = (0, 0)
+    e.copyToClipboard()
+    e.select((0, 0), (1, 0))
+    e.copyToClipboard()
+    e.caretPos = (1, 1)
+    e.pasteFromClipboard()
+    check e.text == "abc\nxabc\nyz"
+
   test "Ctrl+Shift+D duplicates, Ctrl+Shift+K deletes lines":
     let f = newShown()
     let e = f.mk("a\nb\nc")
