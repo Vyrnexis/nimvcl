@@ -760,8 +760,10 @@ proc findProp*(ci: ClassInfo, name: string): PropInfo =
 
 proc modProp*(ci: ClassInfo, name: string): PropInfo =
   ## Finds `name` for a `registerClass` modifier; raises `PropError` if unknown
-  ## and shallow-copies an inherited `PropInfo` so subclasses do not mutate the
-  ## parent's entry.
+  ## or a sub-property, and shallow-copies an inherited `PropInfo` so subclasses
+  ## do not mutate the parent's entry.
+  if '.' in name:
+    raise newException(PropError, "registerClass " & ci.name & ": cannot modify sub-property `" & name & "`")
   let p = ci.findProp(name)
   if p == nil:
     raise newException(PropError, "registerClass " & ci.name & ": unknown property `" & name & "`")

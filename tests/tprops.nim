@@ -415,3 +415,7 @@ suite "design-time properties registered":
     check defaultOf(nil, nil).kind == pkBool
     check not isDefault(Obj(nil), fs)
     expect PropError: discard createObject(nil, nil, nil)
+
+  test "a modifier cannot promote a sub-property":
+    let btnCls = classByName("Button")
+    expect PropError: discard modProp(btnCls, "font.size")
