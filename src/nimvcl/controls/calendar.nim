@@ -516,8 +516,14 @@ proc stepDay*(de: DateEdit, delta: int) =
   let (y, m, d) = addDays(de.fYear, de.fMonth, de.fDay, delta)
   de.setDate(y, m, d)
 
+func boundedSteps(dir, count, limit: int): int =
+  # Beyond the full range only the direction matters. Bound both factors
+  # before multiplying so even low(int) is safe on 32- and 64-bit targets.
+  let steps = int64(clamp(dir, -limit, limit)) * clamp(count, -limit, limit)
+  int(clamp(steps, -int64(limit), int64(limit)))
+
 method stepValue*(de: DateEdit, dir: int, count = 1) =
-  de.stepDay(dir * count)
+  de.stepDay(boundedSteps(dir, count, 4_000_000))
 
 # ------------------------------------------------------------- drop-down popup
 
@@ -874,16 +880,19 @@ proc stepTime*(te: TimeEdit, dir: int, count = 1) =
   if te.fEmpty:
     te.setTime(0, 0, 0)
   else:
-    let step = dir * count
+    const day = 24 * 3600
     let hasRange = te.fMinTime.len > 0 or te.fMaxTime.len > 0
+    let step = if hasRange: boundedSteps(dir, count, day)
+               else: int((int64(dir mod day) * (count mod day)) mod day)
     var total = timeToSeconds(te.fHour, te.fMinute, te.fSecond)
     case part
     of tpHour: total += step * 3600
     of tpMinute: total += step * 60
     of tpSecond: total += step
     of tpAmPm:
-      if step mod 2 != 0: total += (if te.fHour < 12: 12 * 3600 else: -12 * 3600)
-    if hasRange: total = clamp(total, 0, 24 * 3600 - 1)
+      if dir mod 2 != 0 and count mod 2 != 0:
+        total += (if te.fHour < 12: 12 * 3600 else: -12 * 3600)
+    if hasRange: total = clamp(total, 0, day - 1)
     let (nh, nm, ns) = secondsToTime(total)
     te.setTime(nh, nm, ns)
   if te.edit != nil:

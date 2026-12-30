@@ -825,6 +825,22 @@ block timeEditBehaviour:
   let te2 = TimeEdit(loaded.findComponent("StartTime"))
   doAssert te2 != nil and te2.timeIso == "14:25"
 
+block largeDateAndTimeSteps:
+  let f = newForm()
+  defer: f.free()
+  let de = newDateEdit(f, "2026-01-01", 0, 0)
+  de.stepValue(-1, low(int))
+  doAssert de.dateIso == "9999-12-31"
+  de.stepValue(-2, high(int))
+  doAssert de.dateIso == "0001-01-01"
+  let te = newTimeEdit(f, "09:30", 0, 40)
+  te.edit.caretPos = 0
+  te.stepTime(2, high(int))
+  doAssert te.hour == (9 + 2 * (high(int) mod 24)) mod 24
+  te.maxTime = "18:00"
+  te.stepTime(-1, low(int))
+  doAssert te.timeIso == "18:00"
+
 block dateAndTimeKeepWhatTheFormatHides:
   dateSettings = englishDateSettings()
   defer: resetDateSettings()
