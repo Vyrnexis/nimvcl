@@ -223,6 +223,8 @@ suite "designer registration":
           f.sg.colAlignments[3] == taCenter
     check f.sg.colAlignmentsText == "taLeft, taRight, taLeft, taCenter"
     check f.ce.language == "json"
+    check f.ce.text == "a\nb" and f.ce.lineEnding == leCRLF
+    check f.ce.encoding == teUtf16LE and not f.ce.modified
     check f.ce.stickyScroll and f.ce.showMinimap and f.ce.onHover != nil
 
   test "the run-time loader sets the same, and the writer keeps it":
@@ -230,7 +232,10 @@ suite "designer registration":
     let f = loadNfm(text, nil, nil, "registration.nif")
     let g = loadNfm(formToNfm(f))
     for form in [f, g]:
-      check CodeEdit(form.findComponent("ce")).language == "json"
+      let ce = CodeEdit(form.findComponent("ce"))
+      check ce.language == "json"
+      check ce.text == "a\nb" and ce.lineEnding == leCRLF
+      check ce.encoding == teUtf16LE and not ce.modified
       let lb = ListBox(form.findComponent("lb"))
       check form.keyPreview and lb.virtualCount == 5      # no handler: not virtual yet
       check handlerNameOf(lb, "onData") == "rowText"

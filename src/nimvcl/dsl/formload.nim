@@ -545,7 +545,7 @@ macro loadForm*(name: untyped, path: static[string], body: untyped = nil): untyp
   proc genProps(n: NfmNode, target: string, assigns: var seq[string], scope: NimNameScope) =
     # a file written before a property depended on another (`tabIndex` ahead of
     # `tabs`) is applied in the order the registry would write it
-    var propNames: seq[string]
+    var propNames: seq[string] = @[]
     for p in n.props: propNames.add p.name
     for pi in applyOrder(propNames):
       let p = n.props[pi]
@@ -599,6 +599,9 @@ macro loadForm*(name: untyped, path: static[string], body: untyped = nil): untyp
           errStmt(pos & ": the value of `" & p.name & "` does not fit its type in `" &
                   n.className & "`") & "\nelse:\n  " &
           errStmt(pos & ": `" & n.className & "` has no property `" & p.name & "`")
+
+    if n.className == "CodeEdit" and ("encoding" in propNames or "lineEnding" in propNames):
+      assigns.add target & ".modified = false"
 
   proc genNode(n: NfmNode, target: string, isRoot: bool) =
     if isRoot and n.name.len > 0:

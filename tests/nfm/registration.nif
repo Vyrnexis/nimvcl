@@ -18,6 +18,9 @@
     (colAlignments "taLeft, taRight, , taCenter")
     (colCount 4))
   (object :ce CodeEdit
+    (encoding teUtf16LE)
+    (lineEnding leCRLF)
+    (text "a\0Ab")
     (language "json")
     (fileName "example.nim")
     (stickyScroll (true))

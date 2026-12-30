@@ -44,6 +44,8 @@ const propDeps* = [
   ("dateIso", @["allowEmpty", "minDate", "maxDate"]),
   ("timeIso", @["allowEmpty", "showSeconds", "minTime", "maxTime"]),
   ("stickyScroll", @["folding"]),
+  ("encoding", @["text"]),                       # replacing editor text resets its file format
+  ("lineEnding", @["text"]),
   ("fileName", @["autoHighlighter"]),
   ("language", @["fileName"]),                    # an explicit language overrides the extension
   ("path", @["root", "showHidden", "showFiles"]),   # a folder tree must show it

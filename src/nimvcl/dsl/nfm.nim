@@ -34,7 +34,7 @@ import std/syncio
 import std/[strutils, tables, os, sets, hashes, math, sequtils]
 import ../graphics/[color, image]
 import ../core/[component, control, form, timer, datamodule]
-import ../controls/[common, frame, menus, listview, actions, flowpanel, docking, inspector, toolbar, checkbox, button, radiobutton, toggleswitch, trayicon]
+import ../controls/[common, codeedit, frame, menus, listview, actions, flowpanel, docking, inspector, toolbar, checkbox, button, radiobutton, toggleswitch, trayicon]
 import ./props_std
 import ./nfmsyntax {.all.}
 import ./[formload, nifform]
@@ -383,7 +383,7 @@ proc applyProps(b: Built, file: string, opt: NfmOptions,
                 byName: Table[string, Obj], baseDir: string) =
   # a file written before a property depended on another (`tabIndex` ahead of
   # `tabs`) is applied in the order the registry would write it
-  var propNames: seq[string]
+  var propNames: seq[string] = @[]
   for p in b.node.props: propNames.add p.name
   for pi in applyOrder(propNames):
     let p = b.node.props[pi]
@@ -446,6 +446,10 @@ proc applyProps(b: Built, file: string, opt: NfmOptions,
       let e = getCurrentException()
       if b.ci.isStandIn and info.kind != pkEvent: keep()
       else: opt.problem(file, p.line, p.col, "property `" & p.name & "`: " & e.msg)
+
+  # Loading a saved file format establishes the initial document state.
+  if b.obj of CodeEdit and ("encoding" in propNames or "lineEnding" in propNames):
+    CodeEdit(b.obj).modified = false
 
 proc markInherited(o: Obj, seen: var HashSet[Obj]) =
   if seen.containsOrIncl(o): return
