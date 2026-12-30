@@ -1833,7 +1833,10 @@ proc handleDouble(ins: ObjectInspector, i: int) =
 
 method doMouseUp*(ins: ObjectInspector, button: MouseButton, shift: ShiftState,
                   x, y: float32) =
-  ins.fDragSplit = false
+  if ins.fDragSplit:
+    ins.fDragSplit = false
+    let want = if ins.onDivider(x, y): crSizeWE else: crDefault
+    if ins.cursor != want: ins.cursor = want
   procCall doMouseUp(Control(ins), button, shift, x, y)
   if button == mbRight and ins.onContextMenu != nil:
     let i = if y >= ins.headerLayout().topH: ins.rowAt(y) else: -1
@@ -1845,6 +1848,7 @@ method doMouseMove*(ins: ObjectInspector, shift: ShiftState, x, y: float32) =
     ins.dismissHint()
     ins.splitX = clamp(x, 60, max(ins.width - 80, 60))
   else:
+    ins.fDragSplit = false
     let h = ins.rowAt(y)
     let overExtra = h >= 0 and ins.extraButtonRect(h).contains(pointF(x, y))
     if h != ins.fHot or overExtra != ins.fHotExtra:
@@ -1857,6 +1861,7 @@ method doMouseMove*(ins: ObjectInspector, shift: ShiftState, x, y: float32) =
 
 method captureLost*(ins: ObjectInspector) =
   ins.fDragSplit = false
+  if ins.cursor != crDefault: ins.cursor = crDefault
   procCall captureLost(ScrollingControl(ins))
 
 method doMouseLeave*(ins: ObjectInspector) =
@@ -1864,6 +1869,8 @@ method doMouseLeave*(ins: ObjectInspector) =
     ins.fHot = -1
     ins.fHotExtra = false
     ins.invalidate()
+  if not ins.fDragSplit and ins.cursor != crDefault:
+    ins.cursor = crDefault
   procCall doMouseLeave(Control(ins))
 
 method doExit*(ins: ObjectInspector) =

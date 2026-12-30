@@ -950,3 +950,16 @@ suite "inspector clipped hints":
     check ins.splitX == 220
     ins.setBounds(0, 0, 600, 400)
     check ins.splitX == 220
+
+  test "divider cursor resets after leaving or losing capture":
+    let ins = newObjectInspector()
+    defer: ins.free()
+    ins.setBounds(0, 0, 300, 400)
+    ins.doMouseMove({}, ins.splitX, 100)
+    check ins.cursor == crSizeWE
+    ins.doMouseLeave()
+    check ins.cursor == crDefault
+    ins.doMouseMove({}, ins.splitX, 100)
+    ins.doMouseDown(mbLeft, {ssLeft}, ins.splitX, 100)
+    ins.captureLost()
+    check ins.cursor == crDefault
