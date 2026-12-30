@@ -249,7 +249,9 @@ proc onEvent(ui: UiRoot, pe: PlatformEvent, p: PointF): bool {.nimcall.} =
     if d.phase == dpLeftWindow: finish(false)      # a new press, not the drop
     result = d.phase == dpActive
   of ekKeyDown, ekKeyUp:
-    if d.phase == dpLeftWindow and pe.kind == ekKeyDown and pe.key == keyEscape: finish(false)
+    if d.phase == dpLeftWindow and pe.kind == ekKeyDown and pe.key == keyEscape:
+      finish(false)
+      return true
     if d.phase != dpActive: return false
     if pe.kind == ekKeyDown and pe.key == keyEscape: finish(false)
     elif d.shift != pe.shift:
