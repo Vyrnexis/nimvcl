@@ -1474,6 +1474,12 @@ proc moveTab(g: DrawGrid, forward: bool): bool =
 method doKeyDown*(g: DrawGrid, key: var Key, shift: ShiftState) =
   procCall doKeyDown(Control(g), key, shift)
   if key == Key(0) or not g.isEnabled or g.fEditing: return
+  if key == keyEscape and g.fDrag == dmColMove:
+    g.fDrag = dmNone
+    g.fMoveStarted = false
+    g.invalidate()
+    key = Key(0)
+    return
   if shift * {ssAlt, ssSuper} != {}: return
   if g.fCols.count <= g.fFixedCols or g.fRows.count <= g.fFixedRows: return
   let ctrl = ssCtrl in shift

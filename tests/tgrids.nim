@@ -1182,6 +1182,20 @@ suite "sizes and header clicks":
     g.rowHeightsText = "inf"
     check g.contentSize.w < 10_000 and g.contentSize.h < 10_000
 
+  test "Escape cancels column movement before release":
+    let f = newShown()
+    let g = newStringGrid(f, 0, 0, 400, 200)
+    g.options = g.options + {goColMoving}
+    g.colCount = 4
+    g.cells[1, 0] = "first"
+    g.doMouseDown(mbLeft, {}, 90, 10)
+    g.doMouseMove({ssLeft}, 210, 10)
+    var k = keyEscape
+    g.doKeyDown(k, {})
+    check k == Key(0)
+    g.doMouseUp(mbLeft, {}, 210, 10)
+    check g.cells[1, 0] == "first"
+
   test "a header that went away during the click is not reported":
     let f = newShown()
     let g = newDrawGrid(f, 0, 0, 400, 200)
