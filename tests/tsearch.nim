@@ -49,6 +49,12 @@ suite "minire":
     check rx("(a)|(b)").findAt("b", 0, m) and m.groups[1] == (-1, -1) and m.groups[2] == (0, 1)
     check expandReplacement(m, "b", "[$0|$2|\\2|$1|$$|\\\\]") == "[b|b|b||$|\\]"
 
+  test "long alternations preserve priority, backtracking and empty branches":
+    check rmatch("a|ab|abc", "abc") == "a"
+    check rmatch("(?:a|ab|abc)d", "abcd") == "abcd"
+    check rmatch("(?:a||b)c", "c") == "c"
+    check rmatch(repeat("foo|", 2000) & "bar", "bar") == "bar"
+
   test "UTF-8 aware":
     check rmatch(".", "é") == "é"
     check rmatch("h.llo", "héllo") == "héllo"

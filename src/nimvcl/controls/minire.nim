@@ -302,15 +302,22 @@ proc parseSeq(p: var Parser): seq[Instr] =
     result.add a
 
 proc parseAlt(p: var Parser): seq[Instr] =
-  result = p.parseSeq()
+  var branch = p.parseSeq()
+  if p.peekc != '|': return branch
+  # Each split tries its branch first. Patch the exits once the common
+  # destination is known, avoiding a copy of every earlier alternative.
+  result = @[]
+  var exits: seq[int] = @[]
   while p.peekc == '|':
+    result.add ins(ikSplit, x = 1, y = branch.len + 2)
+    result.add branch
+    exits.add result.len
+    result.add ins(ikJmp)
     inc p.i
-    let b = p.parseSeq()
-    var r = @[ins(ikSplit, x = 1, y = result.len + 2)]
-    r.add result
-    r.add ins(ikJmp, x = b.len + 1)
-    r.add b
-    result = r
+    branch = p.parseSeq()
+  result.add branch
+  for i in exits:
+    result[i].x = result.len - i
 
 proc requiredLiteral(prog: seq[Instr]): string =
   ## The longest run of literal characters that every match must pass
