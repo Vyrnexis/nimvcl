@@ -677,7 +677,7 @@ method isTabStop*(t: ToolBar): bool =
 
 method doKeyDown*(t: ToolBar, key: var Key, shift: ShiftState) =
   procCall doKeyDown(Container(t), key, shift)
-  if key == Key(0) or t.fChevron.w <= 0: return
+  if key == Key(0) or t.fChevron.w <= 0 or not t.isEnabled: return
   if shift * {ssCtrl, ssAlt, ssSuper} != {}: return
   if key == keyEnter or key == keySpace or key == keyDown:
     key = Key(0)
@@ -703,7 +703,8 @@ method doMouseLeave*(t: ToolBar) =
 
 method doMouseDown*(t: ToolBar, button: MouseButton, shift: ShiftState,
                     x, y: float32) =
-  if button == mbLeft and t.fChevron.w > 0 and t.fChevron.contains(pointF(x, y)):
+  if button == mbLeft and t.isEnabled and t.fChevron.w > 0 and
+     t.fChevron.contains(pointF(x, y)):
     t.fChevDown = true
     t.invalidate()
     if t.showOverflowMenu() == nil and t.fChevDown:
@@ -724,13 +725,14 @@ method paint*(t: ToolBar, c: Canvas) =
   c.fillRect(r, if t.ownColor: t.color else: th.surface)
   c.line(0, r.h - 0.5, r.w, r.h - 0.5, th.border, 1)
   if t.fChevron.w > 0:
+    let en = t.isEnabled
     let cr = t.fChevron
     let face = cr.inflate(-1)
-    if t.fChevDown: c.fillRoundRect(face, th.radius, th.pressed.withAlpha(120))
-    elif t.fChevHot: c.fillRoundRect(face, th.radius, th.hover.withAlpha(150))
+    if en and t.fChevDown: c.fillRoundRect(face, th.radius, th.pressed.withAlpha(120))
+    elif en and t.fChevHot: c.fillRoundRect(face, th.radius, th.hover.withAlpha(150))
     let cx = cr.x + cr.w / 2
     let cy = cr.y + cr.h / 2
-    let col = th.text
+    let col = if en: th.text else: th.textDisabled
     for dx in [-3'f32, 2]:                    # a double chevron, ">>"
       c.line(cx + dx - 1.5, cy - 4, cx + dx + 1.5, cy, col, 1.5)
       c.line(cx + dx + 1.5, cy, cx + dx - 1.5, cy + 4, col, 1.5)

@@ -310,6 +310,17 @@ suite "toolbar overflow":
       if c of ToolButton and ToolButton(c).kind == tbsSeparator: inc seps
     check seps == 1
 
+  test "disabled toolbar ignores overflow activation":
+    let (f, bar, _) = setup(300, 10)
+    check bar.overflowCount > 0
+    bar.enabled = false
+    var k = keyEnter
+    bar.doKeyDown(k, {})
+    check k == keyEnter
+    let p = bar.chevronPoint()
+    f.win.click(p.x, p.y)
+    check menuChain(f).len == 0
+
   test "chevron click opens the menu; choosing runs the click":
     let (f, bar, btns) = setup(300, 10)
     var clicked: seq[int]
