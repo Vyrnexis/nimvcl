@@ -390,3 +390,11 @@ suite "design-time properties registered":
     check SegmentedControl(loadNfm(formToNfm(f)).findComponent("sc")).itemIndex == -1
     sc.itemIndex = 0
     check SegmentedControl(loadNfm(formToNfm(f)).findComponent("sc")).itemIndex == 0
+
+  test "out-of-range bit indices leave the set unchanged":
+    check not hasBit(1'i64, -1)
+    check not hasBit(1'i64, 64)
+    check withBit(0b101'i64, -1, true) == 0b101'i64
+    check withBit(0b101'i64, 64, true) == 0b101'i64
+    check withBit(0b101'i64, -1, false) == 0b101'i64
+    check withBit(0b101'i64, 64, false) == 0b101'i64

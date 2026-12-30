@@ -224,8 +224,12 @@ func `==`*(a, b: PropValue): bool =
   of pkStrings: a.strs == b.strs
   of pkEvent: a.handler == b.handler
 
-func hasBit*(bits: int64, i: int): bool = (bits and (1'i64 shl i)) != 0
+func hasBit*(bits: int64, i: int): bool =
+  ## Out-of-range indices are never set.
+  i >= 0 and i < 64 and (bits and (1'i64 shl i)) != 0
 func withBit*(bits: int64, i: int, on: bool): int64 =
+  ## Ignore indices outside the 64-bit set.
+  if i < 0 or i >= 64: return bits
   if on: bits or (1'i64 shl i) else: bits and not (1'i64 shl i)
 
 # -------------------------------------------------- type <-> PropValue glue
