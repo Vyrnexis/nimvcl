@@ -1920,8 +1920,8 @@ method designMouseDown*(d: FormDesigner, p: PointF, button: MouseButton,
     if d.onDoubleClick != nil: d.onDoubleClick(d, c)
     return
   var h: DesignHandle
-  if d.handleAt(p, h):
-    if not d.fLocked: d.startResize(h)
+  if not d.fLocked and d.handleAt(p, h):
+    d.startResize(h)
     return
   let c = d.hit(p)
   if ssShift in shift:

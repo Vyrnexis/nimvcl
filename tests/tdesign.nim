@@ -133,6 +133,14 @@ suite "form designer":
     check x.d.selection == @[Control(inner)]
     x.done
 
+  test "locked handles allow Shift-click selection":
+    let x = build()
+    defer: x.done()
+    x.d.select([Control(x.a), Control(x.b)])
+    x.d.locked = true
+    x.f.click(x.a.left + 1, x.a.top + 1, {ssShift})
+    check x.d.selection == @[Control(x.b)]
+
   test "rubber band selects intersecting children":
     let x = build()
     x.f.down(10, 10)
