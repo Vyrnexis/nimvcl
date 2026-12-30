@@ -4,12 +4,21 @@
 import std/[unittest, strutils, sequtils, os, monotimes, times]
 import sdl3 except Color, Cursor
 import nimvcl
+import nimvcl/core/design
 
 type
   Probe = ref object of Container
     ## Logs every event to the shared `trace` as "name.event".
     focusable, textInput, wheelHandled: bool
+  ClickHook = ref object of DesignHook
+    shift: ShiftState
+    clicks: int
   Trace = seq[string]
+
+method designMouseDown(d: ClickHook, p: PointF, button: MouseButton,
+                       shift: ShiftState, clicks: int) =
+  d.shift = shift
+  d.clicks = clicks
 
 var trace: Trace
 
@@ -285,6 +294,33 @@ suite "mouse routing":
     check "a.dbl" in take()
     f.up(20, 20)
     f.destroy()
+
+  test "left mouse-down distinguishes single, double and triple clicks":
+    let f = newShown()
+    defer: f.destroy()
+    let a = probe(f, "a", 10, 10, 100, 50)
+    var seen: ShiftState = {}
+    a.onMouseDown = proc(s: Control, b: MouseButton, sh: ShiftState, x, y: float32) =
+      seen = sh
+    for count in [1, 2, 3, 4, 1]:
+      f.feed(ekMouseDown, 20, 20, clicks = count, shift = {ssCtrl})
+      check {ssCtrl, ssLeft} <= seen
+      check (ssDouble in seen) == (count == 2)
+      check (ssTriple in seen) == (count >= 3)
+      check ("a.dbl" in take()) == (count == 2)
+      f.up(20, 20)
+    f.feed(ekMouseDown, 20, 20, mbRight, 3)
+    check seen == {ssRight}
+    f.feed(ekMouseUp, 20, 20, mbRight)
+    let hook = ClickHook(scope: a)
+    f.ui.addDesigner(hook)
+    for count in [2, 3, 4]:
+      f.down(20, 20, count)
+      check hook.clicks == count
+      check (ssDouble in hook.shift) == (count == 2)
+      check (ssTriple in hook.shift) == (count >= 3)
+      f.up(20, 20)
+    f.ui.removeDesigner(hook)
 
   test "wheel bubbles to parents until handled":
     let f = newShown()

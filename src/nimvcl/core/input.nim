@@ -10,7 +10,8 @@
 ## until every button is up, moves and the release go to the pressed control
 ## (coordinates in its client space). `doClick` fires when the left button is
 ## released over the control it went down on. A double click (SDL clicks == 2)
-## calls `doDblClick` after `doMouseDown` (`ssDouble` set). Wheel goes to the
+## calls `doDblClick` after `doMouseDown` (`ssDouble` set). Subsequent left
+## presses carry `ssTriple` without another double-click event. Wheel goes to the
 ## target and bubbles up the parents until `handled`. `dx`/`dy` are in wheel
 ## notches (SDL precise values, fractional on touchpads; dy > 0 = away from the
 ## user = scroll up). A scroller sets `handled` only when it actually moved, so
@@ -499,6 +500,12 @@ proc mouseDown(ui: UiRoot, p: PointF, button: MouseButton, shift: ShiftState,
                clicks: int): bool =
   ui.lastPos = p
   ui.mouseInside = true
+  let dbl = clicks == 2 and button == mbLeft
+  var pressShift = shift
+  if dbl: pressShift.incl ssDouble
+  elif button == mbLeft and clicks >= 3:
+    pressShift.excl ssDouble
+    pressShift.incl ssTriple
   let hit = if ui.fCaptured == nil: ui.mouseTargetAt(p) else: nil   # once per event
   if ui.designers.len > 0:
     let d = ui.designFor(p, hit)
@@ -508,9 +515,7 @@ proc mouseDown(ui: UiRoot, p: PointF, button: MouseButton, shift: ShiftState,
       ui.fKeyDesigner = d
       ui.fDesignCap = d
       ui.buttons.incl button
-      var sh = shift + ui.buttonShift
-      if clicks == 2 and button == mbLeft: sh.incl ssDouble
-      d.designMouseDown(d.scope.formToClient(p), button, sh, clicks)
+      d.designMouseDown(d.scope.formToClient(p), button, pressShift + ui.buttonShift, clicks)
       return true
   if ui.fCaptured == nil: ui.setHover(ui.hoverAt(p, hit))
   let target = if ui.fCaptured != nil: ui.fCaptured else: hit
@@ -529,9 +534,7 @@ proc mouseDown(ui: UiRoot, p: PointF, button: MouseButton, shift: ShiftState,
   # Focus handlers can open a modal loop, which cancels capture. Starting a
   # press after that cancellation would leave the control waiting for an up.
   if ui.fCaptured != target or button notin ui.buttons: return true
-  var sh = shift + ui.buttonShift
-  let dbl = clicks == 2 and button == mbLeft
-  if dbl: sh.incl ssDouble
+  let sh = pressShift + ui.buttonShift
   # focusing may have run handlers (onExit/onEnter) that hid, disabled or
   # removed the target: do not deliver the press to a dead control
   if target.root != Control(ui.root) or not target.isVisible or

@@ -39,7 +39,9 @@ type
     cmdNone, cmdUndo, cmdRedo, cmdCut, cmdCopy, cmdPaste, cmdDelete, cmdSelectAll
 
   ShiftKey* = enum
-    ssShift, ssCtrl, ssAlt, ssSuper, ssLeft, ssRight, ssMiddle, ssDouble
+    ## Left mouse-down uses ssDouble for the second press and ssTriple for
+    ## the third and later presses in a multi-click sequence.
+    ssShift, ssCtrl, ssAlt, ssSuper, ssLeft, ssRight, ssMiddle, ssDouble, ssTriple
   ShiftState* = set[ShiftKey]
 
   Cursor* = enum

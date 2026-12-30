@@ -140,7 +140,10 @@ Key constants: `keyEnter`, `keyEscape`, `keyTab`, `keySpace`, `keyBackspace`,
 `keyDelete`, `keyInsert`, `keyHome`, `keyEnd`, `keyPageUp`, `keyPageDown`,
 `keyLeft/Right/Up/Down`, `keyF1`..`keyF12`. For letters use `key('a')`.
 `ShiftState` is a set of `ssShift`, `ssCtrl`, `ssAlt`, `ssSuper` (and mouse
-buttons `ssLeft`, `ssRight`, `ssMiddle`, `ssDouble`).
+buttons `ssLeft`, `ssRight`, `ssMiddle`). In `onMouseDown`, the second left
+press in a multi-click sequence adds `ssDouble` and triggers `onDblClick`
+afterward. The third and subsequent left presses add `ssTriple` instead.
+A handler can use `ssDouble` to select a word and `ssTriple` to select a line.
 
 A held key sends repeated key-downs. Inside a custom control, `keyIsRepeat(c)`
 tells an auto-repeat from a fresh press (the stock Button uses it so Enter

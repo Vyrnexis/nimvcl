@@ -37,7 +37,7 @@ type
     x*, y*: float32         ## mouse position (window points)
     dx*, dy*: float32       ## wheel delta
     button*: MouseButton
-    clicks*: int            ## 1 single, 2 double click
+    clicks*: int            ## SDL click count (1 single, 2 double, 3 triple, ...)
     shift*: ShiftState      ## keyboard modifiers (+ mouse buttons for motion)
     key*: Key
     repeat*: bool
