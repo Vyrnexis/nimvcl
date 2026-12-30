@@ -211,7 +211,7 @@ iterator matches*(s: Searcher, m: CodeModel, a: CodePos = (0, 0),
   if s.pattern.len > 0:
     var lm: LineMatch
     for l in st.line .. e.line:
-      let ln = m.line(l)
+      template ln: untyped = m.line(l)
       var c = if l == st.line: st.col else: 0
       while c <= ln.len and s.matchInLine(ln, c, lm):
         if l == e.line and lm.b > e.col: break
@@ -278,7 +278,7 @@ proc replaceAll*(s: Searcher, m: CodeModel, replacement: string,
   var lineAdding = false
   var lm: LineMatch
   for l in st.line .. e.line:
-    let ln = m.line(l)
+    template ln: untyped = m.line(l)
     var c = if l == st.line: st.col else: 0
     var first = -1
     var lastEnd = 0
