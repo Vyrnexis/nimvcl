@@ -669,6 +669,17 @@ suite "form designer":
     check x.c.parent == Container(x.f)
     x.done
 
+  test "cut requires a clipboard handler and never deletes a new selection":
+    let x = build()
+    x.d.select(x.a)
+    x.f.tap('x', {ssCtrl})
+    check x.a.parent == Container(x.f)
+    x.d.onCopy = proc(d: FormDesigner, cs: seq[Control]) = d.select(x.b)
+    x.f.tap('x', {ssCtrl})
+    check x.a.parent == Container(x.f) and x.b.parent == Container(x.f)
+    check x.d.primary == Control(x.b)
+    x.done
+
   test "non-visual components: tiles select, move and delete":
     let x = build()
     let tm = newComponent(x.f)

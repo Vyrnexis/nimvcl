@@ -178,7 +178,7 @@ All events receive the designer first.
 | `onDeleted(controls)` | After a delete |
 | `onDoubleClick(control)` | Double click (an IDE adds the default handler here) |
 | `onContextMenu(control, point)` | Right click; `point` is in form coordinates. If the designed container itself has a `popupMenu`, it opens automatically at the click point after selection updates (runtime `popupMenu`s on designed child controls remain inert at design time) |
-| `onCopy(controls)`, `onCut(controls)` | Ctrl+C, Ctrl+X (cut falls back to `onCopy` and then deletes) |
+| `onCopy(controls)`, `onCut(controls)` | Ctrl+C, Ctrl+X (cut falls back to `onCopy` and deletes only if a handler ran and the selection stayed the same) |
 | `onPaste(target)` | Ctrl+V; `target` is the container the paste goes into |
 
 Serialisation for copy and paste is the application's job (with the `.nif` form

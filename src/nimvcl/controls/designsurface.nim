@@ -2088,10 +2088,11 @@ method designKeyDown*(d: FormDesigner, key: var Key, shift: ShiftState): bool =
       return true
     if key == key('x'):
       let sel = d.sameParentSel()
-      if sel.len > 0:
-        if d.onCut != nil: d.onCut(d, sel)
-        elif d.onCopy != nil: d.onCopy(d, sel)
-        discard d.deleteSelection()
+      let copy = if d.onCut != nil: d.onCut else: d.onCopy
+      if sel.len > 0 and copy != nil:
+        copy(d, sel)
+        # The clipboard handler can change selection or remove the controls.
+        if d.sameParentSel() == sel: discard d.deleteSelection()
       return true
     if key == key('v'):
       if d.onPaste != nil:
