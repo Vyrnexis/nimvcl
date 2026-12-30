@@ -1499,7 +1499,13 @@ proc `cellWidth=`*(lv: ListView, v: float32) =
   lv.fCellW = max(v, 0)
   lv.refresh()
 proc `showHeader=`*(lv: ListView, v: bool) =
+  if v == lv.fShowHeader: return
   lv.fShowHeader = v
+  if not v:
+    lv.cancelColDrag()
+    lv.fHdrHot = -1
+    lv.fResizeCol = -1
+    if lv.cursor == crSizeWE: lv.cursor = crDefault
   lv.refresh()
 proc `gridLines=`*(lv: ListView, v: bool) = lv.fGridLines = v; lv.invalidate()
 proc `rowSelect=`*(lv: ListView, v: bool) = lv.fRowSelect = v; lv.invalidate()

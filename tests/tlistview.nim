@@ -1004,6 +1004,17 @@ suite "listview (review fixes)":
     lv.viewStyle = vsList
     check not lv.isEditing
 
+  test "hiding the header ends a column resize":
+    let f = newShown()
+    let lv = mkList(f, vsReport, 2)
+    let p = lv.clientToForm(pointF(lv.viewport.x + 140, 10))
+    f.feed(ekMouseMove, p.x, p.y)
+    f.feed(ekMouseDown, p.x, p.y)
+    check lv.cursor == crSizeWE
+    lv.showHeader = false
+    check lv.cursor == crDefault
+    f.feed(ekMouseUp, p.x, p.y)
+
   test "doMouseLeave resets column-resize cursor when not dragging":
     let f = newShown()
     let lv = mkList(f, vsReport, 2)
