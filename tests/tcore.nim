@@ -1089,6 +1089,10 @@ suite "misc (findings 13, 14, 15, 19, 20)":
     let t = newTimer(nil, 100)
     expect IOError: t.enabled = true
     check not t.enabled
+    startTimerImpl = proc(ms: uint32, tag: int): uint32 =
+      raise newException(IOError, "start failed")
+    expect IOError: t.enabled = true
+    check not t.enabled and t.fId == 0 and t.fHandle == 0
     startTimerImpl = startPlatformTimer
     t.enabled = true
     check t.enabled

@@ -36,13 +36,14 @@ proc start(t: Timer) =
   t.stop()
   if t.fDesignMode: return
   initPlatform()
-  t.fId = nextId
+  let id = nextId
   inc nextId
-  t.fHandle = startTimerImpl(uint32(clamp(t.fInterval, 1, int(high(int32)))), t.fId)
-  if t.fHandle == 0:
-    t.fId = 0
+  let handle = startTimerImpl(uint32(clamp(t.fInterval, 1, int(high(int32)))), id)
+  if handle == 0:
     raise newException(IOError, "SDL_AddTimer failed")
-  registry[t.fId] = t
+  t.fId = id
+  t.fHandle = handle
+  registry[id] = t
 
 proc newTimer*(owner: Component = nil, interval = 1000): Timer {.discardable.} =
   new result
