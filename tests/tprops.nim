@@ -469,3 +469,11 @@ suite "design-time properties registered":
     expect PropError:
       registerClass(SubOfStandIn, parent = TempStandInBase, abstract = true)
     removeStandIns()
+
+  test "a string property cannot act as a default flag":
+    let lo = newPanel(nil)
+    let p = classByName("Panel").findProp("caption")
+    let saved = p.defaultWhen
+    defer: p.defaultWhen = saved
+    p.defaultWhen = "caption"
+    check isDefault(lo, p)
