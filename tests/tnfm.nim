@@ -102,6 +102,13 @@ suite "importer for legacy .nfm files (parseNfm)":
     check writeNifForm(n) ==
           "(.nif27)\n(form :A Form\n  (caption \"x\")\n  (width 3)\n  (object :b Button))\n"
 
+  test "nesting is limited":
+    proc nested(levels: int): string =
+      for i in 1 .. levels: result.add "object: Panel\n"
+      for i in 1 .. levels: result.add "end\n"
+    discard parseNfm(nested(256))
+    fails(nested(257), 257, 1, "nested too deeply")
+
   test "syntax errors carry line:col":
     fails("", 1, 1, "starts with `object Name: Class`")
     fails("form A: Form end", 1, 1, "starts with `object")

@@ -867,7 +867,8 @@ in the set, and a form whose ancestor in the set fails to convert fails as well
 everything or nothing. For a single text there is `nfmToNif(text, fileName,
 rewriteAncestor)`, or `parseNfm(text, fileName)` followed by `writeNifForm`.
 `parseNfm` (module `nimvcl/dsl/nfmsyntax`) is the importer for legacy `.nfm`
-files: use it only to convert, never to load a form. Before, in `.nfm`:
+files. It accepts up to 256 nested object levels including the root. Use it
+only for conversion. Before, in `.nfm`:
 
 ```
 object LoginForm: Form

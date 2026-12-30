@@ -439,8 +439,15 @@ proc parseValue(lx: var Lexer): NfmValue =
   of tkEof:
     lx.fail(t.line, t.col, "expected a value, got end of file")
 
-proc parseObject(lx: var Lexer, inheritedTree: bool): NfmNode =
+const maxNfmDepth = 256
+  ## Deepest nesting of objects `parseNfm` accepts: `parseObject` recurses once
+  ## per level, so a hostile file must not make it overflow the stack.
+
+proc parseObject(lx: var Lexer, inheritedTree: bool, depth = 1): NfmNode =
   ## At the `object` (or, in an inherited form, `inherited`) keyword.
+  if depth > maxNfmDepth:
+    lx.fail(lx.tok.line, lx.tok.col,
+            "the form is nested too deeply (more than " & $maxNfmDepth & " levels)")
   result = NfmNode(line: lx.tok.line, col: lx.tok.col,
                    inherited: lx.tok.isKeyword("inherited"))
   let kw = lx.tok.text
@@ -476,12 +483,12 @@ proc parseObject(lx: var Lexer, inheritedTree: bool): NfmNode =
         lx.next()
         return
       elif t.text == "object":
-        result.children.add parseObject(lx, inheritedTree)
+        result.children.add parseObject(lx, inheritedTree, depth + 1)
       elif t.text == "inherited":
         if not inheritedTree:
           lx.fail(t.line, t.col, "`inherited` is only allowed in a form that starts " &
                   "with `inherited Name: Class` (an inherited form)")
-        result.children.add parseObject(lx, inheritedTree)
+        result.children.add parseObject(lx, inheritedTree, depth + 1)
       else:
         var p = NfmProp(name: t.text, line: t.line, col: t.col)
         lx.next()
