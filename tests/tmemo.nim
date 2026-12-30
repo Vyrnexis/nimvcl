@@ -302,6 +302,12 @@ suite "memo":
     check m.caretPos == (0, 3) and m.selLength == 0
     m.selLength = 4
     check m.selText == "llo\n" or m.selText.len == 4
+    m.selLength = high(int)
+    check m.selText == "llo\nwörld"
+    m.select(1, high(int))
+    check m.selText == "éllo\nwörld"
+    m.select(-1, 1)
+    check m.selText == "h"
     settle(f)
 
   test "lines API":

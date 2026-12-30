@@ -885,9 +885,14 @@ proc `selStart=`*(e: Memo, v: int) =
   e.model.setCaret(e.model.posAtOffset(v))
   e.touched()
 proc selLength*(e: Memo): int = e.model.selLength
+func selectionEnd(start, length: int): int =
+  # posAtOffset clamps to the document end after this addition.
+  let first = max(start, 0)
+  first + clamp(length, 0, high(int) - first)
+
 proc `selLength=`*(e: Memo, v: int) =
   let a = e.model.selStartPos
-  e.model.select(a, e.model.posAtOffset(e.model.offsetOf(a) + max(v, 0)))
+  e.model.select(a, e.model.posAtOffset(selectionEnd(e.model.offsetOf(a), v)))
   e.touched()
 proc selText*(e: Memo): string = e.model.selectedText
 proc flattenBreaks(s: string): string
@@ -917,7 +922,7 @@ proc `selText=`*(e: Memo, v: string) =
   discard e.insertText(v)
 proc select*(e: Memo, start, length: int) =
   let a = e.model.posAtOffset(start)
-  e.model.select(a, e.model.posAtOffset(start + max(length, 0)))
+  e.model.select(a, e.model.posAtOffset(selectionEnd(start, length)))
   e.touched()
 proc selectAll*(e: Memo) = e.model.selectAll(); e.touched()
 proc clearSelection*(e: Memo) = e.model.setCaret(e.model.caret); e.touched()

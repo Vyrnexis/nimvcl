@@ -941,7 +941,7 @@ method doTextEditing*(e: Edit, text: string, cursor, selLen: int) =
     e.closeSuggestions()
     let n = runeCount(text)
     let c = if cursor < 0: n else: min(cursor, n)
-    let s = min(c + max(selLen, 0), n)
+    let s = c + clamp(selLen, 0, n - c)
     template byteOf(k: int): int =
       block:
         var b = 0

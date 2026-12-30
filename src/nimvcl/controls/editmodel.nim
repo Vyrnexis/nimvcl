@@ -126,7 +126,7 @@ proc setCaret*(m: EditModel, pos: int, extend = false) =
 proc select*(m: EditModel, start, length: int) =
   ## Selects `length` bytes from `start` (both snapped; caret at the end).
   let a = snapIndex(m.fText, start)
-  let b = snapIndex(m.fText, a + max(length, 0))
+  let b = snapIndex(m.fText, a + clamp(length, 0, m.fText.len - a))
   m.fAnchor = a
   m.fCaret = b
   m.breakCoalesce()

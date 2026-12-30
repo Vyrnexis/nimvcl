@@ -10,6 +10,11 @@ func isBoundary(s: string, i: int): bool =
   i == 0 or i == s.len or (ord(s[i]) and 0xC0) != 0x80
 
 suite "editmodel: basics":
+  test "oversized selection extends to the end":
+    let m = mk("héllo")
+    m.select(1, high(int))
+    check m.selectedText == "éllo"
+
   test "insert and caret":
     let m = newEditModel()
     check m.insert("abc")
