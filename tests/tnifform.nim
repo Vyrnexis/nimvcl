@@ -243,6 +243,11 @@ end
     check "(x 1.5)" in writeNifForm(parseNfm("object F: Form\n  x = 1.5\nend\n"))
     check "(x (float \"1.5e-05\"))" in writeNifForm(parseNfm("object F: Form\n  x = 1.5e-05\nend\n"))
 
+  test "root ancestor sub-properties stay distinct from inheritance":
+    for base in ["", "(ancestor \"base.nif\")"]:
+      let n = parseNifForm("(form :F Form " & base & " (ancestor\\2Ex 1))")
+      check sameNode(parseNifForm(writeNifForm(n)), n)
+
   test "a float keeps its kind and text":
     for t in ["1", "-3", "0", "1.5", "-0.25", "1E5", "2.5E+3", "1.5e-05", "1e5",
               "1_000.2_5E1_0", "-1_2.3", "1_0e-2"]:

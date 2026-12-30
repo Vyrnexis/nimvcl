@@ -700,8 +700,10 @@ proc writeProps(o: var string, props: seq[NfmProp], ancestor: string, indent: st
     var j = i + 1
     if ps[i].segs.len > 1:
       while j < ps.len and ps[j].segs.len > 1 and ps[j].segs[0] == ps[i].segs[0]: inc j
+    # A root group called ancestor is metadata, even when all its leaves
+    # are ordinary properties. Keep these names flat.
+    var bad = indent.len == 2 and ps[i].segs[0] == "ancestor" and ps[i].segs.len > 1
     let tops = buildLevel(ps, i, j, 0)
-    var bad = false
     for t in tops:
       if ambiguous(t): bad = true
     if bad:
