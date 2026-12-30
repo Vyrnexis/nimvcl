@@ -2,7 +2,7 @@
 ## plus non-pixel tests of the stacks, caches and resource lifetime.
 ## Env NIMVCL_UPDATE_GOLDEN=1 rewrites the golden BMPs.
 
-import std/[unittest, os, strutils, math, monotimes, times]
+import std/[importutils, tables, unittest, os, strutils, math, monotimes, times]
 import sdl3 except Color
 import nimvcl
 import nimvcl/graphics/aa
@@ -381,6 +381,27 @@ suite "canvas state":
         else:
           check (r, g) == (0'u8, 255'u8)
       check t.ctx.textureCount == 1
+
+  test "image re-upload converts to the cached texture format":
+    withTarget(t, 20, 20, 1.0):
+      let img = newImage(2, 2, rgb(0, 0, 0))
+      # Emulate a renderer which chose BGRA on import.
+      privateAccess(typeof(t.ctx[]))
+      privateAccess(typeof(t.ctx.textures[img.id]))
+      let initial = t.ctx.textureFor(img)
+      let other = createTexture(t.renderer, PIXELFORMAT_BGRA32, TEXTUREACCESS_STATIC, 2, 2)
+      require other != nil
+      t.ctx.textures[img.id].tex = other
+      destroyTexture(initial)
+      img.setPixel(0, 0, rgb(255, 0, 0))
+      let c = beginFrame(t.ctx)
+      c.drawImage(img, rectF(0, 0, 2, 2))
+      c.endFrame()
+      let raw = renderReadPixels(t.renderer, nil)
+      let s = convertSurface(raw, PIXELFORMAT_RGBA32)
+      destroySurface(raw)
+      check (s.pixels[0], s.pixels[2]) == (255'u8, 0'u8)
+      destroySurface(s)
 
   test "drawImage ignores nil image without crashing":
     withTarget(t, 20, 20, 1.0):

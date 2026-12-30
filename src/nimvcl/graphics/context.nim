@@ -451,9 +451,16 @@ proc textureFor*(ctx: RenderContext, img: Image): Texture =
   let surf = img.surface
   ctx.textures.withValue(img.id, e):
     if e.generation != img.generation:
-      # advance the generation only on success: a failed upload is retried
-      if updateTexture(e.tex, nil, cast[ptr uint8](surf.pixels), surf.pitch):
-        e.generation = img.generation
+      # SDL can choose a different texture format when importing a surface.
+      # Raw updates, unlike the initial import, do not convert the pixels.
+      let format = getNumberProperty(getTextureProperties(e.tex),
+                                     PROP_TEXTURE_FORMAT_NUMBER, 0)
+      let upload = if format == ord(surf.format): surf
+                   else: convertSurface(surf, cast[PixelFormat](uint32(format)))
+      if upload != nil:
+        if updateTexture(e.tex, nil, cast[ptr uint8](upload.pixels), upload.pitch):
+          e.generation = img.generation
+        if upload != surf: destroySurface(upload)
     e.lastUsed = ctx.frame
     return e.tex
   let t = createTextureFromSurface(ctx.renderer, surf)
