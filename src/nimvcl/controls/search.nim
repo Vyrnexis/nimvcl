@@ -204,20 +204,28 @@ iterator matchesIn*(s: Searcher, line: string): tuple[a, b: int] =
 iterator matches*(s: Searcher, m: CodeModel, a: CodePos = (0, 0),
                   b: CodePos = (-1, -1)): Match =
   ## Every match inside [a, b] (default: the whole document), in order.
-  ## Zero-length regex matches are included (and never loop).
+  ## Zero-length regex matches are included (and never loop). Finish the scan
+  ## before editing the document. Use `findAll` to collect matches first.
   let e = if b.line < 0: m.docEnd else: m.snapPos(b)
   let st = m.snapPos(a)
   s.fAborted = false
   if s.pattern.len > 0:
     var lm: LineMatch
-    for l in st.line .. e.line:
-      template ln: untyped = m.line(l)
-      var c = if l == st.line: st.col else: 0
-      while c <= ln.len and s.matchInLine(ln, c, lm):
-        if l == e.line and lm.b > e.col: break
-        yield ((l, lm.a), (l, lm.b))
-        if lm.b > lm.a: c = lm.b
-        else: c = if lm.a >= ln.len: ln.len + 1 else: nextBoundary(ln, lm.a)
+    let version = m.version
+    let lines = m.lineCount
+    block scan:
+      for l in st.line .. e.line:
+        template ln: untyped = m.line(l)
+        let size = ln.len
+        var c = if l == st.line: st.col else: 0
+        while c <= ln.len and s.matchInLine(ln, c, lm):
+          if l == e.line and lm.b > e.col: break
+          yield ((l, lm.a), (l, lm.b))
+          # Grouped edits can change the lines before the version advances.
+          if m.version != version or m.lineCount != lines or ln.len != size:
+            break scan
+          if lm.b > lm.a: c = lm.b
+          else: c = if lm.a >= ln.len: ln.len + 1 else: nextBoundary(ln, lm.a)
 
 proc findAll*(s: Searcher, m: CodeModel, limit = 0): seq[Match] =
   ## All matches, at most `limit` (0 = unlimited).

@@ -96,6 +96,17 @@ proc ms(s: Searcher, m: CodeModel): seq[string] =
   for mt in s.matches(m): result.add $mt.a.line & ":" & $mt.a.col & "-" & $mt.b.col
 
 suite "search: plain":
+  test "editing during a scan cannot revisit inserted text or deleted lines":
+    let s = newSearcher("a")
+    for replacement in ["aa", ""]:
+      let m = mk("a\na")
+      var hits = 0
+      for mt in s.matches(m):
+        inc hits
+        doAssert hits == 1
+        discard m.replace(mt.a, m.docEnd, replacement)
+      check hits == 1
+
   let doc = "foo Foo FOO\nfoobar barfoo foo_x\n  foo\nél é Él"
 
   test "case sensitive, ignore case, whole word":
