@@ -11,6 +11,9 @@ suite "component relationships":
     let root = newComponent()
     let child = newComponent(root)
     let leaf = newComponent(child)
+    removeComponent(nil, child)
+    removeComponent(root, nil)
+    check child.owner == root and root.componentCount == 1
     expect ValueError: child.insertComponent(child)
     expect ValueError: leaf.insertComponent(child)
     check child.owner == root and root.componentCount == 1

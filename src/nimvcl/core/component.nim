@@ -88,6 +88,7 @@ proc insertComponent*(owner, c: Component) =
   if owner != nil: owner.components.add c
 
 proc removeComponent*(owner, c: Component) =
+  if owner == nil or c == nil: return
   let i = owner.components.find(c)
   if i >= 0: owner.components.delete(i)
   if c.owner == owner: c.owner = nil
