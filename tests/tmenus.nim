@@ -489,6 +489,14 @@ suite "main menu":
       Application.processMessages(20)
     check chainLen(x.f) == 2
 
+  test "disabled menu bars ignore navigation and shortcuts":
+    let x = build()
+    x.mm.enabled = false
+    x.f.tap(keyF10)
+    x.f.tap('f', {ssAlt})
+    x.f.tap('s', {ssCtrl})
+    check chainLen(x.f) == 0 and log.len == 0
+
   test "shortcuts fire anywhere in the form, also from submenus":
     let x = build()
     let b = newButton(x.f, "b", 10, 100, 80, 28)

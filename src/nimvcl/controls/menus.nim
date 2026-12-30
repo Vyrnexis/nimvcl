@@ -1238,18 +1238,19 @@ method paint*(m: MainMenu, c: Canvas) =
   c.fillRect(rectF(0, m.height - 1, m.width, 1), t.border)
   let underline = m.altHeld or m.fOpen >= 0 or m.fOverflow
   let lay = m.layoutBar()
+  let barEn = m.isEnabled
   for e in lay.rects:
     let it = m.fRoot[e.idx]
-    let on = not it.fDisabled
+    let on = barEn and not it.fDisabled
     let lit = e.idx == m.fOpen or (e.idx == m.fHot and on)
     if lit: c.fillRoundRect(e.r, t.radius, t.menuHover)
     let col = if not on: t.textDisabled elif lit: t.menuHoverText else: t.text
     drawMnemonic(c, it.caption, m.font, rectF(e.r.x + BarPadX, e.r.y,
                  e.r.w - 2 * BarPadX, e.r.h), col, underline)
   if lay.hidden.len > 0:
-    let lit = m.fOverflow or m.fHot == ChevIdx
+    let lit = m.fOverflow or (barEn and m.fHot == ChevIdx)
     if lit: c.fillRoundRect(lay.chev, t.radius, t.menuHover)
-    let col = if lit: t.menuHoverText else: t.text
+    let col = if not barEn: t.textDisabled elif lit: t.menuHoverText else: t.text
     let cx = lay.chev.x + lay.chev.w / 2
     let cy = lay.chev.y + lay.chev.h / 2
     for dx in [-3'f32, 2'f32]:       # a » of two chevrons
@@ -1305,7 +1306,7 @@ method doMouseLeave*(m: MainMenu) =
 
 method doMouseDown*(m: MainMenu, button: MouseButton, shift: ShiftState,
                     x, y: float32) =
-  if button == mbLeft:
+  if button == mbLeft and m.isEnabled:
     let i = m.itemAt(x, y)
     if i == ChevIdx:
       if m.fOverflow: m.closeMenus()
@@ -1346,7 +1347,7 @@ proc handleMenuKey(f: Form, key: var Key, shift: ShiftState) =
   let mods = shift * {ssShift, ssCtrl, ssAlt}
   let bar = if f.menu != nil and f.menu.root == f: f.menu else: nil
   let k = normalizeKey(key)
-  if bar != nil and bar.isVisible:
+  if bar != nil and bar.isVisible and bar.isEnabled:
     if k == keyF10 and mods == {}:
       if bar.openFirst(): key = Key(0)
       return
@@ -1371,7 +1372,7 @@ proc handleMenuKey(f: Form, key: var Key, shift: ShiftState) =
     return
   let sc = shortcut(k, mods)
   var it: MenuItem
-  if bar != nil: it = bar.fRoot.findShortcut(sc)
+  if bar != nil and bar.isEnabled: it = bar.fRoot.findShortcut(sc)
   if it == nil:
     for r in f.popupMenus:
       it = PopupMenu(r).fRoot.findShortcut(sc)
