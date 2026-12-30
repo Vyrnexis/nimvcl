@@ -540,9 +540,9 @@ proc dispatch*(a: TApplication, pe: PlatformEvent) =
     # windowId 0: every window. Tooltips and windows behind a modal form ignore
     # input but must still repaint, so this goes around the popup routing.
     for f in openForms():
-      if pe.windowId in [0'u32, f.win.id]: discard f.ui.handle(pe)
+      if f.win != nil and pe.windowId in [0'u32, f.win.id]: discard f.ui.handle(pe)
     for p in openPopups():
-      if pe.windowId in [0'u32, p.ui.win.id]: discard p.ui.handle(pe)
+      if p.ui.win != nil and pe.windowId in [0'u32, p.ui.win.id]: discard p.ui.handle(pe)
   else:
     if pe.kind == ekWindowFocusGained: a.checkClipboard()
     let po = popupOwnerOf(pe.windowId)
