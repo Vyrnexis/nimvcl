@@ -718,10 +718,12 @@ proc showModal*(f: Form): ModalResult =
     if f.fModalResult == mrNone: f.fModalResult = mrCancel
     result = f.fModalResult
   finally:
-    # always restore the modal state, also when show/onShow/a handler raised
-    gGates = gates
+    # always restore the modal state, also when show/onShow/a handler raised,
+    # unless `resetModalState` already cleared the stack during the modal loop
     let i = gModals.find(f)
-    if i >= 0: gModals.delete(i)
+    if i >= 0:
+      gGates = gates
+      gModals.delete(i)
     f.fModal = false
     f.fOwner = nil
     if f.fUi.win != nil:

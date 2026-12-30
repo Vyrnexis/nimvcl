@@ -290,6 +290,18 @@ suite "modal state and loop guards (findings 3, 4)":
     layout(c)
     check not c.needsLayout
 
+  test "leaving a modal loop after reset does not restore old input gates":
+    let saved = modalLoopProc
+    let f = newForm()
+    defer:
+      modalLoopProc = saved
+      resetModalState()
+      f.freeWindow()
+    beginModalState()
+    modalLoopProc = proc(m: Form) = resetModalState()
+    discard f.showModal()
+    check not modalActive() and f.acceptsInput
+
   test "shutdown resets modal gates, run shuts down after an error":
     beginModalState()
     let f0 = newForm(nil, 100, 100)
