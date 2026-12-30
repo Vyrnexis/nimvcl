@@ -1953,9 +1953,14 @@ method doMouseMove*(lv: ListView, shift: ShiftState, x, y: float32) =
 method doMouseUp*(lv: ListView, button: MouseButton, shift: ShiftState,
                   x, y: float32) =
   if button == mbLeft:
+    let wasResizing = lv.fResizeCol >= 0
     lv.stopDrag()
     lv.stopBand(restore = false)
     lv.fResizeCol = -1
+    if wasResizing:
+      let onBorder = lv.headerHeight > 0 and lv.columnBorderAt(pointF(x, y)) >= 0
+      let want = if onBorder: crSizeWE else: crDefault
+      if lv.cursor != want: lv.cursor = want
     if lv.fDeferSelectIdx >= 0:
       let di = lv.fDeferSelectIdx
       lv.fDeferSelectIdx = -1
