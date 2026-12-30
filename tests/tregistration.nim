@@ -222,6 +222,7 @@ suite "designer registration":
     check f.sg.colAlignments[1] == taRight and f.sg.colAlignments[2] == taLeft and
           f.sg.colAlignments[3] == taCenter
     check f.sg.colAlignmentsText == "taLeft, taRight, taLeft, taCenter"
+    check f.ce.language == "json"
     check f.ce.stickyScroll and f.ce.showMinimap and f.ce.onHover != nil
 
   test "the run-time loader sets the same, and the writer keeps it":
@@ -229,6 +230,7 @@ suite "designer registration":
     let f = loadNfm(text, nil, nil, "registration.nif")
     let g = loadNfm(formToNfm(f))
     for form in [f, g]:
+      check CodeEdit(form.findComponent("ce")).language == "json"
       let lb = ListBox(form.findComponent("lb"))
       check form.keyPreview and lb.virtualCount == 5      # no handler: not virtual yet
       check handlerNameOf(lb, "onData") == "rowText"
@@ -247,3 +249,13 @@ suite "designer registration":
     check g.colAlignments[0] == taCenter and g.colAlignments[1] == taLeft
     g.colAlignmentsText = ""
     check g.colAlignments[0] == taLeft
+
+  test "a chosen language survives the file name's guess":
+    for language in ["text", "json"]:
+      let f = newForm(nil)
+      let e = newCodeEdit(f)
+      e.name = "e"
+      e.fileName = "a.nim"
+      e.language = language
+      let g = loadNfm(formToNfm(f))
+      check CodeEdit(g.findComponent("e")).language == language

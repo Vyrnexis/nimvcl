@@ -44,6 +44,8 @@ const propDeps* = [
   ("dateIso", @["allowEmpty", "minDate", "maxDate"]),
   ("timeIso", @["allowEmpty", "showSeconds", "minTime", "maxTime"]),
   ("stickyScroll", @["folding"]),
+  ("fileName", @["autoHighlighter"]),
+  ("language", @["fileName"]),                    # an explicit language overrides the extension
   ("path", @["root", "showHidden", "showFiles"]),   # a folder tree must show it
   ("textRole", @["font"])]                       # the role replaces an own font colour
 

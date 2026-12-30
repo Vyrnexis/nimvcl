@@ -1194,6 +1194,8 @@ registerClass(CodeEdit, parent = ScrollingControl, kids = noKids()):
     onHoverEnd: CodeEditEvent
     onCompletion: CompletionEvent
     onCompletionAccept: CompletionAcceptEvent
+  # Even plain text must override a highlighter guessed from the file name.
+  keepWhen language, (self.autoHighlighter and self.fileName.len > 0)
 
 registerClass(TextView, parent = ScrollingControl, abstract = true, kids = noKids()):
   category Events:

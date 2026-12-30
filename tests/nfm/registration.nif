@@ -18,6 +18,8 @@
     (colAlignments "taLeft, taRight, , taCenter")
     (colCount 4))
   (object :ce CodeEdit
+    (language "json")
+    (fileName "example.nim")
     (stickyScroll (true))
     (showMinimap (true))
     (onHover hovered)))
