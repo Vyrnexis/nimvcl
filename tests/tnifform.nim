@@ -273,6 +273,26 @@ end
       let n = parseNifForm("(form :F Form (x " & text & "))")
       check sameNode(parseNifForm(writeNifForm(n)), n)
 
+  test "inheritance must survive writing":
+    let n = newNfmNode("F", "Form")
+    n.inherited = true
+    expect NfmError: discard writeNifForm(n)
+    n.inherited = false
+    let child = newNfmNode("button", "Button")
+    n.children.add child
+    child.inherited = true
+    expect NfmError: discard writeNifForm(n)
+    n.inherited = true
+    n.ancestor = "base.nif"
+    check sameNode(parseNifForm(writeNifForm(n)), n)
+    child.name = ""
+    expect NfmError: discard writeNifForm(n)
+    child.inherited = false
+    child.ancestor = "other.nif"
+    expect NfmError: discard writeNifForm(n)
+    n.children[0] = nil
+    expect NfmError: discard writeNifForm(n)
+
   test "a float keeps its kind and text":
     for t in ["1", "-3", "0", "1.5", "-0.25", "1E5", "2.5E+3", "1.5e-05", "1e5",
               "1_000.2_5E1_0", "-1_2.3", "1_0e-2"]:

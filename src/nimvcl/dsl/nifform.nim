@@ -761,7 +761,15 @@ proc writeNifForm*(root: NfmNode): string =
   ## line with two spaces per level, properties before child objects. Raises
   ## `NfmError` for a tree that has no NIF form (see the format notes in
   ## docs/guide/form-files.md).
-  proc checkNames(n: NfmNode, depth: int) =
+  proc checkNode(n: NfmNode, depth: int, isOverride = false) =
+    if n == nil: raise newException(NfmError, "cannot write a missing object")
+    if depth == 1:
+      if n.inherited != (n.ancestor.len > 0):
+        raise newException(NfmError, "an inherited root must name its ancestor")
+    elif n.ancestor.len > 0:
+      raise newException(NfmError, "only a root object can name an ancestor")
+    elif not isOverride and n.inherited and (not root.inherited or n.name.len == 0):
+      raise newException(NfmError, "an inherited child needs a name and an inherited form")
     if depth > maxNifDepth or (depth == maxNifDepth and n.frameSource.len > 0):
       raise newException(NfmError, "the form is nested too deeply")
     for p in n.props:
@@ -772,15 +780,13 @@ proc writeNifForm*(root: NfmNode): string =
       if top in ["object", "inherited", "form", "override", "frameSource"]:
         raise newException(NfmError, "a property called `" & top & "` cannot be written " &
                            "as NIF (the reader would take it for an object)")
-    for item in n.overrides: checkNames(item, depth + 1)
-    for ch in n.children: checkNames(ch, depth + 1)
-  checkNames(root, 1)
+    for item in n.overrides: checkNode(item, depth + 1, true)
+    for ch in n.children: checkNode(ch, depth + 1)
+  checkNode(root, 1)
   for p in root.props:
     if p.name == "ancestor":
       raise newException(NfmError, "a property called `ancestor` on the root object " &
                          "cannot be written as NIF (it names the ancestor form there)")
-  if root.ancestor.len > 0 and not root.inherited:
-    raise newException(NfmError, "a root object with an `ancestor` must be `inherited`")
   result = "(.nif27)\n"
   writeObject(result, root, "form", 1)
   result.add "\n"
