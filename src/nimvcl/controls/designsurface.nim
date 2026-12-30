@@ -2052,6 +2052,13 @@ method designKeyDown*(d: FormDesigner, key: var Key, shift: ShiftState): bool =
     elif d.fCreating.len > 0: d.cancelCreate()
     else: d.selectParent()
     return true
+  if ctrl and key == key('z'):
+    discard (if shf: d.redo() else: d.undo())
+    return true
+  if ctrl and key == key('y'):
+    discard d.redo()
+    return true
+  if d.fTabOrderMode: return false
   let step = if ctrl and d.hasGrid: d.grid else: 1'f32
   if key == keyLeft or key == keyRight or key == keyUp or key == keyDown:
     let dx = if key == keyLeft: -step elif key == keyRight: step else: 0'f32
@@ -2100,12 +2107,6 @@ method designKeyDown*(d: FormDesigner, key: var Key, shift: ShiftState): bool =
         let fallback = if d.primary != nil and d.primary of Container: Container(d.primary)
                        else: d.scope
         d.onPaste(d, if t != nil: t else: fallback)
-      return true
-    if key == key('z'):
-      discard (if shf: d.redo() else: d.undo())
-      return true
-    if key == key('y'):
-      discard d.redo()
       return true
   false
 

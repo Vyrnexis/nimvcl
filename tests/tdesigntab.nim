@@ -94,6 +94,16 @@ suite "lock controls":
     x.f.freeWindow()
 
 suite "tab order mode":
+  test "tab order mode protects the current selection from edits":
+    let x = build()
+    defer: x.f.freeWindow()
+    x.d.select(x.a)
+    let bounds = x.a.boundsRect
+    x.d.tabOrderMode = true
+    x.f.tap(keyRight)
+    x.f.tap(keyDelete)
+    check x.a.parent == Container(x.f) and x.a.boundsRect == bounds
+
   test "clicks number the controls of a container, one undo step each":
     let x = build()
     var changes = 0
