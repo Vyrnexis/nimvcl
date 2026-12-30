@@ -161,7 +161,7 @@ type
     kids*: proc(o: Obj): seq[Obj] {.closure.}
     protoParent*: proc(): Obj {.closure.}   ## parent for the default-measuring instance
     level: int                           ## 1 for a root class, parent's + 1 below
-    defaultsReady: bool
+    defaultsStamp: int
     defaults: Table[string, PropValue]
     propIndex: Table[string, PropInfo]   ## `findProp` results by name (dotted ones too)
     indexStamp: int                      ## `registryStamp` the index was built for
@@ -902,16 +902,23 @@ proc enumName*(p: PropInfo, ordinal: int): string =
   if ordinal in 0 ..< p.enumNames.len: p.enumNames[ordinal] else: $ordinal
 
 proc ensureDefaults(ci: ClassInfo) =
-  if ci.defaultsReady: return
-  ci.defaultsReady = true
+  if ci == nil: return
+  if ci.defaultsStamp == registryStamp: return
+  ci.defaultsStamp = registryStamp
+  ci.defaults.clear()
   var cur = ci
   while cur != nil and cur.create == nil: cur = cur.parent
   if cur == nil: return
+  var pp = ci
+  while pp != nil and pp.protoParent == nil: pp = pp.parent
   var proto: Obj
-  try: proto = cur.create(nil, (if ci.protoParent != nil: ci.protoParent() else: nil))
+  try: proto = cur.create(nil, (if pp != nil: pp.protoParent() else: nil))
   except CatchableError: proto = nil
   if proto == nil: return
-  for p in ci.propsOf:
+  # An abstract subclass may only have an ancestor's constructor. Its
+  # prototype cannot be passed to getters declared on the subclass.
+  let measured = if ci.abstract: cur else: ci
+  for p in measured.propsOf:
     if p.kind == pkEvent: ci.defaults[p.name] = pvEvent("")
     else:
       try: ci.defaults[p.name] = p.get(proto)

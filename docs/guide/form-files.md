@@ -733,7 +733,7 @@ so an IDE can build a handler stub from `params` without its own table. Every
 | `propsOf(ci)`, `findProp(ci, name)` | the properties (inherited first); `findProp` accepts `font.size`, `anchors.akLeft` |
 | `ci.defaultEvent`, `defaultEventOf(obj)` | the event a double click on the object in a designer creates a handler for (`onClick` for controls, `onChange` for Edit and most controls with a value, `onTimer` for Timer, `onCreate` for Form); a class that sets none inherits its parent's |
 | `getProp(obj, name)`, `setProp(obj, name, value)` | `PropValue` access; `PropError` for an unknown name or a value of the wrong kind |
-| `isDefault(obj, name)`, `defaultOf(ci, prop)` | defaults are measured on a fresh instance of the object's class |
+| `isDefault(obj, name)`, `defaultOf(ci, prop)` | defaults are measured on a fresh instance of the object's class and refreshed after property registration |
 | `kidsOf(obj)`, `createObject(ci, owner, parent)` | the owned children (controls, menu items, columns, panels) and creation |
 | `handlerNameOf(obj, "onClick")`, `setHandlerName` | the handler names recorded for events |
 | `PropInfo.params`, `PropInfo.returnType` | of an event: the handler's parameters (`name`, `typeName` as written, e.g. `var CloseAction`) and result type, from the event's proc type |

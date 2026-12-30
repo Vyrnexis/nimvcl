@@ -435,3 +435,29 @@ suite "design-time properties registered":
         inc foundCount
         check p == p2
     check foundCount == 1
+
+  test "abstract classes retain defaults from their concrete ancestor":
+    let base = classByName("Panel")
+    let child = newClassInfo("AbstractPanel", "AbstractPanel", base)
+    child.abstract = true
+    let visible = base.findProp("visible")
+    check defaultOf(child, visible) == pvBool(true)
+
+  test "a property added after measuring defaults gets its own default":
+    type LatePropObj = ref object of Panel
+    let lpCls = newClassInfo("LatePropObj", "LatePropObj", classByName("Panel"))
+    lpCls.matches = proc(o: Obj): bool = o of LatePropObj
+    lpCls.create = proc(owner: Component, parent: Obj): Obj =
+      var r = LatePropObj()
+      r.initPanel(asContainer(parent))
+      Obj(r)
+    registerClassInfo(lpCls)
+    let lo = LatePropObj()
+    lo.initPanel(nil)
+    check isDefault(lo, "caption")
+    let lp = propInfo[LatePropObj, int]("lateX", pcData, "int",
+      proc(c: LatePropObj): int = 37,
+      proc(c: LatePropObj, v: int) = discard)
+    lpCls.addProp(lp)
+    check defaultOf(lpCls, lp) == pvInt(37)
+    check isDefault(lo, "lateX")
