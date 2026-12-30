@@ -40,6 +40,15 @@ suite "picture property (registry)":
     im.picture.source = "images/x.png"
     check "(picture \"images/x.png\")" in formToNfm(f, "F")
 
+when defined(linux):
+  suite "Image.saveToFile":
+    test "a write that fails at the close is reported":
+      # /dev/full takes the buffered bytes and fails only when they are flushed
+      let link = getTempDir() / ("nvfull-" & $getCurrentProcessId() & ".png")
+      createSymlink("/dev/full", link)
+      defer: removeFile link
+      expect IOError: newImage(2, 2).saveToFile(link)
+
 suite "loadNfm: pictures from disk":
   Application.init()
 

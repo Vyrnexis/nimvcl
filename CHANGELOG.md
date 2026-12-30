@@ -5,6 +5,12 @@ All notable changes to nimvcl are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Before 1.0 the API can still change
 between minor versions.
 
+## [Unreleased]
+
+- `Image.saveToFile` now reports delayed write failures and replaces regular
+  files atomically. This requires write access to the containing directory.
+  Other hard links keep the previous contents.
+
 ## [0.11.4] - 2026-12-27
 
 - `registerStandIn` / `removeStandIns` / `isStandIn` (`dsl/props`): a designer

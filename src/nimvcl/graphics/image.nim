@@ -10,6 +10,7 @@ import std/atomics
 import sdl3 except Color
 import sdl3_image
 import ./color
+import ../private/safefile
 
 type
   ImageError* = object of CatchableError
@@ -249,10 +250,11 @@ proc encode*(img: Image, format = ifPng, quality = 90): string =
 proc saveToFile*(img: Image, path: string, quality = 90) =
   ## Writes the image; the extension (png, jpg, jpeg, bmp) chooses the
   ## format, see `encode`. `source` stays as it is. Raises `ImageError`, also for
-  ## another extension, and `IOError` when the file cannot be written.
+  ## another extension, and `IOError` when the file cannot be written; an old
+  ## file is then left as it was (see `writeFileAtomic`).
   let format = case path.splitFile.ext.toLowerAscii
                of ".png": ifPng
                of ".jpg", ".jpeg": ifJpeg
                of ".bmp": ifBmp
                else: raise newException(ImageError, "saveToFile: unknown extension: " & path)
-  writeFile(path, img.encode(format, quality))
+  writeFileAtomic(path, img.encode(format, quality))
