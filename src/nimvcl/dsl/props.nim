@@ -568,6 +568,7 @@ proc propsOf*(ci: ClassInfo): seq[PropInfo] =
   ## each in registration order, a property that depends on others (`propdeps`)
   ## behind them. A property redeclared in a subclass replaces the inherited
   ## one in place. This is the order a form file is written and applied in.
+  if ci == nil: return @[]
   if ci.propsStamp == registryStamp: return ci.propsCache
   var chain: seq[ClassInfo]
   var c = ci
@@ -749,6 +750,7 @@ proc findProp*(ci: ClassInfo, name: string): PropInfo =
   ## name addresses a sub-property (`"font.size"`, `"anchors.akLeft"`,
   ## `"font.style.fsBold"`). Answers are cached per class until a property is
   ## added.
+  if ci == nil: return nil
   if ci.indexStamp != registryStamp:
     ci.propIndex.clear()
     ci.indexStamp = registryStamp
@@ -910,12 +912,15 @@ proc ensureDefaults(ci: ClassInfo) =
 proc defaultOf*(ci: ClassInfo, p: PropInfo): PropValue =
   ## Value of `p` in a freshly created instance of `ci` (the value is not
   ## stored when equal to it). Sub-properties work too.
+  if ci == nil or p == nil:
+    return PropValue(kind: (if p != nil: p.kind else: pkBool))
   ci.ensureDefaults()
   let parts = if '.' in p.name: p.name.split('.') else: @[p.name]
   if ci.defaults.hasKey(parts[0]):
     result = ci.defaults[parts[0]]
     var cur = ci.findProp(parts[0])
     for i in 1 ..< parts.len:
+      if cur == nil: return PropValue(kind: p.kind)
       if cur.kind == pkSet:
         result = pvBool(hasBit(result.bits, cur.enumValue(parts[i])))
       else:
@@ -927,7 +932,7 @@ proc defaultOf*(ci: ClassInfo, p: PropInfo): PropValue =
 proc isDefault*(o: Obj, p: PropInfo): bool =
   ## True when `p` has the value of a fresh instance of the object's class.
   let ci = classOf(o)
-  if ci == nil: return false
+  if ci == nil or p == nil: return false
   let base = if '.' in p.name: p.name[0 ..< p.name.find('.')] else: p.name
   let bp = ci.findProp(base)
   if bp != nil and bp.skipWhen != nil and bp.skipWhen(o): return true
@@ -954,6 +959,7 @@ proc isDefault*(o: Obj, p: PropInfo): bool =
     let parts = p.name.split('.')
     var cur = bp
     for i in 1 ..< parts.len:
+      if cur == nil: break
       if cur.kind == pkSet: v = pvBool(hasBit(v.bits, cur.enumValue(parts[i])))
       else: v = getSub(v, parts[i])
       cur = ci.findProp(parts[0 .. i].join("."))
@@ -967,6 +973,8 @@ proc isDefault*(o: Obj, name: string): bool =
 proc createObject*(ci: ClassInfo, owner: Component, parent: Obj): Obj =
   ## Creates an instance (and attaches it to `parent` when the class needs
   ## that done separately). Raises `PropError` for an abstract class.
+  if ci == nil:
+    raise newException(PropError, "class is nil")
   var c = ci
   while c != nil and c.create == nil: c = c.parent
   if c == nil or ci.abstract:

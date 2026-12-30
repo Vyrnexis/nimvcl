@@ -407,3 +407,11 @@ suite "design-time properties registered":
   test "font style metadata names the set type":
     let fs = classByName("Panel").findProp("font.style")
     check fs != nil and fs.kind == pkSet and fs.typeName == "set[FontStyle]"
+
+  test "missing class metadata can be queried safely":
+    let fs = classByName("Panel").findProp("font.style")
+    check classByName("NoSuchThing").findProp("caption") == nil
+    check classByName("NoSuchThing").propsOf.len == 0
+    check defaultOf(nil, nil).kind == pkBool
+    check not isDefault(Obj(nil), fs)
+    expect PropError: discard createObject(nil, nil, nil)
