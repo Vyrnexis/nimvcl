@@ -24,7 +24,7 @@ const propDeps* = [
   ("lowValue", @["min", "max", "minGap"]),
   ("highValue", @["min", "max", "minGap"]),
   ("cells", @["colCount", "rowCount"]),          # grid cells outside the grid are dropped
-  ("colWidths", @["colCount", "defaultColWidth"]),
+  ("colWidths", @["colCount", "defaultColWidth", "stretchValue"]),
   ("rowHeights", @["rowCount", "defaultRowHeight"]),
   ("colAlignments", @["colCount"]),
   ("colEditors", @["colCount"]),

@@ -268,6 +268,13 @@ are written in, and a hand-written file need not know the rules. A dependency
 on a property the class does not have is ignored. The table imports only
 `std/strutils`, so `loadForm` still does not pull in the registry.
 
+A `CodeEdit` applies `autoHighlighter` before `fileName`, then uses an explicit
+`language` if present. It applies `encoding` and `lineEnding` after `text` so
+that loading the document keeps its saved format.
+
+For a `ValueListEditor`, set `stretchValue` to false to retain a fixed width
+for the value column. Both loaders apply it before `colWidths`.
+
 ### What is stored
 
 The writer emits only properties that differ from a fresh instance of the same

@@ -222,6 +222,7 @@ suite "designer registration":
     check f.sg.colAlignments[1] == taRight and f.sg.colAlignments[2] == taLeft and
           f.sg.colAlignments[3] == taCenter
     check f.sg.colAlignmentsText == "taLeft, taRight, taLeft, taCenter"
+    check f.values.colWidth(0) == 120 and f.values.colWidth(1) == 80
     check f.ce.language == "json"
     check f.ce.text == "a\nb" and f.ce.lineEnding == leCRLF
     check f.ce.encoding == teUtf16LE and not f.ce.modified
@@ -232,6 +233,8 @@ suite "designer registration":
     let f = loadNfm(text, nil, nil, "registration.nif")
     let g = loadNfm(formToNfm(f))
     for form in [f, g]:
+      let values = ValueListEditor(form.findComponent("values"))
+      check values.colWidth(0) == 120 and values.colWidth(1) == 80
       let ce = CodeEdit(form.findComponent("ce"))
       check ce.language == "json"
       check ce.text == "a\nb" and ce.lineEnding == leCRLF

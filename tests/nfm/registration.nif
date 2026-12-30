@@ -17,6 +17,9 @@
   (object :sg StringGrid
     (colAlignments "taLeft, taRight, , taCenter")
     (colCount 4))
+  (object :values ValueListEditor
+    (colWidths "120, 80")
+    (stretchValue (false)))
   (object :ce CodeEdit
     (encoding teUtf16LE)
     (lineEnding leCRLF)

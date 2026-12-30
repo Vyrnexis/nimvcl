@@ -636,7 +636,9 @@ proc nimExpr(cls, prop: string, v: NfmValue,
     if prop == "shortcut": result.expr = "shortcut(" & nimStr(v.text) & ")"
     elif cls == "GridPanel" and (prop == "columns" or prop == "rows"):
       result.expr = "parseGridSizes(" & nimStr(v.text) & ")"
-    elif cls in ["DrawGrid", "StringGrid"] and (prop == "colWidths" or prop == "rowHeights" or prop == "colEditors"):
+    elif (cls in ["DrawGrid", "StringGrid", "ValueListEditor"] and
+          prop in ["colWidths", "rowHeights"]) or
+         (cls in ["DrawGrid", "StringGrid"] and prop == "colEditors"):
       # not the Nim `colWidths` (an indexable view): the text accessors
       result.prop = prop & "Text"
       result.expr = nimStr(v.text)
