@@ -389,6 +389,24 @@ suite "RasterSurface SDL3 sync and draw":
     quitTtf()
     quitSdl()
 
+  test "a resized surface gets a texture of its new size":
+    var t = openSoftTarget(40, 30, 1.0)
+    try:
+      let s = newRasterSurface(16, 16, clWhite)
+      defer: s.releaseTexture()
+      check s.syncTexture(t.renderer)
+      s.fillRect(pixelRect(12, 12, 4, 4), clBlack)    # outside the new size
+      s.width = 8
+      s.height = 4
+      s.pixels.setLen(8 * 4 * 4)
+      check s.syncTexture(t.renderer)
+      var w, h: cfloat
+      check getTextureSize(s.texture, w, h)
+      check w == 8 and h == 4
+      check not s.hasDirtyRegions
+    finally:
+      closeSoftTarget t
+
   test "partial sub-rect SDL_UpdateTexture uploads only changed pixels":
     var t = openSoftTarget(40, 30, 1.0)
     try:

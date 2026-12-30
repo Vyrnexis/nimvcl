@@ -23,6 +23,7 @@ type
   RasterTex = object
     handle: Texture
     renderer: Renderer
+    w, h: int                     # the size `handle` was created with
     prev, next: ptr RasterTex
     linked: bool
 
@@ -407,7 +408,10 @@ proc syncTexture*(s: RasterSurface, renderer: Renderer): bool =
   let pitch = cint(s.width * 4)
 
   assert isMainThread(), "sync raster textures on the SDL main thread"
-  if s.gpu.handle != nil and s.gpu.renderer != renderer:
+  # `width` and `height` are public: an upload to a texture of the old size
+  # would read past `pixels`, and pending dirty rects may lie outside it.
+  if s.gpu.handle != nil and (s.gpu.renderer != renderer or
+      s.gpu.w != s.width or s.gpu.h != s.height):
     s.releaseTexture()
 
   if s.gpu.handle == nil:
@@ -426,6 +430,8 @@ proc syncTexture*(s: RasterSurface, renderer: Renderer): bool =
       return false
     s.gpu.handle = tex
     s.gpu.renderer = renderer
+    s.gpu.w = s.width
+    s.gpu.h = s.height
     linkRasterTex(addr s.gpu)
     s.dirtyRects.setLen(0)
     s.uploadedRevision = s.revision
