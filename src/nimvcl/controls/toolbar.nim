@@ -75,7 +75,7 @@ type
     fRestoreFocus: Control
     fRestoreFallback: Control
     fChevron: RectF          # empty (w = 0) when nothing overflows
-    fChevHot, fChevDown: bool
+    fChevHot, fChevDown, fChevOpen: bool
     fMenu: PopupMenu
     onBuildOverflowMenu*: OverflowMenuBuilder
       ## Optional opt-in builder for non-`ToolButton` children that overflow.
@@ -375,6 +375,7 @@ func isBreak(c: Control): bool =
   c of ToolButton and ToolButton(c).fKind in {tbsSeparator, tbsDivider}
 
 proc closeMenu(t: ToolBar) =
+  t.fChevOpen = false
   if t.fMenu != nil:
     t.fMenu.free()
     t.fMenu = nil
@@ -661,11 +662,14 @@ proc showOverflowMenu*(t: ToolBar, selectFirst = false): PopupWindow {.discardab
       t.fChevDown = false
       t.invalidate()
   else:
+    t.fChevOpen = true
+    t.invalidate()
     let prev = result.onClosed
     let bar = t
     result.onClosed = proc(q: PopupWindow) =
       if prev != nil: prev(q)
-      if bar.fChevDown:
+      if bar.fChevOpen or bar.fChevDown:
+        bar.fChevOpen = false
         bar.fChevDown = false
         bar.invalidate()
 
@@ -728,8 +732,10 @@ method paint*(t: ToolBar, c: Canvas) =
     let en = t.isEnabled
     let cr = t.fChevron
     let face = cr.inflate(-1)
-    if en and t.fChevDown: c.fillRoundRect(face, th.radius, th.pressed.withAlpha(120))
-    elif en and t.fChevHot: c.fillRoundRect(face, th.radius, th.hover.withAlpha(150))
+    if en and (t.fChevDown or t.fChevOpen):
+      c.fillRoundRect(face, th.radius, th.pressed.withAlpha(120))
+    elif en and t.fChevHot:
+      c.fillRoundRect(face, th.radius, th.hover.withAlpha(150))
     let cx = cr.x + cr.w / 2
     let cy = cr.y + cr.h / 2
     let col = if en: th.text else: th.textDisabled
